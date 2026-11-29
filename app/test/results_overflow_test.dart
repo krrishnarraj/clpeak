@@ -13,7 +13,7 @@ import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:xpupeak/src/ui/common/kit.dart';
 import 'package:xpupeak/src/ui/results/results_body.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 

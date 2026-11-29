@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The colours of one processor kind: a pale tinted card with dark text on
 /// it in light mode, a deep tint with light text in dark mode.

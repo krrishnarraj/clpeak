@@ -3,7 +3,7 @@
 /// one that another screen needs can move to the kit as it is.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../model/run_document.dart';
 import '../../theme/xpupeak_theme.dart';

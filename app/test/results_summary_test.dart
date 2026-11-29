@@ -16,7 +16,7 @@ import 'package:xpupeak/src/model/run_summary.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:xpupeak/src/ui/results/results_body.dart';
 import 'package:xpupeak/src/ui/results/results_screen.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 RunDocument _laptop() => RunDocument.fromJson(jsonDecode(

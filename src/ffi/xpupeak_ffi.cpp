@@ -27,6 +27,9 @@
 #ifdef ENABLE_LITERT
 #include <litert/litert_peak.h>  // litertSetLibraryOverride / litertRuntimeStatus
 #endif
+#ifdef ENABLE_WEBGPU
+#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride
+#endif
 
 #include <atomic>
 #include <cstdlib>
@@ -374,6 +377,10 @@ int xpuPeakLaunch(int argc, const char **argv, XpuPeakEventCallback on_event,
         litertSetLibraryOverride(opts.litertLibPath);
     if (!opts.litertNpuDir.empty())
         litertSetNpuDirOverride(opts.litertNpuDir);
+#endif
+#ifdef ENABLE_WEBGPU
+    if (!opts.webgpuLibPath.empty())
+        webgpuSetLibraryOverride(opts.webgpuLibPath);
 #endif
 
     // --devices gpu0: every device on that processor, as the CLI resolves it
