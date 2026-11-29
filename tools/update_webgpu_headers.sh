@@ -5,7 +5,7 @@
 #   update_webgpu_headers.sh --check        report pinned commit vs upstream HEAD
 #
 # The WebGPU backend dlopens a conforming webgpu.h runtime at run time, so
-# clpeak needs only this single header to build — see src/webgpu/AGENTS.md.
+# XpuPeak needs only this single header to build — see src/webgpu/AGENTS.md.
 # It is checked in rather than submoduled so plain clones, desktop CI, and
 # source tarballs build WebGPU without initializing submodules; this script
 # fetches webgpu.h from a specific upstream commit and rewrites the SHA
@@ -66,7 +66,7 @@ case "$rev" in
         ;;
 esac
 
-staging=$(mktemp -d "${TMPDIR:-/tmp}/clpeak-webgpu.XXXXXX")
+staging=$(mktemp -d "${TMPDIR:-/tmp}/xpupeak-webgpu.XXXXXX")
 trap 'rm -rf "$staging"' EXIT INT TERM
 
 if ! curl -sfL --max-time 120 "$raw/$commit/webgpu.h" -o "$staging/webgpu.h"; then

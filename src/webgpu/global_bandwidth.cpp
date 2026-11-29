@@ -30,7 +30,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   uint64_t maxBind = std::min(dev.info.maxStorageBufferBindingSize, dev.info.maxBufferSize);
   // Leave headroom for input + output + staging within system memory budget.
   uint64_t capBytes = std::min(cfg.globalBWMaxSize, maxBind);
-  capBytes = std::min(capBytes, clpeak::memoryBudget(cfg.globalBWMaxSize, 4));
+  capBytes = std::min(capBytes, xpupeak::memoryBudget(cfg.globalBWMaxSize, 4));
   // Ensure alignment to wgSize * FETCH_PER_WI * 4 floats (so float4 divides evenly).
   const uint64_t alignItems = static_cast<uint64_t>(wgSize) * FETCH_PER_WI * 4ULL;
   uint64_t numItems = (capBytes / sizeof(float) / alignItems) * alignItems;
@@ -48,9 +48,9 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   const uint64_t inputBytes = numItems * sizeof(float);
   const uint64_t outputBytes = static_cast<uint64_t>(numGroups) * wgSize * sizeof(float);
 
-  CLPEAK_VLOG("global_memory_bandwidth: working set %llu MB (maxStorageBinding %llu MB)\n",
-              static_cast<unsigned long long>(inputBytes >> 20),
-              static_cast<unsigned long long>(dev.info.maxStorageBufferBindingSize >> 20));
+  XPUPEAK_VLOG("global_memory_bandwidth: working set %llu MB (maxStorageBinding %llu MB)\n",
+               static_cast<unsigned long long>(inputBytes >> 20),
+               static_cast<unsigned long long>(dev.info.maxStorageBufferBindingSize >> 20));
 
   struct GBVar { const char *label; uint32_t width; };
   const GBVar variants[] = {
@@ -72,7 +72,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   {
     if (inputBuf) { rt.api.wgpuBufferDestroy(inputBuf); rt.api.wgpuBufferRelease(inputBuf); }
     if (outputBuf) { rt.api.wgpuBufferDestroy(outputBuf); rt.api.wgpuBufferRelease(outputBuf); }
-    CLPEAK_VLOG("Failed to allocate WebGPU global bandwidth buffers\n");
+    XPUPEAK_VLOG("Failed to allocate WebGPU global bandwidth buffers\n");
     skipAll("Buffer allocation failed");
     return -1;
   }
@@ -89,7 +89,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
       rt.api.wgpuBufferRelease(inputBuf);
       rt.api.wgpuBufferDestroy(outputBuf);
       rt.api.wgpuBufferRelease(outputBuf);
-      CLPEAK_VLOG("Failed to allocate WebGPU staging buffer\n");
+      XPUPEAK_VLOG("Failed to allocate WebGPU staging buffer\n");
       skipAll("Staging buffer allocation failed");
       return -1;
     }
@@ -103,7 +103,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
       rt.api.wgpuBufferRelease(inputBuf);
       rt.api.wgpuBufferDestroy(outputBuf);
       rt.api.wgpuBufferRelease(outputBuf);
-      CLPEAK_VLOG("Failed to map WebGPU staging buffer\n");
+      XPUPEAK_VLOG("Failed to map WebGPU staging buffer\n");
       skipAll("Staging buffer mapping failed");
       return -1;
     }

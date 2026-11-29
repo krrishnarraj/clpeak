@@ -21,19 +21,19 @@ static bool resolveApi(void *lib, WebgpuRuntime &rt, const char *what)
 {
   WebgpuApi &api = rt.api;
   std::string missing;
-#define CLPEAK_WEBGPU_RESOLVE_REQ(name)                                       \
-  api.name = reinterpret_cast<decltype(&::name)>(clpeak::dynSym(lib, #name)); \
+#define XPUPEAK_WEBGPU_RESOLVE_REQ(name)                                      \
+  api.name = reinterpret_cast<decltype(&::name)>(xpupeak::dynSym(lib, #name)); \
   if (!api.name)                                                              \
     missing += missing.empty() ? #name : std::string(", ") + #name;
-  CLPEAK_WEBGPU_REQUIRED(CLPEAK_WEBGPU_RESOLVE_REQ)
-#undef CLPEAK_WEBGPU_RESOLVE_REQ
-#define CLPEAK_WEBGPU_RESOLVE_OPT(name) \
-  api.name = reinterpret_cast<decltype(&::name)>(clpeak::dynSym(lib, #name));
-  CLPEAK_WEBGPU_OPTIONAL(CLPEAK_WEBGPU_RESOLVE_OPT)
-#undef CLPEAK_WEBGPU_RESOLVE_OPT
+  XPUPEAK_WEBGPU_REQUIRED(XPUPEAK_WEBGPU_RESOLVE_REQ)
+#undef XPUPEAK_WEBGPU_RESOLVE_REQ
+#define XPUPEAK_WEBGPU_RESOLVE_OPT(name) \
+  api.name = reinterpret_cast<decltype(&::name)>(xpupeak::dynSym(lib, #name));
+  XPUPEAK_WEBGPU_OPTIONAL(XPUPEAK_WEBGPU_RESOLVE_OPT)
+#undef XPUPEAK_WEBGPU_RESOLVE_OPT
   // wgpu-native (known by its own wgpuGetVersion) aborts the process on parts
   // of webgpu.h, so a resolved symbol proves nothing.  See NOTES.md.
-  if (clpeak::dynSym(lib, "wgpuGetVersion"))
+  if (xpupeak::dynSym(lib, "wgpuGetVersion"))
   {
     rt.wgpuNative = true;
     api.wgpuHasInstanceFeature = nullptr;
@@ -53,12 +53,12 @@ static void loadRuntime()
 {
   const char *named = g_override.empty() ? nullptr : g_override.c_str();
   const std::string absNamed =
-      named ? clpeak::absoluteModulePath(named) : std::string();
+      named ? xpupeak::absoluteModulePath(named) : std::string();
 
   void *lib = nullptr;
   if (named)
   {
-    lib = clpeak::dynOpen({absNamed.c_str()});
+    lib = xpupeak::dynOpen({absNamed.c_str()});
     if (!lib)
       g_loadError = std::string("could not load WebGPU library from '") + absNamed + "'";
   }
@@ -67,7 +67,7 @@ static void loadRuntime()
     // Check a generic libwebgpu soname first, then known webgpu.h
     // implementations (e.g., wgpu-native, Dawn).  Any other implementation can
     // be selected explicitly via --webgpu-lib.
-    lib = clpeak::dynOpen({
+    lib = xpupeak::dynOpen({
 #if defined(_WIN32)
         "webgpu.dll",
         "libwebgpu.dll",
@@ -108,7 +108,7 @@ static void loadRuntime()
 
   cur.lib = lib;
   cur.path = named ? absNamed
-                   : clpeak::dynPath(lib, reinterpret_cast<void *>(cur.api.wgpuCreateInstance));
+                   : xpupeak::dynPath(lib, reinterpret_cast<void *>(cur.api.wgpuCreateInstance));
 
   // Deliberately never dlclosed: see include/common/dynlib.h.
   g_rt = cur;

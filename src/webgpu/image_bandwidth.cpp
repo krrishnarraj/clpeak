@@ -34,7 +34,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   while (imgW > dev.info.maxTextureDimension2D && imgW > 256) imgW /= 2;
   while (imgH > dev.info.maxTextureDimension2D && imgH > 256) imgH /= 2;
   // Ensure texture + staging buffer fit within maxBufferSize and system memory budget.
-  uint64_t maxTexBytes = clpeak::memoryBudget(static_cast<uint64_t>(imgW) * imgH * 16ULL, 4);
+  uint64_t maxTexBytes = xpupeak::memoryBudget(static_cast<uint64_t>(imgW) * imgH * 16ULL, 4);
   if (dev.info.maxBufferSize > 0)
     maxTexBytes = std::min(maxTexBytes, dev.info.maxBufferSize);
   while (static_cast<uint64_t>(imgW) * imgH * 16ULL > maxTexBytes)
@@ -214,7 +214,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
 
     float bps = (us > 0.0f) ? static_cast<float>(static_cast<double>(bytes) / us * 1e6) : 0.0f;
     best = std::max(best, bps);
-    CLPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", s.label, bps);
+    XPUPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", s.label, bps);
   }
 
   if (best <= 0.0f)

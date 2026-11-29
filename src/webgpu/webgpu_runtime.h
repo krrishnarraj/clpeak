@@ -1,9 +1,9 @@
-#ifndef CLPEAK_WEBGPU_RUNTIME_H
-#define CLPEAK_WEBGPU_RUNTIME_H
+#ifndef XPUPEAK_WEBGPU_RUNTIME_H
+#define XPUPEAK_WEBGPU_RUNTIME_H
 
 // Load-on-demand WebGPU C API (standard webgpu.h).
 //
-// The WebGPU implementation library is dlopen'd at run time so clpeak ships
+// The WebGPU implementation library is dlopen'd at run time so XpuPeak ships
 // with no hard build or runtime dependency on any specific WebGPU library,
 // matching the LiteRT and ONNX backends: a system without one gets a single
 // diagnostic line and no rows.
@@ -13,7 +13,7 @@
 #include <string>
 #include "webgpu.h"
 
-#define CLPEAK_WEBGPU_REQUIRED(X)                  \
+#define XPUPEAK_WEBGPU_REQUIRED(X)                 \
   X(wgpuCreateInstance)                            \
   X(wgpuInstanceRelease)                           \
   X(wgpuInstanceProcessEvents)                     \
@@ -66,7 +66,7 @@
   X(wgpuComputePassEncoderRelease)                 \
   X(wgpuCommandBufferRelease)
 
-#define CLPEAK_WEBGPU_OPTIONAL(X)                  \
+#define XPUPEAK_WEBGPU_OPTIONAL(X)                 \
   X(wgpuHasInstanceFeature)                        \
   X(wgpuInstanceWaitAny)                           \
   X(wgpuInstanceHasWGSLLanguageFeature)            \
@@ -75,10 +75,10 @@
 
 struct WebgpuApi
 {
-#define CLPEAK_WEBGPU_DECL(name) decltype(&::name) name = nullptr;
-  CLPEAK_WEBGPU_REQUIRED(CLPEAK_WEBGPU_DECL)
-  CLPEAK_WEBGPU_OPTIONAL(CLPEAK_WEBGPU_DECL)
-#undef CLPEAK_WEBGPU_DECL
+#define XPUPEAK_WEBGPU_DECL(name) decltype(&::name) name = nullptr;
+  XPUPEAK_WEBGPU_REQUIRED(XPUPEAK_WEBGPU_DECL)
+  XPUPEAK_WEBGPU_OPTIONAL(XPUPEAK_WEBGPU_DECL)
+#undef XPUPEAK_WEBGPU_DECL
 };
 
 struct WebgpuRuntime
@@ -180,4 +180,4 @@ std::shared_ptr<T> wgpuTakeCallbackState(void *userdata)
 bool wgpuWaitOne(const WebgpuRuntime &rt, WGPUInstance inst, bool timedWaitAny,
                  WGPUFuture future, const std::atomic<bool> *done);
 
-#endif // CLPEAK_WEBGPU_RUNTIME_H
+#endif // XPUPEAK_WEBGPU_RUNTIME_H

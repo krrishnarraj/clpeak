@@ -158,12 +158,12 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
       if (altBuilt && altTimed > 0.0f)
       {
         double altValue = toValue(altTimed);
-        CLPEAK_VLOG("%s %s: first shape %.1f, alt shape %.1f %s\n",
-                    d.resultTag, v.label, value, altValue, d.unit);
+        XPUPEAK_VLOG("%s %s: first shape %.1f, alt shape %.1f %s\n",
+                     d.resultTag, v.label, value, altValue, d.unit);
         if (altValue > static_cast<double>(value) * MAX_ALT_CHAIN_RATIO)
         {
-          CLPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a compiler fold\n",
-                      d.resultTag, v.label, altValue / value);
+          XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a compiler fold\n",
+                       d.resultTag, v.label, altValue / value);
         }
         else if (altValue > value)
         {

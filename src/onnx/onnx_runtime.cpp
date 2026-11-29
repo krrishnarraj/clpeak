@@ -363,7 +363,7 @@ static void loadRuntime()
     // Found by name: resolve where it came from so a settings screen can
     // show the file, the way the LiteRT backend does.  The Windows ML
     // steered path is the fallback when the platform cannot say.
-    cur.path = clpeak::dynPath(lib, sym);
+    cur.path = xpupeak::dynPath(lib, sym);
     if (cur.path.empty())
       cur.path = steered;
   }

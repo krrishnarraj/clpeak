@@ -273,7 +273,7 @@ int WebgpuPeak::runAll()
 
   for (size_t d = 0; d < holder.adapters.size(); d++)
   {
-    if (clpeak::cancelRequested())
+    if (xpupeak::cancelRequested())
       break;
     if (!isDeviceSelected(static_cast<int>(d)))
       continue;

@@ -29,9 +29,9 @@ void onUncapturedError(WGPUDevice const *, WGPUErrorType type,
   auto *state = static_cast<WebgpuDevice::CallbackState *>(userdata1);
   if (state)
     state->hadError.store(true, std::memory_order_release);
-  clpeak::logMessage(clpeak::LogLevel::Warning, "webgpu",
-                     "uncaptured error (" + std::to_string(static_cast<int>(type)) +
-                     "): " + wgpuToStdString(message));
+  xpupeak::logMessage(xpupeak::LogLevel::Warning, "webgpu",
+                      "uncaptured error (" + std::to_string(static_cast<int>(type)) +
+                      "): " + wgpuToStdString(message));
 }
 
 void onDeviceLost(WGPUDevice const *, WGPUDeviceLostReason reason,
@@ -47,8 +47,8 @@ void onDeviceLost(WGPUDevice const *, WGPUDeviceLostReason reason,
     state->deviceLost.store(true, std::memory_order_release);
     state->hadError.store(true, std::memory_order_release);
   }
-  clpeak::logMessage(clpeak::LogLevel::Error, "webgpu",
-                     "device lost: " + wgpuToStdString(message));
+  xpupeak::logMessage(xpupeak::LogLevel::Error, "webgpu",
+                      "device lost: " + wgpuToStdString(message));
 }
 
 } // namespace
@@ -101,7 +101,7 @@ bool WebgpuDevice::init(const WebgpuRuntime *runtime, WGPUInstanceImpl *inst,
     adapterLimits.nextInChain = nullptr;
 
   WGPUDeviceDescriptor devDesc = WGPU_DEVICE_DESCRIPTOR_INIT;
-  devDesc.label = wgpuStrView("clpeak-webgpu-device");
+  devDesc.label = wgpuStrView("xpupeak-webgpu-device");
   devDesc.requiredFeatureCount = reqFeatures.size();
   devDesc.requiredFeatures = reqFeatures.empty() ? nullptr : reqFeatures.data();
   devDesc.requiredLimits = haveLimits ? &adapterLimits : nullptr;
@@ -138,12 +138,12 @@ bool WebgpuDevice::init(const WebgpuRuntime *runtime, WGPUInstanceImpl *inst,
   bool waited = wgpuWaitOne(*rt, instance, timedWaitAny, f, &req->done);
   if (!waited || !req->done.load(std::memory_order_acquire))
   {
-    CLPEAK_LOG(Error, "WebGPU: requestDevice wait failed");
+    XPUPEAK_LOG(Error, "WebGPU: requestDevice wait failed");
     return false;
   }
   if (req->status != WGPURequestDeviceStatus_Success || !req->dev)
   {
-    CLPEAK_LOG(Error, "WebGPU: requestDevice failed: %s", req->msg.c_str());
+    XPUPEAK_LOG(Error, "WebGPU: requestDevice failed: %s", req->msg.c_str());
     return false;
   }
 
@@ -175,17 +175,17 @@ bool WebgpuDevice::init(const WebgpuRuntime *runtime, WGPUInstanceImpl *inst,
             instance, WGPUWGSLLanguageFeatureName_Packed4x8IntegerDotProduct) != 0;
   }
 
-  CLPEAK_VLOG("WebGPU device: %s (backend=%s, type=%s, f16=%d, dp4a=%d, "
-              "timedWaitAny=%d, maxBuf=%llu MB, maxStorageBind=%llu MB, "
-              "maxWGCount=%u, maxTex2D=%u)\n",
-              info.deviceName.c_str(), info.backendName.c_str(),
-              info.adapterTypeStr.c_str(),
-              info.float16Supported ? 1 : 0,
-              info.packed4x8DotProductSupported ? 1 : 0,
-              timedWaitAny ? 1 : 0,
-              static_cast<unsigned long long>(info.maxBufferSize >> 20),
-              static_cast<unsigned long long>(info.maxStorageBufferBindingSize >> 20),
-              info.maxWGCount, info.maxTextureDimension2D);
+  XPUPEAK_VLOG("WebGPU device: %s (backend=%s, type=%s, f16=%d, dp4a=%d, "
+               "timedWaitAny=%d, maxBuf=%llu MB, maxStorageBind=%llu MB, "
+               "maxWGCount=%u, maxTex2D=%u)\n",
+               info.deviceName.c_str(), info.backendName.c_str(),
+               info.adapterTypeStr.c_str(),
+               info.float16Supported ? 1 : 0,
+               info.packed4x8DotProductSupported ? 1 : 0,
+               timedWaitAny ? 1 : 0,
+               static_cast<unsigned long long>(info.maxBufferSize >> 20),
+               static_cast<unsigned long long>(info.maxStorageBufferBindingSize >> 20),
+               info.maxWGCount, info.maxTextureDimension2D);
 
   return true;
 }
@@ -300,8 +300,8 @@ WGPUBufferImpl *WebgpuDevice::createBuffer(uint64_t size, uint64_t usage,
   std::string errMsg;
   if (!popErrorScopes(&errMsg) || !buf)
   {
-    CLPEAK_VLOG("WebGPU buffer alloc (%llu bytes) failed: %s\n",
-                static_cast<unsigned long long>(size), errMsg.c_str());
+    XPUPEAK_VLOG("WebGPU buffer alloc (%llu bytes) failed: %s\n",
+                 static_cast<unsigned long long>(size), errMsg.c_str());
     if (buf)
     {
       rt->api.wgpuBufferDestroy(buf);
@@ -323,7 +323,7 @@ WGPUTextureImpl *WebgpuDevice::createTexture(const WGPUTextureDescriptor *desc)
   std::string errMsg;
   if (!popErrorScopes(&errMsg))
   {
-    CLPEAK_VLOG("WebGPU texture creation failed: %s\n", errMsg.c_str());
+    XPUPEAK_VLOG("WebGPU texture creation failed: %s\n", errMsg.c_str());
     rt->api.wgpuTextureDestroy(tex);
     rt->api.wgpuTextureRelease(tex);
     return nullptr;
@@ -361,7 +361,7 @@ WGPUComputePipelineImpl *WebgpuDevice::createComputePipeline(
   std::string errMsg;
   if (!popErrorScopes(&errMsg))
   {
-    CLPEAK_VLOG("WebGPU pipeline creation error: %s\n", errMsg.c_str());
+    XPUPEAK_VLOG("WebGPU pipeline creation error: %s\n", errMsg.c_str());
     rt->api.wgpuComputePipelineRelease(pipe);
     return nullptr;
   }

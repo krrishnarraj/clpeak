@@ -122,7 +122,7 @@ static void loadRuntime()
     return;
 
   cur.lib = lib;
-  cur.path = named ? absNamed : clpeak::dynPath(lib, reinterpret_cast<void *>(cur.api.LiteRtCreateEnvironment));
+  cur.path = named ? absNamed : xpupeak::dynPath(lib, reinterpret_cast<void *>(cur.api.LiteRtCreateEnvironment));
   cur.libraryDir = dirOf(cur.path);
   cur.abi11 = cur.api.LiteRtCompiledModelIsNonCpuFullyAccelerated != nullptr;
   cur.abiVersion = cur.abi11 ? "1.1.0" : "1.0.0";

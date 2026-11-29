@@ -1,4 +1,4 @@
-if(NOT CLPEAK_ENABLE_WEBGPU)
+if(NOT XPUPEAK_ENABLE_WEBGPU)
     return()
 endif()
 

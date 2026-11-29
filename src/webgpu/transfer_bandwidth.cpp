@@ -21,7 +21,7 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   uint64_t bytes = cfg.transferBWMaxSize ? cfg.transferBWMaxSize : (1ULL << 27);
   if (dev.info.maxBufferSize > 0)
     bytes = std::min(bytes, dev.info.maxBufferSize);
-  bytes = std::min(bytes, clpeak::memoryBudget(bytes, 4));
+  bytes = std::min(bytes, xpupeak::memoryBudget(bytes, 4));
   bytes &= ~255ULL;
   if (bytes == 0)
     bytes = 256;
@@ -38,8 +38,8 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   testSpec.axis = "direction";
   auto test = currentDeviceScope->beginTest(testSpec);
 
-  CLPEAK_VLOG("transfer_bandwidth: buffer size %llu MB\n",
-              static_cast<unsigned long long>(bytes >> 20));
+  XPUPEAK_VLOG("transfer_bandwidth: buffer size %llu MB\n",
+               static_cast<unsigned long long>(bytes >> 20));
 
   WGPUBuffer devBuf = dev.createBuffer(
       bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);

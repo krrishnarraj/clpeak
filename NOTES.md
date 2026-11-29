@@ -354,7 +354,7 @@ other symbol, so there is nothing to probe.
   process aborts.  `wgpuHasInstanceFeature` is the first call enumeration
   makes: `--list-devices` died.
 - **To lift**: delete the three assignments and the `rt->wgpuNative` default
-  for `packed4x8DotProductSupported`, then run `clpeak --webgpu
+  for `packed4x8DotProductSupported`, then run `xpupeak --webgpu
   --int8-dot-product-compute --verbose`.
 
 ### The Internal error scope is not pushed
@@ -365,4 +365,4 @@ other symbol, so there is nothing to probe.
   instead.
 - **Fault**: `wgpuDevicePushErrorScope(WGPUErrorFilter_Internal)` panics
   ("invalid error filter") and aborts, at the first buffer or pipeline.
-- **To lift**: delete the two conditions and run `clpeak --webgpu`.
+- **To lift**: delete the two conditions and run `xpupeak --webgpu`.

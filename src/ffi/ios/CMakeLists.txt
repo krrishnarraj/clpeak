@@ -90,7 +90,7 @@ add_subdirectory(${XPUPEAK_ROOT}/src/coreml ${CMAKE_BINARY_DIR}/coreml)
 # picker do nothing here: there is no second runtime to choose.
 #
 # tools/build_ios_native.sh fetches the xcframework from the NuGet package, then
-# passes its path in.  Point CLPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK at an existing
+# passes its path in.  Point XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK at an existing
 # onnxruntime.xcframework to use your own build; the backend is left out
 # entirely when it is absent.
 set(XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK "" CACHE PATH

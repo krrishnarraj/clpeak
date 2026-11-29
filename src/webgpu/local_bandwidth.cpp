@@ -37,7 +37,7 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   WGPUBuffer outBuf = dev.createBuffer(bufferBytes, WGPUBufferUsage_Storage);
   if (!outBuf)
   {
-    CLPEAK_VLOG("Failed to allocate WebGPU local bandwidth buffer\n");
+    XPUPEAK_VLOG("Failed to allocate WebGPU local bandwidth buffer\n");
     return -1;
   }
 

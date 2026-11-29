@@ -8,12 +8,12 @@ Copied verbatim from `webgpu-native/webgpu-headers`, BSD-3-Clause licensed
 - **Path:** `webgpu.h`
 
 Header only — the WebGPU backend dlopens a conforming `webgpu.h` runtime at
-run time (`src/webgpu/webgpu_runtime.cpp`), so building clpeak needs no WebGPU
+run time (`src/webgpu/webgpu_runtime.cpp`), so building XpuPeak needs no WebGPU
 SDK, and the shipped binary has no link-time dependency on any implementation.
 
 ## Why this is checked in, not a submodule
 
-clpeak's git submodules (`libopencl-stub/`, `Vulkan-Headers/`) are only used
+XpuPeak's git submodules (`libopencl-stub/`, `Vulkan-Headers/`) are only used
 by the Android build (`android.yml`). Desktop CI workflows, Snap/Flatpak
 builds, GitHub release source tarballs, and plain `git clone` builds do not
 initialize submodules. Checking in the single ~250 KB `webgpu.h` header keeps

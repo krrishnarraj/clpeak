@@ -1,5 +1,5 @@
-#ifndef CLPEAK_WEBGPU_WGSL_SHADERS_H
-#define CLPEAK_WEBGPU_WGSL_SHADERS_H
+#ifndef XPUPEAK_WEBGPU_WGSL_SHADERS_H
+#define XPUPEAK_WEBGPU_WGSL_SHADERS_H
 
 #include <common/common.h>
 #include <cstdint>
@@ -10,7 +10,7 @@
 // WGSL compute shader generators for the WebGPU backend.
 //
 // Each generator mirrors the exact chain shapes, vector widths, and per-WI
-// operation / byte counts of clpeak's Vulkan and OpenCL kernels (see the MAD
+// operation / byte counts of XpuPeak's Vulkan and OpenCL kernels (see the MAD
 // chain and image-bandwidth blocks in include/common/common.h and
 // src/vulkan/shaders/mad_chain.glsl, dp4a_chain.glsl).
 // ---------------------------------------------------------------------------
@@ -476,4 +476,4 @@ fn main() {
 
 } // namespace wgpu_shaders
 
-#endif // CLPEAK_WEBGPU_WGSL_SHADERS_H
+#endif // XPUPEAK_WEBGPU_WGSL_SHADERS_H

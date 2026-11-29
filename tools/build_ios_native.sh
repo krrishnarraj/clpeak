@@ -16,7 +16,7 @@
 #
 # ONNX Runtime is fetched (the static xcframework in Microsoft's NuGet
 # package) and linked into the framework; --no-onnx leaves it out, and
-# CLPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK points the build at a local one instead.
+# XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK points the build at a local one instead.
 #
 # LiteRT is fetched (Google's iOS dylibs for the release the vendored headers
 # came from) and embedded beside the framework, to be dlopen'd like on every
@@ -56,10 +56,10 @@ EXTRA_ARGS+=(-DXPUPEAK_IOS_ENABLE_VULKAN=$VULKAN)
 # download.onnxruntime.ai, fails TLS verification.  The two builds of 1.30.0
 # are not the same: the NuGet one lacks the pod's KleidiAI SME2 matmul kernels
 # and some of its other KleidiAI ones, so CPU rows can differ.  Cached under
-# build-ios/, not checked in.  Set CLPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK to point
+# build-ios/, not checked in.  Set XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK to point
 # at another build (the pod's, or your own), or pass --no-onnx to leave the
 # backend out.
-ORT_VERSION="${CLPEAK_IOS_ONNXRUNTIME_VERSION:-1.30.0}"
+ORT_VERSION="${XPUPEAK_IOS_ONNXRUNTIME_VERSION:-1.30.0}"
 ORT_DIR="$BUILD/onnxruntime/$ORT_VERSION-nuget"
 # The package's SHA-512 in base64, as nuget.org's catalog publishes it.  A new
 # default version needs its own line here.

@@ -52,6 +52,6 @@ void *dynSym(void *lib, const char *name);
 // Uses GetModuleFileNameA on Windows and dladdr(anySymbol) on POSIX.
 std::string dynPath(void *lib, void *anySymbol);
 
-} // namespace clpeak
+} // namespace xpupeak
 
 #endif // XPUPEAK_DYNLIB_H

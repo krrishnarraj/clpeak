@@ -5,7 +5,7 @@ build/
 TODO
 # iOS native artifacts staged by tools/build_ios_native.sh, and its build tree
 # (which also caches the ONNX Runtime xcframework)
-app/ios/clpeak_native/
+app/ios/xpupeak_native/
 build-ios/
 
 .DS_Store

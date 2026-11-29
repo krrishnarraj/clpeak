@@ -77,9 +77,9 @@
 #define XPUPEAK_BUILT_LITERT false
 #endif
 #ifdef ENABLE_WEBGPU
-#define CLPEAK_BUILT_WEBGPU true
+#define XPUPEAK_BUILT_WEBGPU true
 #else
-#define CLPEAK_BUILT_WEBGPU false
+#define XPUPEAK_BUILT_WEBGPU false
 #endif
 
 struct BackendRow
@@ -92,17 +92,17 @@ struct BackendRow
 // static_asserts below enforce so a row can never describe the wrong
 // backend.
 static constexpr BackendRow backendTable[] = {
-    {{Backend::Cuda, "CUDA", "cuda", CLPEAK_BUILT_CUDA}, "CUDA"},
-    {{Backend::Rocm, "ROCm", "rocm", CLPEAK_BUILT_ROCM}, "ROCm/HIP"},
-    {{Backend::Metal, "Metal", "metal", CLPEAK_BUILT_METAL}, "Metal"},
-    {{Backend::Oneapi, "oneAPI", "oneapi", CLPEAK_BUILT_ONEAPI}, "oneAPI/SYCL"},
-    {{Backend::Vulkan, "Vulkan", "vulkan", CLPEAK_BUILT_VULKAN}, "Vulkan"},
-    {{Backend::OpenCL, "OpenCL", "opencl", CLPEAK_BUILT_OPENCL}, "OpenCL"},
-    {{Backend::WebGPU, "WebGPU", "webgpu", CLPEAK_BUILT_WEBGPU}, "WebGPU"},
-    {{Backend::Cpu, "CPU", "cpu", CLPEAK_BUILT_CPU}, "native CPU"},
-    {{Backend::Coreml, "CoreML", "coreml", CLPEAK_BUILT_COREML}, "Core ML (Apple Neural Engine / GPU / CPU)"},
-    {{Backend::Litert, "LiteRT", "litert", CLPEAK_BUILT_LITERT}, "LiteRT (NPU / GPU / CPU accelerators; Android's native AI runtime)"},
-    {{Backend::Onnx, "ONNX", "onnx", CLPEAK_BUILT_ONNX}, "ONNX Runtime (NPU / GPU / CPU via execution providers)"},
+    {{Backend::Cuda, "CUDA", "cuda", XPUPEAK_BUILT_CUDA}, "CUDA"},
+    {{Backend::Rocm, "ROCm", "rocm", XPUPEAK_BUILT_ROCM}, "ROCm/HIP"},
+    {{Backend::Metal, "Metal", "metal", XPUPEAK_BUILT_METAL}, "Metal"},
+    {{Backend::Oneapi, "oneAPI", "oneapi", XPUPEAK_BUILT_ONEAPI}, "oneAPI/SYCL"},
+    {{Backend::Vulkan, "Vulkan", "vulkan", XPUPEAK_BUILT_VULKAN}, "Vulkan"},
+    {{Backend::OpenCL, "OpenCL", "opencl", XPUPEAK_BUILT_OPENCL}, "OpenCL"},
+    {{Backend::WebGPU, "WebGPU", "webgpu", XPUPEAK_BUILT_WEBGPU}, "WebGPU"},
+    {{Backend::Cpu, "CPU", "cpu", XPUPEAK_BUILT_CPU}, "native CPU"},
+    {{Backend::Coreml, "CoreML", "coreml", XPUPEAK_BUILT_COREML}, "Core ML (Apple Neural Engine / GPU / CPU)"},
+    {{Backend::Litert, "LiteRT", "litert", XPUPEAK_BUILT_LITERT}, "LiteRT (NPU / GPU / CPU accelerators; Android's native AI runtime)"},
+    {{Backend::Onnx, "ONNX", "onnx", XPUPEAK_BUILT_ONNX}, "ONNX Runtime (NPU / GPU / CPU via execution providers)"},
 };
 static constexpr int numBackends = sizeof(backendTable) / sizeof(backendTable[0]);
 static_assert(numBackends == static_cast<int>(Backend::COUNT),
