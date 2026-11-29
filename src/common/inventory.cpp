@@ -3,6 +3,7 @@
 #include <common/hardware_link.h>
 #include <common/json_writer.h>
 #include <common/options.h>
+#include <common/path_scrub.h>
 #include <common/run_document.h>
 #include <common/vocabulary.h>
 #include <algorithm>
@@ -395,6 +396,13 @@ bool resolveProcessorSelectors(const std::vector<BackendInventory> &inv,
   return true;
 }
 
+// The text a backend gives its listing -- `info`, `reason`, `notes`, a
+// device's `origin` -- can name a library by its path: a runtime that would
+// not load from --onnx-lib or --litert-lib, a plugin provider's library.
+// The array goes into a --verbose result, which is made to be shared, so
+// those paths are written as the log writes them (include/common/
+// path_scrub.h, docs/format-v4.md § Never recorded).  printInventory() keeps
+// them whole: --list-devices is for the person at that terminal.
 void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &inv)
 {
   for (const auto &b : inv)
@@ -403,12 +411,12 @@ void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &
     w.str("name", backendInfo(b.id).name);
     w.str("flag", backendInfo(b.id).flag);
     w.boolean("available", b.available);
-    w.strIf("info", b.info);
-    w.strIf("reason", b.unavailableReason);
+    w.strIf("info", xpupeak::scrubPaths(b.info));
+    w.strIf("reason", xpupeak::scrubPaths(b.unavailableReason));
     if (!b.notes.empty())
     {
       w.beginArray("notes");
-      for (const auto &n : b.notes) w.rawString(n);
+      for (const auto &n : b.notes) w.rawString(xpupeak::scrubPaths(n));
       w.endArray();
     }
     w.beginArray("platforms");
@@ -427,7 +435,7 @@ void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &
         w.strIf("arch", d.arch);
         w.strIf("driver", d.driverVersion);
         w.strIf("api", d.apiVersion);
-        w.strIf("origin", d.origin);
+        w.strIf("origin", xpupeak::scrubPaths(d.origin));
         if (d.numComputeUnits) w.uint("compute_units", d.numComputeUnits);
         if (d.maxClockMHz)     w.uint("clock_mhz", d.maxClockMHz);
         if (d.globalMemBytes)  w.uint("global_mem_bytes", d.globalMemBytes);

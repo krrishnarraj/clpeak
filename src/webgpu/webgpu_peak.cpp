@@ -441,9 +441,7 @@ BackendInventory WebgpuPeak::enumerate()
   const WebgpuRuntime *rt = webgpuRuntime();
   if (!rt)
   {
-    // It can name a --webgpu-lib path, and a --verbose file's inventory
-    // holds it (docs/format-v4.md § Never recorded).
-    inv.unavailableReason = xpupeak::scrubPaths(webgpuLoadDiagnostic());
+    inv.unavailableReason = webgpuLoadDiagnostic();
     return inv;
   }
 
