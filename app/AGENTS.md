@@ -98,6 +98,10 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `src/litert/AGENTS.md`, Packaging.
 - Tests: `flutter test` (pure Dart) or
   `XPUPEAK_FFI_PATH=… flutter test` to include the native-bridge tests.
+  A test finds a tooltip or the back button through `test/finders.dart`,
+  never `find.byTooltip` or `tester.pageBack()`: those know only
+  `package:flutter/material.dart`'s `Tooltip`, not `material_ui`'s, and
+  find nothing in this app.
 - Screenshots: `integration_test/screenshots_test.dart` is not a test but the
   renderer behind `tools/screenshots.sh` -- the real shell over stub bindings,
   fed `results/` runs.  It runs on the desktop engine because flutter_tester's

@@ -19,6 +19,8 @@ import 'package:xpupeak/src/ui/results/results_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'finders.dart';
+
 RunDocument _laptop() => RunDocument.fromJson(jsonDecode(
         File('test/fixtures/soc_laptop.xpupeak.json').readAsStringSync())
     as Map<String, dynamic>);
@@ -163,7 +165,7 @@ void main() {
     expect(find.text('14-inch, 2021 · macOS 27.2 · 20 Oct 2026, 10:15'),
         findsOneWidget);
     expect(find.text('Share'), findsOneWidget);
-    expect(find.byTooltip('Export JSON'), findsNothing);
+    expect(byTooltip('Export JSON'), findsNothing);
   });
 
   testWidgets('a run the user named keeps its name', (tester) async {

@@ -29,6 +29,8 @@ import 'package:xpupeak/src/ui/app.dart';
 import 'package:xpupeak/src/ui/dashboard/processor_groups.dart';
 import 'package:xpupeak/src/ui/run_config/run_config_screen.dart';
 
+import 'finders.dart';
+
 /// An Apple M1 Pro as the native catalog lists it: three processors, each
 /// reached by several backends, and a backend that found nothing.
 final Map<String, dynamic> _catalogJson = {
@@ -371,7 +373,7 @@ void main() {
         await tester.pump();
         expect(find.text('Default 500 ms'), findsOneWidget);
         expect(tester.takeException(), isNull);
-        await tester.pageBack();
+        await pageBack(tester);
         await tester.pumpAndSettle();
 
         for (final tab in ['Settings', 'About']) {
@@ -494,7 +496,7 @@ void main() {
       // Again, with it open: nothing more is pushed.
       await tester.tap(find.text('Customize').first);
       await tester.pumpAndSettle();
-      await tester.pageBack();
+      await pageBack(tester);
       await tester.pumpAndSettle();
       expect(find.text('Custom run'), findsNothing);
       expect(find.text('THIS SYSTEM'), findsOneWidget);

@@ -21,6 +21,8 @@ import 'package:xpupeak/src/ui/common/kit.dart';
 import 'package:xpupeak/src/ui/compare/compare_screen.dart';
 import 'package:xpupeak/src/ui/compare/compare_words.dart';
 
+import 'finders.dart';
+
 Map<String, dynamic> _json(String name) =>
     jsonDecode(File('test/fixtures/$name.xpupeak.json').readAsStringSync())
         as Map<String, dynamic>;
@@ -124,7 +126,7 @@ void main() {
     expect(x(nameA), lessThan(x(nameB)));
     expect(find.text('Nothing in B to pair with'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Swap A and B'));
+    await tester.tap(byTooltip('Swap A and B'));
     await tester.pump();
     expect(x(nameB), lessThan(x(nameA)));
     // The Neural Engine is B's now.
