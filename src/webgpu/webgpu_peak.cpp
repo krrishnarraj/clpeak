@@ -214,20 +214,13 @@ static void webgpuIdentify(const WebgpuRuntime &rt, WGPUAdapter adapter,
   rt.api.wgpuAdapterInfoFreeMembers(ai);
 }
 
-// The implementation under webgpu.h, and its version where it gives one
-// (docs/format-v4.md § Device, `runtime`).  wgpu-native is known by its own
-// wgpuGetVersion(), whose 0 -- an unstamped build -- writes no version
-// rather than a wrong one.  webgpu.h itself names neither the
-// implementation nor its version, so another one (Dawn) has no runtime.
+// The implementation under webgpu.h, and its version, as the loader found
+// them (WebgpuRuntime::implementation): empty for one that does not say.
 static RuntimeInfo webgpuRuntimeInfo(const WebgpuRuntime &rt)
 {
   RuntimeInfo info;
-  if (!rt.wgpuNative)
-    return info;
-  info.implementation = "wgpu-native";
-  if (const uint32_t v = rt.wgpuNativeVersion)
-    info.version = std::to_string(v >> 24) + "." + std::to_string((v >> 16) & 0xff) + "." +
-                   std::to_string((v >> 8) & 0xff) + "." + std::to_string(v & 0xff);
+  info.implementation = rt.implementation;
+  info.version = rt.version;
   return info;
 }
 

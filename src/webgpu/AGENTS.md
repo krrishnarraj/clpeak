@@ -43,11 +43,13 @@ calls it too, so a listing's device has the type, facts and evidence a run's
 has (`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
 links it as a run would.
 
-The device's `runtime` (`webgpuRuntimeInfo()`) names the implementation:
-`implementation` `wgpu-native`, known by its `wgpuGetVersion()`, and `version`
-from it where the build was stamped with one (Homebrew's is not, and returns
-0: no version is written).  `webgpu.h` names neither for another
-implementation (Dawn), which has no `runtime`.
+The device's `runtime` names the implementation, as the loader found it
+(`WebgpuRuntime::implementation`, set in `resolveApi()`): `webgpu.h` has no
+query for it, so only a library that identifies itself is named --
+wgpu-native, by its own `wgpuGetVersion()`, with `version` from it where the
+build was stamped with one (a release's is; Homebrew's returns 0, and no
+version is written).  Any other implementation (Dawn, …) has no `runtime`
+rather than a guessed one.
 
 ## Reading dims
 

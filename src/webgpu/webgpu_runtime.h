@@ -91,11 +91,13 @@ struct WebgpuRuntime
   // wgpu-native departs from webgpu.h in ways the loader and the waits answer
   // for: it aborts on parts of the API, and its futures are all null.
   bool wgpuNative = false;
-  // What wgpu-native's own wgpuGetVersion() returned: the version its build
-  // was stamped with, one byte each for major, minor, patch and build, most
-  // significant first -- or 0 from a build that was not stamped (Homebrew's
-  // 29.0.1.1 is one).
-  uint32_t wgpuNativeVersion = 0;
+  // Which implementation the library is, and its version, where it says so
+  // (a device's `runtime`, docs/format-v4.md § Device).  webgpu.h has no
+  // query for either, so only an implementation that identifies itself by
+  // an entry point of its own is named: wgpu-native, by wgpuGetVersion().
+  // Any other (Dawn, ...) leaves both empty rather than being guessed.
+  std::string implementation;
+  std::string version;
 };
 
 // Returns the loaded runtime, or nullptr if loading failed (see webgpuLoadDiagnostic()).

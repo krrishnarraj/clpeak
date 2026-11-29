@@ -36,7 +36,14 @@ static bool resolveApi(void *lib, WebgpuRuntime &rt, const char *what)
   if (void *getVersion = xpupeak::dynSym(lib, "wgpuGetVersion"))
   {
     rt.wgpuNative = true;
-    rt.wgpuNativeVersion = reinterpret_cast<uint32_t (*)(void)>(getVersion)();
+    rt.implementation = "wgpu-native";
+    // The version its build was stamped with, one byte each for major,
+    // minor, patch and build, most significant first: a release's v29.0.1.1
+    // returns 0x1d000101.  A build that was not stamped (Homebrew's 29.0.1.1)
+    // returns 0, and writes no version rather than a wrong one.
+    if (const uint32_t v = reinterpret_cast<uint32_t (*)(void)>(getVersion)())
+      rt.version = std::to_string(v >> 24) + "." + std::to_string((v >> 16) & 0xff) + "." +
+                   std::to_string((v >> 8) & 0xff) + "." + std::to_string(v & 0xff);
     api.wgpuHasInstanceFeature = nullptr;
     api.wgpuInstanceWaitAny = nullptr;
     api.wgpuInstanceHasWGSLLanguageFeature = nullptr;
