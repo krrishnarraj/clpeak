@@ -430,5 +430,5 @@ const powerSources = <String>['ac', 'battery'];
 // ── Backends ───────────────────────────────────────────────────────────────
 
 /// What a backend reaches: the GPU compute APIs, the native CPU backend, the
-/// ML runtimes.  `portable` marks Vulkan, OpenCL and ONNX Runtime.
+/// ML runtimes.  `portable` marks Vulkan, OpenCL, ONNX Runtime and WebGPU.
 const backendKinds = <String>['gpu', 'cpu', 'ai'];

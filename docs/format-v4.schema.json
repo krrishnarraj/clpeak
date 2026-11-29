@@ -130,7 +130,7 @@
             "properties": {
               "name": {"description": "C. As devices[].backend names it: Metal, CoreML, ONNX.", "type": "string", "minLength": 1},
               "kind": {"description": "C. gpu, cpu or ai.", "$ref": "#/$defs/word"},
-              "portable": {"description": "C. True for a layer that runs on more than one vendor's silicon (Vulkan, OpenCL, ONNX).", "type": "boolean"}
+              "portable": {"description": "C. True for a layer that runs on more than one vendor's silicon (Vulkan, OpenCL, ONNX, WebGPU).", "type": "boolean"}
             }
           }
         },

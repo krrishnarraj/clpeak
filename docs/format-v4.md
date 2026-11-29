@@ -183,11 +183,11 @@ Abbreviated; the values are illustrative.
 **`build`** lists every backend compiled into the binary, in run order, as
 objects: `name` (as `devices[].backend` names it), `kind` — `gpu`, `cpu` or
 `ai` (*Vocabulary*) — and `portable: true` for the layers that run on more
-than one vendor's silicon (Vulkan, OpenCL, ONNX Runtime). The first question
-on a "backend X is missing" report is whether it was ever there. `config` is
-the CMake configuration it was built in (`Release`, `Debug`, …) when the
-build stamped it: a debug build's host-side work runs unoptimised, and a slow
-run from one is not the device's fault.
+than one vendor's silicon (Vulkan, OpenCL, ONNX Runtime, WebGPU). The first
+question on a "backend X is missing" report is whether it was ever there.
+`config` is the CMake configuration it was built in (`Release`, `Debug`, …)
+when the build stamped it: a debug build's host-side work runs unoptimised,
+and a slow run from one is not the device's fault.
 
 **`invocation`**: `argv` (I) is the command line, the program by its file name
 and every path as *Never recorded* writes it. `target_time_us`,
@@ -743,7 +743,7 @@ Each family's category is the category its flag is listed under in
 | form factor detail | `phone`, `tablet`, `embedded` |
 | `form_factor_from` | `model`, `os`, `characteristics`, `battery`, `platform_role`, `chassis`, `device_tree`, `default` |
 | power source | `ac`, `battery` |
-| backend kind | `gpu` (CUDA, ROCm, Metal, oneAPI, Vulkan, OpenCL), `cpu` (CPU), `ai` (CoreML, LiteRT, ONNX); `portable`: Vulkan, OpenCL, ONNX |
+| backend kind | `gpu` (CUDA, ROCm, Metal, oneAPI, Vulkan, OpenCL, WebGPU), `cpu` (CPU), `ai` (CoreML, LiteRT, ONNX); `portable`: Vulkan, OpenCL, ONNX, WebGPU |
 
 **Vendors**, with the ids an API's vendor id maps from — PCI ids, and the
 ids Khronos assigns above 0xFFFF to vendors with none — and a CPU's CPUID

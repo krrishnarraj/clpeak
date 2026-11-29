@@ -351,7 +351,7 @@ bool        fromString(const std::string &s, PowerSource &out);
 // still reach a CPU through a CPU driver -- the device's `type` says what it
 // ran on), `cpu` for the native CPU backend, `ai` for the ML runtimes.
 // `portable` marks the layers that run on more than one vendor's silicon
-// (Vulkan, OpenCL, ONNX Runtime), as against a vendor's own API.
+// (Vulkan, OpenCL, ONNX Runtime, WebGPU), as against a vendor's own API.
 enum class BackendKind : unsigned char { Gpu, Cpu, Ai, COUNT };
 const char *toString(BackendKind k);
 bool        fromString(const std::string &s, BackendKind &out);

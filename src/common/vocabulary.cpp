@@ -561,7 +561,8 @@ BackendKind backendKind(Backend b)
 
 bool backendPortable(Backend b)
 {
-    return b == Backend::Vulkan || b == Backend::OpenCL || b == Backend::Onnx;
+    return b == Backend::Vulkan || b == Backend::OpenCL || b == Backend::Onnx ||
+           b == Backend::WebGPU;
 }
 
 } // namespace xpupeak
