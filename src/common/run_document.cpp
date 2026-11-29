@@ -858,6 +858,7 @@ void writeRuntime(JsonWriter &w, const RuntimeInfo &r)
     w.beginObjectInline("runtime");
     w.strIf("provider", r.provider);
     w.strIf("accelerator", r.accelerator);
+    w.strIf("implementation", r.implementation);
     w.strIf("version", r.version);
     w.endObject();
 }
@@ -1355,6 +1356,7 @@ void readRuntime(const JsonValue &v, RuntimeInfo &r)
     if (!v.isObject()) return;
     r.provider    = v.str("provider");
     r.accelerator = v.str("accelerator");
+    r.implementation = v.str("implementation");
     r.version     = v.str("version");
 }
 

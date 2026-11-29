@@ -316,13 +316,18 @@ struct DeviceProp {
 // The facts and evidence a device keeps (`facts`, `evidence`) are
 // include/common/hardware_facts.h.
 
-// An ML runtime's view of where it ran; for WebGPU, the implementation.
+// An ML runtime's view of where it ran; for a portable API, the
+// implementation that ran it.
 struct RuntimeInfo {
-    std::string provider;          // ONNX Runtime's execution provider: "CoreMLExecutionProvider"; WebGPU's implementation: "wgpu-native"
+    std::string provider;          // ONNX Runtime's execution provider: "CoreMLExecutionProvider"
     std::string accelerator;       // LiteRT's accelerator, Core ML's compute device: "NPU", "GPU"
-    std::string version;           // the runtime's version: "1.31.0"
+    std::string version;           // the runtime's version: "1.31.0"; WebGPU's, its implementation's
+    std::string implementation;    // the implementation of the API under the backend: WebGPU's "wgpu-native"
 
-    bool empty() const { return provider.empty() && accelerator.empty() && version.empty(); }
+    bool empty() const
+    {
+        return provider.empty() && accelerator.empty() && version.empty() && implementation.empty();
+    }
 };
 
 struct DeviceResult {

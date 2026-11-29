@@ -494,16 +494,23 @@ class ProcessorInfo {
 
 /// An ML runtime's view of where a device ran: ONNX Runtime's execution
 /// provider, LiteRT's accelerator or Core ML's compute device, and the
-/// runtime's version.  For WebGPU, the implementation ("wgpu-native") and
-/// its version.
+/// runtime's version.  For a portable API, the implementation that ran it
+/// (WebGPU's "wgpu-native"), and that implementation's version.
 class RuntimeInfo {
-  const RuntimeInfo({this.provider = '', this.accelerator = '', this.version = ''});
+  const RuntimeInfo({
+    this.provider = '',
+    this.accelerator = '',
+    this.version = '',
+    this.implementation = '',
+  });
 
   final String provider;
   final String accelerator;
   final String version;
+  final String implementation;
 
-  bool get isEmpty => provider.isEmpty && accelerator.isEmpty && version.isEmpty;
+  bool get isEmpty =>
+      provider.isEmpty && accelerator.isEmpty && version.isEmpty && implementation.isEmpty;
 
   factory RuntimeInfo.fromJson(Object? json) {
     final m = _map(json);
@@ -511,6 +518,7 @@ class RuntimeInfo {
       provider: _str(m, 'provider'),
       accelerator: _str(m, 'accelerator'),
       version: _str(m, 'version'),
+      implementation: _str(m, 'implementation'),
     );
   }
 }

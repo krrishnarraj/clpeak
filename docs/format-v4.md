@@ -374,7 +374,7 @@ has no `size_bytes`.
 | `link` | C | what linked it there (*Linking*) |
 | `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
-| `runtime` | C | an ML runtime's view of where it ran: `provider` (ONNX Runtime's execution provider), `accelerator` (Core ML's compute device — `neural_engine`, `gpu`, `cpu` —, LiteRT's — `npu`, `gpu`, `cpu` —, OpenVINO's `device_type`), `version` (ONNX Runtime's; LiteRT and Core ML report none). For WebGPU, the implementation under `webgpu.h`: `provider` `wgpu-native`, and its `version` where its build was stamped with one; another implementation names neither |
+| `runtime` | C | an ML runtime's view of where it ran: `provider` (ONNX Runtime's execution provider), `accelerator` (Core ML's compute device — `neural_engine`, `gpu`, `cpu` —, LiteRT's — `npu`, `gpu`, `cpu` —, OpenVINO's `device_type`), `implementation` (the implementation of a portable API under the backend: WebGPU's `wgpu-native`; absent where the API names none, as `webgpu.h` names Dawn), `version` (ONNX Runtime's; WebGPU's implementation's, where its build was stamped with one; LiteRT and Core ML report none) |
 | `properties` | C / I | free-form facts the backend chose to report, `key` and `value` strings. The shape is contract; the content informational |
 | `tests` | C | the tests |
 | `ext` | — | experimental fields |
