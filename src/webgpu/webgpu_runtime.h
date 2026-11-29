@@ -9,6 +9,7 @@
 // diagnostic line and no rows.
 
 #include <atomic>
+#include <common/benchmark_enums.h>
 #include <memory>
 #include <string>
 #include "webgpu.h"
@@ -136,6 +137,19 @@ static inline const char *wgpuAdapterTypeName(WGPUAdapterType at)
   case WGPUAdapterType_IntegratedGPU: return "Integrated GPU";
   case WGPUAdapterType_CPU:           return "CPU";
   default:                            return "Other";
+  }
+}
+
+// The device's `type`, as a run's DeviceSpec and the listing's
+// InventoryDevice both give it.
+static inline DeviceType wgpuDeviceType(WGPUAdapterType at)
+{
+  switch (at)
+  {
+  case WGPUAdapterType_DiscreteGPU:
+  case WGPUAdapterType_IntegratedGPU: return DeviceType::Gpu;
+  case WGPUAdapterType_CPU:           return DeviceType::Cpu;
+  default:                            return DeviceType::Unknown;
   }
 }
 

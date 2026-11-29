@@ -9,20 +9,6 @@
 namespace
 {
 
-DeviceType toNeutralDeviceType(WGPUAdapterType at)
-{
-  switch (at)
-  {
-  case WGPUAdapterType_DiscreteGPU:
-  case WGPUAdapterType_IntegratedGPU:
-    return DeviceType::Gpu;
-  case WGPUAdapterType_CPU:
-    return DeviceType::Cpu;
-  default:
-    return DeviceType::Unknown;
-  }
-}
-
 void onUncapturedError(WGPUDevice const *, WGPUErrorType type,
                        WGPUStringView message, void *userdata1, void *)
 {
@@ -80,7 +66,7 @@ bool WebgpuDevice::init(const WebgpuRuntime *runtime, WGPUInstanceImpl *inst,
     info.deviceID = ai.deviceID;
     info.backendName = wgpuBackendTypeName(ai.backendType);
     info.adapterTypeStr = wgpuAdapterTypeName(ai.adapterType);
-    info.deviceType = toNeutralDeviceType(ai.adapterType);
+    info.deviceType = wgpuDeviceType(ai.adapterType);
     info.isIntegratedOrCpu =
         (ai.adapterType == WGPUAdapterType_IntegratedGPU ||
          ai.adapterType == WGPUAdapterType_CPU);

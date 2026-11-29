@@ -5,6 +5,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/options.h>
+#include <common/path_scrub.h>
 
 #include <chrono>
 #include <cstring>
@@ -300,8 +301,10 @@ int WebgpuPeak::runAll()
       deviceProps.push_back({"Architecture", dev.info.architecture});
     deviceProps.push_back({"Max storage buf",
                            std::to_string(dev.info.maxStorageBufferBindingSize >> 20) + " MB"});
+    // The path as a shared file may hold it: --webgpu-lib can point into a
+    // home directory (docs/format-v4.md § Never recorded).
     if (!rt->path.empty())
-      deviceProps.push_back({"Runtime", rt->path});
+      deviceProps.push_back({"Runtime", xpupeak::scrubPaths(rt->path)});
 
     auto deviceScope = backendScope.beginDevice({
       dev.info.deviceName,
@@ -359,7 +362,7 @@ BackendInventory WebgpuPeak::enumerate()
   if (!inv.available)
     inv.unavailableReason = "no adapters found";
   if (!rt->path.empty())
-    inv.info = rt->path;
+    inv.info = xpupeak::scrubPaths(rt->path);
 
   InventoryPlatform plat;
   plat.index = 0;
@@ -374,6 +377,7 @@ BackendInventory WebgpuPeak::enumerate()
     {
       dev.name = wgpuAdapterDisplayName(ai);
       dev.typeStr = wgpuAdapterTypeName(ai.adapterType);
+      dev.type = wgpuDeviceType(ai.adapterType);
       dev.arch = wgpuToStdString(ai.architecture);
       dev.driverVersion = wgpuToStdString(ai.description);
       dev.apiVersion = wgpuBackendTypeName(ai.backendType);

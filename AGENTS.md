@@ -1,11 +1,11 @@
 # XpuPeak — CPU, GPU and NPU peaks
 
 Cross-API compute benchmark tool. Measures compute, bandwidth, and latency
-across OpenCL, Vulkan, CUDA, ROCm/HIP, Metal, and oneAPI/SYCL GPU backends —
-plus a native CPU backend, an ONNX Runtime backend that reaches NPUs, a
-Core ML backend for Apple's Neural Engine, and a LiteRT backend for Android's
-NPUs (Qualcomm, MediaTek, Google Tensor, Samsung) and its GPU/CPU runtime —
-from a single binary.
+across OpenCL, Vulkan, CUDA, ROCm/HIP, Metal, oneAPI/SYCL and WebGPU GPU
+backends — plus a native CPU backend, an ONNX Runtime backend that reaches
+NPUs, a Core ML backend for Apple's Neural Engine, and a LiteRT backend for
+Android's NPUs (Qualcomm, MediaTek, Google Tensor, Samsung) and its GPU/CPU
+runtime — from a single binary.
 
 ## Architecture
 
@@ -66,7 +66,7 @@ run and the result document all share.
 | `src/cli/` | Desktop CLI: `main.cpp` |
 | `src/ffi/` | `xpupeak_ffi` C-ABI bridge for the GUI (event-stream logger, launch/cancel, catalog); the desktop engine process (`xpupeak-engine`); `xpupeak-gui` CMake target; Android/iOS build superprojects |
 | `app/` | Flutter GUI — one codebase for Android, iOS, macOS, Linux, Windows (Dart FFI over `src/ffi`) |
-| `third_party/` | Vendored submodules: `libopencl-stub`, `Vulkan-Headers` (Android build); vendored headers: `onnxruntime/` and `litert/` (C APIs — no library needed to build) |
+| `third_party/` | Vendored submodules: `libopencl-stub`, `Vulkan-Headers` (Android build); vendored headers: `onnxruntime/`, `litert/` and `webgpu/` (C APIs — no library needed to build) |
 | `tools/` | Helper scripts (`build_ios_native.sh` — stages the iOS xcframework and the runtimes the app embeds; `make_dmg.sh` — macOS GUI disk image; `update_onnx_headers.sh` / `update_litert_headers.sh` / `update_webgpu_headers.sh` — refresh the vendored runtime headers; `fetch_android_npu.sh` — stage the NPU libraries the Android app packages: LiteRT's vendor shims and, for Qualcomm, the QNN runtime and ONNX Runtime's QNN plugin; `screenshots.sh` — regenerate the README/site screenshots from `results/`, via `app/integration_test/screenshots_test.dart` and `screenshots/frame.py`; `rename_xpupeak.py` — the 4.0 rename sweep, idempotent, re-run after merging a 3.x fix into `4.0.x`, and deleted once 4.0.0 ships) |
 | `src/common/cmake/` | Version handling (`version.cmake`, `version.h.in`) — git-describe once at configure time; `embed_catalog.cmake`, which embeds the headline catalog at build time |
 | `results/` | Saved reference runs (`-o` output) per vendor — the baselines a suspicious number gets checked against.  Still format 3, which `--compare` refuses, until they are run again in format 4 |
