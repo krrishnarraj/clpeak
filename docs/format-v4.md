@@ -374,7 +374,7 @@ has no `size_bytes`.
 | `link` | C | what linked it there (*Linking*) |
 | `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
-| `runtime` | C | an ML runtime's view of where it ran: `provider` (ONNX Runtime's execution provider), `accelerator` (Core ML's compute device — `neural_engine`, `gpu`, `cpu` —, LiteRT's — `npu`, `gpu`, `cpu` —, OpenVINO's `device_type`), `version` (ONNX Runtime's; LiteRT and Core ML report none) |
+| `runtime` | C | an ML runtime's view of where it ran: `provider` (ONNX Runtime's execution provider), `accelerator` (Core ML's compute device — `neural_engine`, `gpu`, `cpu` —, LiteRT's — `npu`, `gpu`, `cpu` —, OpenVINO's `device_type`), `version` (ONNX Runtime's; LiteRT and Core ML report none). For WebGPU, the implementation under `webgpu.h`: `provider` `wgpu-native`, and its `version` where its build was stamped with one; another implementation names neither |
 | `properties` | C / I | free-form facts the backend chose to report, `key` and `value` strings. The shape is contract; the content informational |
 | `tests` | C | the tests |
 | `ext` | — | experimental fields |
@@ -808,7 +808,7 @@ reproduces what the CLI printed.
 |---|---|
 | `elapsed_s` | seconds since the run started (`generated_at`) — across the gap of a resumed run too. Where the run stalled is visible from the gaps |
 | `level` | `error` \| `warning` \| `info` \| `debug` |
-| `source` | the library a message was relayed from: `onnxruntime` (its logger), `vulkan` (a `VK_EXT_debug_utils` messenger), `opencl` (the context's error callback), `console` (output captured off stdout/stderr around a call that prints), `app` (what the app running it says: that it left the screen or came back, that the run was paused or resumed -- a run holds at its next reading meanwhile), `android` (how the OS says the process ended; sidecar only, see below). **Absent for XpuPeak's own messages** |
+| `source` | the library a message was relayed from: `onnxruntime` (its logger), `vulkan` (a `VK_EXT_debug_utils` messenger), `opencl` (the context's error callback), `webgpu` (the device's uncaptured-error and device-lost callbacks), `console` (output captured off stdout/stderr around a call that prints), `app` (what the app running it says: that it left the screen or came back, that the run was paused or resumed -- a run holds at its next reading meanwhile), `android` (how the OS says the process ended; sidecar only, see below). **Absent for XpuPeak's own messages** |
 | `backend`, `device`, `device_index`, `test` | the scope the line fired in — `test` is the test's key (`id@variant`), joinable to `tests[]`. Each is absent when no such scope was open: a message between two backends carries none |
 | `message` | the text. Embedded newlines are kept — a compiler's build log is its line structure. A relayed message (one with a `source`) has every identifier in it — a PCI bus address, a UUID, a LUID or registry ID after its name — replaced by its token, `<pci_bus 7e05b9d1c2a84f36>`, the one the device's `evidence` holds (*Linking*): a runtime's own log names the devices it found. Every message, XpuPeak's own included, has its paths written as *Never recorded* says |
 

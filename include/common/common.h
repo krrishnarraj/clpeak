@@ -572,8 +572,8 @@ inline bool mlLadderScouts(DeviceType type)
 // *_device.cpp files that have no access to the Peak object or the logger.
 //
 // `source` names the library a message came from when XpuPeak merely relayed
-// it: "onnxruntime", "vulkan", "opencl", or "console" for output captured
-// off stdout/stderr.  Empty for XpuPeak's own messages.
+// it: "onnxruntime", "vulkan", "opencl", "webgpu", or "console" for output
+// captured off stdout/stderr.  Empty for XpuPeak's own messages.
 // ---------------------------------------------------------------------------
 namespace xpupeak {
 bool verboseEnabled();

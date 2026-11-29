@@ -192,8 +192,8 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_litert_status_json(void);
 // `log` is one line of the run's diagnostic stream -- the same entry the
 // saved document holds in its `log` array (docs/format-v4.md): `level` is
 // error | warning | info | debug, `source` names the library a message was
-// relayed from ("onnxruntime", "vulkan", "opencl", "console") or is empty
-// for XpuPeak's own, `elapsed_s` is seconds since the run started, and the
+// relayed from ("onnxruntime", "vulkan", "opencl", "webgpu", "console") or is
+// empty for XpuPeak's own, `elapsed_s` is seconds since the run started, and the
 // scope fields say where it fired.  Debug entries arrive only when argv has
 // --verbose.  The scope fields are empty for a message outside any backend
 // (a rejected argument, a backend not in this build).

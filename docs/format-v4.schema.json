@@ -355,10 +355,10 @@
         "processor": {"description": "C. The id of the processor it is a view of.", "type": "string"},
         "link": {"description": "C. The rule that linked it: uuid, luid, pci_bus, registry, host, soc, sole, own.", "$ref": "#/$defs/word"},
         "runtime": {
-          "description": "C. An ML runtime's view of where it ran.",
+          "description": "C. An ML runtime's view of where it ran; for WebGPU, the implementation.",
           "type": "object",
           "properties": {
-            "provider": {"description": "ONNX Runtime's execution provider.", "type": "string"},
+            "provider": {"description": "ONNX Runtime's execution provider; WebGPU's implementation (wgpu-native).", "type": "string"},
             "accelerator": {"description": "LiteRT's accelerator, Core ML's compute device.", "type": "string"},
             "version": {"type": "string"}
           }

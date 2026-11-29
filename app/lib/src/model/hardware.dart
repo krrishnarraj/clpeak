@@ -494,7 +494,8 @@ class ProcessorInfo {
 
 /// An ML runtime's view of where a device ran: ONNX Runtime's execution
 /// provider, LiteRT's accelerator or Core ML's compute device, and the
-/// runtime's version.
+/// runtime's version.  For WebGPU, the implementation ("wgpu-native") and
+/// its version.
 class RuntimeInfo {
   const RuntimeInfo({this.provider = '', this.accelerator = '', this.version = ''});
 
