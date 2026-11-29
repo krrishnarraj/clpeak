@@ -224,7 +224,7 @@ static RuntimeInfo webgpuRuntimeInfo(const WebgpuRuntime &rt)
   RuntimeInfo info;
   if (!rt.wgpuNative)
     return info;
-  info.provider = "wgpu-native";
+  info.implementation = "wgpu-native";
   if (const uint32_t v = rt.wgpuNativeVersion)
     info.version = std::to_string(v >> 24) + "." + std::to_string((v >> 16) & 0xff) + "." +
                    std::to_string((v >> 8) & 0xff) + "." + std::to_string(v & 0xff);

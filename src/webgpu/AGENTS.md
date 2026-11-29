@@ -44,7 +44,7 @@ has (`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
 links it as a run would.
 
 The device's `runtime` (`webgpuRuntimeInfo()`) names the implementation:
-`provider` `wgpu-native`, known by its `wgpuGetVersion()`, and `version`
+`implementation` `wgpu-native`, known by its `wgpuGetVersion()`, and `version`
 from it where the build was stamped with one (Homebrew's is not, and returns
 0: no version is written).  `webgpu.h` names neither for another
 implementation (Dawn), which has no `runtime`.
