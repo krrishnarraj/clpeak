@@ -942,7 +942,11 @@ void writeDevice(JsonWriter &w, const DeviceResult &d, bool shared)
 // Every dim key the devices' tests and readings use, with its class: what
 // a reader takes for a key its own vocabulary does not have.  A key this
 // build does not know keeps the class its file declared, else identity.
-void writeDimKeyClasses(JsonWriter &w, const RunDocument &doc)
+// `shared`: a result, whose keys are those of the dims it writes -- the
+// canonical ones (canonicalDims), where a dim at its default is not
+// written, so a key every use of which is a default is not one the file
+// uses.  A checkpoint keeps the dims as authored, and declares those.
+void writeDimKeyClasses(JsonWriter &w, const RunDocument &doc, bool shared)
 {
     std::map<std::string, std::string> classes;
     auto note = [&](const Dims &dims) {
@@ -963,6 +967,13 @@ void writeDimKeyClasses(JsonWriter &w, const RunDocument &doc)
     for (const DeviceResult &d : doc.devices)
         for (const TestResult &t : d.tests)
         {
+            if (shared)
+            {
+                const CanonicalDims c = canonicalDims(t);
+                note(c.test);
+                for (const Dims &r : c.readings) note(r);
+                continue;
+            }
             note(t.dims);
             for (const MetricResult &m : t.metrics) note(m.dims);
         }
@@ -1084,7 +1095,7 @@ void writeDocument(const RunDocument &doc, std::ostream &out,
 
     writePackages(w, doc.packages);
     writeProcessors(w, doc.processors);
-    writeDimKeyClasses(w, doc);
+    writeDimKeyClasses(w, doc, /*shared=*/progress == nullptr);
 
     w.beginArray("devices");
     for (const DeviceResult &d : doc.devices) writeDevice(w, d, /*shared=*/progress == nullptr);
