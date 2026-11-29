@@ -30,16 +30,27 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   testSpec.shape = d.shape;
   if (d.axis)
     testSpec.axis = d.axis;
+  testSpec.dims = d.dims;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   auto note = [](const char *text) -> const char *
   { return text ? text : ""; };
 
+  // Every row, measured or not, carries its reading's dims.
+  auto skipRow = [&](const wgpu_compute_variant_t &v, ResultStatus status,
+                     const char *reason)
+  { test.skip(v.label, status, reason, note(v.description), v.dims); };
+  auto skipAll = [&](const char *reason)
+  {
+    for (const auto &v : d.variants)
+      skipRow(v, ResultStatus::Error, reason);
+  };
+
   if (d.skip)
   {
     const char *msg = d.skipMsg ? d.skipMsg : "Skipped";
     for (const auto &v : d.variants)
-      test.skip(v.label, ResultStatus::Unsupported, msg, note(v.description));
+      skipRow(v, ResultStatus::Unsupported, msg);
     return 0;
   }
 
@@ -59,6 +70,7 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   if (!outputBuf)
   {
     log->note("Failed to allocate WebGPU output buffer\n");
+    skipAll("Output buffer allocation failed");
     return -1;
   }
 
@@ -70,6 +82,7 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
     rt.api.wgpuBufferDestroy(outputBuf);
     rt.api.wgpuBufferRelease(outputBuf);
     log->note("Failed to allocate WebGPU uniform buffer\n");
+    skipAll("Uniform buffer allocation failed");
     return -1;
   }
   if (d.uniformData && d.uniformSize > 0)
@@ -141,12 +154,12 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
     float timed = timeShape(v.wgsl, &built);
     if (!built)
     {
-      test.skip(v.label, ResultStatus::Error, "Pipeline creation failed", note(v.description));
+      skipRow(v, ResultStatus::Error, "Pipeline creation failed");
       continue;
     }
     if (timed <= 0.0f)
     {
-      test.skip(v.label, ResultStatus::Error, "WebGPU dispatch failed", note(v.description));
+      skipRow(v, ResultStatus::Error, "WebGPU dispatch failed");
       continue;
     }
     float value = toValue(timed);
@@ -172,7 +185,7 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
       }
     }
 
-    test.emit(v.label, value, note(v.description));
+    test.emit(v.label, value, note(v.description), v.dims);
   }
 
   rt.api.wgpuBindGroupRelease(bindGroup);

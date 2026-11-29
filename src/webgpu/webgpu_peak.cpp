@@ -3,6 +3,7 @@
 #include "webgpu_runtime.h"
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
+#include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
 #include <common/path_scrub.h>
@@ -163,7 +164,72 @@ struct InstanceHolder
   }
 };
 
+std::string trimmed(const std::string &s)
+{
+  const size_t b = s.find_first_not_of(" \t\r\n");
+  if (b == std::string::npos)
+    return {};
+  return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
+}
+
 } // namespace
+
+// Who the adapter is, as WGPUAdapterInfo says, and what it says of the
+// hardware (include/common/hardware_link.h).  webgpu.h names no UUID, LUID,
+// PCI address or registry ID, so nothing here links strongly: a GPU joins
+// the other backends' views of it by its vendor (the sole rule), or, where
+// the implementation names no vendor -- wgpu-native over Metal reports
+// vendor and device id 0 and an empty vendor string -- as the run's one GPU
+// (the wildcard rule).  The adapter type is what places it: an integrated
+// GPU is in the host's package, as Metal's view of it is, so a WebGPU-only
+// run on a Mac still puts it on the SoC; a CPU adapter (lavapipe,
+// SwiftShader, WARP) is the host CPU.  A listing asks it too.
+static void webgpuIdentify(const WebgpuRuntime &rt, WGPUAdapter adapter,
+                           logger::Identity &id, HardwareFacts &facts)
+{
+  WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
+  if (rt.api.wgpuAdapterGetInfo(adapter, &ai) != WGPUStatus_Success)
+    return;
+  // The ids the API under it gives: PCI ids on Vulkan and D3D12 (a Khronos
+  // id for a vendor with none, as Vulkan's own), 0 where it has none.  A
+  // device id says which model only beside its vendor's.
+  facts.vendorId = xpupeak::pciIdText(ai.vendorID);
+  if (!facts.vendorId.empty())
+    facts.deviceId = xpupeak::pciIdText(ai.deviceID);
+#if defined(__APPLE__) && defined(__aarch64__)
+  // Over Metal on Apple silicon the GPU is Apple's own -- the only one Metal
+  // lists there -- under Apple's PCI vendor id, as metalIdentify() says it:
+  // wgpu-native gives no ids at all.
+  else if (ai.backendType == WGPUBackendType_Metal)
+    facts.vendorId = xpupeak::pciIdText(0x106b);
+#endif
+  facts.vendorName = trimmed(wgpuToStdString(ai.vendor));
+  switch (ai.adapterType)
+  {
+  case WGPUAdapterType_IntegratedGPU: facts.integrated = 1; break;
+  case WGPUAdapterType_DiscreteGPU:   facts.integrated = 0; break;
+  case WGPUAdapterType_CPU:           id.host = true; break;
+  default:                            break;
+  }
+  rt.api.wgpuAdapterInfoFreeMembers(ai);
+}
+
+// The implementation under webgpu.h, and its version where it gives one
+// (docs/format-v4.md § Device, `runtime`).  wgpu-native is known by its own
+// wgpuGetVersion(), whose 0 -- an unstamped build -- writes no version
+// rather than a wrong one.  webgpu.h itself names neither the
+// implementation nor its version, so another one (Dawn) has no runtime.
+static RuntimeInfo webgpuRuntimeInfo(const WebgpuRuntime &rt)
+{
+  RuntimeInfo info;
+  if (!rt.wgpuNative)
+    return info;
+  info.provider = "wgpu-native";
+  if (const uint32_t v = rt.wgpuNativeVersion)
+    info.version = std::to_string(v >> 24) + "." + std::to_string((v >> 16) & 0xff) + "." +
+                   std::to_string((v >> 8) & 0xff) + "." + std::to_string(v & 0xff);
+  return info;
+}
 
 WebgpuPeak::WebgpuPeak() = default;
 WebgpuPeak::~WebgpuPeak() = default;
@@ -302,10 +368,14 @@ int WebgpuPeak::runAll()
     deviceProps.push_back({"Max storage buf",
                            std::to_string(dev.info.maxStorageBufferBindingSize >> 20) + " MB"});
     // The path as a shared file may hold it: --webgpu-lib can point into a
-    // home directory (docs/format-v4.md § Never recorded).
+    // home directory (docs/format-v4.md § Never recorded).  "Library", not
+    // "Runtime": the device's `runtime` is the implementation and its version.
     if (!rt->path.empty())
-      deviceProps.push_back({"Runtime", xpupeak::scrubPaths(rt->path)});
+      deviceProps.push_back({"Library", xpupeak::scrubPaths(rt->path)});
 
+    logger::Identity identity;
+    HardwareFacts facts;
+    webgpuIdentify(*rt, holder.adapters[d], identity, facts);
     auto deviceScope = backendScope.beginDevice({
       dev.info.deviceName,
       "",
@@ -313,25 +383,49 @@ int WebgpuPeak::runAll()
       deviceProps,
       -1,
       static_cast<int>(d),
-      dev.info.deviceType
+      dev.info.deviceType,
+      identity,
+      facts,
+      webgpuRuntimeInfo(*rt),
     });
     currentDeviceScope = &deviceScope;
 
+    // Run one benchmark, unless the device has been lost: a lost WebGPU
+    // device never comes back, and every later test on it would only file
+    // an error row per reading against a device that cannot answer.  The
+    // loss is the implementation's device-lost callback (webgpu_device.cpp).
+    auto phase = [&](Benchmark b, int (WebgpuPeak::*fn)(WebgpuDevice &, benchmark_config_t &)) {
+      if (xpupeak::cancelRequested() || dev.isLost())
+        return;
+      if (auto run = admit(b))
+        (this->*fn)(dev, cfg);
+    };
+
     // ---- Compute (FLOPS / OPS) -------------------------------------------
-    if (auto run = admit(Benchmark::ComputeSP))     runComputeSP(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeHP))     runComputeHP(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeMP))     runComputeMP(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeInt))    runComputeInt32(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeInt8DP)) runComputeInt8DP(dev, cfg);
+    phase(Benchmark::ComputeSP,     &WebgpuPeak::runComputeSP);
+    phase(Benchmark::ComputeHP,     &WebgpuPeak::runComputeHP);
+    phase(Benchmark::ComputeMP,     &WebgpuPeak::runComputeMP);
+    phase(Benchmark::ComputeInt,    &WebgpuPeak::runComputeInt32);
+    phase(Benchmark::ComputeInt8DP, &WebgpuPeak::runComputeInt8DP);
 
     // ---- Bandwidth (B/s) -------------------------------------------------
-    if (auto run = admit(Benchmark::GlobalBW))      runGlobalBandwidth(dev, cfg);
-    if (auto run = admit(Benchmark::LocalBW))       runLocalBandwidth(dev, cfg);
-    if (auto run = admit(Benchmark::ImageBW))       runImageBandwidth(dev, cfg);
-    if (auto run = admit(Benchmark::TransferBW))    runTransferBandwidth(dev, cfg);
+    phase(Benchmark::GlobalBW,      &WebgpuPeak::runGlobalBandwidth);
+    phase(Benchmark::LocalBW,       &WebgpuPeak::runLocalBandwidth);
+    phase(Benchmark::ImageBW,       &WebgpuPeak::runImageBandwidth);
+    phase(Benchmark::TransferBW,    &WebgpuPeak::runTransferBandwidth);
 
     // ---- Latency (s) -----------------------------------------------------
-    if (auto run = admit(Benchmark::KernelLatency)) runKernelLatency(dev, cfg);
+    phase(Benchmark::KernelLatency, &WebgpuPeak::runKernelLatency);
+
+    // One line that says what happened, in place of the rows each remaining
+    // test would have filed.  An error, not a warning: those tests were never
+    // measured.  What was measured before the loss stands.
+    if (dev.isLost())
+      XPUPEAK_LOG(Error,
+                  "WebGPU %s: the device was lost during the run, so no further "
+                  "tests were attempted on it; the readings taken before the "
+                  "loss stand",
+                  dev.info.deviceName.c_str());
 
     currentDeviceScope = nullptr;
   }
@@ -347,7 +441,9 @@ BackendInventory WebgpuPeak::enumerate()
   const WebgpuRuntime *rt = webgpuRuntime();
   if (!rt)
   {
-    inv.unavailableReason = webgpuLoadDiagnostic();
+    // It can name a --webgpu-lib path, and a --verbose file's inventory
+    // holds it (docs/format-v4.md § Never recorded).
+    inv.unavailableReason = xpupeak::scrubPaths(webgpuLoadDiagnostic());
     return inv;
   }
 
@@ -382,6 +478,13 @@ BackendInventory WebgpuPeak::enumerate()
       dev.driverVersion = wgpuToStdString(ai.description);
       dev.apiVersion = wgpuBackendTypeName(ai.backendType);
       rt->api.wgpuAdapterInfoFreeMembers(ai);
+    }
+    // Who it is, as a run's beginDevice() says it (webgpuIdentify), so a
+    // listing links like a run.
+    {
+      logger::Identity identity;
+      webgpuIdentify(*rt, holder.adapters[i], identity, dev.facts);
+      dev.evidence = xpupeak::listingEvidence(identity);
     }
     WGPULimits lim = WGPU_LIMITS_INIT;
     if (rt->api.wgpuAdapterGetLimits(holder.adapters[i], &lim) == WGPUStatus_Success)

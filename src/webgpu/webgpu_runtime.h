@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <common/benchmark_enums.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include "webgpu.h"
@@ -90,6 +91,11 @@ struct WebgpuRuntime
   // wgpu-native departs from webgpu.h in ways the loader and the waits answer
   // for: it aborts on parts of the API, and its futures are all null.
   bool wgpuNative = false;
+  // What wgpu-native's own wgpuGetVersion() returned: the version its build
+  // was stamped with, one byte each for major, minor, patch and build, most
+  // significant first -- or 0 from a build that was not stamped (Homebrew's
+  // 29.0.1.1 is one).
+  uint32_t wgpuNativeVersion = 0;
 };
 
 // Returns the loaded runtime, or nullptr if loading failed (see webgpuLoadDiagnostic()).

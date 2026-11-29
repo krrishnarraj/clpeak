@@ -342,7 +342,7 @@ All of these hang off `WebgpuRuntime::wgpuNative`, set in `resolveApi()`
 other symbol, so there is nothing to probe.
 
 - **Seen**: wgpu-native 29.0.1.1 (Homebrew), Metal, M1 Pro, macOS 27.2.1,
-  2026-11-26.
+  2026-11-29: each gate lifted alone, `xpupeak --webgpu` still aborts there.
 
 ### Instance feature, WGSL feature and WaitAny entry points are not called
 

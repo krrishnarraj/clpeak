@@ -4,6 +4,8 @@
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
 
+using xpupeak::Dim; using xpupeak::DType;
+
 // ---------------------------------------------------------------------------
 // Floating-point compute benchmarks (WebGPU / WGSL).
 // ---------------------------------------------------------------------------
@@ -18,13 +20,17 @@ int WebgpuPeak::runComputeSP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.description = "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.";
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
+  d.dims = {{Dim::Dtype, DType::Fp32}};
   d.variants = {
     {"float",  wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 1, false),
-     wgpuWidthNote(1), wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 1, true)},
+     wgpuWidthNote(1), {{Dim::Width, 1}},
+     wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 1, true)},
     {"float2", wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 2, false),
-     wgpuWidthNote(2), wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 2, true)},
+     wgpuWidthNote(2), {{Dim::Width, 2}},
+     wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 2, true)},
     {"float4", wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 4, false),
-     wgpuWidthNote(4), wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 4, true)},
+     wgpuWidthNote(4), {{Dim::Width, 4}},
+     wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, 4, true)},
   };
   d.workPerWI = COMPUTE_FP_WORK_PER_WI;
   d.elemSize = sizeof(float);
@@ -43,13 +49,17 @@ int WebgpuPeak::runComputeHP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.description = "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.";
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
+  d.dims = {{Dim::Dtype, DType::Fp16}};
   d.variants = {
     {"half",  wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 1, false),
-     wgpuWidthNote(1), wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 1, true)},
+     wgpuWidthNote(1), {{Dim::Width, 1}},
+     wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 1, true)},
     {"half2", wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 2, false),
-     wgpuWidthNote(2), wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 2, true)},
+     wgpuWidthNote(2), {{Dim::Width, 2}},
+     wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 2, true)},
     {"half4", wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 4, false),
-     wgpuWidthNote(4), wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 4, true)},
+     wgpuWidthNote(4), {{Dim::Width, 4}},
+     wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, 4, true)},
   };
   d.workPerWI = COMPUTE_FP_WORK_PER_WI;
   d.elemSize = sizeof(float);
@@ -70,13 +80,18 @@ int WebgpuPeak::runComputeMP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.description = "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.";
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
+  // The fp32 accumulator is what the family means, so it is its default.
+  d.dims = {{Dim::Dtype, DType::Fp16}};
   d.variants = {
     {"mp",  wgpu_shaders::makeComputeMpWgsl(1, false),
-     wgpuWidthNote(1), wgpu_shaders::makeComputeMpWgsl(1, true)},
+     wgpuWidthNote(1), {{Dim::Width, 1}},
+     wgpu_shaders::makeComputeMpWgsl(1, true)},
     {"mp2", wgpu_shaders::makeComputeMpWgsl(2, false),
-     wgpuWidthNote(2), wgpu_shaders::makeComputeMpWgsl(2, true)},
+     wgpuWidthNote(2), {{Dim::Width, 2}},
+     wgpu_shaders::makeComputeMpWgsl(2, true)},
     {"mp4", wgpu_shaders::makeComputeMpWgsl(4, false),
-     wgpuWidthNote(4), wgpu_shaders::makeComputeMpWgsl(4, true)},
+     wgpuWidthNote(4), {{Dim::Width, 4}},
+     wgpu_shaders::makeComputeMpWgsl(4, true)},
   };
   d.workPerWI = COMPUTE_FP_WORK_PER_WI;
   d.elemSize = sizeof(float);

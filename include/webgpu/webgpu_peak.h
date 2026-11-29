@@ -147,6 +147,10 @@ struct wgpu_compute_variant_t
   const char *label;
   std::string wgsl;
   const char *description;
+  // This reading's coordinates, beside the note that says the same in words:
+  // `{{Dim::Width, 4}}` for a vector width, `{{Dim::Chains, 4}}` for int8_dp's
+  // independent chains.  The test's own (its data type) are the desc's `dims`.
+  Dims dims;
   std::string altWgsl;
 };
 
@@ -158,6 +162,9 @@ struct wgpu_compute_desc_t
   const char *description = nullptr;
   TestShape shape = TestShape::Homogeneous;
   const char *axis = nullptr;
+  // The coordinates every reading shares (logger::TestSpec::dims): the data
+  // type, as Vulkan's and OpenCL's runners author theirs.
+  Dims dims;
 
   std::vector<wgpu_compute_variant_t> variants;
 

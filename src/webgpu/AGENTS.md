@@ -23,6 +23,53 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` (`copyBufferToBuffer` H2D/D2H) |
 | `kernel_latency.cpp` | `runKernelLatency` (empty 1x1x1 dispatch roundtrip) |
 
+## Identity
+
+Each device reports who it is with its `beginDevice()` (`webgpuIdentify()` in
+`webgpu_peak.cpp`, read by `include/common/hardware_link.h`), from
+`WGPUAdapterInfo`: as facts its vendor and device ids (the API under it's:
+PCI ids on Vulkan and D3D12), the implementation's `vendor` string, and
+integrated or discrete from the adapter type.  A CPU adapter (lavapipe,
+SwiftShader, WARP) is the host CPU.  `webgpu.h` names no UUID, LUID, PCI
+address or registry ID, so nothing links strongly: a GPU joins the other
+backends' views of it by the sole rule, by its vendor.  wgpu-native over
+Metal gives no ids and no vendor; on Apple silicon the helper says Apple's
+PCI vendor id, as `metalIdentify()` does, and the integrated adapter type
+puts the GPU in the SoC package, so a WebGPU-only run on a Mac has `gpu0`
+there too.
+
+The helper takes only the runtime and the `WGPUAdapter`, and `enumerate()`
+calls it too, so a listing's device has the type, facts and evidence a run's
+has (`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
+links it as a run would.
+
+The device's `runtime` (`webgpuRuntimeInfo()`) names the implementation:
+`provider` `wgpu-native`, known by its `wgpuGetVersion()`, and `version`
+from it where the build was stamped with one (Homebrew's is not, and returns
+0: no version is written).  `webgpu.h` names neither for another
+implementation (Dawn), which has no `runtime`.
+
+## Reading dims
+
+See `include/common/AGENTS.md` § `dims`.  WebGPU's are Vulkan's for the same
+measurement, so `webgpu` sits under the same measure keys:
+
+- `wgpu_compute_desc_t::dims` (the test: its `dtype`) and
+  `wgpu_compute_variant_t::dims` (one reading, beside its note: `width`, or
+  int8_dp's `chains`); `runComputeKernel()` forwards them on every path,
+  skips included.
+- Bandwidth: global `{op: read}` and `width`, local `width`, image
+  `pixel_format: rgba32f` (the walk shapes raced are Vulkan's, by Vulkan's
+  names, in the `--verbose` log), transfer `direction` and `memory: pinned`
+  (a mappable buffer the implementation allocated).  Latency: `op`.
+- No `revision`: no method has changed since the backend shipped (3.1.0).
+- int8_dp on a GPU without the instruction measures the implementation's
+  lowering of `dot4I8Packed`; why Apple's GPUs read below Vulkan's is beside
+  `runComputeInt8DP()`.
+
+A lost device (the device-lost callback, `WebgpuDevice::isLost()`) stops the
+device's remaining tests, with one error line in the log.
+
 ## wgpu-native
 
 It departs from `webgpu.h`: some calls abort the process and every future it

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <string>
 
+using xpupeak::Dim; namespace dim = xpupeak::dim;
+
 // ---------------------------------------------------------------------------
 // Global memory bandwidth benchmark (WebGPU)
 // ---------------------------------------------------------------------------
@@ -25,6 +27,9 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
       "Read bandwidth from device memory, over a buffer too large to cache.";
   testSpec.shape = TestShape::Homogeneous;
   testSpec.axis = "vector width";
+  // A read, said as the other backends and the CPU backend's STREAM rows say
+  // theirs, so a CPU adapter (lavapipe under wgpu) lines up with that read row.
+  testSpec.dims = {{Dim::Op, dim::Op::Read}};
   auto test = currentDeviceScope->beginTest(testSpec);
 
   uint64_t maxBind = std::min(dev.info.maxStorageBufferBindingSize, dev.info.maxBufferSize);
@@ -62,7 +67,8 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   auto skipAll = [&](const char *reason)
   {
     for (const auto &v : variants)
-      test.skip(v.label, ResultStatus::Error, reason, wgpuWidthNote(v.width));
+      test.skip(v.label, ResultStatus::Error, reason, wgpuWidthNote(v.width),
+                {{Dim::Width, v.width}});
   };
 
   WGPUBuffer inputBuf = dev.createBuffer(
@@ -178,7 +184,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     if (!pipe)
     {
       test.skip(v.label, ResultStatus::Error, "Pipeline creation failed",
-                wgpuWidthNote(v.width));
+                wgpuWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
     uint32_t variantGroups = numGroups / v.width;
@@ -190,11 +196,11 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     if (timed <= 0.0f)
     {
       test.skip(v.label, ResultStatus::Error, "WebGPU dispatch failed",
-                wgpuWidthNote(v.width));
+                wgpuWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
     float bps = static_cast<float>(static_cast<double>(inputBytes) / timed * 1e6);
-    test.emit(v.label, bps, wgpuWidthNote(v.width));
+    test.emit(v.label, bps, wgpuWidthNote(v.width), {{Dim::Width, v.width}});
   }
 
   rt.api.wgpuBindGroupRelease(bindGroup);

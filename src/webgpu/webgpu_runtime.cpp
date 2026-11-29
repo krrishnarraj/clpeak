@@ -33,9 +33,10 @@ static bool resolveApi(void *lib, WebgpuRuntime &rt, const char *what)
 #undef XPUPEAK_WEBGPU_RESOLVE_OPT
   // wgpu-native (known by its own wgpuGetVersion) aborts the process on parts
   // of webgpu.h, so a resolved symbol proves nothing.  See NOTES.md.
-  if (xpupeak::dynSym(lib, "wgpuGetVersion"))
+  if (void *getVersion = xpupeak::dynSym(lib, "wgpuGetVersion"))
   {
     rt.wgpuNative = true;
+    rt.wgpuNativeVersion = reinterpret_cast<uint32_t (*)(void)>(getVersion)();
     api.wgpuHasInstanceFeature = nullptr;
     api.wgpuInstanceWaitAny = nullptr;
     api.wgpuInstanceHasWGSLLanguageFeature = nullptr;
