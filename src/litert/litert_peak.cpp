@@ -10,6 +10,7 @@
 #include <common/dynlib.h>
 #include <common/hardware_link.h>
 #include <common/options.h>
+#include <common/vocabulary.h>
 
 #include <algorithm>
 #include <cctype>
@@ -510,35 +511,68 @@ static std::string pendingNote()
          "LiteRT it loaded first";
 }
 
-// Who an accelerator is (include/common/hardware_link.h).  LiteRT's C API
-// names no adapter, so it is what the accelerator is for: the NPU is the
-// SoC's, a GPU delegate on Android the SoC's GPU, and elsewhere -- Metal on
-// Apple, WebGPU on a desktop -- the platform's default GPU, which joins the
-// run's only GPU and never one of several.  The CPU is the host.  A listing
-// can ask it too.
-static void litertIdentify(const litert_device_info_t &dev, logger::Identity &ident,
-                           HardwareFacts &facts, SoftwareInfo &runtime)
+// The API LiteRT's GPU accelerator runs on, from the backend name its log
+// gave (gpuBackendFrom), as a `software.native_api` word.  Its OpenGL path
+// is the GPU delegate's GL backend, OpenGL ES 3.1 compute shaders.
+static const char *litertNativeApi(const std::string &backend)
 {
+  using xpupeak::NativeApi;
+  if (backend == "OpenCL") return xpupeak::toString(NativeApi::Opencl);
+  if (backend == "OpenGL") return xpupeak::toString(NativeApi::Opengles);
+  if (backend == "Metal")  return xpupeak::toString(NativeApi::Metal);
+  if (backend == "WebGPU") return xpupeak::toString(NativeApi::Webgpu);
+  if (backend == "Vulkan") return xpupeak::toString(NativeApi::Vulkan);
+  return "";
+}
+
+// An accelerator as the listing and a run both describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+//
+// Who it is (include/common/hardware_link.h).  LiteRT's C API names no
+// adapter, so it is what the accelerator is for: the NPU is the SoC's, a GPU
+// delegate on Android the SoC's GPU, and elsewhere -- Metal on Apple, WebGPU
+// on a desktop -- the platform's default GPU, which joins the run's only GPU
+// and never one of several.  The CPU is the host.  The NPU's vendor is
+// whose dispatch library LiteRT loaded.
+//
+// How it is reached: the accelerator, and for the GPU the API its
+// accelerator library runs on.  No driver: LiteRT reports no version of its
+// own, and the vendor's NPU runtime none through it.  The properties are the
+// C API's version (what the library exports says which LiteRT it is, and
+// which of its faults stay fenced) and the NPU's SoC model, where Android
+// gives one.
+static DeviceDescription litertDescribe(const LitertRuntime &rt, const litert_device_info_t &dev,
+                                        int index)
+{
+  DeviceDescription d;
+  d.name  = dev.displayName;
+  d.index = index;
+  d.type  = dev.deviceType;
   switch (dev.accel)
   {
   case LitertAccel::Npu:
-    ident.socNpu = true;
-    facts.vendorName = dev.vendor;   // whose dispatch library it is
-    runtime.accelerator = "npu";
+    d.identity.socNpu = true;
+    d.facts.vendorName = dev.vendor;
+    d.software.accelerator = "npu";
     break;
   case LitertAccel::Gpu:
 #if defined(__ANDROID__)
-    ident.socGpu = true;
+    d.identity.socGpu = true;
 #else
-    ident.defaultGpu = true;
+    d.identity.defaultGpu = true;
 #endif
-    runtime.accelerator = "gpu";
+    d.software.accelerator = "gpu";
+    d.software.nativeApi   = litertNativeApi(dev.vendor);
     break;
   case LitertAccel::Cpu:
-    ident.host = true;
-    runtime.accelerator = "cpu";
+    d.identity.host = true;
+    d.software.accelerator = "cpu";
     break;
   }
+  d.properties.push_back({"C API version", rt.abiVersion});
+  if (!dev.detail.empty())
+    d.properties.push_back({dev.accel == LitertAccel::Npu ? "SoC model" : "Device", dev.detail});
+  return d;
 }
 
 // ---------------------------------------------------------------------------
@@ -602,23 +636,7 @@ int LitertPeak::runAll()
     benchmark_config_t cfg = benchmark_config_t::forDevice(dev.deviceType);
     cfg.targetTimeUs = targetTimeUs;
 
-    std::vector<DeviceProp> details = {
-        {"Accelerator", litertAccelName(dev.accel)},
-        {"Type", dev.typeStr},
-        {"LiteRT", "ABI " + rt->abiVersion},
-    };
-    if (!dev.vendor.empty())
-      details.push_back({dev.accel == LitertAccel::Gpu ? "GPU backend" : "NPU vendor", dev.vendor});
-    if (!dev.detail.empty())
-      details.push_back({"Device", dev.detail});
-
-    // No driver: the C API's version is LiteRT's own, a property.
-    DeviceDescription desc;
-    desc.name       = dev.displayName;
-    desc.index      = idx;
-    desc.type       = dev.deviceType;
-    desc.properties = details;
-    litertIdentify(dev, desc.identity, desc.facts, desc.software);
+    const DeviceDescription desc = litertDescribe(*rt, dev, idx);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -755,14 +773,10 @@ BackendInventory LitertPeak::enumerate()
 
   for (int i = 0; i < (int)devs.size(); i++)
   {
+    // The run's description of the same device, so a listing links like a
+    // run and reads like one.
     InventoryDevice d;
-    d.index = i;
-    d.name = devs[i].displayName;
-    d.properties.push_back({"LiteRT", "ABI " + rt->abiVersion});
-    // Who it is, as a run's beginDevice() says it (litertIdentify), so a
-    // listing links like a run.
-    d.type = devs[i].deviceType;
-    litertIdentify(devs[i], d.identity, d.facts, d.software);
+    static_cast<DeviceDescription &>(d) = litertDescribe(*rt, devs[i], i);
     inv.devices.push_back(std::move(d));
   }
   return inv;

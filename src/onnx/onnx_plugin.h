@@ -52,22 +52,6 @@ uint64_t onnxEpConfigGeneration();
 // runs only: a library in use by a session cannot be unregistered.
 void onnxSyncEpLibraries(const OrtRuntime &rt, OrtEnv *env);
 
-// What identifies a plugin device's origin: the provider's own name plus
-// the version it reports, when it reports one.  Not the registration name:
-// that is whatever the person registering the library typed (the GUI
-// suggests the provider's name, the CLI takes any), so one library would
-// read differently in the two.  The listing wraps it as
-// "EP plugin (<here>)" (InventoryDevice::origin); the run reports it as the
-// value of its "EP plugin" prop.  One helper so the two never drift apart.
-inline std::string onnxPluginOrigin(const onnx_ep_info_t &ep)
-{
-  if (!ep.epDevicePtr)
-    return std::string();
-  if (ep.pluginVersion.empty())
-    return ep.providerKey;
-  return ep.providerKey + " " + ep.pluginVersion;
-}
-
 // One entry per (plugin provider, hardware device) a registered library
 // added to the environment, with `library` the registration it came from;
 // accelerators first, CPU-class devices last, named from what the runtime

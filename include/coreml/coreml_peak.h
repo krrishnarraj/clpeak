@@ -153,9 +153,7 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why = nullptr);
 // which MIL operations -- and therefore which datatypes -- a model may use.
 int coremlSpecVersion();
 
-// "macOS 26.1" / "iOS 18.4" -- the runtime that compiled and ran the models.
-std::string coremlOsVersionString();
-// Its major version (26, 27, ...), for fences on an OS release's faults.
+// The OS's major version (26, 27, ...), for fences on an OS release's faults.
 int coremlOsMajorVersion();
 
 #endif // ENABLE_COREML

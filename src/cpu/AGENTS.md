@@ -37,7 +37,7 @@ local memory, DRAM ↔ global memory.
 
 | File | Purpose |
 |------|---------|
-| `cpu_peak.cpp` | `CpuPeak`: ctor, `applyOptions`, `runAll` (category-ordered dispatch, device header), `runWorkload` (ST: warmup → probe → `pickIters` timed batch; MT: warmup → deadline settle that doubles as the probe → work claimed from a shared counter, timed until it runs dry; returns a rate), `enumerate` |
+| `cpu_peak.cpp` | `CpuPeak`: ctor, `applyOptions`, `runAll` (category-ordered dispatch), `cpuDescribe()` (the device, for the listing and the run), `runWorkload` (ST: warmup → probe → `pickIters` timed batch; MT: warmup → deadline settle that doubles as the probe → work claimed from a shared counter, timed until it runs dry; returns a rate), `enumerate` |
 | `cpu_device.cpp` | `detectCpuInfo()` — brand/vendor (CPUID / sysctl / `/proc/cpuinfo`, MIDR_EL1 decode on brand-string-less ARM hosts), core counts incl. P/E split, ISA flags from the `cpu_dispatch.cpp` probe, and the per-CPU topology: `info.cores` ranked fastest first (Linux `cpu_capacity` then `cpuinfo_max_freq`, Windows `EfficiencyClass`), each CPU's own cache instances (sysfs per CPU, the device tree where sysfs has no size, Windows GLPI masks, Apple perf levels), the ST core's per-instance sizes and clock, and every instance for the aggregates. Also the processor's facts (`info.facts`, *Dims and facts*), and the `--verbose` topology lines they were drawn from (`info.topologyLines`) |
 | `cache_probe.cpp` | `probeCacheSizes()` — the sizes of cache levels the OS lists without one, from where a dependent-load walk slows down (two walks, the faster kept; timed against a 4 KB walk for the clock), one core of each rank, matched in order to the listed levels, a private L2 checked against a neighbour streaming beside it; `cache_probe.h` has the walker and the step finder on their own |
 | `thread_pool.cpp` | `CpuThreadPool`: persistent workers parked on a CV, `run(n, body)` barrier dispatch, pinning worker i to the i-th id it is given (the main pool: `info.cores`, fastest first), re-applied at every job |
@@ -188,11 +188,22 @@ spec. All of it is authored where it is measured:
   `l1_write_bandwidth` under `CacheBandwidth`, the integer dot product's int8
   and int16 rows each under their own.
 
-**The facts** (`cpu_device_info_t::facts`, the device's `facts.cpu`, with
-`identity.host`): the OS's and CPUID's word only, built in `detectCpuInfo()`
-before `probeCacheSizes()` runs, so a measured size never reaches them.
-`enumerate()` gives its listed device the same (type cpu, `evidence.host`,
-`facts.cpu`), so `--list-devices` prints the clusters a run records.
+**The description** (`cpuDescribe()` in `cpu_peak.cpp`, called by both
+`enumerate()` and `runAll()`, so `--list-devices` prints the clusters a run
+records; include/common/AGENTS.md § What a backend describes at
+`beginDevice()`): type cpu, `identity.host`, `facts.cpu`, and
+`facts.vendor_name` -- CPUID's vendor, the MIDR implementer's name, Apple's.
+No `software`: the CPU backend runs on no API. The memory and an x86
+binary's translation are the system's (`system.memory_bytes`,
+`system.translated`). Its properties are what explains a number and only
+this backend knows: `Usable` (the CPUs this process may run on, where fewer
+than all), `ST core` (where the cores differ) and `Measured L1d` / `L2` /
+`L3` (a size the OS withheld that `probeCacheSizes()` measured -- a run's
+only, since a listing does not probe).
+
+**The facts** (`cpu_device_info_t::facts`, the device's `facts.cpu`): the
+OS's and CPUID's word only, built in `detectCpuInfo()` before
+`probeCacheSizes()` runs, so a measured size never reaches them.
 
 - A cluster is one kind of core. Linux and Windows draw them from every online
   CPU (`buildClusters()`): on Arm a kind is a MIDR plus the OS's capacity and

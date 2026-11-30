@@ -297,6 +297,54 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   return wallUs > 0.0 ? finished() / (wallUs * 1e-6) : -1.0;
 }
 
+// The CPU as a device, for the listing and the run alike
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+// The host CPU, and its facts: the CPU processor takes its facts from this
+// device alone (docs/format-v4.md, Hardware) -- its clusters, caches, clock,
+// ISA, engines and features, the OS's and CPUID's word.  Its vendor's own
+// string -- CPUID's, the MIDR implementer's name, Apple's -- is the one an
+// Apple CPU, with neither CPUID nor a MIDR to read, is known by.  The memory
+// and an x86 binary's translation on ARM64 are the system's
+// (`system.memory_bytes`, `system.translated`).
+//
+// What stays a property explains a number and only this backend knows it:
+// the CPUs this process may use where that is fewer than all (an Android
+// app's cpuset, taskset, a container), which every multi-thread row
+// measures alone; the core the single-thread rows run on, where the cores
+// differ; and a cache size the OS withheld and the probe measured
+// (probeCacheSizes), which only a run has, since a listing does not probe.
+static DeviceDescription cpuDescribe(const cpu_device_info_t &info)
+{
+  DeviceDescription d;
+  d.name             = info.name;
+  d.index            = 0;
+  d.type             = DeviceType::Cpu;
+  d.identity.host    = true;
+  d.facts.cpu        = info.facts;
+  d.facts.vendorName = info.vendor;
+
+  if (!info.cores.empty() && (int)info.cores.size() < info.logicalCores)
+    d.properties.push_back({"Usable", std::to_string(info.cores.size()) + " of " +
+                                          std::to_string(info.logicalCores) + " logical CPUs"});
+  if (!info.stCore.empty())
+    d.properties.push_back({"ST core", info.stCore});
+  const struct
+  {
+    const char *key;
+    const std::vector<uint64_t> &sizes;
+    uint64_t total;
+    bool measured;
+  } levels[] = {
+      {"Measured L1d", info.l1dSizes, info.l1dTotalBytes, info.l1dMeasured},
+      {"Measured L2", info.l2Sizes, info.l2TotalBytes, info.l2Measured},
+      {"Measured L3", info.l3Sizes, info.l3TotalBytes, info.l3Measured},
+  };
+  for (const auto &l : levels)
+    if (l.measured && l.total)
+      d.properties.push_back({l.key, fmtCacheLevel(l.sizes, l.total)});
+  return d;
+}
+
 int CpuPeak::runAll()
 {
   // The one CPU is device 0; a --devices list naming another index skips it.
@@ -353,59 +401,7 @@ int CpuPeak::runAll()
   // on what this process may use, not on the whole chip.
   const bool fewerUsable = !info.cores.empty() && (int)info.cores.size() < info.logicalCores;
 
-  std::vector<logger::Prop> props;
-  props.push_back({"Vendor", info.vendor.empty() ? "Unknown" : info.vendor});
-  props.push_back({"ISA",    info.isaName});
-  // An x86 binary translated on ARM64 (Prism/Rosetta/qemu-user) reports the
-  // translator's virtual CPU, so name the translation: every row below is
-  // translated code on an ARM core, not the x86 part the header describes.
-  if (info.emulatedX86OnArm)
-    props.push_back({"Emulation", "x86 translated on ARM64"});
-  {
-    std::string cores = std::to_string(info.logicalCores) + " threads / " +
-                        std::to_string(info.physicalCores) + " cores";
-    if (info.perfCores > 0 && info.effCores > 0)
-      cores += " (" + std::to_string(info.perfCores) + "P+" +
-               std::to_string(info.effCores) + "E)";
-    if (fewerUsable)
-      cores += ", " + std::to_string(info.cores.size()) + " usable";
-    props.push_back({"Cores", cores});
-  }
-  // Which core the single-thread rows ran on, where the cores differ.  The
-  // clock and the per-core cache sizes below are that core's.
-  if (!info.stCore.empty())
-    props.push_back({"ST core", info.stCore});
-  if (info.clockMHz > 0)
-    props.push_back({"Clock", std::to_string(info.clockMHz) + " MHz"});
-  // A level with no size, the OS's or measured, is left out, as are the rows
-  // that need it; a measured one says so.
-  auto level = [](const std::vector<uint64_t> &sizes, uint64_t total, bool measured) {
-    return fmtCacheLevel(sizes, total) + (measured ? " (measured)" : "");
-  };
-  if (info.l1dTotalBytes)
-    props.push_back({"L1d", level(info.l1dSizes, info.l1dTotalBytes, info.l1dMeasured)});
-  if (info.l2TotalBytes)
-    props.push_back({"L2", level(info.l2Sizes, info.l2TotalBytes, info.l2Measured)});
-  // Omitted entirely on the many CPUs that have no L3 at all (Apple Silicon,
-  // Snapdragon X, most phone SoCs).
-  if (info.l3TotalBytes)
-    props.push_back({"L3", level(info.l3Sizes, info.l3TotalBytes, info.l3Measured)});
-  if (info.totalMemBytes)
-    props.push_back({"RAM", fmtBytes(info.totalMemBytes)});
-
-  // The host CPU, and its facts: the CPU processor takes its facts from this
-  // device alone (docs/format-v4.md, Hardware).
-  // Its vendor's own string -- CPUID's, the MIDR implementer's name, Apple's
-  // -- is the one an Apple CPU, with neither CPUID nor a MIDR to read, is
-  // known by.
-  logger::DeviceSpec spec;
-  spec.name       = info.name;
-  spec.index      = 0;
-  spec.type       = DeviceType::Cpu;
-  spec.properties = props;
-  spec.identity.host    = true;
-  spec.facts.cpu        = info.facts;
-  spec.facts.vendorName = info.vendor;
+  const DeviceDescription spec = cpuDescribe(info);
   auto deviceScope = backendScope.beginDevice(spec);
   currentDeviceScope = &deviceScope;
 
@@ -482,17 +478,10 @@ BackendInventory CpuPeak::enumerate()
   detectCpuInfo(info);
 
   inv.available = true;
+  // The run's description, before its cache probe: a listing measures
+  // nothing, so a size the OS withholds is a run's property only.
   InventoryDevice d;
-  d.index           = 0;
-  d.name            = info.name;
-  // The host CPU and its facts, as runAll()'s DeviceSpec gives them: the
-  // listing's cpu0 takes its clusters from here, as a run's does.  The OS's
-  // word only -- the cache probe that measures an unsized level runs with
-  // the tests, not here.
-  d.type             = DeviceType::Cpu;
-  d.identity.host    = true;
-  d.facts.cpu        = info.facts;
-  d.facts.vendorName = info.vendor;
+  static_cast<DeviceDescription &>(d) = cpuDescribe(info);
   inv.devices.push_back(std::move(d));
 
   return inv;

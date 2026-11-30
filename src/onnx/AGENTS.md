@@ -33,7 +33,7 @@ backend.
 
 | File | Purpose |
 |------|---------|
-| `onnx_peak.cpp` | `OnnxPeak` class: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`, plus `kEpTable` — the EP → display-name/type map and `onnxAvailableEps()`; `onnxIdentify()`, who each device is (*Identity*) |
+| `onnx_peak.cpp` | `OnnxPeak` class: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`, plus `kEpTable` — the EP → display-name/type map and `onnxAvailableEps()`; `onnxDescribe()`, each device's description (*Identity and description*) |
 | `onnx_runtime.cpp` | `ortRuntime()` — dlopens the runtime and resolves the `OrtApi` table; the runtime setup, fixed for the process by the first runtime that loads: `onnxSetLibraryOverride()` (`--onnx-lib` / the FFI setter), `onnxSetWinml()` and its accessors, `onnxPendingSetup()` (a choice waiting for the next start); `onnxLoadDiagnostic()`; `XPUPEAK_ONNX_STATIC` swaps the dlopen for a direct `OrtGetApiBase()` call on iOS |
 | `onnx_session.cpp` | `onnxEnv()`, `onnxCreateSession()`, `onnxStatusText()` — per-EP registration options, the CPU-fallback guard and the placement guard; `onnxDeviceLost()` / `onnxFailureStatus()` — the device-loss latch and the one place that decides whether a refusal is a capability fact (`Unsupported`) or a dead device (`Error`); `onnxProviderFenceReason()` — the graphs a provider crashes on rather than declines, never built; `onnxNonFiniteReason()` — the read-back every ladder makes of the row its timed runs returned; `onnxHeldBytes()` — what a session holds, every memory gate's count |
 | `onnx_threads.{h,cpp}` | `OnnxCallerPin` -- on a CPU provider, the thread that calls `Run()` pinned to the CPUs ONNX Runtime's intra-op pool leaves free, read from one trivial session, for that provider's tests (see "On a CPU provider, the calling thread takes the core the pool leaves it") |
@@ -52,24 +52,33 @@ backend.
 | `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) — GEMV against a resident fp16 weight matrix at three sizes (bps) |
 | `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — per-submission overhead and session-creation cost (s) |
 
-## Identity
+## Identity and description
 
-Each provider's device reports who it is with its `beginDevice()`
-(`onnxIdentify()` in `onnx_peak.cpp`, read by
-`include/common/hardware_link.h`): a CPU-class provider is the host, an
-NPU-class one -- QNN's HTP, Vitis AI, CoreML, OpenVINO's NPU, a plugin's NPU,
-all typed `npu` (`classRank()` ranks them with the accelerators) -- the
-SoC's NPU, and NNAPI the SoC, on no one unit it names.  A GPU is linked by
-the hardware device the runtime pairs with it: a plugin device's own, and a
-built-in provider's where the environment pairs exactly one
-(`onnxAttachBuiltinHardware()` in `onnx_plugin.cpp`) -- its PCI ids and
-vendor, and from its metadata the CUDA plugin's `pci_bus_id`, DXGI's `LUID`
-and OpenVINO's `DEVICE_PCI_INFO`, `DEVICE_UUID` and `DEVICE_LUID`.
-`runtime` is the provider and the runtime's version.
+Each provider's device is described once, by `onnxDescribe()` in
+`onnx_peak.cpp`, called by both `enumerate()` and `runAll()`'s
+`beginDevice()`, so the listing, the catalog and a run say the same
+(include/common/AGENTS.md § What a backend describes at `beginDevice()`).
 
-The helper is called from `enumerate()` too, so a listing's device has the
-type, facts and evidence a run's has (`InventoryDevice`,
-`include/common/inventory.h`) and `--list-devices` links it as a run would.
+**Who it is** (read by `include/common/hardware_link.h`): a CPU-class
+provider is the host, an NPU-class one -- QNN's HTP, Vitis AI, CoreML,
+OpenVINO's NPU, a plugin's NPU, all typed `npu` (`classRank()` ranks them
+with the accelerators) -- the SoC's NPU, and NNAPI the SoC, on no one unit it
+names.  A GPU is linked by the hardware device the runtime pairs with it: a
+plugin device's own, and a built-in provider's where the environment pairs
+exactly one (`onnxAttachBuiltinHardware()` in `onnx_plugin.cpp`) -- its PCI
+ids and vendor (`facts.vendor_name`), and from its metadata the CUDA
+plugin's `pci_bus_id`, DXGI's `LUID` and OpenVINO's `DEVICE_PCI_INFO`,
+`DEVICE_UUID` and `DEVICE_LUID`.
+
+**How it is reached** (`software`): `provider` and ONNX Runtime's `version`;
+a built-in OpenVINO's `device_type` as its `accelerator`; a plugin
+provider's own version (its `version` metadata) as its `driver`, and no
+driver for a provider the runtime has built in.
+
+**Properties**: a plugin device's metadata, the only inventory an NPU
+offers, less `onnxDescribe()`'s `kHidden` -- what identity and facts read,
+the provider's version and path, and bus and batch trivia.  A built-in
+provider has none.
 
 ## The runtime is dlopen'd, never linked (except on iOS)
 
