@@ -12,7 +12,7 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 |------|---------|
 | `webgpu_runtime.h` / `webgpu_runtime.cpp` | `dlopen` loader for a `webgpu.h` implementation (or `--webgpu-lib` / `xpupeak_set_webgpu_library`, fixed per process by the first load), `webgpuRuntimeStatus()` for the GUI's settings card, X-macro symbol resolution, and `wgpuWaitOne()` future waiter |
 | `webgpu_device.cpp` | `WebgpuDevice`: adapter info/limits/feature probing, device creation requesting full adapter limits and optional `ShaderF16` feature, error scopes, buffer/texture/pipeline helpers |
-| `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration, `runKernel()` calibrated timing, `runAll()`, `enumerate()` |
+| `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration, `runKernel()` calibrated timing, `runAll()`, `enumerate()`; `webgpuDescribe()`, each adapter's description (*Identity and description*) |
 | `wgsl_shaders.h` | WGSL compute shader generators matching the exact MAD-chain, DP4a, bandwidth, and latency op/byte budgets in `include/common/common.h` |
 | `compute_kernel.cpp` | Shared compute-peak runner (output storage + uniform seed buffer, squaring vs alt chain race with `MAX_ALT_CHAIN_RATIO` guard, and the float families' `fma()` vs `a*b + c` spelling race, a `FormRace`) |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP` (`f16`), `runComputeMP` (`f16 -> f32`) |
@@ -23,33 +23,38 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` (`copyBufferToBuffer` H2D/D2H) |
 | `kernel_latency.cpp` | `runKernelLatency` (empty 1x1x1 dispatch roundtrip) |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`webgpuIdentify()` in
-`webgpu_peak.cpp`, read by `include/common/hardware_link.h`), from
-`WGPUAdapterInfo`: as facts its vendor and device ids (the API under it's:
-PCI ids on Vulkan and D3D12), the implementation's `vendor` string, and
-integrated or discrete from the adapter type.  A CPU adapter (lavapipe,
-SwiftShader, WARP) is the host CPU.  `webgpu.h` names no UUID, LUID, PCI
-address or registry ID, so nothing links strongly: a GPU joins the other
-backends' views of it by the sole rule, by its vendor.  wgpu-native over
-Metal gives no ids and no vendor; on Apple silicon the helper says Apple's
-PCI vendor id, as `metalIdentify()` does, and the integrated adapter type
-puts the GPU in the SoC package, so a WebGPU-only run on a Mac has `gpu0`
-there too.
+Each adapter is described once, by `webgpuDescribe()` in `webgpu_peak.cpp`,
+from the runtime and the `WGPUAdapter` alone: `runAll()` hands the
+description to `beginDevice()` and `enumerate()` to the listing, so
+`--list-devices`, the app's catalog and the saved run show and link a device
+alike (`include/common/AGENTS.md` § What a backend describes at
+`beginDevice()`).  All of it comes from `WGPUAdapterInfo` and the adapter's
+limits.
 
-The helper takes only the runtime and the `WGPUAdapter`, and `enumerate()`
-calls it too, so a listing's device has the type, facts and evidence a run's
-has (`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
-
-The device's `runtime` names the implementation, as the loader found it
-(`WebgpuRuntime::implementation`, set in `resolveApi()`): `webgpu.h` has no
-query for it, so only a library that identifies itself is named --
-wgpu-native, by its own `wgpuGetVersion()`, with `version` from it where the
-build was stamped with one (a release's is; Homebrew's returns 0, and no
-version is written).  Any other implementation (Dawn, …) has no `runtime`
-rather than a guessed one.
+- **Identity**, read by `include/common/hardware_link.h`: `webgpu.h` names no
+  UUID, LUID, PCI address or registry ID, so nothing links strongly: a GPU
+  joins the other backends' views of it by the sole rule, by its vendor.  A
+  CPU adapter (lavapipe, SwiftShader, WARP) is the host CPU.
+- **Facts**: vendor and device ids (the API under it's: PCI ids on Vulkan and
+  D3D12), the implementation's `vendor` string, and integrated or discrete
+  from the adapter type.  wgpu-native over Metal gives no ids and no vendor;
+  on Apple silicon the description says Apple's PCI vendor id, as
+  `metalIdentify()` does, and the integrated adapter type puts the GPU in the
+  SoC package, so a WebGPU-only run on a Mac has `gpu0` there too.
+- **Software**: `implementation` and `version` as the loader found them
+  (`WebgpuRuntime::implementation`, set in `resolveApi()`): `webgpu.h` has no
+  query for it, so only a library that identifies itself is named --
+  wgpu-native, by its own `wgpuGetVersion()`, with `version` from it where
+  the build was stamped with one (a release's is; Homebrew's returns 0, and
+  no version is written).  Any other implementation (Dawn, …) has none
+  rather than a guessed one.  `native_api` is the adapter's backend type
+  (`webgpuNativeApi()`), and `driver` the adapter's description, where
+  wgpu-native puts the driver's own version.
+- **Properties**: `Architecture`, the implementation's own word, where it
+  gives one, and `Largest storage buffer` (`maxStorageBufferBindingSize`),
+  which bounds the bandwidth tests' buffers.  Never the library's path.
 
 ## Reading dims
 
