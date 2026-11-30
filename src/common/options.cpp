@@ -337,9 +337,9 @@ static std::string helpText()
                            "with -o, record them in the file's log, with the device\n"
                            "inventory, so the file alone can be debugged");
   helpLine(s, "--describe", "explain what each test and each reading measures");
-  helpLine(s, "--list-devices", "list the hardware -- the system, its packages and\n"
-                                "processors, and the devices that reach each -- and\n"
-                                "every backend's devices, then exit");
+  helpLine(s, "--list-devices", "list the system, each processor and the devices that\n"
+                                "reach it -- the names --devices takes -- then exit;\n"
+                                "with --verbose, each one's detail");
   helpLine(s, "-o, --output file", "save results to a JSON file");
   helpLine(s, "--resume file", "continue a run that was saved to this file and ended\n"
                                "part-way or was cancelled: only what it had not\n"

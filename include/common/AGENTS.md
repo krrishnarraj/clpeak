@@ -44,7 +44,10 @@ The hardware belongs to the processor and is shown once, by the presenter
 (`device_text.h`, and its Dart twin `app/lib/src/model/device_text.dart`,
 which give the same words): a device's line is its software path, never its
 hardware. docs/format-v4.md § Device says what each field means, § Showing a
-device how it is shown.
+device how it is shown. Every CLI view of a device is the presenter's:
+`--list-devices` (`printInventory()`), a run's device header (`LoggerText`,
+the device card's rows with no processor yet) and the processors of
+`--summary` and `--compare`.
 
 ## What a backend authors at `beginTest()`
 
@@ -281,8 +284,8 @@ See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
 | `run_checkpoint.h` | `RunCheckpoint` — what a run has finished, kept as `<output>.partial.json` (an `xpupeak/run-partial` document + `progress`, with the part in flight's `resumed` record) and rewritten as each Benchmark, device and backend finishes, and before the run waits at a boundary between readings, so a run that dies, or is cancelled, can be continued |
 | `run_resume.h` | `--resume`: `loadResumePlan` / `resumeOptions` / `seedResume`, which both hosts call in that order to continue a run from its checkpoint (named by its own path or the result's) into the same document, then `RunCheckpoint::partRecord` for the part's `resumed` record |
 | `json_writer.h` | `JsonWriter` — the one streaming JSON emitter (pretty / one-line records / compact) behind the document, the inventory and the sidecar |
-| `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream` + the `--compare` note beside each row (CLI); `printRunSummary()` (`--summary`) and `printRunCompare()` (`--compare`'s report), the run's text reports once it is saved |
-| `inventory.h` | `InventoryDevice` (a `DeviceDescription`, and once linked its `processor` and `link`), `BackendInventory` (its devices flat, `warnings`, `notes`), `inventoryDeviceResult()` (a listed device as a run's), `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, the hardware view first) |
+| `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream`, each device's header its card's rows (`deviceRows()`), + the `--compare` note beside each row (CLI); `printRunSummary()` (`--summary`) and `printRunCompare()` (`--compare`'s report), the run's text reports once it is saved |
+| `inventory.h` | `InventoryDevice` (a `DeviceDescription`, and once linked its `processor` and `link`), `BackendInventory` (its devices flat, `warnings`, `notes`), `inventoryDeviceResult()` (a listed device as a run's), `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, by processor, in the presenter's words) |
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
 | `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp` |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver. No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it) |

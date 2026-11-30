@@ -998,9 +998,9 @@ enumeration reports, for every device, the type, facts and identity its run
 gives that device's `beginDevice()`, so a listing names the processors and
 packages a run of the same backends, seeing the same devices, writes —
 `gpu0` in the listing is the GPU `--devices gpu0` runs. `--list-devices`
-prints the system, each package and processor (a CPU's clusters, a GPU's
-compute units) and under each processor the `backend:index` tokens of the
-devices that reach it. The catalog holds the same hardware beside `backends`,
+prints the system, then each processor as *Showing a device* shows one --
+its label and facts line -- and under it the devices that reach it, each its
+`backend:index` token, its line and its driver. The catalog holds the same hardware beside `backends`,
 as `system`, `packages` and `processors` in the shapes of *System* and
 *Hardware*, and each of its devices names its `processor`. A listing's identity tokens are made under a
 key of the listing process's own and are never written; the catalog holds

@@ -17,15 +17,56 @@
 namespace
 {
 
-  std::string memorySize(std::uint64_t bytes)
+  std::string joined(const std::vector<std::string> &parts, const char *sep = ", ")
   {
-    const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
-    char buf[32];
-    if (mb >= 1024.0)
-      std::snprintf(buf, sizeof(buf), "%.1f GB", mb / 1024.0);
-    else
-      std::snprintf(buf, sizeof(buf), "%.0f MB", mb);
-    return buf;
+    std::string out;
+    for (const std::string &p : parts)
+    {
+      if (p.empty())
+        continue;
+      if (!out.empty())
+        out += sep;
+      out += p;
+    }
+    return out;
+  }
+
+  // The columns a terminal gives a UTF-8 string, one per code point: the
+  // presenter's " · " is four bytes and three columns.
+  size_t columns(const std::string &s)
+  {
+    size_t n = 0;
+    for (unsigned char c : s)
+      if ((c & 0xC0) != 0x80)
+        n++;
+    return n;
+  }
+
+  std::string padded(const std::string &s, size_t width)
+  {
+    const size_t n = columns(s);
+    return n >= width ? s : s + std::string(width - n, ' ');
+  }
+
+  // A row as the terminal shows it: no spaces padded past its last word.
+  std::string trimmed(std::string row)
+  {
+    while (!row.empty() && row.back() == ' ')
+      row.pop_back();
+    return row;
+  }
+
+  std::string counted(unsigned n, const std::string &unit)
+  {
+    return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
+  }
+
+  // A clock as the presenter writes one (device_text.cpp): GHz to one
+  // decimal, rounded half up.
+  std::string gigahertz(unsigned mhz)
+  {
+    const unsigned tenths = (mhz + 50) / 100;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GHz";
   }
 
   // A cache's size: "32 KB", "12 MB", "1.5 MB".
@@ -47,65 +88,33 @@ namespace
     return buf;
   }
 
-  std::string joined(const std::vector<std::string> &parts, const char *sep = ", ")
-  {
-    std::string out;
-    for (size_t i = 0; i < parts.size(); ++i)
-    {
-      if (i)
-        out += sep;
-      out += parts[i];
-    }
-    return out;
-  }
-
-  std::string padded(const std::string &s, size_t width)
-  {
-    if (s.size() >= width)
-      return s;
-    return s + std::string(width - s.size(), ' ');
-  }
-
-  // ── The hardware view ──────────────────────────────────────────────────
-
   // The machine in one line: what a person calls it, then what the OS says
   // it is.  Never anything that names the unit or its owner: `system` holds
-  // none of that (docs/format-v4.md, Never recorded).
+  // none of that (docs/format-v4.md, Never recorded).  Its memory is the CPU
+  // line's (device_text.h, processorLine()).
   std::string systemLine(const SystemInfo &s)
   {
-    std::vector<std::string> parts;
     const std::string title = !s.name.empty() ? s.name : !s.model.empty() ? s.model
                             : !s.board.empty() ? s.board : s.soc;
-    std::vector<std::string> what;
+    std::vector<std::string> parts = {title};
     if (!s.formFactor.empty())
-      what.push_back(s.formFactor + (s.formFactorDetail.empty() ? "" : " (" + s.formFactorDetail + ")"));
+      parts.push_back(s.formFactor + (s.formFactorDetail.empty() ? "" : " (" + s.formFactorDetail + ")"));
     if (s.isVirtual)
-      what.push_back("virtual");
+      parts.push_back("virtual");
     if (s.translated)
-      what.push_back("translated");
+      parts.push_back("translated");
     std::string id = s.manufacturer;
     if (!s.model.empty() && s.model != title)
       id += (id.empty() ? "" : " ") + s.model;
-    if (!id.empty())
-      what.push_back(id);
+    parts.push_back(id);
     if (!s.board.empty() && s.board != title)
-      what.push_back("board " + s.board);
+      parts.push_back("board " + s.board);
     std::string os = s.os.distribution;
     if (os.empty())
-    {
-      std::vector<std::string> words;
-      for (const std::string *w : {&s.os.name, &s.os.version})
-        if (!w->empty())
-          words.push_back(*w);
-      os = joined(words, " ");
-    }
-    if (!os.empty())
-      what.push_back(os);
-    if (!s.arch.empty())
-      what.push_back(s.arch);
-    if (s.memoryBytes)
-      what.push_back(memorySize(s.memoryBytes));
-    return title.empty() ? joined(what) : title + (what.empty() ? "" : "; " + joined(what, "; "));
+      os = joined({s.os.name, s.os.version}, " ");
+    parts.push_back(os);
+    parts.push_back(s.arch);
+    return joined(parts, " · ");
   }
 
   std::string cachesText(const std::vector<CacheInfo> &caches)
@@ -126,142 +135,43 @@ namespace
         text += " x" + std::to_string(c.instances);
       parts.push_back(text);
     }
-    return joined(parts);
+    return joined(parts, " · ");
   }
 
-  // A CPU's facts: its ISA and counts, CPUID's family and model, its engines
-  // and the caches the whole processor shares, then one line per cluster.
-  void cpuLines(const CpuFacts &c, std::vector<std::string> &head,
-                std::vector<std::string> &lines)
+  // What --verbose adds under a processor's facts line: an x86 CPU's CPUID,
+  // the caches the whole CPU shares and each of its clusters with its
+  // microarch and caches; a discrete GPU's PCI ids, which name its model.
+  std::vector<std::string> processorDetail(const ProcessorInfo &p)
   {
-    if (!c.isa.empty())
-      head.push_back(c.isa);
-    if (c.cores)
-      head.push_back(std::to_string(c.cores) + (c.cores == 1 ? " core" : " cores"));
-    if (c.threads && c.threads != c.cores)
-      head.push_back(std::to_string(c.threads) + " threads");
-    if (c.sockets > 1)
-      head.push_back(std::to_string(c.sockets) + " sockets");
-    if (c.cpuidFamily >= 0)
-      head.push_back("CPUID family " + std::to_string(c.cpuidFamily) + " model " +
-                     std::to_string(c.cpuidModel));
-    for (const CpuEngine &e : c.engines)
+    std::vector<std::string> lines;
+    const HardwareFacts &f = p.facts;
+    if (p.kind == xpupeak::toString(xpupeak::ProcessorKind::Cpu))
     {
-      std::string text = e.name.empty() ? e.kind + " engine" : e.name;
-      std::vector<std::string> how;
-      if (!e.scope.empty())
-        how.push_back("one per " + e.scope);
-      if (e.reachedBy == "library")
-        how.push_back("through a library");
-      else if (!e.reachedBy.empty())
-        how.push_back("by " + e.reachedBy);
-      if (!how.empty())
-        text += " (" + joined(how) + ")";
-      head.push_back(text);
+      const CpuFacts &c = f.cpu;
+      if (c.cpuidFamily >= 0)
+        lines.push_back(joined({"CPUID", c.cpuidVendor, "family " + std::to_string(c.cpuidFamily),
+                                "model " + std::to_string(c.cpuidModel),
+                                c.cpuidStepping >= 0 ? "stepping " + std::to_string(c.cpuidStepping)
+                                                     : ""},
+                               " "));
+      if (!c.caches.empty())
+        lines.push_back("shared: " + cachesText(c.caches));
+      for (const CpuCluster &k : c.clusters)
+      {
+        std::string cores = counted(k.cores, "core");
+        if (k.threadsPerCore > 1)
+          cores += " x " + std::to_string(k.threadsPerCore) + " threads";
+        std::string kind = k.kind;
+        std::replace(kind.begin(), kind.end(), '_', ' ');
+        lines.push_back((kind.empty() ? "" : kind + ": ") +
+                        joined({cores, k.maxMhz ? gigahertz(k.maxMhz) : "", k.microarch,
+                                k.midr.empty() ? "" : "MIDR " + k.midr, cachesText(k.caches)},
+                               " · "));
+      }
     }
-    if (!c.caches.empty())
-      head.push_back("shared " + cachesText(c.caches));
-    for (const CpuCluster &k : c.clusters)
-    {
-      std::vector<std::string> parts;
-      std::string cores = std::to_string(k.cores) + (k.cores == 1 ? " core" : " cores");
-      if (k.threadsPerCore > 1)
-        cores += " x " + std::to_string(k.threadsPerCore) + " threads";
-      parts.push_back(k.kind.empty() ? cores : k.kind + ": " + cores);
-      if (k.maxMhz)
-        parts.push_back("up to " + std::to_string(k.maxMhz) + " MHz");
-      if (!k.microarch.empty())
-        parts.push_back(k.microarch);
-      if (!k.midr.empty())
-        parts.push_back("MIDR " + k.midr);
-      if (!k.caches.empty())
-        parts.push_back(cachesText(k.caches));
-      lines.push_back(joined(parts));
-    }
-  }
-
-  // A GPU's, an NPU's or an accelerator's facts in one line.
-  void unitFacts(const HardwareFacts &f, std::vector<std::string> &head)
-  {
-    if (f.integrated == 1)
-      head.push_back("integrated");
-    else if (f.integrated == 0)
-      head.push_back("discrete");
-    if (!f.arch.empty())
-      head.push_back(f.arch);
-    if (f.computeUnits)
-    {
-      const std::string unit = f.computeUnit.empty() ? "unit" : f.computeUnit;
-      head.push_back(std::to_string(f.computeUnits) + " " + unit + (f.computeUnits == 1 ? "" : "s"));
-    }
-    if (f.clockMhz)
-      head.push_back(std::to_string(f.clockMhz) + " MHz");
-    if (f.memoryBytes)
-      head.push_back(memorySize(f.memoryBytes));
-    // A discrete part's PCI ids name its model; an integrated GPU's need
-    // not (an M1 Pro's Vulkan device id is 64).
-    if (f.integrated != 1 && !f.vendorId.empty() && !f.deviceId.empty())
-      head.push_back("PCI " + f.vendorId + ":" + f.deviceId);
-  }
-
-  void printHardware(const std::vector<BackendInventory> &inv, const InventoryHardware &hw,
-                     std::ostream &os)
-  {
-    const std::string system = systemLine(hw.system);
-    if (!system.empty())
-      os << "\n System: " << system << "\n";
-
-    os << "\n Hardware, named as --devices takes it too (e.g. --devices gpu0: every\n"
-          " device on that processor):\n";
-
-    size_t idWidth = 4;
-    for (const ProcessorInfo &p : hw.processors)
-      idWidth = std::max(idWidth, p.id.size());
-    idWidth += 2;
-    const std::string under(3 + idWidth, ' ');
-
-    auto printProcessor = [&](const ProcessorInfo &p) {
-      std::vector<std::string> head, lines;
-      if (p.kind == xpupeak::toString(xpupeak::ProcessorKind::Cpu))
-        cpuLines(p.facts.cpu, head, lines);
-      else
-        unitFacts(p.facts, head);
-      os << "   " << padded(p.id, idWidth) << (p.name.empty() ? "(unnamed)" : p.name);
-      if (!p.kind.empty())
-        os << "  [" << p.kind << "]";
-      if (!head.empty())
-        os << "  " << joined(head);
-      os << "\n";
-      for (const std::string &l : lines)
-        os << under << l << "\n";
-      std::vector<std::string> tokens;
-      for (const BackendInventory &b : inv)
-        for (const InventoryDevice &d : b.devices)
-          if (d.processor == p.id)
-            tokens.push_back(inventoryDeviceToken(b.id, d.index));
-      os << under << (tokens.empty() ? "no device listed here reaches it"
-                                     : "devices: " + joined(tokens, "  "))
-         << "\n";
-    };
-
-    std::vector<bool> shown(hw.processors.size(), false);
-    for (const PackageInfo &pkg : hw.packages)
-    {
-      os << "\n " << padded(pkg.id, idWidth + 2) << (pkg.name.empty() ? "(unnamed)" : pkg.name);
-      if (!pkg.kind.empty())
-        os << "  [" << pkg.kind << "]";
-      os << "\n";
-      for (size_t i = 0; i < hw.processors.size(); i++)
-        if (hw.processors[i].package == pkg.id)
-        {
-          printProcessor(hw.processors[i]);
-          shown[i] = true;
-        }
-    }
-    // A processor in no package the listing names: none today.
-    for (size_t i = 0; i < hw.processors.size(); i++)
-      if (!shown[i])
-        printProcessor(hw.processors[i]);
+    else if (f.integrated != 1 && !f.vendorId.empty() && !f.deviceId.empty())
+      lines.push_back("PCI " + f.vendorId + ":" + f.deviceId);
+    return lines;
   }
 
 } // namespace
@@ -413,69 +323,162 @@ std::string inventoryToJson(const std::vector<BackendInventory> &inv,
 void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
                     const InventoryHardware *hw)
 {
-  if (hw && !hw->empty())
-    printHardware(inv, *hw, os);
+  const bool verbose = xpupeak::verboseEnabled();
 
-  // Column widths from the whole listing, so every backend's rows line up.
-  size_t tokenWidth = 0, nameWidth = 0;
-  for (const auto &b : inv)
-    for (const auto &d : b.devices)
-    {
-      tokenWidth = std::max(tokenWidth, inventoryDeviceToken(b.id, d.index).size());
-      nameWidth  = std::max(nameWidth, d.name.size());
-    }
-  tokenWidth = std::max<size_t>(tokenWidth, 8) + 2;
-  nameWidth  = std::min<size_t>(nameWidth, 40) + 2;
-
-  os << "\n Devices, named as --devices takes them (e.g. --devices cuda:0,vulkan:1):\n";
-
-  for (const auto &b : inv)
+  // Every listed device as the presenter reads it (device_text.h), in run
+  // order: the backends in the registry's, each one's devices in its own.
+  struct Listed
   {
-    const BackendInfo &be = backendInfo(b.id);
-    os << "\n " << be.name << "\n";
-
-    if (!b.available)
-    {
-      os << "   not available";
-      if (!b.unavailableReason.empty())
-        os << ": " << b.unavailableReason;
-      os << "\n";
-      continue;
-    }
-    for (const auto &w : b.warnings)
-      os << "   " << w << "\n";
-
-    // Each device's line and driver from the presenter (device_text.h).
-    std::vector<DeviceResult> devices;
+    DeviceResult device;
+    std::string  token, line;
+  };
+  std::vector<Listed> listed;
+  for (const auto &b : inv)
     for (const auto &d : b.devices)
-      devices.push_back(inventoryDeviceResult(b, d));
+      listed.push_back({inventoryDeviceResult(b, d), inventoryDeviceToken(b.id, d.index), ""});
+  {
     std::vector<const DeviceResult *> refs;
-    for (const DeviceResult &d : devices)
-      refs.push_back(&d);
+    for (const Listed &l : listed)
+      refs.push_back(&l.device);
     const std::vector<std::string> lines = xpupeak::deviceLines(refs);
-    for (size_t i = 0; i < devices.size(); i++)
-    {
-      const DeviceResult &d = devices[i];
-      os << "   " << padded(inventoryDeviceToken(b.id, d.deviceIndex), tokenWidth)
-         << padded(d.name, nameWidth);
-      std::vector<std::string> details;
-      if (!d.processor.empty())
-        details.push_back("on " + d.processor);
-      if (!lines[i].empty())
-        details.push_back(lines[i]);
-      if (!d.software.driver.empty())
-        details.push_back("driver " + d.software.driver);
-      if (!details.empty())
-        os << "  " << joined(details);
-      os << "\n";
-    }
-    if (devices.empty())
-      os << "   no usable devices\n";
-
-    if (xpupeak::verboseEnabled())
-      for (const auto &n : b.notes)
-        os << "   (" << n << ")\n";
+    for (size_t i = 0; i < listed.size(); i++)
+      listed[i].line = lines[i];
   }
 
-  os << "\n";
+  // The groups: each processor with the devices that reach it, then each
+  // device that names none the listing has, as a processor of its own
+  // (docs/format-v4.md, By processor) -- the linker leaves none today.
+  struct Group
+  {
+    ProcessorInfo                processor;
+    const PackageInfo           *package = nullptr;
+    std::vector<const Listed *>  devices;
+  };
+  std::vector<Group> groups;
+  if (hw)
+    for (const ProcessorInfo &p : hw->processors)
+    {
+      Group g;
+      g.processor = p;
+      for (const PackageInfo &pkg : hw->packages)
+        if (pkg.id == p.package)
+          g.package = &pkg;
+      for (const Listed &l : listed)
+        if (l.device.processor == p.id)
+          g.devices.push_back(&l);
+      groups.push_back(std::move(g));
+    }
+  for (const Listed &l : listed)
+  {
+    const bool placed = std::any_of(groups.begin(), groups.end(), [&](const Group &g) {
+      return !g.processor.id.empty() && g.processor.id == l.device.processor;
+    });
+    if (placed)
+      continue;
+    Group g;
+    g.processor.kind  = deviceTypeString(l.device.type);
+    g.processor.name  = l.device.name;
+    g.processor.facts = l.device.facts;
+    g.devices.push_back(&l);
+    groups.push_back(std::move(g));
+  }
+  const std::uint64_t memory = hw ? hw->system.memoryBytes : 0;
+
+  // Columns: a processor's id, then under it each device's token and line.
+  // The processors' labels and the devices' drivers start one column past
+  // the longest line and the longest processor name.
+  size_t idWidth = 4, tokenWidth = 0, lineWidth = 0, nameWidth = 0;
+  for (const Group &g : groups)
+  {
+    idWidth   = std::max(idWidth, columns(g.processor.id));
+    nameWidth = std::max(nameWidth, columns(g.processor.name));
+  }
+  for (const Listed &l : listed)
+  {
+    tokenWidth = std::max(tokenWidth, columns(l.token));
+    lineWidth  = std::max(lineWidth, columns(l.line));
+  }
+  idWidth += 2;
+  tokenWidth += 3;
+  const size_t right = std::max(tokenWidth + lineWidth, nameWidth) + 3;
+  const std::string under(1 + idWidth, ' ');
+
+  if (hw)
+  {
+    const std::string system = systemLine(hw->system);
+    if (!system.empty())
+      os << "\n " << system << "\n";
+  }
+
+  for (const Group &g : groups)
+  {
+    const ProcessorInfo &p = g.processor;
+    os << "\n"
+       << trimmed(" " + padded(p.id, idWidth) +
+                  padded(p.name.empty() ? "(unnamed)" : p.name, right) +
+                  xpupeak::processorLabel(p))
+       << "\n";
+    const std::string facts = xpupeak::processorLine(p, g.package, memory);
+    if (!facts.empty())
+      os << under << facts << "\n";
+    if (verbose)
+      for (const std::string &line : processorDetail(p))
+        os << under << line << "\n";
+
+    for (const Listed *l : g.devices)
+    {
+      const std::string &driver = l->device.software.driver;
+      os << trimmed(under + padded(l->token, tokenWidth) + padded(l->line, right - tokenWidth) +
+                    (driver.empty() ? "" : "driver " + driver))
+         << "\n";
+      if (!verbose)
+        continue;
+      // Its name where it is not the processor's, its backend's extras and
+      // what linked it: the device card's rows a list leaves out.
+      std::vector<xpupeak::DeviceRow> rows;
+      for (const xpupeak::DeviceRow &r : xpupeak::deviceRows(l->device, &p))
+        if (r.extra || r.label == "Name")
+          rows.push_back(r);
+      size_t labelWidth = 0;
+      for (const xpupeak::DeviceRow &r : rows)
+        labelWidth = std::max(labelWidth, columns(r.label));
+      for (const xpupeak::DeviceRow &r : rows)
+        os << under << std::string(tokenWidth, ' ') << padded(r.label, labelWidth) << " : "
+           << r.value << "\n";
+    }
+  }
+
+  // What the backends say beyond their devices: warnings always, notes
+  // under --verbose.
+  std::vector<std::string> said;
+  for (const auto &b : inv)
+  {
+    const std::string title = xpupeak::backendTitle(backendInfo(b.id).name);
+    for (const auto &w : b.warnings)
+      said.push_back(title + ": " + w);
+    if (verbose)
+      for (const auto &n : b.notes)
+        said.push_back(title + ": " + n);
+  }
+  if (!said.empty())
+  {
+    os << "\n";
+    for (const std::string &s : said)
+      os << " " << s << "\n";
+  }
+
+  std::vector<std::string> absent;
+  for (const auto &b : inv)
+  {
+    const std::string title = xpupeak::backendTitle(backendInfo(b.id).name);
+    if (!b.available)
+      absent.push_back(title + (b.unavailableReason.empty() ? "" : " (" + b.unavailableReason + ")"));
+    else if (b.devices.empty())
+      absent.push_back(title + " (no usable devices)");
+  }
+  if (!absent.empty())
+    os << "\n Not available: " << joined(absent) << "\n";
+
+  os << "\n --devices takes one device (vulkan:0), several (cuda:0,vulkan:1) or a processor "
+        "(gpu0).\n\n";
 }
