@@ -14,6 +14,10 @@ key.properties
 **/*.jks
 
 # NPU libraries -- LiteRT's vendor shims, Qualcomm's QNN runtime and ONNX
-# Runtime plugin -- staged into the NPU modules by tools/fetch_android_npu.sh:
+# Runtime plugin -- staged into the NPU modules by tools/fetch_android_libs.sh:
 # fetched per release, never committed.
 /npu/*/jniLibs/
+
+# wgpu-native, the WebGPU backend's runtime, staged for the base APK by
+# tools/fetch_android_libs.sh: fetched per release, never committed.
+/webgpu/jniLibs/

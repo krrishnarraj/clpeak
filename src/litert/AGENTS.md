@@ -632,7 +632,7 @@ budgets.
   NeuroPilot 10 phone and its list leaves out.  NPU dispatch and
   compiler-plugin shims come from Google's Maven too, one AAR per vendor
   (`litert-npu-runtime-{qualcomm,google-tensor,mediatek}`), via
-  `tools/fetch_android_npu.sh` (every vendor's) into the NPU modules
+  `tools/fetch_android_libs.sh` (every vendor's) into the NPU modules
   under `app/android/npu/`, and the build packages whatever is staged
   there -- there is no other switch.  Play installs a module only on
   the chipsets of its device groups (`app/AGENTS.md`, NPU delivery), so a

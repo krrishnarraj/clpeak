@@ -6,7 +6,7 @@ project(xpupeak_ffi_ios LANGUAGES C CXX OBJCXX)
 # simulator) and combines the products into xpupeak_ffi.xcframework for the
 # Flutter runner's local pod (app/ios/xpupeak_native/).
 #
-#   device:    Metal + CPU + Core ML + ONNX Runtime + LiteRT, and
+#   device:    Metal + WebGPU + CPU + Core ML + ONNX Runtime + LiteRT, and
 #              Vulkan-over-MoltenVK when the LunarG iOS SDK is discoverable
 #              (env-gated exactly like the retired ios/ app)
 #   simulator: the same minus Vulkan (the loader framework is device-only)
@@ -133,6 +133,20 @@ if(XPUPEAK_IOS_ENABLE_LITERT)
   add_subdirectory(${XPUPEAK_ROOT}/src/litert ${CMAKE_BINARY_DIR}/litert)
 endif()
 
+# ---- WebGPU backend (wgpu-native over Metal) ---------------------------------
+# Dynamic, as LiteRT is: only the vendored webgpu.h is needed to build, and
+# libwgpu_native.dylib is dlopen'd from the app's Frameworks directory, where
+# the Runner's embed phase puts it (tools/build_ios_native.sh fetches
+# wgpu-native's iOS release builds, device and simulator, and stages them
+# under app/ios/xpupeak_native/embed-{device,simulator}/).  Nothing outside
+# the signed bundle would load, so the library the app carries is the one
+# it measures.
+option(XPUPEAK_IOS_ENABLE_WEBGPU "Enable the WebGPU backend on iOS" ON)
+if(XPUPEAK_IOS_ENABLE_WEBGPU)
+  set(XPUPEAK_ENABLE_WEBGPU ON)
+  add_subdirectory(${XPUPEAK_ROOT}/src/webgpu ${CMAKE_BINARY_DIR}/webgpu)
+endif()
+
 # ---- The FFI bridge framework ------------------------------------------------
 set(XPUPEAK_FFI_STANDALONE ON)
 add_subdirectory(${XPUPEAK_ROOT}/src/ffi ${CMAKE_BINARY_DIR}/ffi)
@@ -164,7 +178,7 @@ if(XPUPEAK_IOS_ONNX_AVAILABLE)
       "-framework UIKit")
 endif()
 
-foreach(_dep peak_common peak_metal peak_cpu peak_vulkan peak_onnx peak_coreml peak_litert)
+foreach(_dep peak_common peak_metal peak_cpu peak_vulkan peak_webgpu peak_onnx peak_coreml peak_litert)
   if(TARGET ${_dep})
     set_target_properties(${_dep} PROPERTIES
       "XCODE_ATTRIBUTE_EXCLUDED_ARCHS[sdk=iphonesimulator*]" "x86_64"

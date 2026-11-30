@@ -4,7 +4,7 @@ project(xpupeak_android)
 # Standalone superproject consumed by the Flutter app's Gradle build
 # (app/android/app/build.gradle.kts → externalNativeBuild).  Builds the
 # xpupeak_ffi shared library with the Android backend set:
-# OpenCL (dlopen stub) + Vulkan (NDK) + CPU + ONNX Runtime + LiteRT.
+# OpenCL (dlopen stub) + Vulkan (NDK) + WebGPU + CPU + ONNX Runtime + LiteRT.
 
 # Support 16 KB page sizes on Android 15+
 set(ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES ON CACHE BOOL "" FORCE)
@@ -76,6 +76,17 @@ if(ANDROID_VULKAN_LIB)
 
     add_subdirectory(${XPUPEAK_ROOT}/src/vulkan ${CMAKE_BINARY_DIR}/vulkan)
 endif()
+
+# -----------------------------------------------------------------------
+# WebGPU backend -- headers only at build time, like on desktop: the
+# webgpu.h implementation is dlopen'd by its bare soname, which resolves out
+# of the APK's lib dir when tools/fetch_android_libs.sh staged wgpu-native
+# (app/android/webgpu/jniLibs/, see app/android/app/build.gradle.kts).
+# Nothing staged, the backend reports no runtime until the settings screen
+# names a library.
+# -----------------------------------------------------------------------
+set(XPUPEAK_ENABLE_WEBGPU ON)
+add_subdirectory(${XPUPEAK_ROOT}/src/webgpu ${CMAKE_BINARY_DIR}/webgpu)
 
 # -----------------------------------------------------------------------
 # ONNX Runtime backend — NNAPI / XNNPACK / CPU execution providers.

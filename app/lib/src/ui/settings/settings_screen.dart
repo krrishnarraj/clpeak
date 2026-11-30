@@ -721,10 +721,14 @@ class _RuntimeView {
     final named = s == null || s.implementation.isEmpty
         ? 'WebGPU'
         : [s.implementation, if (s.version.isNotEmpty) s.version].join(' ');
+    final once = perLaunch ? ' Set once per launch, like ONNX Runtime.' : '';
     return _RuntimeView(
       known: s != null,
       available: s?.available ?? false,
-      fixed: false,
+      // iOS embeds wgpu-native in the app bundle, as it does LiteRT, and
+      // loads no library from anywhere else -- so there is nothing to
+      // choose.
+      fixed: Platform.isIOS,
       title: s == null
           ? 'Checking…'
           : s.available
@@ -732,11 +736,13 @@ class _RuntimeView {
               : 'No runtime loaded',
       path: s?.path ?? '',
       error: s?.error ?? '',
-      hint: 'Any webgpu.h implementation: wgpu-native or Dawn. Without a '
-          'choice, the first of libwebgpu, wgpu-native and Dawn found on '
-          'the system paths.'
-          '${perLaunch ? ' Set once per launch, like ONNX Runtime.' : ''}',
-      fixedHint: '',
+      hint: Platform.isAndroid
+          ? 'Bundled with the app (wgpu-native); if none is found, choose '
+              'any webgpu.h implementation built for Android.$once'
+          : 'Any webgpu.h implementation: wgpu-native or Dawn. Without a '
+              'choice, the first of libwebgpu, wgpu-native and Dawn found on '
+              'the system paths.$once',
+      fixedHint: 'Bundled with the app; iOS loads nothing else.',
       next: s?.pendingPath == null ? null : _NextLaunch(path: s!.pendingPath!),
     );
   }

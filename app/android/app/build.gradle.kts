@@ -4,7 +4,7 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// NPU libraries staged by tools/fetch_android_npu.sh -- every vendor's, or
+// NPU libraries staged by tools/fetch_android_libs.sh -- every vendor's, or
 // none -- into the NPU runtime modules (../npu/), which
 // settings.gradle.kts includes as it finds them staged: there is no switch
 // beside the staging.  Each is a dynamic feature module Play installs with
@@ -49,12 +49,12 @@ val npuStagingProblem: String? = run {
     ).filter { it !in common }
     if (legacy.isNotEmpty())
         "app/src/main/jniLibs/arm64-v8a holds ${legacy.size} NPU libraries an older " +
-            "tools/fetch_android_npu.sh staged into the base, which every phone would download. " +
-            "Stage them again with tools/fetch_android_npu.sh, which moves them into npu/."
+            "fetch script staged into the base, which every phone would download. " +
+            "Stage them again with tools/fetch_android_libs.sh, which moves them into npu/."
     else if (qualcomm && missing.isNotEmpty())
         "Qualcomm's NPU libraries in npu/qualcomm_runtime are incomplete " +
             "(${missing.joinToString()} missing), so no Snapdragon would list a Hexagon NPU. " +
-            "Stage them again with tools/fetch_android_npu.sh."
+            "Stage them again with tools/fetch_android_libs.sh."
     else null
 }
 
@@ -129,6 +129,17 @@ android {
         }
     }
 
+    // wgpu-native, the webgpu.h implementation the WebGPU backend dlopens
+    // by its bare soname: tools/fetch_android_libs.sh stages its release
+    // build for both ABIs into ../webgpu/jniLibs/ (ignored by git), and the
+    // base packages it, since every phone's GPU runs it.  Nothing staged
+    // (the CI APK), the backend lists no runtime.
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(rootProject.file("webgpu/jniLibs"))
+        }
+    }
+
     // The NPU runtime modules staged, and the chipsets Play delivers each
     // to: the whitelist, kept current by hand (app/AGENTS.md).
     dynamicFeatures += npuModules.map { it.path }
@@ -161,7 +172,7 @@ dependencies {
     // and with it the `uses-native-library` declarations it carries, which
     // AndroidManifest.xml makes itself.  The vendors' NPU shims are Maven
     // packages too, but each is a module of its own that Play installs on
-    // its chipsets only: see tools/fetch_android_npu.sh, which stages them
+    // its chipsets only: see tools/fetch_android_libs.sh, which stages them
     // into the NPU modules (../npu/).
     implementation("com.google.ai.edge.litert:litert:2.3.0") {
         exclude(group = "com.google.ai.edge.litert", module = "litert-api")

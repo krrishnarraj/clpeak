@@ -64,8 +64,8 @@ shared library / Apple framework.
 - iOS build? → `ios/CMakeLists.txt` + `tools/build_ios_native.sh` (device +
   simulator frameworks → `app/ios/xpupeak_native/xpupeak_ffi.xcframework`;
   Vulkan/MoltenVK env-gated on the LunarG iOS SDK; ONNX Runtime linked in
-  from NuGet's static xcframework; LiteRT's dylibs fetched and staged for the
-  Runner to embed and dlopen)
+  from NuGet's static xcframework; LiteRT's and wgpu-native's dylibs fetched
+  and staged for the Runner to embed and dlopen)
 
 ## Key Files
 
@@ -79,8 +79,8 @@ shared library / Apple framework.
 | `logger_ffi.{h,cpp}` | `LoggerFfi : logger` — `LogEvent` → malloc'd JSON → callback (ownership transfers to the callee) |
 | `CMakeLists.txt` | `xpupeak_ffi` SHARED target + `xpupeak-gui` bundle-assembly target + GUI install/package rules |
 | `cmake/stage_windows_bundle.cmake` | Build-time copy of Flutter's `build/windows/<arch>/runner/Release` into the staging dir |
-| `android/CMakeLists.txt` | Android superproject (OpenCL stub + NDK Vulkan + CPU) |
-| `ios/CMakeLists.txt` | iOS superproject (Metal + CPU + Core ML + ONNX Runtime + LiteRT + optional MoltenVK Vulkan) |
+| `android/CMakeLists.txt` | Android superproject (OpenCL stub + NDK Vulkan + WebGPU + CPU + ONNX Runtime + LiteRT) |
+| `ios/CMakeLists.txt` | iOS superproject (Metal + WebGPU + CPU + Core ML + ONNX Runtime + LiteRT + optional MoltenVK Vulkan) |
 
 ## Traps
 

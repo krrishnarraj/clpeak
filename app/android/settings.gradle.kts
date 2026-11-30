@@ -27,7 +27,7 @@ plugins {
 include(":app")
 
 // The NPU runtime modules: each directory of npu/ that
-// tools/fetch_android_npu.sh staged libraries into, built by
+// tools/fetch_android_libs.sh staged libraries into, built by
 // npu/module.gradle.kts.  Nothing staged, no modules (the CI build).
 file("npu").listFiles()
     ?.filter { dir -> dir.resolve("jniLibs/arm64-v8a").list()?.any { it.endsWith(".so") } == true }

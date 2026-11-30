@@ -34,10 +34,14 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `armeabi-v7a`/`x86` are excluded as legacy 32-bit ABIs; see the packaging
   block in `android/app/build.gradle.kts`. With AAB Play serves a split APK
   per ABI, so per-device size stays bounded (fat APK would be 86 MB vs
-  107 MB for every slice).  The NPU libraries are not part of that:
-  `tools/fetch_android_npu.sh` stages every vendor's into the NPU modules
-  under `android/npu/` (git-ignored `jniLibs/`) before a build that should
-  reach an NPU, and the build packages each module staged -- LiteRT's vendor shims (with several vendors present the app
+  107 MB for every slice).  The WebGPU runtime and the NPU libraries are
+  not part of that: `tools/fetch_android_libs.sh` stages both before a
+  build that should have them, and the build packages whatever is staged.
+  wgpu-native's `libwgpu_native.so` (7-8 MB per ABI once stripped) goes into
+  `android/webgpu/jniLibs/<abi>/` (git-ignored), which the base packages for
+  both ABIs; nothing staged, the WebGPU backend lists no runtime.  Every
+  vendor's NPU libraries go into the NPU modules under `android/npu/`
+  (git-ignored `jniLibs/`), and the build packages each module staged -- LiteRT's vendor shims (with several vendors present the app
   picks the SoC's at launch) and, for Qualcomm, the QNN runtime both
   backends load and ONNX Runtime's QNN plugin.  Staging any switches the
   build to extracting native libraries at install (LiteRT finds the shim
@@ -73,7 +77,7 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   chipset with no published generation stays out until one is published
   (SM8735, SM7750 and SM7635 at LiteRT 2.3.0) -- the wrong Skel loads
   nothing.  A new generation needs a module directory and
-  a group of its own; `fetch_android_npu.sh` stops on a Skel with no
+  a group of its own; `fetch_android_libs.sh` stops on a Skel with no
   module.  bundletool refuses a bundle whose modules carry native
   libraries for different ABI sets, so each module also builds an empty
   library for every ABI of the base (`android/npu/stub/`), keeping the
@@ -95,7 +99,10 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   simulator}/`, from where the Runner's embed phase copies and signs them
   into `Frameworks/` to be dlopen'd; `--no-litert` leaves the backend out,
   `XPUPEAK_IOS_LITERT_DIR` points at your own slices.  See
-  `src/litert/AGENTS.md`, Packaging.
+  `src/litert/AGENTS.md`, Packaging.  WebGPU's runtime comes the same way:
+  wgpu-native's iOS release builds of `libwgpu_native.dylib` (device and
+  simulator, 7 MB each, SHA-256 pinned, cached under `build-ios/`), staged
+  beside LiteRT's for the embed phase; `--no-webgpu` leaves the backend out.
 - Tests: `flutter test` (pure Dart) or
   `XPUPEAK_FFI_PATH=… flutter test` to include the native-bridge tests.
   A test finds a tooltip or the back button through `test/finders.dart`,
@@ -393,10 +400,11 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   backends had loaded, was slow and visible.  LiteRT's and WebGPU's
   libraries work the same way (`LitertStatus.pendingPath`,
   `WebgpuStatus.pendingPath`); WebGPU's card shows only where the build has
-  the backend (`WebgpuStatus.builtIn`), which today is desktop.  On iOS the picker is
+  the backend (`WebgpuStatus.builtIn`).  On iOS the picker is
   replaced by "Built into the app": ONNX Runtime is statically linked there
   (Apple's pod is a static framework and iOS will not dlopen another), which
-  `OnnxStatus.linkedIn` reports.
+  `OnnxStatus.linkedIn` reports, and LiteRT and wgpu-native are embedded in
+  the bundle, the one place iOS loads a library from.
 - Plugin execution providers and Windows ML? → the same screen, desktop
   only: `SettingsService.onnxEpLibraries` (name + path per library, the
   registration name guessed from the file name and confirmed in a dialog)

@@ -193,7 +193,7 @@ static std::vector<const OrtEpDevice *> epDevices(const OrtRuntime &rt, OrtEnv *
 
 // Whether a library bundled on the off-chance (`named == false`) is missing
 // from the package.  Only the Android app adds one -- Qualcomm's QNN plugin,
-// which an APK carries only when tools/fetch_android_npu.sh staged
+// which an APK carries only when tools/fetch_android_libs.sh staged
 // Qualcomm's libraries for it -- by bare file name, which the runtime
 // resolves beside itself, so that is where it is looked for.  Without the
 // check a build without it asked the runtime to load it anyway, and the

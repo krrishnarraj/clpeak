@@ -1,7 +1,7 @@
 // The build of every NPU runtime module: one directory beside this file per
 // module, an AndroidManifest.xml naming the device groups Play installs it
 // on (../app/device_targeting_configuration.xml) and, staged by
-// tools/fetch_android_npu.sh and ignored by git, jniLibs/arm64-v8a/.
+// tools/fetch_android_libs.sh and ignored by git, jniLibs/arm64-v8a/.
 // settings.gradle.kts includes the modules with libraries staged and points
 // each at this file.  A module carries native libraries and nothing else:
 // the staged arm64 ones, and an empty one of its own for every ABI of the

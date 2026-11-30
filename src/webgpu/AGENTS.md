@@ -74,6 +74,7 @@ device's remaining tests, with one error line in the log.
 
 ## wgpu-native
 
-It departs from `webgpu.h`: some calls abort the process and every future it
-returns is null.  `WebgpuRuntime::wgpuNative` marks it; the crash gates are in
+The runtime the mobile apps carry (`app/AGENTS.md`, Building), and Homebrew's
+on desktop.  It departs from `webgpu.h`: some calls abort the process and
+every future it returns is null.  `WebgpuRuntime::wgpuNative` marks it; the crash gates are in
 the root `NOTES.md`, and a new call into the runtime has to be tried against it.

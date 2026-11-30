@@ -8,7 +8,8 @@
 #                                                       MoltenVK, device only)
 #   app/ios/xpupeak_native/embed-device/vulkan/         (ICD resources)
 #   app/ios/xpupeak_native/embed-device/*.dylib         (LiteRT runtime + Metal
-#   app/ios/xpupeak_native/embed-simulator/*.dylib       accelerator, per slice)
+#   app/ios/xpupeak_native/embed-simulator/*.dylib       accelerator, and
+#                                                       wgpu-native, per slice)
 #
 # Vulkan is env-gated exactly like the retired native iOS app: it is enabled
 # when the LunarG iOS SDK is discoverable via $VULKAN_SDK or
@@ -23,7 +24,10 @@
 # other platform; --no-litert leaves the backend out, and XPUPEAK_IOS_LITERT_DIR
 # points at a local directory holding ios_arm64/ and ios_sim_arm64/ instead.
 #
-# Usage: tools/build_ios_native.sh [--no-vulkan] [--no-onnx] [--no-litert]
+# WebGPU's runtime is fetched (wgpu-native's iOS release builds) and embedded
+# the same way; --no-webgpu leaves the backend out.
+#
+# Usage: tools/build_ios_native.sh [--no-vulkan] [--no-onnx] [--no-litert] [--no-webgpu]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,11 +41,13 @@ EXTRA_ARGS=()
 VULKAN=ON
 NO_ONNX=0
 NO_LITERT=0
+NO_WEBGPU=0
 for arg in "$@"; do
     case "$arg" in
         --no-vulkan) VULKAN=OFF ;;
         --no-onnx)   NO_ONNX=1 ;;
         --no-litert) NO_LITERT=1 ;;
+        --no-webgpu) NO_WEBGPU=1 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -163,6 +169,60 @@ else
     EXTRA_ARGS+=(-DXPUPEAK_IOS_ENABLE_LITERT=OFF)
 fi
 
+# ---- WebGPU (dynamic, wgpu-native's iOS release builds) ---------------------
+# The backend dlopens a webgpu.h implementation, as on every platform, and
+# iOS loads one only from inside the signed bundle -- so the app carries one:
+# wgpu-native over Metal, its release builds of libwgpu_native.dylib for the
+# device and the simulator (7 MB each), from its GitHub release.  The tag is
+# pinned with each zip's SHA-256 (the release publishes none): 29.0.1.1 is
+# the release the backend was checked against on desktop, with the same
+# webgpu.h and exports, and webgpu.h is pre-1.0, so a bump is checked
+# against the backend first (third_party/webgpu/README.md).  The release's
+# dylibs carry their builder's absolute install name; the copy cached gets
+# @rpath's, as LiteRT's have, and an ad-hoc signature for the edit (the
+# embed phase signs it again with the app's identity).  Cached under
+# build-ios/.
+WGPU_VERSION=29.0.1.1
+WGPU_DIR="$BUILD/wgpu-native/$WGPU_VERSION"
+WGPU_RELEASE="https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU_VERSION"
+wgpu_target_of() {
+    case "$1" in
+        ios_arm64)     echo ios-aarch64 ;;
+        ios_sim_arm64) echo ios-aarch64-simulator ;;
+    esac
+}
+wgpu_sha256_of() {
+    case "$1" in
+        ios-aarch64)           echo e36c9913b9e5095a530fa9121c50b16a4e3dd020e1eebf601f2f47ce24d56941 ;;
+        ios-aarch64-simulator) echo 750e706765bef3744313745194774d095c916fc21d2a0e7d4d7b0bc4d0c92789 ;;
+    esac
+}
+
+if [[ $NO_WEBGPU -eq 0 ]]; then
+    for slice in ios_arm64 ios_sim_arm64; do
+        lib="$WGPU_DIR/$slice/libwgpu_native.dylib"
+        [[ -f "$lib" ]] && continue
+        t="$(wgpu_target_of "$slice")"
+        echo "==> Fetching wgpu-native $WGPU_VERSION ($t)"
+        mkdir -p "$WGPU_DIR/$slice"
+        curl -fsSL -o "$WGPU_DIR/$slice/wgpu.zip" "$WGPU_RELEASE/wgpu-$t-release.zip"
+        got="$(shasum -a 256 "$WGPU_DIR/$slice/wgpu.zip" | cut -d' ' -f1)"
+        if [[ "$got" != "$(wgpu_sha256_of "$t")" ]]; then
+            echo "error: wgpu-native $WGPU_VERSION ($t) SHA-256 mismatch: $got" >&2
+            exit 1
+        fi
+        unzip -p "$WGPU_DIR/$slice/wgpu.zip" lib/libwgpu_native.dylib > "$lib.part"
+        install_name_tool -id @rpath/libwgpu_native.dylib "$lib.part" 2>/dev/null
+        codesign --force --sign - "$lib.part"
+        rm "$WGPU_DIR/$slice/wgpu.zip"
+        # Moved into place last: its presence is what marks the cache good.
+        mv "$lib.part" "$lib"
+    done
+    EXTRA_ARGS+=(-DXPUPEAK_IOS_ENABLE_WEBGPU=ON)
+else
+    EXTRA_ARGS+=(-DXPUPEAK_IOS_ENABLE_WEBGPU=OFF)
+fi
+
 configure_and_build() {
     local dir="$1" sysroot="$2"
     cmake -B "$dir" -G Xcode \
@@ -224,6 +284,14 @@ if [[ -n "$LITERT_SRC" ]]; then
         cp "$LITERT_SRC/ios_arm64/$f" "$OUT/embed-device/$f"
         cp "$LITERT_SRC/ios_sim_arm64/$f" "$OUT/embed-simulator/$f"
     done
+fi
+
+# ---- wgpu-native (both slices) ---------------------------------------------
+if [[ $NO_WEBGPU -eq 0 ]]; then
+    echo "==> Staging wgpu-native $WGPU_VERSION"
+    mkdir -p "$OUT/embed-device" "$OUT/embed-simulator"
+    cp "$WGPU_DIR/ios_arm64/libwgpu_native.dylib" "$OUT/embed-device/"
+    cp "$WGPU_DIR/ios_sim_arm64/libwgpu_native.dylib" "$OUT/embed-simulator/"
 fi
 
 echo "==> Done. Artifacts staged under $OUT"

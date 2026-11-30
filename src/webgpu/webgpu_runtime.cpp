@@ -10,6 +10,10 @@
 #include <string>
 #include <thread>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 static std::mutex g_mutex;
 static WebgpuRuntime g_rt;
 static bool g_loaded = false;
@@ -85,6 +89,11 @@ static void loadRuntime()
         "wgpu_native.dll",
         "webgpu_dawn.dll",
         "libwebgpu_dawn.dll",
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+        // iOS: the app's Frameworks directory, where the Runner's embed phase
+        // puts wgpu-native (tools/build_ios_native.sh stages it).  Nothing
+        // outside the signed bundle would load, so this is the whole list.
+        "@executable_path/Frameworks/libwgpu_native.dylib",
 #elif defined(__APPLE__)
         "libwebgpu.dylib",
         "@executable_path/libwebgpu.dylib",
@@ -102,6 +111,8 @@ static void loadRuntime()
         "/opt/homebrew/lib/libwebgpu_dawn.dylib",
         "/usr/local/lib/libwebgpu_dawn.dylib",
 #else
+        // Android: the bare soname resolves out of the APK's lib dir, where
+        // wgpu-native is when tools/fetch_android_libs.sh staged it.
         "libwebgpu.so",
         "libwgpu_native.so",
         "libwebgpu_dawn.so",
