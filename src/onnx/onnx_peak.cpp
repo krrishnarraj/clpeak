@@ -260,7 +260,7 @@ std::vector<onnx_ep_info_t> onnxUsableEps(
     }
   }
   // What the built-in providers run on, where the environment says so
-  // unambiguously: what links them (onnxIdentify).
+  // unambiguously: what links them (onnxDescribe).
   onnxAttachBuiltinHardware(rt, out);
   return out;
 }
@@ -367,27 +367,47 @@ static std::string metadataPciInfo(const std::string &v)
                              (unsigned)part[3]);
 }
 
-// Who a provider's device is (include/common/hardware_link.h): what the
-// runtime pairs with it -- a PCI address, a Windows LUID, OpenVINO's UUID --
-// and what it says of the hardware.  A CPU-class provider is the host, an
-// NPU-class one the SoC's NPU (the Neural Engine, Hexagon, XDNA, Intel's
-// NPU), and NNAPI the SoC, on no one unit it names.  A listing can ask it
-// too.
-static void onnxIdentify(const OrtRuntime &rt, const onnx_ep_info_t &ep, logger::Identity &ident,
-                         HardwareFacts &facts, SoftwareInfo &runtime)
+// A provider's device as the listing and a run both describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+//
+// Who it is (include/common/hardware_link.h): what the runtime pairs with it
+// -- a PCI address, a Windows LUID, OpenVINO's UUID -- and what it says of
+// the hardware.  A CPU-class provider is the host, an NPU-class one the
+// SoC's NPU (the Neural Engine, Hexagon, XDNA, Intel's NPU), and NNAPI the
+// SoC, on no one unit it names.
+//
+// How it is reached (`software`): the provider and ONNX Runtime's version,
+// OpenVINO's device_type as its accelerator, and a plugin provider's own
+// version as its driver -- a built-in one has none beyond the runtime's.
+//
+// Its properties are a plugin device's metadata, the only inventory an NPU
+// offers (a SoC model, a device name), less what a typed field holds and the
+// bus trivia, paths and identifiers a provider also reports.
+static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t &ep, int index)
 {
-  runtime.provider = ep.providerKey;
-  runtime.version  = rt.versionString;
+  DeviceDescription d;
+  d.name  = ep.displayName;
+  d.index = index;
+  d.type  = ep.deviceType;
+
+  SoftwareInfo &sw = d.software;
+  sw.provider = ep.providerKey;
+  sw.version  = rt.versionString;
   if (!ep.epDevicePtr && ep.providerKey == "OpenVINOExecutionProvider")
   {
-    runtime.accelerator = ep.epDevice;   // its device_type
-    for (char &c : runtime.accelerator)
+    sw.accelerator = ep.epDevice;   // its device_type
+    for (char &c : sw.accelerator)
       c = (char)std::tolower(static_cast<unsigned char>(c));
   }
+  if (ep.epDevicePtr)
+    sw.driver = ep.pluginVersion;
+
+  logger::Identity &ident = d.identity;
   ident.host           = ep.deviceType == DeviceType::Cpu;
   ident.socNpu         = ep.deviceType == DeviceType::Npu;
   ident.socAccelerator = ep.providerKey == "NnapiExecutionProvider";
 
+  HardwareFacts &facts = d.facts;
   facts.vendorId   = xpupeak::pciIdText(ep.hwVendorId);
   facts.deviceId   = xpupeak::pciIdText(ep.hwDeviceId);
   facts.vendorName = ep.hwVendor;
@@ -419,6 +439,41 @@ static void onnxIdentify(const OrtRuntime &rt, const onnx_ep_info_t &ep, logger:
           facts.arch = "sm_" + v.substr(0, dot) + v.substr(dot + 1);
       }
     }
+
+  if (ep.epDevicePtr)
+  {
+    // What is hidden: the keys read above into identity and facts, the
+    // provider's own version (the driver) and path, and the bus and batch
+    // trivia that explain no number here.
+    static const char *const kHidden[] = {
+        "Device", "card_idx", "Discrete", "pci_bus_id",
+        "cuda_compute_capability", "cuda_device_id", "version",
+        "library_path", "LUID", "DxgiAdapterNumber",
+        "DxgiHighPerformanceIndex", "DxgiVideoMemory", "ov_device",
+        "ov_meta_device", "AVAILABLE_DEVICES", "DEVICE_ARCHITECTURE",
+        "DEVICE_GOPS", "DEVICE_LUID", "DEVICE_PCI_INFO", "DEVICE_TYPE",
+        "DEVICE_UUID", "FULL_DEVICE_NAME", "GPU_DEVICE_ID",
+        "GPU_DEVICE_MAX_ALLOC_MEM_SIZE", "GPU_DEVICE_TOTAL_MEM_SIZE",
+        "GPU_EXECUTION_UNITS_COUNT", "GPU_MEMORY_STATISTICS",
+        "GPU_UARCH_VERSION", "MAX_BATCH_SIZE", "OPTIMAL_BATCH_SIZE",
+        "OPTIMIZATION_CAPABILITIES", "RANGE_FOR_ASYNC_INFER_REQUESTS",
+        "RANGE_FOR_STREAMS", "nv_ep_ort_api_version",
+        "COMPATIBILITY_CHECK", "GPU_CACHELINE_SIZE", "weightless_support",
+    };
+    for (const auto &kv : ep.hardware)
+    {
+      bool hidden = false;
+      for (const char *h : kHidden)
+        if (kv.first == h)
+        {
+          hidden = true;
+          break;
+        }
+      if (!hidden)
+        d.properties.push_back({kv.first, kv.second});
+    }
+  }
+  return d;
 }
 
 // ---------------------------------------------------------------------------
@@ -500,69 +555,7 @@ int OnnxPeak::runAll()
     benchmark_config_t cfg = benchmark_config_t::forDevice(ep.deviceType);
     cfg.targetTimeUs = targetTimeUs;
 
-    std::vector<DeviceProp> details = {
-        {"Execution provider", ep.providerKey},
-        {"Type", ep.typeStr.empty() ? "Unknown" : ep.typeStr},
-        {"ONNX Runtime", rt->versionString},
-    };
-    // A device a plugin library registered names it, or two rows for the
-    // same silicon read as a duplicated listing -- the same origin the
-    // listing carries (enumerate()), repeated here so live and saved
-    // results say it too.  Built-ins stay plain.
-    if (ep.epDevicePtr)
-    {
-      const std::string origin = onnxPluginOrigin(ep);
-      if (!origin.empty())
-        details.push_back({"EP plugin", origin});
-    }
-    if (ep.epDevicePtr)
-    {
-      // A plugin provider: what the runtime says about the silicon behind
-      // this device -- the vendor and whatever metadata the provider
-      // attached (a SoC model, a device name), which is the only inventory
-      // an NPU offers.  Bus trivia the provider also reports (PCI ids,
-      // device indices, its own path and version) is not shown.
-      static const char *const kHidden[] = {
-          "Device", "card_idx", "Discrete", "pci_bus_id",
-          "cuda_compute_capability", "cuda_device_id", "version",
-          "library_path", "LUID", "DxgiAdapterNumber",
-          "DxgiHighPerformanceIndex", "DxgiVideoMemory", "ov_device",
-          "ov_meta_device", "AVAILABLE_DEVICES", "DEVICE_ARCHITECTURE",
-          "DEVICE_GOPS", "DEVICE_LUID", "DEVICE_PCI_INFO", "DEVICE_TYPE",
-          "DEVICE_UUID", "FULL_DEVICE_NAME", "GPU_DEVICE_ID",
-          "GPU_DEVICE_MAX_ALLOC_MEM_SIZE", "GPU_DEVICE_TOTAL_MEM_SIZE",
-          "GPU_EXECUTION_UNITS_COUNT", "GPU_MEMORY_STATISTICS",
-          "GPU_UARCH_VERSION", "MAX_BATCH_SIZE", "OPTIMAL_BATCH_SIZE",
-          "OPTIMIZATION_CAPABILITIES", "RANGE_FOR_ASYNC_INFER_REQUESTS",
-          "RANGE_FOR_STREAMS", "nv_ep_ort_api_version",
-          "COMPATIBILITY_CHECK", "GPU_CACHELINE_SIZE", "weightless_support",
-      };
-      if (!ep.vendor.empty())
-        details.push_back({"Vendor", ep.vendor});
-      for (const auto &kv : ep.hardware)
-      {
-        bool hidden = false;
-        for (const char *h : kHidden)
-          if (kv.first == h)
-          {
-            hidden = true;
-            break;
-          }
-        if (!hidden)
-          details.push_back({kv.first, kv.second});
-      }
-    }
-
-    // The driver names the device's own version, a plugin's for itself; a
-    // built-in EP has none beyond the runtime's (`software.version`).
-    DeviceDescription desc;
-    desc.name       = ep.displayName;
-    desc.index      = idx;
-    desc.type       = ep.deviceType;
-    desc.properties = details;
-    onnxIdentify(*rt, ep, desc.identity, desc.facts, desc.software);
-    if (ep.epDevicePtr)
-      desc.software.driver = ep.pluginVersion;
+    const DeviceDescription desc = onnxDescribe(*rt, ep, idx);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -747,24 +740,10 @@ BackendInventory OnnxPeak::enumerate()
 
   for (int i = 0; i < (int)eps.size(); i++)
   {
+    // The run's description of the same device, so a listing links like a
+    // run and reads like one.
     InventoryDevice dev;
-    dev.index         = i;
-    dev.name          = eps[i].displayName;
-    // A device the runtime built in needs no qualifier; one a plugin
-    // library registered does, or two rows for the same silicon read
-    // as a duplicated listing.
-    if (eps[i].epDevicePtr)
-    {
-      const std::string origin = onnxPluginOrigin(eps[i]);
-      if (!origin.empty())
-        dev.properties.push_back({"EP plugin", origin});
-    }
-    // Who it is, as a run's beginDevice() says it (onnxIdentify), so a
-    // listing links like a run.
-    dev.type = eps[i].deviceType;
-    onnxIdentify(*rt, eps[i], dev.identity, dev.facts, dev.software);
-    if (eps[i].epDevicePtr)
-      dev.software.driver = eps[i].pluginVersion;
+    static_cast<DeviceDescription &>(dev) = onnxDescribe(*rt, eps[i], i);
     inv.devices.push_back(std::move(dev));
   }
 
