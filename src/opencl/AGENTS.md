@@ -18,7 +18,7 @@ OpenCL C kernels (in `kernels/`).  Built as `peak_opencl` static library.
 
 | File | Purpose |
 |------|---------|
-| `cl_peak.cpp` | `clPeak` class: constructor, `runAll()` (devices numbered consecutively across platforms), `run_kernel()`, `enumerate()`; `openclIdentify()`, who each device is (*Identity*) |
+| `cl_peak.cpp` | `clPeak` class: constructor, `runAll()` (devices numbered consecutively across platforms), `run_kernel()`, `enumerate()`; `openclDescribe()`, each device's description, and `openclIdentify()`, who it is (*Identity and description*) |
 | `cl_kernels.cpp` | Kernel source strings (stringified .cl includes); `clGetTestKernels(which)` is the source of one test's program -- `runAll` builds one program per selected test, side by side on worker threads |
 | `compute_test.cpp` | `runComputeTest()` — shared compute-peak driver for float/int/char/short/etc. |
 | `cl_common.cpp` | `device_info_t` struct, device capability queries |
@@ -32,22 +32,36 @@ OpenCL C kernels (in `kernels/`).  Built as `peak_opencl` static library.
 | `kernels/mad_chain.cl` | The alternate MAD chains (`AF*` affine, `RT*` rotating) every `compute_*_alt_v*` kernel expands.  Included first in `cl_kernels.cpp` so the macros exist before use |
 | `cmake/` | `BuildSdk.cmake` — SDK fallback finder |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`openclIdentify()` in
-`cl_peak.cpp`, read by `include/common/hardware_link.h`): `cl_khr_device_uuid`'s
-UUID and LUID, a PCI address by whichever of `cl_khr_pci_bus_info`,
-`cl_nv_device_attribute_query` and `CL_DEVICE_TOPOLOGY_AMD` the driver has,
-on macOS `CL_DEVICE_REGISTRY_ID_APPLE` (0 on Apple silicon, so the M1's GPU
-joins Metal's by the sole rule), and as facts the vendor id and string,
-unified memory as integrated, NVIDIA's `sm_` arch, compute units named for
-the vendor (`computeUnitName()`), clock, and a discrete part's memory.  A CPU
-device (PoCL, Intel's CPU runtime) is the host CPU.
+Each device is described once, by `openclDescribe()` in `cl_peak.cpp`, from
+the `cl::Device`, its `device_info_t`, its platform and its index: `runAll()`
+hands the description to `beginDevice()` and `enumerate()` to the listing,
+so `--list-devices`, the app's catalog and the saved run show and link a
+device alike (`include/common/AGENTS.md` § What a backend describes at
+`beginDevice()`).
 
-The helper is called from `enumerate()` too, with what it already holds, so
-a listing's device has the type, facts and evidence a run's has
-(`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
+- **Identity** (`openclIdentify()`, read by `include/common/hardware_link.h`):
+  `cl_khr_device_uuid`'s UUID and LUID, a PCI address by whichever of
+  `cl_khr_pci_bus_info`, `cl_nv_device_attribute_query` and
+  `CL_DEVICE_TOPOLOGY_AMD` the driver has, on macOS
+  `CL_DEVICE_REGISTRY_ID_APPLE` (0 on Apple silicon, so the M1's GPU joins
+  Metal's by the sole rule).  A CPU device (PoCL, Intel's CPU runtime) is the
+  host CPU.
+- **Platform**: `platform` and `platformIndex` are identity of their own, and
+  what tells two runtimes on one processor apart (`Intel(R) OpenCL` and
+  `Portable Computing Language` on one CPU).  The platform is never copied
+  into `software`.
+- **Facts**: the vendor id and string, unified memory as integrated,
+  NVIDIA's `sm_` arch, compute units named for the vendor
+  (`computeUnitName()`), the clock, and a discrete part's memory.  Apple's
+  OpenCL answers 1000 MHz for its own GPU, a placeholder, so that device has
+  no clock.
+- **Software**: `api_version` is the number in `CL_DEVICE_VERSION`
+  (`openclApiVersion()`: `3.0` of `OpenCL 3.0 CUDA`), `driver` is
+  `CL_DRIVER_VERSION`.  No `implementation`: the platform names it.
+- **Properties**: `Largest allocation` (`CL_DEVICE_MAX_MEM_ALLOC_SIZE`),
+  which bounds the bandwidth tests' buffers.
 
 ## Test documentation
 

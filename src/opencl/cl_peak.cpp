@@ -80,7 +80,7 @@ const cl_device_info kRegistryIdApple      = 0x10000030;   // the IOKit registry
 // LUID, a PCI address by whichever of the three extensions the driver has,
 // on macOS the registry ID Metal reports for the same GPU -- and what it
 // says of the hardware (include/common/hardware_link.h).  A CPU device
-// (PoCL, Intel's CPU runtime) is the host CPU.  A listing can ask it too.
+// (PoCL, Intel's CPU runtime) is the host CPU.
 void openclIdentify(const cl::Device &device, const device_info_t &info, logger::Identity &id,
                     HardwareFacts &facts)
 {
@@ -175,8 +175,72 @@ void openclIdentify(const cl::Device &device, const device_info_t &info, logger:
     facts.computeUnit  = xpupeak::computeUnitName(facts, info.deviceType);
   }
   facts.clockMhz = info.maxClockFreq;
+#if defined(__APPLE__)
+  // Apple's OpenCL answers 1000 MHz for its own GPU, a placeholder: the M1
+  // Pro's runs at about 1.3 GHz.  No clock rather than a wrong one, which
+  // would otherwise become the processor's, since no other backend gives one.
+  if (info.deviceType == DeviceType::Gpu && facts.vendorName == "Apple")
+    facts.clockMhz = 0;
+#endif
   if (facts.integrated == 0)
     facts.memoryBytes = info.maxGlobalSize;   // a discrete part's own
+}
+
+// The OpenCL version the device supports, from CL_DEVICE_VERSION, which the
+// spec fixes as "OpenCL <major>.<minor> <vendor-specific information>":
+// "3.0" of "OpenCL 3.0 CUDA".  Empty for a string that is not in that form.
+std::string openclApiVersion(const cl::Device &device)
+{
+  std::string v;
+  try
+  {
+    v = device.getInfo<CL_DEVICE_VERSION>();
+  }
+  catch (cl::Error &)
+  {
+    return {};
+  }
+  const std::string prefix = "OpenCL ";
+  if (v.compare(0, prefix.size(), prefix) != 0)
+    return {};
+  const size_t end = prefix.size();
+  auto digits = [&](size_t from) {
+    size_t i = from;
+    while (i < v.size() && v[i] >= '0' && v[i] <= '9')
+      i++;
+    return i;
+  };
+  const size_t major = digits(end);
+  if (major == end || major >= v.size() || v[major] != '.')
+    return {};
+  const size_t minor = digits(major + 1);
+  if (minor == major + 1)
+    return {};
+  return v.substr(end, minor - end);
+}
+
+// One device, as both the listing and the run describe it (include/common/
+// AGENTS.md § What a backend describes at beginDevice()): who it is and its
+// facts (openclIdentify), its platform as identity of its own, the OpenCL
+// version and the driver's as its software, and the largest allocation --
+// what bounds the bandwidth tests' buffers -- as its one extra.  The compute
+// units and clock are the processor's facts.
+DeviceDescription openclDescribe(const cl::Device &device, const device_info_t &info,
+                                 const std::string &platformName, int platformIndex, int index)
+{
+  DeviceDescription desc;
+  desc.name                = info.deviceName;
+  desc.platform            = platformName;
+  desc.platformIndex       = platformIndex;
+  desc.index               = index;
+  desc.type                = info.deviceType;
+  desc.software.apiVersion = openclApiVersion(device);
+  desc.software.driver     = info.driverVersion;
+  if (info.maxAllocSize)
+    desc.properties.push_back(
+        {"Largest allocation", std::to_string(info.maxAllocSize / (1024 * 1024)) + " MB"});
+  openclIdentify(device, info, desc.identity, desc.facts);
+  return desc;
 }
 
 } // namespace
@@ -234,22 +298,8 @@ int clPeak::runAll()
         if (forceIters)
           cfg.kernelLatencyIters = specifiedIters;
 
-        logger::Identity identity;
-        HardwareFacts facts;
-        openclIdentify(devices[d], devInfo, identity, facts);
-        DeviceDescription desc;
-        desc.name            = devInfo.deviceName;
-        desc.platform        = platformName;
-        desc.platformIndex   = static_cast<int>(p);
-        desc.index           = deviceIndex;
-        desc.type            = devInfo.deviceType;
-        desc.software.driver = devInfo.driverVersion;
-        desc.properties      = {
-            {"Compute units", std::to_string(devInfo.numCUs)},
-            {"Clock frequency", std::to_string(devInfo.maxClockFreq) + " MHz"},
-        };
-        desc.identity        = identity;
-        desc.facts           = facts;
+        const DeviceDescription desc = openclDescribe(devices[d], devInfo, platformName,
+                                                      static_cast<int>(p), deviceIndex);
         auto deviceScope = backendScope.beginDevice(desc);
         currentDeviceScope = &deviceScope;
 
@@ -651,20 +701,11 @@ BackendInventory clPeak::enumerate()
         for (size_t d = 0; d < devices.size(); d++)
         {
           device_info_t info = getDeviceInfo(devices[d]);
+          // The description a run's beginDevice() gets (openclDescribe), so a
+          // listing shows and links its devices as a run would.
           InventoryDevice dev;
-          dev.index           = deviceIndex++;
-          dev.name            = info.deviceName;
-          dev.platform        = platName;
-          dev.platformIndex   = static_cast<int>(p);
-          dev.software.driver = info.driverVersion;
-          if (info.maxAllocSize)
-            dev.properties.push_back(
-                {"Largest allocation",
-                 std::to_string(info.maxAllocSize / (1024 * 1024)) + " MB"});
-          // Who it is and its type, as a run's beginDevice() says them
-          // (openclIdentify), so a listing links like a run.
-          dev.type = info.deviceType;
-          openclIdentify(devices[d], info, dev.identity, dev.facts);
+          static_cast<DeviceDescription &>(dev) =
+              openclDescribe(devices[d], info, platName, static_cast<int>(p), deviceIndex++);
           inv.devices.push_back(std::move(dev));
         }
       }
