@@ -27,7 +27,7 @@ build time and the SYCL runtime JITs it on first launch.
 
 | File | Purpose |
 |------|---------|
-| `oneapi_peak.cpp` | `OneapiPeak`: ctor, `runAll()`, `runKernel()`, `enumerate()`, `enumerateDevices()`; `oneapiIdentify()`, who each device is (*Identity*) |
+| `oneapi_peak.cpp` | `OneapiPeak`: ctor, `runAll()`, `runKernel()`, `enumerate()`, `enumerateDevices()`; `oneapiDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
 | `oneapi_device.cpp` | `OneapiDevice::init()` — sets up `sycl::queue`, populates `oneapi_device_info_t` (vendor, CUs, sub-group sizes, fp16/fp64/bf16/XMX flags) |
 | `compute_kernel.cpp` | Shared helpers (`pickComputeBlocks`, `computeFlops`) reused by `compute_float.cpp` / `compute_int.cpp` |
 | `compute_float.cpp` | `runComputeSP`/`HP`/`DP` (vector-width sweep `{1,2,4,8,16}` via `sycl::vec<T,W>`+`fma`, e.g. `float/float2/.../float16`), `runComputeMP`/`runComputeBF16` (scalar) |
@@ -42,19 +42,27 @@ build time and the SYCL runtime JITs it on first launch.
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` (H2D / D2H via `queue.memcpy` on USM-host pinned memory) |
 | `kernel_latency.cpp` | `runKernelLatency` (empty kernel submit + `queue.wait_and_throw()`) |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`oneapiIdentify()` in
-`oneapi_peak.cpp`, read by `include/common/hardware_link.h`): its PCI address
-and UUID through Intel's SYCL extensions (`ext_intel_pci_address`,
-`ext_intel_device_info_uuid`) where the device has the aspect, and as facts
-its PCI vendor and device ids, the vendor's string, its compute units (EUs
-on an Intel GPU) and clock.  A CPU device is the host CPU.
+`oneapiDescribe()` (`oneapi_peak.cpp`) builds each device's
+`DeviceDescription` once, for `enumerate()` and the run's `beginDevice()`
+alike, so the listing and the result cannot disagree
+(`include/common/AGENTS.md` § What a backend describes at `beginDevice()`).
 
-The helper is called from `enumerate()` too, with what it already holds, so
-a listing's device has the type, facts and evidence a run's has
-(`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
+- **Identity** (read by `include/common/hardware_link.h`): its PCI address
+  and UUID through Intel's SYCL extensions (`ext_intel_pci_address`,
+  `ext_intel_device_info_uuid`) where the device has the aspect.  A CPU
+  device is the host CPU.
+- **Facts**: its PCI vendor and device ids, the vendor's string, its
+  compute units (EUs on an Intel GPU) and clock; for a GPU, whether it is
+  integrated (`ext_oneapi_is_integrated_gpu`, where the compiler has the
+  extension) and, if discrete, its memory.
+- **Software**: `native_api` is the SYCL backend the device is reached
+  through (`level_zero`, `opencl`, `cuda`, `hip`, `native_cpu`); `driver` is
+  its `driver_version`.
+- **Properties**: the sub-group sizes.  The compiler the build used is
+  `OneapiPeak::buildSdk()` ("DPC++ 2026.2.1", from `__INTEL_LLVM_COMPILER`)
+  -- `build.backends[].sdk`.
 
 ## Build
 

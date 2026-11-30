@@ -23,7 +23,7 @@ static library.  Source files are Objective-C++ (`.mm`).
 
 | File | Purpose |
 |------|---------|
-| `mtl_peak.mm` | `MetalPeak` class: ctor, `runAll()`, `enumerate()`; `metalIdentify()`, who each device is (*Identity*) |
+| `mtl_peak.mm` | `MetalPeak` class: ctor, `runAll()`, `enumerate()`; `metalDescribe()`, each device's description (*Identity and description*) |
 | `mtl_device.mm` | `MetalDevice` class: ctor, `init()`, `cleanup()` + `copyXpuPeakMetalDevices()` helper |
 | `mtl_utils.mm` | `mtlGetLibrary()`, `mtlGetPipeline()` — Metal library/pipeline caching |
 | `compute_kernel.mm` | `MetalPeak::runComputeKernel()` + `mtlRunDispatches()` — shared compute-peak driver and GPU timing |
@@ -38,20 +38,26 @@ static library.  Source files are Objective-C++ (`.mm`).
 | `mtl_kernels/` | Metal Shading Language kernels (`.metal`) embedded as C++ string literals |
 | `cmake/EmbedMetalKernels.cmake` | `embed_metal_kernels()` — .metal → C++ raw-string arrays |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`metalIdentify()` in
-`mtl_peak.mm`, read by `include/common/hardware_link.h`): its `registryID`,
-which Core ML's GPU device reports for the same `MTLDevice`, and as facts
-Apple's PCI vendor id (as MoltenVK reports the same GPU), the `Apple<N>`
-family as its arch, its core count and unified memory as integrated.
-Apple's OpenCL answers registry ID 0 on Apple silicon and MoltenVK's UUID
-matches nothing, so those two join this GPU by the sole rule.
+`metalDescribe()` (`mtl_peak.mm`) builds each device's `DeviceDescription`
+once, from what the device's init read, for `enumerate()` and the run's
+`beginDevice()` alike, so the listing and the result cannot disagree
+(`include/common/AGENTS.md` § What a backend describes at `beginDevice()`).
 
-The helper is called from `enumerate()` too, with what it already holds, so
-a listing's device has the type, facts and evidence a run's has
-(`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
+- **Identity** (read by `include/common/hardware_link.h`): its
+  `registryID`, which Core ML's GPU device reports for the same
+  `MTLDevice`.  Apple's OpenCL answers registry ID 0 on Apple silicon and
+  MoltenVK's UUID matches nothing, so those two join this GPU by the sole
+  rule.
+- **Facts**: Apple's PCI vendor id (as MoltenVK reports the same GPU), the
+  `Apple<N>` family as its arch, its core count, and unified memory as
+  integrated.
+- **Software**: `api_version` is the newest `MTLGPUFamilyMetal<N>` the
+  device supports ("4", "3"), each guarded for the SDK and the OS that know
+  it.  No driver: the OS is Metal's, and `system.os` holds its release.
+- **Properties**: the working set (`recommendedMaxWorkingSetSize`), which
+  caps the GEMM sizes.
 
 ## Test documentation
 

@@ -61,20 +61,6 @@ bool CudaDevice::init(int devIndex)
   if (cuDeviceGetAttribute(&l2Bytes, CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE, device) == CUDA_SUCCESS && l2Bytes > 0)
     info.l2CacheSize = (uint64_t)l2Bytes;
 
-  int driverVer = 0;
-  cuDriverGetVersion(&driverVer);
-  {
-    std::stringstream ss;
-    ss << (driverVer / 1000) << "." << (driverVer % 100) / 10;
-    info.driverVersion = ss.str();
-  }
-  {
-    // The kernels are precompiled fatbins; report the CUDA toolkit the build
-    // was compiled against (CUDA_VERSION from <cuda.h>).
-    std::stringstream ss;
-    ss << (CUDA_VERSION / 1000) << "." << (CUDA_VERSION % 1000) / 10;
-    info.runtimeVersion = ss.str();
-  }
   {
     std::stringstream ss;
     ss << "sm_" << info.major << info.minor;
@@ -169,8 +155,8 @@ CudaKernel CudaDevice::getKernel(const cuda_kernels::Blob &blob,
     if (blob.len == 0 || blob.data == nullptr)
     {
       XPUPEAK_VLOG("%s is an empty stub: no fatbin was built for it\n", blob.name);
-      k.reason = std::string(blob.name) + " was not built: CUDA " +
-                 info.runtimeVersion + " targeted none of its architectures";
+      k.reason = std::string(blob.name) + " was not built: " + CudaPeak::buildSdk() +
+                 " targeted none of its architectures";
       return k;
     }
     // The blob is a precompiled multi-arch fatbin.  cuModuleLoadData selects

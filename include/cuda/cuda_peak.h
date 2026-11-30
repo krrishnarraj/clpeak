@@ -23,8 +23,6 @@ namespace cuda_kernels { struct Blob; }
 // CUDA device info (mirrors vk_device_info_t for display + per-test gating).
 struct cuda_device_info_t {
   std::string deviceName;
-  std::string driverVersion;     // e.g. "12.6"
-  std::string runtimeVersion;    // CUDA toolkit the fatbins were built with
   std::string archName;          // "sm_120" etc.
 
   DeviceType deviceType = DeviceType::Unknown;
@@ -231,6 +229,9 @@ public:
 
   // Inventory.
   static BackendInventory enumerate();
+  // The toolkit the kernels were compiled with ("CUDA 13.4"):
+  // build.backends[].sdk.
+  static std::string buildSdk();
 
   int runComputeSP(CudaDevice &dev, benchmark_config_t &cfg);
   int runComputeHP(CudaDevice &dev, benchmark_config_t &cfg);

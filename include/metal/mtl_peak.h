@@ -23,7 +23,6 @@ struct MetalPeakImpl;
 struct mtl_device_info_t {
   DeviceType deviceType = DeviceType::Unknown;
   std::string deviceName;
-  std::string osVersion;          // "macOS 26.4.1" / "iOS 18.1"
 
   uint64_t recommendedMaxWorkingSetSize;  // ~ usable VRAM-equivalent
   uint64_t maxBufferLength;

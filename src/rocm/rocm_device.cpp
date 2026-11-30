@@ -13,19 +13,6 @@ static const char *hipErrStr(hipError_t r)
   return s ? s : "unknown HIP error";
 }
 
-static std::string formatHipVersionLocal(int v)
-{
-  if (v <= 0)
-    return "";
-  if (v >= 10000000)
-  {
-    std::stringstream ss;
-    ss << (v / 10000000) << "." << ((v / 100000) % 100) << "." << (v % 100000);
-    return ss.str();
-  }
-  return std::to_string(v);
-}
-
 // For init() only: also records what failed in initError, which is all a run
 // without --verbose says about a device that would not initialize.
 #define HIP_CHECK(call, what)                                                         \
@@ -62,13 +49,6 @@ bool RocmDevice::init(int devIndex)
   info.integrated = props.integrated != 0;
   info.warpSize = props.warpSize;
   info.deviceType = DeviceType::Gpu;
-
-  int driverVer = 0;
-  if (hipDriverGetVersion(&driverVer) == hipSuccess)
-    info.driverVersion = formatHipVersionLocal(driverVer);
-  int runtimeVer = 0;
-  if (hipRuntimeGetVersion(&runtimeVer) == hipSuccess)
-    info.runtimeVersion = formatHipVersionLocal(runtimeVer);
 
   // HIP's FP16/BF16 language types exist across current AMD ROCm targets.
   // If a specific ASIC lowers a path through emulation, the benchmark still

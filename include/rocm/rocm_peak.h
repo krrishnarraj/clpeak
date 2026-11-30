@@ -22,8 +22,6 @@ namespace rocm_kernels { struct Blob; }
 
 struct rocm_device_info_t {
   std::string deviceName;
-  std::string driverVersion;
-  std::string runtimeVersion;
   std::string archName;
 
   DeviceType deviceType = DeviceType::Unknown;
@@ -204,6 +202,8 @@ public:
   int runAll() override;
 
   static BackendInventory enumerate();
+  // The ROCm release the build used ("ROCm 7.2.3"): build.backends[].sdk.
+  static std::string buildSdk();
 
   int runComputeSP(RocmDevice &dev, benchmark_config_t &cfg);
   int runComputeHP(RocmDevice &dev, benchmark_config_t &cfg);

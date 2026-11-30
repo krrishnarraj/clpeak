@@ -26,7 +26,7 @@ Built as `peak_cuda` static library.
 
 | File | Purpose |
 |------|---------|
-| `cuda_peak.cpp` | `CudaPeak` class: ctor, `initDriver()`, `runKernel()`, `runAll()`, `enumerate()`; `cudaIdentify()`, who each device is (*Identity*) |
+| `cuda_peak.cpp` | `CudaPeak` class: ctor, `initDriver()`, `runKernel()`, `runAll()`, `enumerate()`; `cudaDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
 | `cuda_device.cpp` | `CudaDevice` class: `init()`, `cleanup()`, `getKernel()` (fatbin `cuModuleLoadData` + module caching; returns a `CudaKernel`, whose `status`/`reason` a runner skips with when it did not load: a stub the build never compiled, no code for this sm, or the driver's error) |
 | `compute_kernel.cpp` | `CudaPeak::runComputeKernel()` — shared compute-peak driver: buffer allocation, variant dispatch, used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
@@ -43,21 +43,28 @@ Built as `peak_cuda` static library.
 | `cmake/EmbedBin.cmake` | build-time `-P` script: binary → C++ `Blob` byte array |
 | `cmake/nvccw.bat.in` | Windows nvcc wrapper: strips clang resource dirs from `INCLUDE` so nvcc-spawned `cl.exe` survives the ClangCL build env |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`cudaIdentify()` in
-`cuda_peak.cpp`, read by `include/common/hardware_link.h`): its UUID
-(`cuDeviceGetUuid`), its PCI address (the domain, bus and device
-attributes), on Windows its adapter LUID, and as facts its vendor (NVIDIA),
-`sm_` arch, SM count, clock, whether it is integrated and, if not, its
-memory.  NVIDIA's Vulkan and OpenCL drivers report the same UUID, which is
-what links the three; ONNX Runtime's CUDA plugin links by the PCI address.
-The helper needs only `cuInit`, so `enumerate()` can call it too.
+`cudaDescribe()` (`cuda_peak.cpp`) builds each device's `DeviceDescription`
+once, for `enumerate()` and the run's `beginDevice()` alike, so the listing
+and the result cannot disagree (`include/common/AGENTS.md` § What a backend
+describes at `beginDevice()`).  It needs only `cuInit`, no context.
 
-The helper is called from `enumerate()` too, with what it already holds, so
-a listing's device has the type, facts and evidence a run's has
-(`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
+- **Identity** (read by `include/common/hardware_link.h`): its UUID
+  (`cuDeviceGetUuid`), its PCI address (the domain, bus and device
+  attributes), on Windows its adapter LUID.  NVIDIA's Vulkan and OpenCL
+  drivers report the same UUID, which is what links the three; ONNX
+  Runtime's CUDA plugin links by the PCI address.
+- **Facts**: vendor (NVIDIA), `sm_` arch, SM count, clock, whether it is
+  integrated and, if not, its memory.
+- **Software**: `api_version` is the CUDA version the driver API speaks
+  (`cuDriverGetVersion`, "13.0"); `driver` is NVIDIA's driver version
+  ("615.71.09") from NVML, which `nvidiaDriverVersion()` opens on demand
+  (`libnvidia-ml.so.1`, `nvml.dll`) once per process, and is absent where
+  NVML does not load.
+- **Properties**: none.  The toolkit the kernels were built with is a fact
+  of the build, `CudaPeak::buildSdk()` ("CUDA 13.4"), which the registry
+  writes as `build.backends[].sdk`.
 
 ## Test documentation
 

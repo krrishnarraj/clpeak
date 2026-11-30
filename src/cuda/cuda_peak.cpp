@@ -5,6 +5,7 @@
 #include <common/inventory.h>
 #include <common/common.h>
 #include <common/hardware_link.h>
+#include <common/dynlib.h>
 #include <algorithm>
 #include <cstdio>
 #include <sstream>
@@ -21,13 +22,71 @@ static const char *cuErrStr(CUresult r)
   return s ? s : "unknown CUDA error";
 }
 
-// Who the device is, as the driver says -- its UUID, its PCI address, on
-// Windows its adapter LUID -- and what it says of the hardware
-// (include/common/hardware_link.h).  NVIDIA's Vulkan and OpenCL drivers
-// report the same UUID, which is what links the three.  Needs only cuInit,
-// so a listing can ask it too.
-static void cudaIdentify(CUdevice d, logger::Identity &id, HardwareFacts &facts)
+// NVIDIA's driver version, in its own spelling ("615.71.09"): what NVML
+// reads, since the CUDA driver API gives only the CUDA version the driver
+// supports (cuDriverGetVersion, the device's api_version).  NVML comes with
+// the driver and is opened on demand, never linked, so the binary still runs
+// where it is missing; then the version is "".  Asked once per process.
+static std::string nvidiaDriverVersion()
 {
+  static const std::string version = [] {
+    using InitFn     = int (*)();
+    using VersionFn  = int (*)(char *, unsigned int);
+    using ShutdownFn = int (*)();
+    void *nvml = xpupeak::dynOpen({
+#if defined(_WIN32)
+        "nvml.dll",
+#else
+        "libnvidia-ml.so.1",
+#endif
+    });
+    const auto init     = reinterpret_cast<InitFn>(xpupeak::dynSym(nvml, "nvmlInit_v2"));
+    const auto get      = reinterpret_cast<VersionFn>(xpupeak::dynSym(nvml, "nvmlSystemGetDriverVersion"));
+    const auto shutdown = reinterpret_cast<ShutdownFn>(xpupeak::dynSym(nvml, "nvmlShutdown"));
+    if (!init || !get || !shutdown)
+    {
+      XPUPEAK_VLOG("CUDA: NVML did not load, so no driver version\n");
+      return std::string();
+    }
+    const int ir = init();   // NVML_SUCCESS is 0
+    if (ir != 0)
+    {
+      XPUPEAK_VLOG("CUDA: nvmlInit_v2 failed (%d), so no driver version\n", ir);
+      return std::string();
+    }
+    char buf[96] = {0};      // NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE is 80
+    const int gr = get(buf, sizeof(buf));
+    shutdown();
+    if (gr != 0)
+      XPUPEAK_VLOG("CUDA: nvmlSystemGetDriverVersion failed (%d)\n", gr);
+    return gr == 0 ? std::string(buf) : std::string();
+  }();
+  return version;
+}
+
+// A CUDA version number (13000, 12060) as written: "13.0", "12.6".
+static std::string cudaVersionText(int v)
+{
+  return std::to_string(v / 1000) + "." + std::to_string((v % 1000) / 10);
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()).
+// Needs only cuInit, so a listing asks it as a run does.
+static DeviceDescription cudaDescribe(int index, CUdevice d)
+{
+  DeviceDescription desc;
+  char name[256] = {0};
+  if (cuDeviceGetName(name, sizeof(name), d) == CUDA_SUCCESS)
+    desc.name = name;
+  desc.index = index;
+  desc.type  = DeviceType::Gpu;   // CUDA's devices are GPUs
+
+  // Who the device is, as the driver says -- its UUID, its PCI address, on
+  // Windows its adapter LUID (include/common/hardware_link.h).  NVIDIA's
+  // Vulkan and OpenCL drivers report the same UUID, which is what links the
+  // three.
+  DeviceIdentity &id = desc.identity;
   CUuuid uuid;
   if (cuDeviceGetUuid(&uuid, d) == CUDA_SUCCESS)
     id.uuid = xpupeak::uuidText(reinterpret_cast<const unsigned char *>(uuid.bytes));
@@ -43,6 +102,8 @@ static void cudaIdentify(CUdevice d, logger::Identity &id, HardwareFacts &facts)
       cuDeviceGetAttribute(&slot, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, d) == CUDA_SUCCESS)
     id.pciBus = xpupeak::pciBusText((unsigned)domain, (unsigned)bus, (unsigned)slot, 0);
 
+  // What it says of the hardware.
+  HardwareFacts &facts = desc.facts;
   facts.vendorId = xpupeak::pciIdText(0x10de);   // CUDA's devices are NVIDIA's
   int major = 0, minor = 0, sms = 0, clockKHz = 0, integrated = 0;
   if (cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d) == CUDA_SUCCESS &&
@@ -63,6 +124,14 @@ static void cudaIdentify(CUdevice d, logger::Identity &id, HardwareFacts &facts)
     if (!integrated && cuDeviceTotalMem(&mem, d) == CUDA_SUCCESS)
       facts.memoryBytes = mem;
   }
+
+  // The path to it: the CUDA version the driver API speaks, and NVIDIA's
+  // driver.  No properties: CUDA has nothing a typed field does not hold.
+  int apiVersion = 0;
+  if (cuDriverGetVersion(&apiVersion) == CUDA_SUCCESS && apiVersion > 0)
+    desc.software.apiVersion = cudaVersionText(apiVersion);
+  desc.software.driver = nvidiaDriverVersion();
+  return desc;
 }
 
 // ---------------------------------------------------------------------------
@@ -184,22 +253,7 @@ int CudaPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    logger::Identity identity;
-    HardwareFacts facts;
-    cudaIdentify(dev.device, identity, facts);
-    DeviceDescription desc;
-    desc.name            = dev.info.deviceName;
-    desc.index           = idx;
-    desc.type            = dev.info.deviceType;
-    desc.software.driver = dev.info.driverVersion;
-    desc.properties      = {
-        {"Arch",    dev.info.archName},
-        {"Toolkit", dev.info.runtimeVersion},
-        {"SMs",   std::to_string(dev.info.numSMs)},
-        {"VRAM",  std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-    };
-    desc.identity        = identity;
-    desc.facts           = facts;
+    const DeviceDescription desc = cudaDescribe(idx, dev.device);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -242,6 +296,13 @@ int CudaPeak::runAll()
   return 0;
 }
 
+// The toolkit the kernels were compiled with (CUDA_VERSION from <cuda.h>):
+// the result's build.backends[].sdk.
+std::string CudaPeak::buildSdk()
+{
+  return "CUDA " + cudaVersionText(CUDA_VERSION);
+}
+
 // ---------------------------------------------------------------------------
 // Benchmark methods live in separate files:
 //   cuda_device.cpp       compute_kernel.cpp
@@ -251,8 +312,8 @@ int CudaPeak::runAll()
 //   kernel_latency.cpp
 // ---------------------------------------------------------------------------
 
-// Free-function enumeration used by --list-devices and the Android JNI surface.
-// Uses the static driver API directly — no CudaPeak instance required.
+// The listing: --list-devices and the app's catalog.  Uses the driver API
+// directly -- no CudaPeak instance, no context.
 BackendInventory CudaPeak::enumerate()
 {
   BackendInventory inv;
@@ -276,19 +337,10 @@ BackendInventory CudaPeak::enumerate()
     CUdevice d;
     if (cuDeviceGet(&d, i) != CUDA_SUCCESS)
       continue;
-    char name[256] = {0};
-    cuDeviceGetName(name, sizeof(name), d);
-    int maj = 0, min = 0;
-    cuDeviceGetAttribute(&maj, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d);
-    cuDeviceGetAttribute(&min, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d);
-
+    // The device as a run's beginDevice() describes it, so a listing reads
+    // and links like a run.
     InventoryDevice dev;
-    dev.index = i;
-    dev.name = name;
-    // Who it is, as a run's beginDevice() says it (cudaIdentify), so a
-    // listing links like a run.
-    dev.type = DeviceType::Gpu;
-    cudaIdentify(d, dev.identity, dev.facts);
+    static_cast<DeviceDescription &>(dev) = cudaDescribe(i, d);
     inv.devices.push_back(std::move(dev));
   }
 

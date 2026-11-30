@@ -30,7 +30,7 @@ ROCm headers. Built as `peak_rocm` static library.
 
 | File | Purpose |
 |------|---------|
-| `rocm_peak.cpp` | `RocmPeak` class: ctor, `initRuntime()`, `runKernel()`, `runAll()`, `enumerate()`; `rocmIdentify()`, who each device is (*Identity*) |
+| `rocm_peak.cpp` | `RocmPeak` class: ctor, `initRuntime()`, `runKernel()`, `runAll()`, `enumerate()`; `rocmDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
 | `rocm_device.cpp` | `RocmDevice` class: `init()`, `cleanup()`, `getKernel()` (code-object `hipModuleLoadData` + module caching; reads the bundle header to tell a GPU the build has no code for (Error) from one a kernel's arch group leaves out (Unsupported)) |
 | `compute_kernel.cpp` | `RocmPeak::runComputeKernel()` — shared compute-peak driver: buffer allocation, variant dispatch, used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
@@ -50,21 +50,27 @@ ROCm headers. Built as `peak_rocm` static library.
 | `cmake/EmbedRocmKernels.cmake` | `embed_rocm_kernels()` — hipcc `--genco` per gfx group + byte embed; probes (and caches) which archs hipcc and rocWMMA can build |
 | `cmake/EmbedBin.cmake` | build-time `-P` script: binary → C++ `Blob` byte array |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`rocmIdentify()` in
-`rocm_peak.cpp`, read by `include/common/hardware_link.h`): its PCI address
-from `hipDeviceProp_t`, which is what links an AMD GPU to its Vulkan and
-OpenCL views, its HIP UUID (a scheme of HIP's own; the runtime's `GPU-XX`
-placeholder for a card with no unique id is refused, since every such card
-would share it), and as facts its vendor (AMD), `gfx` arch, CU count, clock,
-whether it is an APU and, if not, its memory.  `enumerate()` already holds
-the properties it takes.
+`rocmDescribe()` (`rocm_peak.cpp`) builds each device's `DeviceDescription`
+once, from its `hipDeviceProp_t`, for `enumerate()` and the run's
+`beginDevice()` alike, so the listing and the result cannot disagree
+(`include/common/AGENTS.md` § What a backend describes at `beginDevice()`).
 
-The helper is called from `enumerate()` too, with what it already holds, so
-a listing's device has the type, facts and evidence a run's has
-(`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
+- **Identity** (read by `include/common/hardware_link.h`): its PCI address,
+  which is what links an AMD GPU to its Vulkan and OpenCL views, and its HIP
+  UUID (a scheme of HIP's own; the runtime's `GPU-XX` placeholder for a card
+  with no unique id is refused, since every such card would share it).
+- **Facts**: vendor (AMD), `gfx` arch, CU count, clock, whether it is an APU
+  and, if not, its memory.
+- **Software**: `api_version` is the HIP runtime's major.minor
+  (`hipRuntimeGetVersion`, "7.2"); `driver` is `hipDriverGetVersion` in full,
+  which on AMD is the same HIP version with its patch ("7.2.53211") -- to be
+  revisited on a ROCm GPU.
+- **Properties**: the wave size.  The SDK the build used is
+  `RocmPeak::buildSdk()`: the ROCm release from `rocm-core/rocm_version.h`
+  ("ROCm 7.2.3"), else the HIP headers' version ("HIP 6.4", Windows' HIP
+  SDK) -- `build.backends[].sdk`.
 
 ## Test documentation
 

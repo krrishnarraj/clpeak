@@ -31,7 +31,6 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
   {
     info.deviceName       = dev.get_info<sycl::info::device::name>();
     info.vendor           = dev.get_info<sycl::info::device::vendor>();
-    info.driverVersion    = dev.get_info<sycl::info::device::driver_version>();
     info.numCUs           = (int)dev.get_info<sycl::info::device::max_compute_units>();
     info.maxWorkGroupSize = dev.get_info<sycl::info::device::max_work_group_size>();
     info.totalGlobalMem   = dev.get_info<sycl::info::device::global_mem_size>();
@@ -44,23 +43,6 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
   catch (const sycl::exception &)
   {
     // Non-fatal: leave fields at defaults if the runtime declines a query.
-  }
-
-  // Backend label (Level Zero / OpenCL / CUDA) lets the user see which
-  // SYCL runtime path is exercising the device.
-  switch (dev.get_backend())
-  {
-#if defined(SYCL_EXT_ONEAPI_BACKEND_LEVEL_ZERO) || defined(SYCL_BACKEND_LEVEL_ZERO)
-    case sycl::backend::ext_oneapi_level_zero: info.backendName = "Level Zero"; break;
-#endif
-    case sycl::backend::opencl:                info.backendName = "OpenCL";     break;
-#if defined(SYCL_EXT_ONEAPI_BACKEND_CUDA)
-    case sycl::backend::ext_oneapi_cuda:       info.backendName = "CUDA";       break;
-#endif
-#if defined(SYCL_EXT_ONEAPI_BACKEND_HIP)
-    case sycl::backend::ext_oneapi_hip:        info.backendName = "HIP";        break;
-#endif
-    default:                                   info.backendName = "SYCL";       break;
   }
 
   if (dev.is_gpu())              info.deviceType = DeviceType::Gpu;

@@ -31,8 +31,6 @@ struct CliOptions;
 struct oneapi_device_info_t {
   std::string deviceName;
   std::string vendor;
-  std::string driverVersion;
-  std::string backendName;        // L0 / OpenCL / CUDA (SYCL backend behind the device)
 
   DeviceType deviceType = DeviceType::Unknown;
 
@@ -90,6 +88,9 @@ public:
   int  runAll() override;
 
   static BackendInventory enumerate();
+  // The DPC++ compiler the build used ("DPC++ 2026.2.1"):
+  // build.backends[].sdk.
+  static std::string buildSdk();
 
   int runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg);
   int runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg);

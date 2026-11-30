@@ -4,26 +4,73 @@
 
 #include <common/hardware_link.h>
 
-// Who the device is -- its registry ID, which Core ML's GPU device and
-// Apple's OpenCL report for the same GPU -- and what Metal says of it
-// (include/common/hardware_link.h).  A listing can ask it too.
-static void metalIdentify(id<MTLDevice> device, const mtl_device_info_t &info,
-                          logger::Identity &ident, HardwareFacts &facts)
+// The newest Metal the device supports, by its MTLGPUFamilyMetal<N> family:
+// "4", "3", or "" on an OS (or an SDK) that knows neither.
+static std::string metalApiVersion(id<MTLDevice> device)
 {
-    ident.registryId = xpupeak::registryText(device.registryID);
+#if defined(__MAC_26_0) || defined(__IPHONE_26_0)
+    if (@available(macOS 26.0, iOS 26.0, *))
+        if ([device supportsFamily:MTLGPUFamilyMetal4])
+            return "4";
+#endif
+#if defined(__MAC_13_0) || defined(__IPHONE_16_0)
+    if (@available(macOS 13.0, iOS 16.0, *))
+        if ([device supportsFamily:MTLGPUFamilyMetal3])
+            return "3";
+#endif
+    return "";
+}
+
+// GB (of 2^30 bytes) to one decimal, MB below one GB, as the presenter
+// writes a memory (docs/format-v4.md, Showing a device).
+static std::string memoryText(uint64_t bytes)
+{
+    const uint64_t gb = 1ull << 30, mb = 1ull << 20;
+    if (bytes >= gb)
+    {
+        const uint64_t tenths = (bytes * 10 + gb / 2) / gb;
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
+    }
+    return std::to_string((bytes + mb / 2) / mb) + " MB";
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()), from
+// what its init read (`info`).
+static DeviceDescription metalDescribe(int index, id<MTLDevice> device,
+                                       const mtl_device_info_t &info)
+{
+    DeviceDescription desc;
+    desc.name  = info.deviceName;
+    desc.index = index;
+    desc.type  = info.deviceType;
+
+    // Who it is -- its registry ID, which Core ML's GPU device and Apple's
+    // OpenCL report for the same GPU -- and what Metal says of it
+    // (include/common/hardware_link.h).
+    desc.identity.registryId = xpupeak::registryText(device.registryID);
     if (info.appleFamily > 0)
     {
         // Apple's own GPU, under Apple's PCI vendor id: MoltenVK reports the
         // same GPU with it.
-        facts.vendorId = xpupeak::pciIdText(0x106b);
-        facts.arch     = "Apple" + std::to_string(info.appleFamily);
+        desc.facts.vendorId = xpupeak::pciIdText(0x106b);
+        desc.facts.arch     = "Apple" + std::to_string(info.appleFamily);
     }
     if (info.gpuCoreCount > 0)
     {
-        facts.computeUnits = info.gpuCoreCount;
-        facts.computeUnit  = "core";
+        desc.facts.computeUnits = info.gpuCoreCount;
+        desc.facts.computeUnit  = "core";
     }
-    facts.integrated = device.hasUnifiedMemory ? 1 : 0;
+    desc.facts.integrated = device.hasUnifiedMemory ? 1 : 0;
+
+    // The Metal it is reached at.  No driver: the OS is Metal's, and
+    // `system.os` holds its release.
+    desc.software.apiVersion = metalApiVersion(device);
+
+    // What only Metal has, and what caps the GEMM sizes (mtl_blas.mm).
+    if (info.recommendedMaxWorkingSetSize)
+        desc.properties.push_back({"Working set", memoryText(info.recommendedMaxWorkingSetSize)});
+    return desc;
 }
 
 // ---------------------------------------------------------------------------
@@ -84,26 +131,8 @@ int MetalPeak::runAll()
         if (forceIters)
             cfg.kernelLatencyIters = specifiedIters;
 
-        std::stringstream familySS;
-        familySS << "Apple" << dev.info.appleFamily;
-
-        logger::Identity identity;
-        HardwareFacts facts;
-        metalIdentify(impl->allDevices[d], dev.info, identity, facts);
-        // No driver: the OS is Metal's, and `system.os` holds its release.
-        DeviceDescription desc;
-        desc.name       = dev.info.deviceName;
-        desc.index      = static_cast<int>(d);
-        desc.type       = dev.info.deviceType;
-#if !TARGET_OS_IPHONE
-        desc.properties = {
-            {"Apple family", familySS.str()},
-            {"Working set", std::to_string(dev.info.recommendedMaxWorkingSetSize / (1024*1024)) + " MB"},
-            {"GPU cores", std::to_string(dev.info.gpuCoreCount)},
-        };
-#endif
-        desc.identity   = identity;
-        desc.facts      = facts;
+        const DeviceDescription desc =
+            metalDescribe(static_cast<int>(d), impl->allDevices[d], dev.info);
         auto deviceScope = backendScope.beginDevice(desc);
         currentDeviceScope = &deviceScope;
 
@@ -130,9 +159,8 @@ int MetalPeak::runAll()
     return 0;
 }
 
-// Free-function enumeration used by --list-devices and the Android JNI surface.
-// Mirrors the device-discovery logic at the top of MetalPeak::runAll() but
-// stops at name extraction.
+// The listing: --list-devices and the app's catalog.  Finds the devices as
+// runAll() does and describes each as its run would.
 BackendInventory MetalPeak::enumerate()
 {
     BackendInventory inv;
@@ -148,17 +176,19 @@ BackendInventory MetalPeak::enumerate()
     inv.available = true;
     for (NSUInteger i = 0; i < devs.count; i++)
     {
+        // The device as a run's beginDevice() describes it (metalDescribe),
+        // from the same init, so a listing reads and links like a run.
         InventoryDevice dev;
-        dev.index   = static_cast<int>(i);
-        dev.name    = [devs[i].name UTF8String];
-        // Who it is, as a run's beginDevice() says it (metalIdentify), so a
-        // listing links like a run.  The family and core count come from
-        // the device's init, as runAll() reads them.
         MetalDevice probe;
         if (probe.init(static_cast<int>(i)))
         {
-            metalIdentify(devs[i], probe.info, dev.identity, dev.facts);
-            dev.type = probe.info.deviceType;
+            static_cast<DeviceDescription &>(dev) =
+                metalDescribe(static_cast<int>(i), devs[i], probe.info);
+        }
+        else
+        {
+            dev.index = static_cast<int>(i);
+            dev.name  = [devs[i].name UTF8String];
         }
         inv.devices.push_back(std::move(dev));
     }

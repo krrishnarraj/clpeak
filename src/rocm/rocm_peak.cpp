@@ -11,26 +11,49 @@
 #include <ostream>
 #include <utility>
 
+#if __has_include(<rocm-core/rocm_version.h>)
+#include <rocm-core/rocm_version.h>
+#endif
+
 static const char *hipErrStr(hipError_t r)
 {
   const char *s = hipGetErrorString(r);
   return s ? s : "unknown HIP error";
 }
 
-// Who the device is, as the runtime says -- its PCI address, which is what
-// links an AMD GPU across APIs, and its UUID, whose scheme is HIP's own --
-// and what it says of the hardware (include/common/hardware_link.h).  A
-// listing can ask it too.
-static void rocmIdentify(int index, const hipDeviceProp_t &props, logger::Identity &id,
-                         HardwareFacts &facts)
+// A HIP version number (major * 10000000 + minor * 100000 + patch) as
+// written: "7.2.53211", or "7.2" without the patch.
+static std::string hipVersionText(int v, bool withPatch)
 {
-  id.pciBus = xpupeak::pciBusText((unsigned)props.pciDomainID, (unsigned)props.pciBusID,
-                                  (unsigned)props.pciDeviceID, 0);
+  if (v < 10000000)
+    return v > 0 ? std::to_string(v) : std::string();
+  std::string out = std::to_string(v / 10000000) + "." + std::to_string((v / 100000) % 100);
+  if (withPatch)
+    out += "." + std::to_string(v % 100000);
+  return out;
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()).
+static DeviceDescription rocmDescribe(int index, const hipDeviceProp_t &props)
+{
+  DeviceDescription desc;
+  desc.name  = props.name;
+  desc.index = index;
+  desc.type  = DeviceType::Gpu;   // HIP's devices are GPUs
+
+  // Who the device is, as the runtime says -- its PCI address, which is what
+  // links an AMD GPU across APIs, and its UUID, whose scheme is HIP's own
+  // (include/common/hardware_link.h).
+  desc.identity.pciBus = xpupeak::pciBusText((unsigned)props.pciDomainID, (unsigned)props.pciBusID,
+                                             (unsigned)props.pciDeviceID, 0);
   hipDevice_t device;
   hipUUID uuid;
   if (hipDeviceGet(&device, index) == hipSuccess && hipDeviceGetUuid(&uuid, device) == hipSuccess)
-    id.uuid = xpupeak::uuidText(reinterpret_cast<const unsigned char *>(uuid.bytes));
+    desc.identity.uuid = xpupeak::uuidText(reinterpret_cast<const unsigned char *>(uuid.bytes));
 
+  // What it says of the hardware.
+  HardwareFacts &facts = desc.facts;
   facts.vendorId = xpupeak::pciIdText(0x1002);   // HIP's devices here are AMD's
   facts.arch = props.gcnArchName[0] ? std::string(props.gcnArchName) : std::string();
   facts.arch = facts.arch.substr(0, facts.arch.find(':'));   // "gfx942:sramecc+:xnack-"
@@ -43,6 +66,20 @@ static void rocmIdentify(int index, const hipDeviceProp_t &props, logger::Identi
   facts.integrated = props.integrated ? 1 : 0;
   // An APU's "device memory" is the system's.
   if (!props.integrated) facts.memoryBytes = props.totalGlobalMem;
+
+  // The path to it: the HIP runtime's version, and what HIP calls its
+  // driver's (on AMD the same HIP version, with its patch).
+  int v = 0;
+  if (hipRuntimeGetVersion(&v) == hipSuccess)
+    desc.software.apiVersion = hipVersionText(v, false);
+  v = 0;
+  if (hipDriverGetVersion(&v) == hipSuccess)
+    desc.software.driver = hipVersionText(v, true);
+
+  // What only HIP has, and what explains its kernels' numbers.
+  if (props.warpSize > 0)
+    desc.properties.push_back({"Wave size", std::to_string(props.warpSize)});
+  return desc;
 }
 
 RocmPeak::RocmPeak()
@@ -181,25 +218,13 @@ int RocmPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    logger::Identity identity;
-    HardwareFacts facts;
     hipDeviceProp_t props;
-    if (hipGetDeviceProperties(&props, idx) == hipSuccess)
-      rocmIdentify(idx, props, identity, facts);
-    DeviceDescription desc;
-    desc.name            = dev.info.deviceName;
-    desc.index           = idx;
-    desc.type            = dev.info.deviceType;
-    desc.software.driver = dev.info.driverVersion;
-    desc.properties      = {
-        {"Arch",  dev.info.archName},
-        {"HIP",   dev.info.runtimeVersion},
-        {"CUs",   std::to_string(dev.info.numCUs)},
-        {"Wave",  std::to_string(dev.info.warpSize)},
-        {"VRAM",  std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-    };
-    desc.identity        = identity;
-    desc.facts           = facts;
+    if (hipGetDeviceProperties(&props, idx) != hipSuccess)
+    {
+      log->note("ROCm: failed to read device " + std::to_string(idx) + "'s properties\n");
+      continue;
+    }
+    const DeviceDescription desc = rocmDescribe(idx, props);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -268,6 +293,19 @@ int RocmPeak::runAll()
   return 0;
 }
 
+// The SDK the build used: the ROCm release where rocm-core says it, else
+// the HIP version its headers carry (Windows' HIP SDK).
+std::string RocmPeak::buildSdk()
+{
+#if defined(ROCM_VERSION_MAJOR)
+  return "ROCm " + std::to_string(ROCM_VERSION_MAJOR) + "." + std::to_string(ROCM_VERSION_MINOR) +
+         "." + std::to_string(ROCM_VERSION_PATCH);
+#else
+  return "HIP " + std::to_string(HIP_VERSION_MAJOR) + "." + std::to_string(HIP_VERSION_MINOR);
+#endif
+}
+
+// The listing: --list-devices and the app's catalog.
 BackendInventory RocmPeak::enumerate()
 {
   BackendInventory inv;
@@ -287,13 +325,10 @@ BackendInventory RocmPeak::enumerate()
     if (hipGetDeviceProperties(&props, i) != hipSuccess)
       continue;
 
+    // The device as a run's beginDevice() describes it, so a listing reads
+    // and links like a run.
     InventoryDevice dev;
-    dev.index = i;
-    dev.name = props.name;
-    // Who it is, as a run's beginDevice() says it (rocmIdentify), so a
-    // listing links like a run.
-    dev.type = DeviceType::Gpu;
-    rocmIdentify(i, props, dev.identity, dev.facts);
+    static_cast<DeviceDescription &>(dev) = rocmDescribe(i, props);
     inv.devices.push_back(std::move(dev));
   }
 

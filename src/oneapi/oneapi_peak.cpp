@@ -6,6 +6,7 @@
 #include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
+#include <common/vocabulary.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -117,25 +118,54 @@ static std::vector<sycl::device> enumerateDevices()
   return out;
 }
 
-static const char *deviceTypeStr(const sycl::device &d)
+static DeviceType oneapiDeviceType(const sycl::device &d)
 {
-  if (d.is_gpu())         return "GPU";
-  if (d.is_cpu())         return "CPU";
-  if (d.is_accelerator()) return "Accelerator";
-  return "Other";
+  return d.is_gpu()           ? DeviceType::Gpu
+       : d.is_cpu()           ? DeviceType::Cpu
+       : d.is_accelerator()   ? DeviceType::Accelerator
+                              : DeviceType::Unknown;
 }
 
-// Who the device is, as SYCL's Intel extensions say -- its PCI address and
-// its UUID, where the device offers them -- and what it says of the hardware
-// (include/common/hardware_link.h).  A CPU device is the host CPU.  A
-// listing can ask it too.
-static void oneapiIdentify(const sycl::device &d, logger::Identity &id, HardwareFacts &facts)
+// The API under SYCL that reaches the device, as a NativeApi word: "" for a
+// backend that has none (the offload adapter).
+static std::string oneapiNativeApi(sycl::backend b)
 {
-  const DeviceType type = d.is_gpu()           ? DeviceType::Gpu
-                        : d.is_cpu()           ? DeviceType::Cpu
-                        : d.is_accelerator()   ? DeviceType::Accelerator
-                                               : DeviceType::Unknown;
-  id.host = type == DeviceType::Cpu;
+  using xpupeak::NativeApi;
+  switch (b)
+  {
+#if defined(SYCL_EXT_ONEAPI_BACKEND_LEVEL_ZERO) || defined(SYCL_BACKEND_LEVEL_ZERO)
+    case sycl::backend::ext_oneapi_level_zero: return xpupeak::toString(NativeApi::LevelZero);
+#endif
+    case sycl::backend::opencl:                return xpupeak::toString(NativeApi::Opencl);
+#if defined(SYCL_EXT_ONEAPI_BACKEND_CUDA)
+    case sycl::backend::ext_oneapi_cuda:       return xpupeak::toString(NativeApi::Cuda);
+#endif
+#if defined(SYCL_EXT_ONEAPI_BACKEND_HIP)
+    case sycl::backend::ext_oneapi_hip:        return xpupeak::toString(NativeApi::Hip);
+#endif
+#if defined(__LIBSYCL_MAJOR_VERSION) && __LIBSYCL_MAJOR_VERSION >= 8
+    case sycl::backend::ext_oneapi_native_cpu: return xpupeak::toString(NativeApi::NativeCpu);
+#endif
+    default:                                   return std::string();
+  }
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()).
+static DeviceDescription oneapiDescribe(int index, const sycl::device &d)
+{
+  DeviceDescription desc;
+  desc.index = index;
+  desc.type  = oneapiDeviceType(d);
+  try { desc.name = d.get_info<sycl::info::device::name>(); }
+  catch (const sycl::exception &) { desc.name = "<unknown>"; }
+
+  // Who the device is, as SYCL's Intel extensions say -- its PCI address and
+  // its UUID, where the device offers them (include/common/hardware_link.h).
+  // A CPU device is the host CPU.  Then what it says of the hardware.
+  DeviceIdentity &id = desc.identity;
+  HardwareFacts &facts = desc.facts;
+  id.host = desc.type == DeviceType::Cpu;
   try
   {
     if (d.has(sycl::aspect::ext_intel_pci_address))
@@ -154,14 +184,42 @@ static void oneapiIdentify(const sycl::device &d, logger::Identity &id, Hardware
     if (cus)
     {
       facts.computeUnits = cus;
-      facts.computeUnit  = xpupeak::computeUnitName(facts, type);
+      facts.computeUnit  = xpupeak::computeUnitName(facts, desc.type);
     }
     facts.clockMhz = (unsigned)d.get_info<sycl::info::device::max_clock_frequency>();
+#if defined(SYCL_EXT_ONEAPI_DEVICE_IS_INTEGRATED_GPU)
+    // A discrete GPU's memory is its own; an integrated one's is the
+    // system's, and a CPU device's too.
+    if (desc.type == DeviceType::Gpu)
+    {
+      facts.integrated = d.has(sycl::aspect::ext_oneapi_is_integrated_gpu) ? 1 : 0;
+      if (!facts.integrated)
+        facts.memoryBytes = d.get_info<sycl::info::device::global_mem_size>();
+    }
+#endif
   }
   catch (const sycl::exception &)
   {
     // What was read stands; a runtime may decline any of these.
   }
+
+  // The path to it: the API SYCL runs on, and that driver's version.
+  desc.software.nativeApi = oneapiNativeApi(d.get_backend());
+  try { desc.software.driver = d.get_info<sycl::info::device::driver_version>(); }
+  catch (const sycl::exception &) {}
+
+  // What only SYCL has, and what explains its kernels' numbers: the
+  // sub-group sizes the device offers (the largest is what they run at).
+  try
+  {
+    std::string sizes;
+    for (size_t n : d.get_info<sycl::info::device::sub_group_sizes>())
+      sizes += (sizes.empty() ? "" : ", ") + std::to_string(n);
+    if (!sizes.empty())
+      desc.properties.push_back({"Sub-group sizes", sizes});
+  }
+  catch (const sycl::exception &) {}
+  return desc;
 }
 
 bool OneapiPeak::initRuntime()
@@ -259,24 +317,7 @@ int OneapiPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    logger::Identity identity;
-    HardwareFacts facts;
-    oneapiIdentify(devices[idx], identity, facts);
-    DeviceDescription desc;
-    desc.name            = dev.info.deviceName;
-    desc.index           = idx;
-    desc.type            = dev.info.deviceType;
-    desc.software.driver = dev.info.driverVersion;
-    desc.properties      = {
-        {"Vendor",  dev.info.vendor},
-        {"Type",    deviceTypeStr(devices[idx])},
-        {"Backend", dev.info.backendName},
-        {"CUs",     std::to_string(dev.info.numCUs)},
-        {"SG",      std::to_string(dev.info.preferredSubGroupSize)},
-        {"VRAM",    std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-    };
-    desc.identity        = identity;
-    desc.facts           = facts;
+    const DeviceDescription desc = oneapiDescribe(idx, devices[idx]);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -304,6 +345,23 @@ int OneapiPeak::runAll()
   return 0;
 }
 
+// The compiler the build used ("DPC++ 2026.2.1"), from icpx's own version
+// (__INTEL_LLVM_COMPILER, year * 10000 + minor * 100 + update):
+// build.backends[].sdk.
+std::string OneapiPeak::buildSdk()
+{
+#if defined(__INTEL_LLVM_COMPILER)
+  const int v = __INTEL_LLVM_COMPILER;
+  std::string out = "DPC++ " + std::to_string(v / 10000) + "." + std::to_string((v / 100) % 100);
+  if (v % 100)
+    out += "." + std::to_string(v % 100);
+  return out;
+#else
+  return "";
+#endif
+}
+
+// The listing: --list-devices and the app's catalog.
 BackendInventory OneapiPeak::enumerate()
 {
   BackendInventory inv;
@@ -319,18 +377,10 @@ BackendInventory OneapiPeak::enumerate()
 
   for (int i = 0; i < (int)devs.size(); i++)
   {
+    // The device as a run's beginDevice() describes it, so a listing reads
+    // and links like a run.
     InventoryDevice d;
-    d.index = i;
-    try { d.name = devs[i].get_info<sycl::info::device::name>(); }
-    catch (...) { d.name = "<unknown>"; }
-    // Who it is and its type, as a run's beginDevice() says them
-    // (oneapiIdentify; the type as oneapi_device.cpp reads it), so a listing
-    // links like a run.
-    d.type = devs[i].is_gpu()           ? DeviceType::Gpu
-           : devs[i].is_cpu()           ? DeviceType::Cpu
-           : devs[i].is_accelerator()   ? DeviceType::Accelerator
-                                        : DeviceType::Unknown;
-    oneapiIdentify(devs[i], d.identity, d.facts);
+    static_cast<DeviceDescription &>(d) = oneapiDescribe(i, devs[i]);
     inv.devices.push_back(std::move(d));
   }
 

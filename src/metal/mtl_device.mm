@@ -43,17 +43,6 @@ bool MetalDevice::init(int devIndex)
     info.maxBufferLength              = (uint64_t)impl->device.maxBufferLength;
     info.maxThreadsPerThreadgroup     = (uint32_t)impl->device.maxThreadsPerThreadgroup.width;
 
-    NSOperatingSystemVersion v = [[NSProcessInfo processInfo] operatingSystemVersion];
-    {
-        std::stringstream ss;
-#if TARGET_OS_IPHONE
-        ss << "iOS " << v.majorVersion << "." << v.minorVersion << "." << v.patchVersion;
-#else
-        ss << "macOS " << v.majorVersion << "." << v.minorVersion << "." << v.patchVersion;
-#endif
-        info.osVersion = ss.str();
-    }
-
     // Probe Apple GPU family.  Apple7 = M1/A15 baseline for simdgroup_matrix;
     // Apple9 = M3/A17 generation where the bf16 path lights up.
     info.appleFamily = 0;
