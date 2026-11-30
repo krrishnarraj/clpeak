@@ -187,6 +187,7 @@ int usage(const char *why)
                  "usage: xpupeak-engine <xpupeak_ffi library> <catalog|launch> "
                  "[--set-onnx-library PATH] [--set-onnx-ep [!]NAME=PATH]... "
                  "[--set-onnx-winml PATH] [--set-litert-library PATH] "
+                 "[--set-webgpu-library PATH] "
                  "[-- run arguments]\n",
                  why);
     return 64;  // EX_USAGE
@@ -225,6 +226,8 @@ int xpupeak_engine_main(int argc, const char **argv)
             xpupeak_set_onnx_winml(1, v);
         else if (!std::strcmp(a, "--set-litert-library"))
             xpupeak_set_litert_library(v);
+        else if (!std::strcmp(a, "--set-webgpu-library"))
+            xpupeak_set_webgpu_library(v);
         else
             return usage((std::string("unknown option ") + a).c_str());
     }
@@ -246,6 +249,7 @@ int xpupeak_engine_main(int argc, const char **argv)
         doc += take(xpupeak_copy_backend_catalog_json(), "{\"backends\":[]}");
         doc += ",\"onnx\":" + take(xpupeak_copy_onnx_status_json(), "{}");
         doc += ",\"litert\":" + take(xpupeak_copy_litert_status_json(), "{}");
+        doc += ",\"webgpu\":" + take(xpupeak_copy_webgpu_status_json(), "{}");
         doc += "}";
         sink.emit(doc.c_str());
         endProcess(0);

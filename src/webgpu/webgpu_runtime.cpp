@@ -15,6 +15,9 @@ static WebgpuRuntime g_rt;
 static bool g_loaded = false;
 static bool g_attempted = false;
 static std::string g_loadError;
+// --webgpu-lib / xpupeak_set_webgpu_library: what was last asked for, and
+// what is in effect -- the same until a runtime has loaded, fixed after.
+static std::string g_requested;
 static std::string g_override;
 
 static bool resolveApi(void *lib, WebgpuRuntime &rt, const char *what)
@@ -126,11 +129,43 @@ static void loadRuntime()
 void webgpuSetLibraryOverride(const std::string &path)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
+  g_requested = path;
+  // Once a runtime has loaded, the choice waits for the next start
+  // (webgpuRuntimeStatus().pending); until then it applies at the next
+  // webgpuRuntime().
   if (g_loaded || path == g_override)
     return;
   g_override = path;
   g_attempted = false;
   g_loadError.clear();
+}
+
+WebgpuRuntimeStatus webgpuRuntimeStatus()
+{
+  WebgpuRuntimeStatus st;
+  if (const WebgpuRuntime *rt = webgpuRuntime())
+  {
+    st.available = true;
+    st.implementation = rt->implementation;
+    st.version = rt->version;
+    st.path = rt->path;
+  }
+  else
+  {
+    st.error = webgpuLoadDiagnostic();
+    if (st.error.empty())
+      st.error = "WebGPU library not found";
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  // The loaded file named by another spelling -- or named now, where the
+  // default search found it -- is no change.
+  if (g_loaded && g_requested != g_override &&
+      !(!g_requested.empty() && xpupeak::sameModulePath(g_requested, g_rt.path)))
+  {
+    st.pending = true;
+    st.pendingPath = g_requested;
+  }
+  return st;
 }
 
 std::string webgpuLoadDiagnostic()

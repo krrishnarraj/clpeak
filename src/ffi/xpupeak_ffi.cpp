@@ -28,7 +28,7 @@
 #include <litert/litert_peak.h>  // litertSetLibraryOverride / litertRuntimeStatus
 #endif
 #ifdef ENABLE_WEBGPU
-#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride
+#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride / webgpuRuntimeStatus
 #endif
 
 #include <atomic>
@@ -249,6 +249,36 @@ void xpupeak_set_litert_library(const char *path)
 {
 #ifdef ENABLE_LITERT
     litertSetLibraryOverride(path ? path : "");
+#else
+    (void)path;
+#endif
+}
+
+char *xpupeak_copy_webgpu_status_json(void)
+{
+#ifdef ENABLE_WEBGPU
+    const WebgpuRuntimeStatus st = webgpuRuntimeStatus();
+    std::string json = "{\"builtIn\":true,\"available\":";
+    json += st.available ? "true" : "false";
+    json += ",\"implementation\":\"" + jsonEscape(st.implementation) + "\"";
+    json += ",\"version\":\"" + jsonEscape(st.version) + "\"";
+    json += ",\"path\":\"" + jsonEscape(st.path) + "\"";
+    json += ",\"error\":\"" + jsonEscape(st.error) + "\"";
+    if (st.pending)
+        json += ",\"pendingRuntime\":{\"path\":\"" + jsonEscape(st.pendingPath) + "\"}";
+    json += "}";
+    return copyString(json);
+#else
+    return copyString(
+        "{\"builtIn\":false,\"available\":false,\"implementation\":\"\","
+        "\"version\":\"\",\"path\":\"\",\"error\":\"WebGPU backend not built in\"}");
+#endif
+}
+
+void xpupeak_set_webgpu_library(const char *path)
+{
+#ifdef ENABLE_WEBGPU
+    webgpuSetLibraryOverride(path ? path : "");
 #else
     (void)path;
 #endif

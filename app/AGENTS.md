@@ -390,8 +390,10 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   setup and, dimmed beneath it, the inactive "Next launch" one with the
   note that it takes effect then.
   There is no in-app relaunch: the old process's exit, with everything the
-  backends had loaded, was slow and visible.  LiteRT's library works the
-  same way (`LitertStatus.pendingPath`).  On iOS the picker is
+  backends had loaded, was slow and visible.  LiteRT's and WebGPU's
+  libraries work the same way (`LitertStatus.pendingPath`,
+  `WebgpuStatus.pendingPath`); WebGPU's card shows only where the build has
+  the backend (`WebgpuStatus.builtIn`), which today is desktop.  On iOS the picker is
   replaced by "Built into the app": ONNX Runtime is statically linked there
   (Apple's pod is a static framework and iOS will not dlopen another), which
   `OnnxStatus.linkedIn` reports.

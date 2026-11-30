@@ -13,6 +13,7 @@ shared library / Apple framework.
   the run's `conditions`: the power source, Android's battery saver), the
   runtime setters:
   `xpupeak_set_onnx_library` / `_ep_libraries` / `_winml`, `xpupeak_set_litert_*`,
+  `xpupeak_set_webgpu_library`,
   each with a `xpupeak_copy_*_status_json`). There is no saved-result
   loader: result files are JSON in the shape the GUI renders, so it reads them
   with `dart:convert` and history survives a native library that won't load

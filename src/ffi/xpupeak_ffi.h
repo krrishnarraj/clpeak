@@ -141,6 +141,23 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_litert_npu_stage_dir(const char *dir);
 // backend not built in"} without the backend.
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_litert_status_json(void);
 
+// The same for WebGPU: which webgpu.h implementation to load (absolute path,
+// or NULL/"" to search the conventional names: libwebgpu, wgpu-native,
+// Dawn).  Between runs only; a no-op on a build without the backend.  The
+// library is fixed for the process by the first one that loads, as LiteRT's
+// is: a later choice loads at the next start.
+XPUPEAK_FFI_EXPORT void xpupeak_set_webgpu_library(const char *path);
+
+// State of the WebGPU runtime, for a settings screen:
+//   {"builtIn":true,"available":bool,"implementation":str,"version":str,
+//    "path":str,"error":str,"pendingRuntime"?:{"path":str}}
+// `implementation` and `version` are what the library says of itself
+// ("wgpu-native", "29.0.1.1"), empty where it says nothing -- webgpu.h has
+// no query for either.  `pendingRuntime` as for LiteRT.  Without the
+// backend, {"builtIn":false,"available":false,"error":"WebGPU backend not
+// built in"}, which a settings screen reads as nothing to offer.
+XPUPEAK_FFI_EXPORT char *xpupeak_copy_webgpu_status_json(void);
+
 // ---- Event stream -------------------------------------------------------------
 
 // Every run event arrives as one malloc'd UTF-8 JSON document.  OWNERSHIP
@@ -293,12 +310,13 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_host_facts(const char *json);
 // the same name, applied before anything loads:
 //   --set-onnx-library PATH   --set-onnx-ep [!]NAME=PATH (one per library)
 //   --set-onnx-winml PATH (switches the catalog on; PATH may be "")
-//   --set-litert-library PATH
+//   --set-litert-library PATH   --set-webgpu-library PATH
 // Modes:
 //   catalog  writes one line to stdout,
 //              {"t":"catalog","catalog":<xpupeak_copy_backend_catalog_json>,
 //               "onnx":<xpupeak_copy_onnx_status_json>,
-//               "litert":<xpupeak_copy_litert_status_json>}
+//               "litert":<xpupeak_copy_litert_status_json>,
+//               "webgpu":<xpupeak_copy_webgpu_status_json>}
 //            the statuses as that enumeration left them.
 //   launch   xpupeak_launch() with the argv after `--` (no program name),
 //            each event one line of stdout, ending with `done`.  A "cancel"

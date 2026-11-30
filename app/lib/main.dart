@@ -41,6 +41,7 @@ Future<void> main() async {
   engine.setOnnxWinml(
       enabled: settings.onnxWinml, path: settings.onnxWinmlPath);
   engine.setLitertLibrary(settings.litertLibraryPath);
+  engine.setWebgpuLibrary(settings.webgpuLibraryPath);
   if (Platform.isAndroid) {
     // An APK carrying more than one vendor's NPU shims needs a directory
     // per vendor for LiteRT to choose by; the backend stages links there.

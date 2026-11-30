@@ -46,6 +46,9 @@ typedef _SetLitertLib = void Function(Pointer<Utf8> path);
 typedef _SetLitertStageNative = Void Function(Pointer<Utf8> dir);
 typedef _SetLitertStage = void Function(Pointer<Utf8> dir);
 typedef _LitertStatusNative = Pointer<Utf8> Function();
+typedef _SetWebgpuLibNative = Void Function(Pointer<Utf8> path);
+typedef _SetWebgpuLib = void Function(Pointer<Utf8> path);
+typedef _WebgpuStatusNative = Pointer<Utf8> Function();
 
 /// Thin, manual dart:ffi bindings over the 15 xpupeak_* symbols.
 class XpuPeakBindings {
@@ -84,7 +87,13 @@ class XpuPeakBindings {
                 'xpupeak_set_litert_npu_stage_dir'),
         _litertStatus =
             lib.lookupFunction<_LitertStatusNative, _LitertStatusNative>(
-                'xpupeak_copy_litert_status_json');
+                'xpupeak_copy_litert_status_json'),
+        _setWebgpuLibrary =
+            lib.lookupFunction<_SetWebgpuLibNative, _SetWebgpuLib>(
+                'xpupeak_set_webgpu_library'),
+        _webgpuStatus =
+            lib.lookupFunction<_WebgpuStatusNative, _WebgpuStatusNative>(
+                'xpupeak_copy_webgpu_status_json');
 
   factory XpuPeakBindings.open() => XpuPeakBindings._(openXpuPeakLibrary());
 
@@ -103,6 +112,8 @@ class XpuPeakBindings {
   final _SetLitertLib _setLitertLibrary;
   final _SetLitertStage _setLitertNpuStageDir;
   final _LitertStatusNative _litertStatus;
+  final _SetWebgpuLib _setWebgpuLibrary;
+  final _WebgpuStatusNative _webgpuStatus;
 
   /// Whether the app is on screen (xpupeak_set_on_screen): while it is not,
   /// a run in this process waits at its next boundary between readings,
@@ -239,6 +250,26 @@ class XpuPeakBindings {
     final json = takeString(_litertStatus());
     if (json == null) return const LitertStatus.unavailable('no response');
     return LitertStatus.fromJson(jsonDecode(json) as Map<String, dynamic>);
+  }
+
+  /// The same for WebGPU: which webgpu.h implementation the backend loads,
+  /// ahead of the conventional names (libwebgpu, wgpu-native, Dawn).  Same
+  /// contract as [setLitertLibrary].
+  void setWebgpuLibrary(String path) {
+    final ptr = path.toNativeUtf8();
+    try {
+      _setWebgpuLibrary(ptr);
+    } finally {
+      malloc.free(ptr);
+    }
+  }
+
+  /// Which WebGPU implementation is loaded, or why none is — see
+  /// [WebgpuStatus].
+  WebgpuStatus webgpuStatus() {
+    final json = takeString(_webgpuStatus());
+    if (json == null) return const WebgpuStatus.unavailable('no response');
+    return WebgpuStatus.fromJson(jsonDecode(json) as Map<String, dynamic>);
   }
 
 }
@@ -427,6 +458,58 @@ class LitertStatus {
     final pending = m['pendingRuntime'] as Map<String, dynamic>?;
     return LitertStatus(
       available: m['available'] as bool? ?? false,
+      version: m['version'] as String? ?? '',
+      path: m['path'] as String? ?? '',
+      error: m['error'] as String? ?? '',
+      pendingPath: pending == null ? null : pending['path'] as String? ?? '',
+    );
+  }
+}
+
+/// State of the WebGPU runtime, as xpupeak_copy_webgpu_status_json() reports
+/// it.
+class WebgpuStatus {
+  const WebgpuStatus({
+    required this.builtIn,
+    required this.available,
+    required this.implementation,
+    required this.version,
+    required this.path,
+    required this.error,
+    this.pendingPath,
+  });
+
+  /// Before anything has been read: built in as far as anyone knows.
+  const WebgpuStatus.unavailable(this.error)
+      : builtIn = true,
+        available = false,
+        implementation = '',
+        version = '',
+        path = '',
+        pendingPath = null;
+
+  /// The build has the WebGPU backend at all; without it there is no
+  /// library to choose.
+  final bool builtIn;
+  final bool available;
+
+  /// What the library says it is ("wgpu-native") and its version, empty
+  /// where it says nothing -- webgpu.h has no query for either.
+  final String implementation;
+  final String version;
+  final String path; // what was loaded
+  final String error; // populated only when !available
+
+  /// A library chosen since this one loaded, which loads the next time
+  /// XpuPeak starts ('' = the default search); null when nothing waits.
+  final String? pendingPath;
+
+  factory WebgpuStatus.fromJson(Map<String, dynamic> m) {
+    final pending = m['pendingRuntime'] as Map<String, dynamic>?;
+    return WebgpuStatus(
+      builtIn: m['builtIn'] as bool? ?? true,
+      available: m['available'] as bool? ?? false,
+      implementation: m['implementation'] as String? ?? '',
       version: m['version'] as String? ?? '',
       path: m['path'] as String? ?? '',
       error: m['error'] as String? ?? '',

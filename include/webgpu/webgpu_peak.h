@@ -225,5 +225,21 @@ void webgpuSetLibraryOverride(const std::string &path);
 // Why the runtime failed to load, ready to show a user; empty when loaded.
 std::string webgpuLoadDiagnostic();
 
+// What a settings screen needs to say about the runtime in one place.  Loads
+// the runtime if nothing has tried yet.
+struct WebgpuRuntimeStatus
+{
+  bool available = false;
+  std::string implementation;  // "wgpu-native"; empty where the library does not say
+  std::string version;         // the implementation's own, where it says
+  std::string path;            // what was loaded
+  std::string error;           // populated only when !available
+  // A library chosen after the runtime loaded, which loads at the next start:
+  // `pendingPath` empty for the default search.
+  bool pending = false;
+  std::string pendingPath;
+};
+WebgpuRuntimeStatus webgpuRuntimeStatus();
+
 #endif // ENABLE_WEBGPU
 #endif // WEBGPU_PEAK_H

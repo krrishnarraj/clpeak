@@ -40,7 +40,7 @@ abstract interface class XpuPeakEngine {
   }
 
   /// Whether the runtime setup (the ONNX Runtime library and Windows ML, the
-  /// LiteRT library) is fixed for this app launch once a runtime has loaded
+  /// LiteRT and WebGPU libraries) is fixed for this app launch once a runtime has loaded
   /// -- true in-process (src/onnx/onnx_runtime.h), where a later choice waits
   /// for the next launch.  An engine process loads it fresh every time.
   bool get runtimeFixedOnceLoaded;
@@ -51,6 +51,7 @@ abstract interface class XpuPeakEngine {
 
   OnnxStatus onnxStatus();
   LitertStatus litertStatus();
+  WebgpuStatus webgpuStatus();
 
   // The runtime setup, as XpuPeakBindings documents each; between runs only.
   void setOnnxLibrary(String path);
@@ -58,6 +59,7 @@ abstract interface class XpuPeakEngine {
   void setOnnxWinml({required bool enabled, required String path});
   void setLitertLibrary(String path);
   void setLitertNpuStageDir(String dir);
+  void setWebgpuLibrary(String path);
 
   /// What only the app can read of the state a run starts in -- on a phone,
   /// its power source and battery saver (HostFacts) -- for the
@@ -118,6 +120,12 @@ class InProcessEngine implements XpuPeakEngine {
   void setLitertNpuStageDir(String dir) => _bindings.setLitertNpuStageDir(dir);
 
   @override
+  WebgpuStatus webgpuStatus() => _bindings.webgpuStatus();
+
+  @override
+  void setWebgpuLibrary(String path) => _bindings.setWebgpuLibrary(path);
+
+  @override
   void setHostFacts(Map<String, Object> facts) =>
       _bindings.setHostFacts(facts);
 
@@ -144,10 +152,12 @@ class ChildProcessEngine implements XpuPeakEngine {
   bool _onnxWinml = false;
   String _onnxWinmlPath = '';
   String _litertLibrary = '';
+  String _webgpuLibrary = '';
 
   // What the last catalog's process loaded; nothing until the first lands.
   OnnxStatus _onnx = const OnnxStatus.unavailable('');
   LitertStatus _litert = const LitertStatus.unavailable('');
+  WebgpuStatus _webgpu = const WebgpuStatus.unavailable('');
 
   @override
   bool get runtimeFixedOnceLoaded => false;
@@ -160,6 +170,7 @@ class ChildProcessEngine implements XpuPeakEngine {
           ...['--set-onnx-ep', '${l.implicit ? '!' : ''}${l.name}=${l.path}'],
         if (_onnxWinml) ...['--set-onnx-winml', _onnxWinmlPath],
         if (_litertLibrary.isNotEmpty) ...['--set-litert-library', _litertLibrary],
+        if (_webgpuLibrary.isNotEmpty) ...['--set-webgpu-library', _webgpuLibrary],
         if (run.isNotEmpty) ...['--', ...run],
       ];
 
@@ -184,6 +195,8 @@ class ChildProcessEngine implements XpuPeakEngine {
             doc['onnx'] as Map<String, dynamic>? ?? const {});
         _litert = LitertStatus.fromJson(
             doc['litert'] as Map<String, dynamic>? ?? const {});
+        _webgpu = WebgpuStatus.fromJson(
+            doc['webgpu'] as Map<String, dynamic>? ?? const {});
         return doc['catalog'] as Map<String, dynamic>? ??
             const {'backends': []};
       }
@@ -217,6 +230,12 @@ class ChildProcessEngine implements XpuPeakEngine {
   /// Android only; an engine process never runs there.
   @override
   void setLitertNpuStageDir(String dir) {}
+
+  @override
+  WebgpuStatus webgpuStatus() => _webgpu;
+
+  @override
+  void setWebgpuLibrary(String path) => _webgpuLibrary = path;
 
   /// Nothing to hand on: an engine process reads the power state itself,
   /// and the setter is not forwarded to it.

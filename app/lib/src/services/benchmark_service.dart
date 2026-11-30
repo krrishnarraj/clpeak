@@ -220,6 +220,9 @@ class BenchmarkService extends ChangeNotifier {
   /// Which LiteRT the backend has loaded, or why none is.
   LitertStatus litertStatus() => _engine.litertStatus();
 
+  /// Which WebGPU implementation the backend has loaded, or why none is.
+  WebgpuStatus webgpuStatus() => _engine.webgpuStatus();
+
   /// Whether a runtime choice waits for the next launch once a runtime has
   /// loaded ([XpuPeakEngine.runtimeFixedOnceLoaded]); on desktop it applies
   /// to the next enumeration and run instead.
@@ -233,6 +236,16 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     final fixed = _runtimeFixed(_engine.litertStatus().available);
     _engine.setLitertLibrary(path);
+    if (!fixed) await reloadCatalog();
+  }
+
+  /// Point the WebGPU backend at a library, as [setLitertLibrary] does.
+  Future<void> setWebgpuLibrary(String path) async {
+    if (isRunning) return;
+    await _catalogFlight;
+    if (isRunning) return;
+    final fixed = _runtimeFixed(_engine.webgpuStatus().available);
+    _engine.setWebgpuLibrary(path);
     if (!fixed) await reloadCatalog();
   }
 

@@ -6,8 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ffi/xpupeak_bindings.dart' show OnnxEpLibrary;
 
-/// App settings: the theme mode, which ONNX Runtime and LiteRT libraries the
-/// two backends load, whether runs record verbose diagnostics -- and, kept
+/// App settings: the theme mode, which ONNX Runtime, LiteRT and WebGPU
+/// libraries those backends load, whether runs record verbose diagnostics -- and, kept
 /// with them, the runs opened last, which the sidebar lists.
 ///
 /// Loaded synchronously from an already-read [SharedPreferences] so main()
@@ -24,6 +24,7 @@ class SettingsService extends ChangeNotifier {
         _onnxWinml = _prefs.getBool(_onnxWinmlKey) ?? false,
         _onnxWinmlPath = _prefs.getString(_onnxWinmlPathKey) ?? '',
         _litertLibraryPath = _prefs.getString(_litertLibKey) ?? '',
+        _webgpuLibraryPath = _prefs.getString(_webgpuLibKey) ?? '',
         _verbose = _prefs.getBool(_verboseKey) ?? false,
         _recentRunIds = List.unmodifiable(
             (_prefs.getStringList(_recentRunsKey) ?? const <String>[])
@@ -38,6 +39,7 @@ class SettingsService extends ChangeNotifier {
   static const _onnxWinmlKey = 'onnxWinml';
   static const _onnxWinmlPathKey = 'onnxWinmlPath';
   static const _litertLibKey = 'litertLibraryPath';
+  static const _webgpuLibKey = 'webgpuLibraryPath';
   static const _verboseKey = 'verbose';
   static const _recentRunsKey = 'recentRuns';
 
@@ -89,6 +91,11 @@ class SettingsService extends ChangeNotifier {
   /// conventional one, or empty.
   String _litertLibraryPath;
   String get litertLibraryPath => _litertLibraryPath;
+
+  /// And for WebGPU: a webgpu.h implementation (wgpu-native, Dawn) to load
+  /// ahead of the conventional names, or empty.
+  String _webgpuLibraryPath;
+  String get webgpuLibraryPath => _webgpuLibraryPath;
 
   /// Pass `--verbose` to every run: the saved document (and so the exported
   /// file) then carries the backends' debug output, the device inventory and
@@ -188,6 +195,17 @@ class SettingsService extends ChangeNotifier {
       await _prefs.remove(_litertLibKey);
     } else {
       await _prefs.setString(_litertLibKey, path);
+    }
+  }
+
+  Future<void> setWebgpuLibraryPath(String path) async {
+    if (path == _webgpuLibraryPath) return;
+    _webgpuLibraryPath = path;
+    notifyListeners();
+    if (path.isEmpty) {
+      await _prefs.remove(_webgpuLibKey);
+    } else {
+      await _prefs.setString(_webgpuLibKey, path);
     }
   }
 }

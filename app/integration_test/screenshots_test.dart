@@ -91,6 +91,14 @@ class _StubBindings implements XpuPeakBindings {
   OnnxStatus onnxStatus() => const OnnxStatus.unavailable('screenshot');
 
   @override
+  void setWebgpuLibrary(String path) {}
+
+  // No WebGPU backend in these builds: the settings screen offers no card.
+  @override
+  WebgpuStatus webgpuStatus() =>
+      WebgpuStatus.fromJson(const {'builtIn': false});
+
+  @override
   void setLitertLibrary(String path) {}
 
   @override

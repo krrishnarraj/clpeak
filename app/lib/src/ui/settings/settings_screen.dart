@@ -13,8 +13,8 @@ import '../../services/settings_service.dart';
 import '../../theme/xpupeak_theme.dart';
 import '../common/kit.dart';
 
-/// Appearance, which ONNX Runtime and LiteRT libraries the two backends
-/// measure, and whether runs record verbose diagnostics.
+/// Appearance, which ONNX Runtime, LiteRT and WebGPU libraries those
+/// backends measure, and whether runs record verbose diagnostics.
 ///
 /// The runtime picker is the reason this screen exists.  Unlike every other
 /// backend, ONNX has no single driver on a machine: NPU vendors ship their own
@@ -26,8 +26,9 @@ import '../common/kit.dart';
 /// that is saved for the next launch, and the panel shows both — the runtime
 /// active now, and the one the next launch loads.  On desktop every
 /// enumeration and run is a new engine process, so a change applies to the
-/// next one ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's library
-/// works the same way.  Plugin libraries stay live.
+/// next one ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's and
+/// WebGPU's libraries work the same way; WebGPU's section shows only in a
+/// build with that backend.  Plugin libraries stay live.
 ///
 /// The verbose switch is how a problem on a phone reaches a maintainer: with
 /// it on, the saved document carries the backends' debug output, the device
@@ -43,6 +44,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   OnnxStatus? _onnx;
   LitertStatus? _litert;
+  WebgpuStatus? _webgpu;
   BenchmarkService? _service;
   VoidCallback? _catalogListener;
   bool _lastLoading = false;
@@ -88,6 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _onnx = service.onnxStatus();
       _litert = service.litertStatus();
+      _webgpu = service.webgpuStatus();
     });
   }
 
@@ -98,19 +101,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _applyLibrary(_Runtime which, String path) async {
     final settings = context.read<SettingsService>();
     final service = context.read<BenchmarkService>();
-    if (which == _Runtime.onnx) {
-      await settings.setOnnxLibraryPath(path);
-    } else {
-      await settings.setLitertLibraryPath(path);
-    }
+    await switch (which) {
+      _Runtime.onnx => settings.setOnnxLibraryPath(path),
+      _Runtime.litert => settings.setLitertLibraryPath(path),
+      _Runtime.webgpu => settings.setWebgpuLibraryPath(path),
+    };
     if (!mounted) return;
     // Async since catalog loads off-thread; refresh the status after the
     // re-enumeration lands.
-    if (which == _Runtime.onnx) {
-      await service.setOnnxLibrary(path);
-    } else {
-      await service.setLitertLibrary(path);
-    }
+    await switch (which) {
+      _Runtime.onnx => service.setOnnxLibrary(path),
+      _Runtime.litert => service.setLitertLibrary(path),
+      _Runtime.webgpu => service.setWebgpuLibrary(path),
+    };
     if (!mounted) return;
     _refreshOnnx();
   }
@@ -383,6 +386,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onReset: () => _resetLibrary(_Runtime.litert),
               ),
             ),
+            if (_webgpu?.builtIn ?? false)
+              _Section(
+                label: 'WebGPU',
+                child: _RuntimeCard(
+                  view: _RuntimeView.webgpu(_webgpu, perLaunch: perLaunch),
+                  savedPath: settings.webgpuLibraryPath,
+                  locked: running,
+                  onPick: () => _pickLibrary(_Runtime.webgpu),
+                  onReset: () => _resetLibrary(_Runtime.webgpu),
+                ),
+              ),
             _Section(
               label: 'Diagnostics',
               note: 'Off by default. When on, saved runs include debug '
@@ -546,7 +560,8 @@ class _AppearanceCard extends StatelessWidget {
 /// Which loadable runtime a picker row is about.
 enum _Runtime {
   onnx('onnxruntime'),
-  litert('litert');
+  litert('litert'),
+  webgpu('webgpu');
 
   const _Runtime(this.dirName);
 
@@ -700,6 +715,31 @@ class _RuntimeView {
         fixedHint: 'Bundled with the app; iOS loads nothing else.',
         next: s?.pendingPath == null ? null : _NextLaunch(path: s!.pendingPath!),
       );
+
+  factory _RuntimeView.webgpu(WebgpuStatus? s, {required bool perLaunch}) {
+    // Named only where the library says what it is (wgpu-native does).
+    final named = s == null || s.implementation.isEmpty
+        ? 'WebGPU'
+        : [s.implementation, if (s.version.isNotEmpty) s.version].join(' ');
+    return _RuntimeView(
+      known: s != null,
+      available: s?.available ?? false,
+      fixed: false,
+      title: s == null
+          ? 'Checking…'
+          : s.available
+              ? named
+              : 'No runtime loaded',
+      path: s?.path ?? '',
+      error: s?.error ?? '',
+      hint: 'Any webgpu.h implementation: wgpu-native or Dawn. Without a '
+          'choice, the first of libwebgpu, wgpu-native and Dawn found on '
+          'the system paths.'
+          '${perLaunch ? ' Set once per launch, like ONNX Runtime.' : ''}',
+      fixedHint: '',
+      next: s?.pendingPath == null ? null : _NextLaunch(path: s!.pendingPath!),
+    );
+  }
 }
 
 /// A status dot: filled in [color] for a runtime that loaded or a provider
