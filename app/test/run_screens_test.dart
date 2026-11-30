@@ -26,6 +26,7 @@ import 'package:xpupeak/src/services/run_history_store.dart';
 import 'package:xpupeak/src/services/settings_service.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:xpupeak/src/ui/app.dart';
+import 'package:xpupeak/src/ui/common/format.dart';
 import 'package:xpupeak/src/ui/dashboard/processor_groups.dart';
 import 'package:xpupeak/src/ui/run_config/run_config_screen.dart';
 
@@ -36,35 +37,48 @@ import 'finders.dart';
 final Map<String, dynamic> _catalogJson = {
   'backends': [
     _backend('Metal', 'metal', [
-      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0'),
+      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0', sw: {'api_version': '4'}),
     ]),
     _backend('Vulkan', 'vulkan', [
-      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0'),
+      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0', sw: {
+        'api_version': '1.4.359',
+        'implementation': 'KosmicKrisp',
+        'native_api': 'metal',
+        'driver': '26.2.99',
+      }),
     ]),
     _backend('OpenCL', 'opencl', [
       _device(0, 'Apple M1 Pro', 'gpu', 'gpu0',
-          cu: 16, mhz: 1000, mem: 26800603136),
+          cu: 16,
+          mhz: 1000,
+          mem: 26800603136,
+          sw: {'api_version': '1.2', 'driver': '1.2 1.0'}),
     ], platform: 'Apple'),
     _backend('CPU', 'cpu', [
       _device(0, 'Apple M1 Pro', 'cpu', 'cpu0', cu: 10, mem: 34359738368),
     ]),
     _backend('CoreML', 'coreml', [
-      _device(0, 'Apple Neural Engine', 'npu', 'npu0'),
-      _device(1, 'GPU via Core ML (Apple M1 Pro)', 'gpu', 'gpu0'),
-      _device(2, 'CPU via Core ML', 'cpu', 'cpu0'),
+      _device(0, 'Apple Neural Engine', 'npu', 'npu0',
+          sw: {'accelerator': 'neural_engine'}),
+      _device(1, 'GPU via Core ML (Apple M1 Pro)', 'gpu', 'gpu0',
+          sw: {'accelerator': 'gpu'}),
+      _device(2, 'CPU via Core ML', 'cpu', 'cpu0', sw: {'accelerator': 'cpu'}),
     ]),
     {
       'name': 'LiteRT',
       'flag': 'litert',
       'available': false,
       'reason': 'LiteRT library (libLiteRt) not found',
-      'platforms': [],
+      'devices': [],
     },
     _backend('ONNX', 'onnx', [
-      _device(0, 'Apple CoreML (Neural Engine)', 'npu', 'npu0'),
-      _device(1, 'ONNX Runtime CPU', 'cpu', 'cpu0'),
+      _device(0, 'Apple CoreML (Neural Engine)', 'npu', 'npu0',
+          sw: {'provider': 'CoreMLExecutionProvider', 'version': '1.31.0'}),
+      _device(1, 'ONNX Runtime CPU', 'cpu', 'cpu0',
+          sw: {'provider': 'CPUExecutionProvider', 'version': '1.31.0'}),
     ]),
   ],
+  'system': {'memory_bytes': 34359738368},
   'packages': [
     {'id': 'pkg0', 'kind': 'soc', 'vendor': 'apple', 'name': 'Apple M1 Pro'},
   ],
@@ -127,12 +141,16 @@ Map<String, dynamic> _backend(
 
 Map<String, dynamic> _device(int index, String name, String type,
         String processor,
-        {int cu = 0, int mhz = 0, int mem = 0}) =>
+        {int cu = 0,
+        int mhz = 0,
+        int mem = 0,
+        Map<String, String> sw = const {}}) =>
     {
       'device_index': index,
       'name': name,
       'type': type,
       'processor': processor,
+      if (sw.isNotEmpty) 'software': sw,
       if (cu > 0 || mhz > 0 || mem > 0)
         'facts': {
           if (cu > 0) 'compute_units': cu,
@@ -279,7 +297,7 @@ class _PinnedService extends BenchmarkService {
 /// backends.
 RunDocument _liveDocument() => RunDocument()
   ..runFor('Metal', 'Metal', 'Apple M1 Pro', 0)
-  ..runFor('CoreML', 'Core ML', 'Apple Neural Engine', 0);
+  ..runFor('CoreML', 'CoreML', 'Apple Neural Engine', 0);
 
 const _desktop = Size(1280, 860);
 const _phone = Size(390, 844);
@@ -325,26 +343,46 @@ void main() {
   test('the catalog groups by processor, then by kind where unlinked', () {
     final catalog = BackendCatalog.fromJson(_catalogJson);
     final groups = groupDevices(catalog);
+    // The processor's label and facts line (device_text.dart), the label
+    // in capitals.
     expect([for (final g in groups) g.label],
         ['CPU · 10 CORES', 'GPU · 16 CORES', 'NPU · 16 CORES']);
-    expect(groups[0].facts, '8P + 2E · arm64 · AMX');
-    expect(groups[1].facts, 'Apple7 · 1.0 GHz · integrated');
+    expect(groups[0].facts, '8P + 2E · arm64 · AMX · 32.0 GB');
+    expect(groups[1].facts, 'integrated · Apple7 · 1.0 GHz');
     expect(groups[2].facts, 'in Apple M1 Pro');
     expect([for (final d in groups[1].devices) d.backend.name],
         ['Metal', 'Vulkan', 'OpenCL', 'CoreML']);
-    // A device's line says what its card does not.
-    expect(deviceDetail(groups[1].devices[1], groups[1]), '');
-    expect(deviceDetail(groups[1].devices[2], groups[1]),
-        '16 CU · 1000 MHz · 25.0 GB');
-    expect(deviceDetail(groups[1].devices[3], groups[1]),
-        'GPU via Core ML (Apple M1 Pro)');
+    // Each device's line is its software path: never its name, the
+    // hardware (OpenCL's own facts) or the driver.
+    expect([for (final d in groups[1].devices) d.line], [
+      'Metal 4',
+      'Vulkan 1.4.359 · KosmicKrisp on Metal',
+      'OpenCL 1.2 · Apple',
+      'GPU',
+    ]);
+    expect([for (final d in groups[0].devices) d.line],
+        ['', 'CPU', 'ONNX Runtime 1.31.0 · CPU provider']);
+    expect([for (final d in groups[2].devices) d.line],
+        ['Neural Engine', 'ONNX Runtime 1.31.0 · CoreML provider']);
+    // OpenCL's device names its platform's index for RunConfig.
+    expect(groups[1].devices[2].ref, (platformIndex: 0, deviceIndex: 0));
 
-    // An older library lists no hardware: one card per kind, unnamed.
+    // An older library lists no hardware: one card per kind, unnamed, so
+    // each row names its device.
     final old = BackendCatalog.fromJson({'backends': _catalogJson['backends']});
     final byKind = groupDevices(old);
     expect([for (final g in byKind) g.label],
         ['GPU · 4 DEVICES', 'CPU · 3 DEVICES', 'NPU · 2 DEVICES']);
     expect(byKind.every((g) => g.name == null), isTrue);
+    expect(byKind[0].devices[0].line, 'Apple M1 Pro · Metal 4');
+  });
+
+  test("a card's capitals keep an abbreviation's plural", () {
+    expect(capitals('CPU · 10 cores'), 'CPU · 10 CORES');
+    expect(capitals('GPU · 30 SMs'), 'GPU · 30 SMs');
+    expect(capitals('GPU · 16 CUs'), 'GPU · 16 CUs');
+    expect(capitals('NPU · 1 core'), 'NPU · 1 CORE');
+    expect(capitals('Accelerator · 2 units'), 'ACCELERATOR · 2 UNITS');
   });
 
   for (final size in [_desktop, _phone]) {
@@ -418,8 +456,9 @@ void main() {
     await tester.pump();
     expect([on(0), on(1), on(2)], [true, true, true]);
 
-    // A device's row on its processor's card turns that one off alone.
-    await tester.tap(find.text('GPU via Core ML (Apple M1 Pro)'));
+    // A device's row on its processor's card turns that one off alone:
+    // Core ML's GPU, by its line.
+    await tester.tap(find.text('GPU'));
     await tester.pump();
     expect(on(1), isFalse);
     expect(find.text('8 of 9 selected'), findsOneWidget);
@@ -508,6 +547,11 @@ void main() {
         expect(find.text('Single-precision GEMM'), findsNothing);
         expect(find.text('Apple Neural Engine'), findsOneWidget);
         expect(find.text('57'), findsNothing);
+        // The device card is the saved one: titled with its processor,
+        // which the catalog names before the run is linked.
+        expect(find.text('NPU · CORE ML'), findsOneWidget);
+        expect(find.text('16 cores · in Apple M1 Pro'), findsOneWidget);
+        expect(find.text('npu0'), findsOneWidget);
 
         // Nothing that animates on its own...
         for (final type in [

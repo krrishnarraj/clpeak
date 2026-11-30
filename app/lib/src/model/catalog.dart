@@ -45,43 +45,6 @@ class CatalogDevice extends DeviceDescription {
       properties: d.properties,
     );
   }
-
-  // ── Until the screens read the description (D4) ──────────────────────────
-  //
-  // The listing's old fields, read from where the description holds them,
-  // so the dashboard and the custom run keep their rows until they are
-  // rewritten on device_text.dart.  The capability flags are gone (the
-  // tests' skip rows say what a device lacks).
-
-  int get computeUnits => facts.computeUnits;
-  int get clockMHz => facts.clockMhz;
-  int get globalMemBytes => facts.memoryBytes;
-  bool get fp16 => false;
-  bool get fp64 => false;
-
-  /// Where an ONNX plugin provider came from, as its `EP plugin` property
-  /// says; empty for every other device.
-  String get origin {
-    for (final p in properties) {
-      if (p.key == 'EP plugin') return 'EP plugin (${p.value})';
-    }
-    return '';
-  }
-}
-
-/// The devices of one platform of a backend, for the screens that still
-/// group by platform (D4): OpenCL's real platforms, one for every other
-/// backend.
-class CatalogPlatform {
-  const CatalogPlatform({
-    required this.index,
-    required this.name,
-    required this.devices,
-  });
-
-  final int index;
-  final String name;
-  final List<CatalogDevice> devices;
 }
 
 class CatalogBackend {
@@ -120,25 +83,6 @@ class CatalogBackend {
 
   bool get hasDevices => devices.isNotEmpty;
   int get deviceCount => devices.length;
-
-  /// The devices by platform, in order of first appearance: the shape the
-  /// catalog had before its devices were listed flat, for the screens that
-  /// still read it (D4).
-  List<CatalogPlatform> get platforms {
-    final out = <CatalogPlatform>[];
-    for (final d in devices) {
-      final i = out.indexWhere((p) => p.name == d.platform);
-      if (i < 0) {
-        out.add(CatalogPlatform(
-            index: d.platformIndex >= 0 ? d.platformIndex : 0,
-            name: d.platform,
-            devices: [d]));
-      } else {
-        out[i].devices.add(d);
-      }
-    }
-    return out;
-  }
 
   factory CatalogBackend.fromJson(Map<String, dynamic> m) {
     final name = m['name'] as String? ?? '';
@@ -209,6 +153,20 @@ class BackendCatalog {
   PackageInfo? packageById(String id) {
     for (final p in packages) {
       if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// The listed device a run's device of [backend] is: by its index, which
+  /// is unique within a backend (OpenCL numbers its devices across its
+  /// platforms), else by [name] where the run reports no index.  What a
+  /// live run's device is known by until the run is linked and saved.
+  CatalogDevice? deviceFor(String backend, {int index = -1, String name = ''}) {
+    for (final b in backends) {
+      if (b.name != backend) continue;
+      for (final d in b.devices) {
+        if (index >= 0 ? d.index == index : d.name == name) return d;
+      }
     }
     return null;
   }

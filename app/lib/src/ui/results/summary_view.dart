@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../model/device_text.dart';
 import '../../model/headlines.dart';
 import '../../model/measures.dart';
 import '../../model/run_document.dart';
@@ -19,9 +20,11 @@ import 'results_kit.dart';
 // cards, a way into every backend's tab, where the readings are; then the
 // machine the run was on.
 
-/// One processor's card, as [FlagshipGrid] lays it out.
+/// One processor's card, as [FlagshipGrid] lays it out: the processor,
+/// its facts line ([flagshipFacts]) and its numbers.
 typedef FlagshipData = ({
   ProcessorMeasures group,
+  String facts,
   List<(Headline, HeadlineValue?)> values,
 });
 
@@ -39,6 +42,7 @@ class FlagshipGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     FlagshipCard card(FlagshipData d, {bool spread = false}) => FlagshipCard(
           group: d.group,
+          facts: d.facts,
           values: d.values,
           onDevice: onDevice,
           spread: spread,
@@ -93,12 +97,17 @@ class FlagshipCard extends StatelessWidget {
   const FlagshipCard({
     super.key,
     required this.group,
+    this.facts = '',
     required this.values,
     this.onDevice,
     this.spread = false,
   });
 
   final ProcessorMeasures group;
+
+  /// What the processor is beyond its label and name, in one line: the
+  /// home cards' facts line ([flagshipFacts]).
+  final String facts;
 
   /// Each headline that applies to this kind of processor, with its value
   /// here -- null where nothing here measured it.
@@ -189,102 +198,56 @@ class FlagshipCard extends StatelessWidget {
 
     return CKindCard(
       kind: kind,
-      label: processorLabel(group),
+      label: flagshipLabel(group),
       title: name,
       compact: !wide,
-      child: body,
+      child: facts.isEmpty
+          ? body
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(facts,
+                    style: t.caption.copyWith(
+                        fontSize: wide ? 13 : 12.5, color: h.tintSub)),
+                SizedBox(height: wide ? 16 : 14),
+                body,
+              ],
+            ),
     );
   }
 }
 
-/// A card's head line, in capitals: the kind and how many cores or compute
-/// units it has (`GPU · 16 CORES`, `GPU · 30 SM`); for a device nothing
+/// A card's head line, in capitals: the processor's label as the home
+/// cards show it (`GPU · 16 CORES`, `GPU · 30 SMs`); for a device nothing
 /// linked to a processor, the kind and the backend whose view it is.
-String processorLabel(ProcessorMeasures group) {
+String flagshipLabel(ProcessorMeasures group) {
   final kind = group.kind.isEmpty ? 'DEVICE' : group.kind.toUpperCase();
-  if (!group.linked) {
+  final p = group.processor;
+  if (p == null) {
     final backend = group.devices.isEmpty ? '' : group.devices.first.backend;
     return backend.isEmpty
         ? kind
         : '$kind · ${backendName(backend).toUpperCase()}';
   }
-  final f = group.processor!.facts;
-  if (group.kind == 'cpu') {
-    final n = f.cpu.cores;
-    return n > 0 ? '$kind · ${countOf(n, 'core').toUpperCase()}' : kind;
-  }
-  final n = f.computeUnits;
-  if (n <= 0) return kind;
-  final unit = f.computeUnit.isEmpty ? 'unit' : f.computeUnit;
-  // "16 cores", but "30 SM": an acronym takes no plural in capitals.
-  final words =
-      unit == unit.toUpperCase() || n == 1 ? '$n $unit' : '$n ${unit}s';
-  return '$kind · ${words.toUpperCase()}';
+  final label = processorLabel(p);
+  return label.isEmpty ? kind : capitals(label);
 }
 
-/// A processor's facts in one line: cores and clusters for a CPU, compute
-/// units and memory for a GPU or an NPU, and the package it sits in when
-/// that names something more.
-String processorFacts(ProcessorMeasures group, PackageInfo? package) {
+/// A card's facts line: the processor's, as the home cards show it
+/// (device_text.dart); for a device nothing linked to a processor, what
+/// its own API reported of the hardware, as its card's Hardware row reads.
+String flagshipFacts(RunDocument doc, ProcessorMeasures group) {
   final p = group.processor;
-  final run = group.devices.isEmpty ? null : group.devices.first;
-  // An unlinked device has only its own API's facts.
-  final f = p?.facts ?? run?.facts ?? const HardwareFacts();
-  String clock(int mhz) => '${(mhz / 1000).toStringAsFixed(1)} GHz';
-  final parts = <String>[];
-  if (group.kind == 'cpu') {
-    final cpu = f.cpu;
-    if (cpu.cores > 0) parts.add('${cpu.cores} cores');
-    if (cpu.threads > 0 && cpu.threads != cpu.cores) {
-      parts.add('${cpu.threads} threads');
-    }
-    final kinds = [
-      for (final c in cpu.clusters)
-        if (c.cores > 0 && c.kind.isNotEmpty)
-          '${c.cores}${switch (c.kind) {
-            'prime' => 'X',
-            'performance' => 'P',
-            'efficiency' => 'E',
-            'low_power' => 'LP',
-            final k => ' $k',
-          }}',
-    ];
-    if (kinds.length > 1) parts.add(kinds.join(' + '));
-    final maxMhz = cpu.clusters.fold(0, (m, c) => c.maxMhz > m ? c.maxMhz : m);
-    if (maxMhz > 0) parts.add(clock(maxMhz));
-    if (cpu.sockets > 1) parts.add('${cpu.sockets} sockets');
-    if (cpu.isa.isNotEmpty) parts.add(cpu.isa);
-    for (final e in cpu.engines) {
-      if (e.name.isNotEmpty) parts.add(e.name);
-    }
-  } else {
-    if (f.computeUnits > 0) {
-      final unit = f.computeUnit.isEmpty ? 'unit' : f.computeUnit;
-      parts.add('${f.computeUnits} $unit${f.computeUnits == 1 ? '' : 's'}');
-    }
-    if (f.arch.isNotEmpty) parts.add(f.arch);
-    if (f.clockMhz > 0) parts.add(clock(f.clockMhz));
-    if (f.integrated == true) {
-      parts.add('integrated');
-    } else if (f.memoryBytes > 0) {
-      parts.add(formatBytes(f.memoryBytes));
-    }
+  if (p != null) {
+    return processorLine(p,
+        package: doc.packageById(p.package),
+        systemMemoryBytes: doc.meta?.systemInfo.memoryBytes ?? 0);
   }
-  if (p == null && parts.isEmpty && run != null) {
-    if (run.platform.isNotEmpty && run.platform != run.backend) {
-      parts.add(run.platform);
-    }
-    if (run.driver.isNotEmpty) parts.add(run.driver);
+  if (group.devices.isEmpty) return '';
+  for (final r in deviceRows(group.devices.first.description)) {
+    if (r.label == 'Hardware') return r.value;
   }
-  if (p != null &&
-      package != null &&
-      package.name.isNotEmpty &&
-      package.name != p.name) {
-    parts.add('in ${package.name}');
-  }
-  // Each fact whole ("4.3 GHz", never "4.3" over "GHz"): a narrow screen
-  // wraps between them.
-  return [for (final s in parts) s.replaceAll(' ', ' ')].join('  ·  ');
+  return '';
 }
 
 /// One flagship number: what it is, the number in the card's ink with its

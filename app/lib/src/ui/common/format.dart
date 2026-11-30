@@ -3,16 +3,29 @@
 /// spells it; these change only what people read.
 library;
 
+import '../../model/device_text.dart';
 import '../../model/headlines.dart';
 
 /// A backend as people read it: `Core ML`, `ONNX Runtime` (the CLI's
-/// `--help` names), and every other as the file spells it.  A key, a
-/// route or a `--devices` token keeps the file's word.
-String backendName(String backend) => switch (backend) {
-      'CoreML' => 'Core ML',
-      'ONNX' => 'ONNX Runtime',
-      _ => backend,
-    };
+/// `--help` names), and every other as the file spells it -- the
+/// presenter's [backendTitle], which the CLI shares.  A key, a route or a
+/// `--devices` token keeps the file's word.
+String backendName(String backend) => backendTitle(backend);
+
+/// A card's capitals line from the presenter's words: `CPU · 10 cores` is
+/// `CPU · 10 CORES`.  An abbreviation's plural keeps its small `s` --
+/// `GPU · 30 SMs`, not `30 SMS` -- since capitals would make it a word.
+String capitals(String label) => label
+    .split(' ')
+    .map((w) => w.length > 2 &&
+            w.endsWith('s') &&
+            w.substring(0, w.length - 1) ==
+                w.substring(0, w.length - 1).toUpperCase() &&
+            w.substring(0, w.length - 1) !=
+                w.substring(0, w.length - 1).toLowerCase()
+        ? w
+        : w.toUpperCase())
+    .join(' ');
 
 /// A headline as a card or a compare's tile names it: the catalog's own
 /// measures by their short names ([short]: a phone's column), any other by

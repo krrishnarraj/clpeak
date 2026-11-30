@@ -226,11 +226,7 @@ class _BackendToggles extends StatelessWidget {
           children: [
             for (final backend in service.catalog.usable)
               Builder(builder: (context) {
-                final refs = <DeviceRef>[
-                  for (final p in backend.platforms)
-                    for (final d in p.devices)
-                      (platformIndex: p.index, deviceIndex: d.index),
-                ];
+                final refs = [for (final d in backend.devices) deviceRef(d)];
                 final on = refs
                     .where((r) => config.isDeviceSelected(backend.name, r))
                     .length;
@@ -292,7 +288,7 @@ class _GroupCard extends StatelessWidget {
             _DeviceCheck(
               hue: h,
               name: backendName(d.backend.name),
-              detail: deviceDetail(d, group, specs: false),
+              detail: d.line,
               value: config.isDeviceSelected(d.backend.name, d.ref),
               onChanged: (on) => service.updateConfig(
                   (c) => c.toggleDevice(d.backend.name, d.ref, on)),
@@ -304,7 +300,8 @@ class _GroupCard extends StatelessWidget {
 }
 
 /// A device's row on its processor's card: a check box, the backend and
-/// what tells the device apart.  The whole row is the control.
+/// the device's line, which tells it apart from the processor's other
+/// devices.  The whole row is the control.
 class _DeviceCheck extends StatelessWidget {
   const _DeviceCheck({
     required this.hue,
@@ -370,8 +367,8 @@ class _DeviceCheck extends StatelessWidget {
                     Text(name,
                         style: t.title
                             .copyWith(fontSize: 14.5, color: hue.tintInk)),
-                    // Wraps: you pick a device by its full name, so nothing
-                    // here is allowed to hide the tail of one.
+                    // Wraps: you pick a device by its whole line, so
+                    // nothing here is allowed to hide the tail of one.
                     if (detail.isNotEmpty)
                       Text(detail,
                           style: t.small

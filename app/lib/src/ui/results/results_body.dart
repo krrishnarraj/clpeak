@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../model/catalog.dart';
+import '../../model/device_info.dart';
+import '../../model/device_text.dart';
 import '../../model/headlines.dart';
 import '../../model/measures.dart';
 import '../../model/result_model.dart';
@@ -27,6 +30,7 @@ class ResultsBody extends StatefulWidget {
     this.header,
     this.showDiagnostics = false,
     this.catalog,
+    this.deviceCatalog,
   });
 
   final RunDocument document;
@@ -41,6 +45,11 @@ class ResultsBody extends StatefulWidget {
   /// The headlines the Summary shows; the app's bundled catalog
   /// ([HeadlineCatalog.bundled]) when null.
   final HeadlineCatalog? catalog;
+
+  /// The device catalog a live run was launched on: where its devices'
+  /// processors come from until the run is linked and saved, so the live
+  /// device card is the saved one.  Null for a document read from a file.
+  final BackendCatalog? deviceCatalog;
 
   @override
   State<ResultsBody> createState() => _ResultsBodyState();
@@ -250,6 +259,7 @@ class _ResultsBodyState extends State<ResultsBody> {
             for (final group in measures.groups)
               (
                 group: group,
+                facts: flagshipFacts(doc, group),
                 values: [
                   for (final h in catalog.headlines)
                     if (h.appliesTo(group.kind)) (h, group.headline(h)),
@@ -274,6 +284,50 @@ class _ResultsBodyState extends State<ResultsBody> {
     ];
   }
 
+  /// A device as its card shows it: with the processor it is a view of --
+  /// the document's, or for a live run, whose devices are linked only
+  /// before the save, the one the catalog it was launched on lists it on.
+  _DeviceView _viewOf(DeviceRun run) {
+    final doc = widget.document;
+    final processor = doc.processorById(run.processor);
+    if (processor != null) {
+      return _DeviceView(
+        device: run.description,
+        processor: processor,
+        package: doc.packageById(processor.package),
+        systemMemoryBytes: doc.meta?.systemInfo.memoryBytes ?? 0,
+      );
+    }
+    final catalog = widget.deviceCatalog;
+    final listed = catalog == null || run.processor.isNotEmpty
+        ? null
+        : catalog.deviceFor(run.backend, index: run.index, name: run.device);
+    final listedOn =
+        listed == null ? null : catalog!.processorById(listed.processor);
+    if (listed == null || listedOn == null) {
+      return _DeviceView(device: run.description);
+    }
+    final d = run.description;
+    return _DeviceView(
+      device: DeviceDescription(
+        backend: d.backend,
+        platform: d.platform,
+        platformIndex: d.platformIndex,
+        index: d.index,
+        name: d.name,
+        type: d.type,
+        processor: listed.processor,
+        link: listed.link,
+        facts: d.facts,
+        software: d.software,
+        properties: d.properties,
+      ),
+      processor: listedOn,
+      package: catalog!.packageById(listedOn.package),
+      systemMemoryBytes: catalog.system.memoryBytes,
+    );
+  }
+
   /// One backend's tab, for the device picked among those it reached.
   List<_Row> _backendRows(String backend, bool wide) {
     final doc = widget.document;
@@ -282,7 +336,8 @@ class _ResultsBodyState extends State<ResultsBody> {
         // A live run follows the device in flight; a finished one opens on
         // the backend's first.
         orElse: () => _finished ? mine.first : mine.last);
-    final kind = deviceKindOf(doc, selected);
+    final view = _viewOf(selected);
+    final kind = view.kind;
     final groups = [
       for (final g in selected.categories)
         if (g.supported case final tests when tests.isNotEmpty) (g, tests),
@@ -310,16 +365,15 @@ class _ResultsBodyState extends State<ResultsBody> {
         _WidgetRow(
           _DeviceChips(
             runs: mine,
-            kinds: [for (final r in mine) deviceKindOf(doc, r)],
+            kinds: [for (final r in mine) _viewOf(r).kind],
             selectedKey: selected.key,
             onSelected: (key) => setState(() => _deviceOf[backend] = key),
           ),
           padBottom: gap,
         ),
       _WidgetRow(_DeviceCard(
-        run: selected,
-        processor: doc.processorById(selected.processor),
-        kind: kind,
+        key: ValueKey('device-card:${selected.key}'),
+        view: view,
         wide: wide,
       )),
       for (final (group, tests) in groups) ...[
@@ -538,55 +592,113 @@ class _DeviceChips extends StatelessWidget {
   }
 }
 
-/// The device: a card in its kind's tint, headed by the kind and backend,
-/// with everything its API reported.  The properties arrive with the very
-/// first event of a device's run, so a live run shows them from the start;
-/// a saved file adds the ML runtime's provider or accelerator, and which
-/// processor the device is a view of and what linked it there.
-class _DeviceCard extends StatelessWidget {
-  const _DeviceCard({
-    required this.run,
-    required this.processor,
-    required this.kind,
-    required this.wide,
+/// A device with the processor it is a view of, where one is known: what
+/// its card shows.
+class _DeviceView {
+  const _DeviceView({
+    required this.device,
+    this.processor,
+    this.package,
+    this.systemMemoryBytes = 0,
   });
 
-  final DeviceRun run;
+  final DeviceDescription device;
   final ProcessorInfo? processor;
-  final String kind;
+  final PackageInfo? package;
+
+  /// `system.memory_bytes`: a CPU's facts line ends with it.
+  final int systemMemoryBytes;
+
+  /// The processor's kind, else the device's type: the card's hue, and
+  /// the accent of the readings below it.
+  String get kind {
+    final k = processor?.kind ?? '';
+    return k.isNotEmpty ? k : device.type;
+  }
+}
+
+/// The device: a card in its kind's tint, headed by the kind and backend
+/// and titled with the processor's name, so every backend's card for one
+/// processor shares its title; then the device's rows (device_text.dart)
+/// -- the processor's hardware, then the software path the backend reaches
+/// it by -- and, folded, the backend's extras and what linked the device to
+/// its processor.  A live run's card is its saved one: the first event of a
+/// device's run carries its type, facts and software, and the processor
+/// comes from the catalog the run was launched on.
+class _DeviceCard extends StatelessWidget {
+  const _DeviceCard({super.key, required this.view, required this.wide});
+
+  final _DeviceView view;
   final bool wide;
 
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final p = processor;
-    final rt = run.software;
-    final entries = <(String, String)>[
-      if (run.platform.isNotEmpty && run.platform != run.backend)
-        ('Platform', run.platform),
-      if (run.driver.isNotEmpty) ('Driver', run.driver),
-      if (rt.provider.isNotEmpty) ('Provider', rt.provider),
-      if (rt.accelerator.isNotEmpty) ('Accelerator', rt.accelerator),
-      if (rt.version.isNotEmpty) ('Runtime', rt.version),
-      for (final prop in run.props) (prop.key, prop.value),
-      if (run.processor.isNotEmpty)
-        (
-          'Processor',
-          p == null || p.name.isEmpty || p.name == run.device
-              ? run.processor
-              : '${run.processor} · ${p.name}',
-        ),
-      if (run.link.isNotEmpty) ('Linked by', run.link),
+    final d = view.device;
+    final p = view.processor;
+    final kind = view.kind;
+    final h = t.kind(kind);
+    final rows = deviceRows(d,
+        processor: p,
+        package: view.package,
+        systemMemoryBytes: view.systemMemoryBytes);
+    final main = [
+      for (final r in rows)
+        if (!r.extra) (r.label, r.value),
     ];
+    final extras = [
+      for (final r in rows)
+        if (r.extra) (r.label, r.value),
+    ];
+    final title = p != null && p.name.isNotEmpty ? p.name : d.name;
     final word = kind.isEmpty ? 'DEVICE' : kind.toUpperCase();
     return CKindCard(
       kind: kind,
-      label: '$word · ${backendName(run.backend).toUpperCase()}',
-      title: run.device,
+      label: '$word · ${backendName(d.backend).toUpperCase()}',
+      title: title,
       compact: !wide,
-      child: entries.isEmpty
-          ? const SizedBox.shrink()
-          : FactGrid(entries: entries, hue: t.kind(kind), compact: !wide),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (main.isNotEmpty)
+            FactGrid(entries: main, hue: h, compact: !wide),
+          if (extras.isNotEmpty) ...[
+            if (main.isNotEmpty) SizedBox(height: wide ? 10 : 6),
+            CExpander(
+              header: (context, open) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                child: Row(
+                  children: [
+                    Transform.rotate(
+                      angle: open ? 0 : -math.pi / 2,
+                      child: CGlyph(CGlyphs.chevronDown,
+                          size: 16, color: h.tintSub, stroke: 2.2),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      // The extras are the backend's own; Linked by alone
+                      // where it has none.
+                      child: Text(
+                        d.properties.any((p) => p.value.isNotEmpty)
+                            ? deviceExtrasTitle(d.backend)
+                            : 'Linked by',
+                        style: t.small.copyWith(
+                            fontSize: wide ? 13 : 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: h.tintSub),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                child: FactGrid(entries: extras, hue: h, compact: !wide),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

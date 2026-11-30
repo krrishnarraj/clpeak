@@ -8,6 +8,13 @@ enum RunPreset { full, custom }
 /// index.  For single-platform backends platformIndex is the synthetic 0.
 typedef DeviceRef = ({int platformIndex, int deviceIndex});
 
+/// How [RunConfig] names a listed device within its backend: OpenCL's
+/// devices carry their platform's index, every other backend's the 0.
+DeviceRef deviceRef(CatalogDevice d) => (
+      platformIndex: d.platformIndex < 0 ? 0 : d.platformIndex,
+      deviceIndex: d.index,
+    );
+
 const int kDefaultMaxTimeMs = 500;
 const int kDefaultMaxTimeMlGpuMs = 1000;
 const int kDefaultMaxTimeCpuMs = 2000;
@@ -41,12 +48,7 @@ class RunConfig {
       int maxTimeCpuMs = kDefaultMaxTimeCpuMs}) {
     final selected = <String, Set<DeviceRef>>{};
     for (final b in catalog.usable) {
-      final refs = <DeviceRef>{};
-      for (final p in b.platforms) {
-        for (final d in p.devices) {
-          refs.add((platformIndex: p.index, deviceIndex: d.index));
-        }
-      }
+      final refs = {for (final d in b.devices) deviceRef(d)};
       if (refs.isNotEmpty) selected[b.name] = refs;
     }
     return RunConfig(
@@ -85,11 +87,7 @@ class RunConfig {
     var complete = true;
     for (final backend in catalog.usable) {
       final selected = selectedDevices[backend.name] ?? const <DeviceRef>{};
-      final all = <DeviceRef>{
-        for (final p in backend.platforms)
-          for (final d in p.devices)
-            (platformIndex: p.index, deviceIndex: d.index)
-      };
+      final all = {for (final d in backend.devices) deviceRef(d)};
       if (!selected.containsAll(all)) complete = false;
 
       // Device indices are per backend and unique across platforms (OpenCL

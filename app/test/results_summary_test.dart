@@ -68,6 +68,14 @@ void main() {
       for (final label in ['CPU · 10 CORES', 'GPU · 16 CORES', 'NPU · 16 CORES']) {
         expect(find.text(label), findsOneWidget);
       }
+      // ... under it the home cards' facts line, never the units again.
+      for (final facts in [
+        '8P + 2E · 3.2 GHz · arm64 · AMX · 32.0 GB',
+        'integrated · Apple7',
+        'in Apple M1 Pro',
+      ]) {
+        expect(find.text(facts), findsOneWidget);
+      }
       expect(find.text('Apple Neural Engine'), findsOneWidget);
       expect(find.text(wide ? 'Floating point' : 'Float'), findsNWidgets(3));
       expect(find.text(wide ? 'Memory bandwidth' : 'Memory'), findsNWidgets(3));
@@ -97,8 +105,17 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      // Core ML's tab, on the Neural Engine its best was measured on.
+      // Core ML's tab, on the Neural Engine its best was measured on: the
+      // card titled with the processor, its hardware, then the path.
       expect(find.text('NPU · CORE ML'), findsOneWidget);
+      expect(find.text('16 cores · in Apple M1 Pro'), findsOneWidget);
+      expect(find.text('npu0'), findsOneWidget);
+      expect(find.text('Neural Engine'), findsOneWidget);
+      // What linked it is folded until asked for.
+      expect(find.text('soc'), findsNothing);
+      await tester.tap(find.text('Linked by'));
+      await tester.pump();
+      expect(find.text('soc'), findsOneWidget);
       expect(find.text('6 tests on 3 devices'), findsNothing);
       // Labelled on a desktop; glyphs on a phone, named for screen readers.
       final semantics = tester.ensureSemantics();
