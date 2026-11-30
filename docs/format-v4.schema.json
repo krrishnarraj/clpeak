@@ -130,7 +130,8 @@
             "properties": {
               "name": {"description": "C. As devices[].backend names it: Metal, CoreML, ONNX.", "type": "string", "minLength": 1},
               "kind": {"description": "C. gpu, cpu or ai.", "$ref": "#/$defs/word"},
-              "portable": {"description": "C. True for a layer that runs on more than one vendor's silicon (Vulkan, OpenCL, ONNX, WebGPU).", "type": "boolean"}
+              "portable": {"description": "C. True for a layer that runs on more than one vendor's silicon (Vulkan, OpenCL, ONNX, WebGPU).", "type": "boolean"},
+              "sdk": {"description": "C. The SDK the binary was built with, its name and version: CUDA 13.0, ROCm 6.4.1, DPC++ 2026.1. Absent for a backend built from headers alone.", "type": "string"}
             }
           }
         },
@@ -346,28 +347,30 @@
       "required": ["backend", "name", "type", "tests"],
       "properties": {
         "backend": {"description": "C. Part of the device's identity within the run.", "type": "string", "minLength": 1},
-        "platform": {"description": "C. Identity; absent means the backend's name.", "type": "string"},
+        "platform": {"description": "C. Identity, for a backend with platforms (OpenCL): the platform's name. Absent means the backend's name.", "type": "string"},
         "name": {"description": "C. Identity.", "type": "string"},
         "device_index": {"description": "C. Identity: the backend's own numbering, as --list-devices prints it.", "$ref": "#/$defs/count"},
         "platform_index": {"description": "C. For a backend with platforms (OpenCL).", "$ref": "#/$defs/count"},
-        "driver": {"description": "C. Metadata, not identity.", "type": "string"},
         "type": {"description": "C. What it is: gpu, cpu, npu, accelerator or unknown.", "$ref": "#/$defs/word"},
         "processor": {"description": "C. The id of the processor it is a view of.", "type": "string"},
         "link": {"description": "C. The rule that linked it: uuid, luid, pci_bus, registry, host, soc, sole, own.", "$ref": "#/$defs/word"},
-        "runtime": {
-          "description": "C. An ML runtime's view of where it ran; for a portable API, the implementation that ran it.",
+        "software": {
+          "description": "C. The software path its backend reaches it by. Every key is optional.",
           "type": "object",
           "properties": {
+            "api_version": {"description": "The version of the backend's API the device is reached at: Vulkan's 1.4.351, OpenCL's 3.0, CUDA's 13.0.", "type": "string"},
+            "implementation": {"description": "The implementation of the API under the backend, where it names one: wgpu-native, KosmicKrisp, llvmpipe. Not OpenCL's platform.", "type": "string"},
+            "version": {"description": "The implementation's version, or an ML runtime's own where the runtime is the implementation (ONNX Runtime's).", "type": "string"},
+            "native_api": {"description": "The API a layered implementation runs on: vulkan, metal, d3d12, d3d11, opengl, opengles, opencl, level_zero, cuda, hip, webgpu, native_cpu.", "$ref": "#/$defs/word"},
             "provider": {"description": "ONNX Runtime's execution provider.", "type": "string"},
-            "accelerator": {"description": "LiteRT's accelerator, Core ML's compute device.", "type": "string"},
-            "implementation": {"description": "The implementation of a portable API under the backend: WebGPU's (wgpu-native).", "type": "string"},
-            "version": {"type": "string"}
+            "accelerator": {"description": "Where an ML runtime ran it: Core ML's compute device, LiteRT's accelerator, OpenVINO's device_type.", "type": "string"},
+            "driver": {"description": "Metadata, not identity: the vendor software's version, in its own spelling. Absent where the OS is the driver.", "type": "string"}
           }
         },
         "facts": {"$ref": "#/$defs/facts"},
         "evidence": {"$ref": "#/$defs/evidence"},
         "properties": {
-          "description": "C / I. Free-form facts the backend chose to report: the shape is contract, the content informational.",
+          "description": "C / I. The backend's own extras, beyond the typed fields: the shape is contract, the content informational.",
           "type": "array",
           "items": {
             "type": "object",

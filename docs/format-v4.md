@@ -8,9 +8,9 @@ title: Result format v4
 > released, and then freezes: from 4.0.0 on it changes only by adding
 > (*Compatibility*). What has changed from v3 so far is listed at the end.
 >
-> Marks like *(V3)* name the 4.0 change that fills a field. A field so marked
-> is in the format and read by every reader, but not yet written by every
-> build. The marks go before 4.0.0.
+> Marks like *(V3)* name the 4.0 change that fills a field (*(D2)*: a task of
+> the device plan). A field so marked is in the format and read by every
+> reader, but not yet written by every build. The marks go before 4.0.0.
 
 `xpupeak -o run.xpupeak.json` writes one JSON document describing one run. It
 is the only format XpuPeak writes and the only one it reads back (`--compare`,
@@ -100,12 +100,12 @@ Abbreviated; the values are illustrative.
 
   "devices": [
     {
-      "backend": "Metal", "platform": "Metal", "name": "Apple M1 Pro",
-      "driver": "macOS 27.2", "type": "gpu", "device_index": 0,
+      "backend": "Metal", "name": "Apple M1 Pro", "type": "gpu", "device_index": 0,
       "processor": "gpu0", "link": "registry",
+      "software": { "api_version": "4" },
       "facts": { "vendor_id": "106b", "arch": "Apple7", "integrated": true, "compute_units": 16 },
       "evidence": {"registry": "9f2c41d0a7e3b5c8"},
-      "properties": [ { "key": "Apple family", "value": "Apple7" } ],
+      "properties": [ { "key": "Working set", "value": "21.3 GB" } ],
       "tests": [
         {
           "id": "simdgroup_matrix", "title": "simdgroup_matrix peak",
@@ -123,7 +123,7 @@ Abbreviated; the values are illustrative.
       ]
     },
     {
-      "backend": "CPU", "platform": "CPU", "name": "Apple M1 Pro", "type": "cpu",
+      "backend": "CPU", "name": "Apple M1 Pro", "type": "cpu",
       "device_index": 0, "processor": "cpu0", "link": "host", "evidence": {"host": true},
       "tests": [
         {
@@ -141,7 +141,7 @@ Abbreviated; the values are illustrative.
     {
       "backend": "ONNX", "name": "Apple CoreML (Neural Engine)", "type": "npu",
       "device_index": 0, "processor": "npu0", "link": "soc",
-      "runtime": { "provider": "CoreMLExecutionProvider", "version": "1.31.0" },
+      "software": { "provider": "CoreMLExecutionProvider", "version": "1.31.0" },
       "tests": [ "…" ]
     }
   ],
@@ -183,8 +183,12 @@ Abbreviated; the values are illustrative.
 **`build`** lists every backend compiled into the binary, in run order, as
 objects: `name` (as `devices[].backend` names it), `kind` — `gpu`, `cpu` or
 `ai` (*Vocabulary*) — and `portable: true` for the layers that run on more
-than one vendor's silicon (Vulkan, OpenCL, ONNX Runtime, WebGPU). The first
-question on a "backend X is missing" report is whether it was ever there.
+than one vendor's silicon (Vulkan, OpenCL, ONNX Runtime, WebGPU), and `sdk`,
+the SDK the backend was built with *(D2)*, its name and version (`CUDA 13.0`,
+`ROCm 6.4.1`, `DPC++ 2026.1`), for one built against an SDK rather than headers
+alone: what a binary was compiled with is a fact of the build, not of any
+device. The first question on a "backend X is missing" report is whether it
+was ever there.
 `config` is the CMake configuration it was built in (`Release`, `Debug`, …)
 when the build stamped it: a debug build's host-side work runs unoptimised,
 and a slow run from one is not the device's fault.
@@ -364,23 +368,29 @@ has no `size_bytes`.
 
 ## Device
 
+A device is one backend's view of a processor. The processor says what the
+hardware is (*Hardware*); the device says how the backend reaches it: its
+`software`, and the extras only that backend has.
+
 | key | class | meaning |
 |---|---|---|
 | `backend`, `platform`, `name`, `device_index` | C | its identity within the run (below) |
-| `driver` | C | the driver's version: metadata, not identity |
 | `platform_index` | C | the platform's index, for a backend with platforms (OpenCL) |
 | `type` | C | what the device is: `gpu`, `cpu`, `npu`, `accelerator` or `unknown`. An ML runtime's NPU is `npu`; `accelerator` is for every other device that is neither, Android's NNAPI among them |
 | `processor` | C | the `id` of the processor it is a view of |
 | `link` | C | what linked it there (*Linking*) |
+| `software` | C | the software path its backend reaches it by (below) |
 | `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
-| `runtime` | C | an ML runtime's view of where it ran: `provider` (ONNX Runtime's execution provider), `accelerator` (Core ML's compute device — `neural_engine`, `gpu`, `cpu` —, LiteRT's — `npu`, `gpu`, `cpu` —, OpenVINO's `device_type`), `implementation` (the implementation of a portable API under the backend: WebGPU's `wgpu-native`; absent where the API names none, as `webgpu.h` names Dawn), `version` (ONNX Runtime's; WebGPU's implementation's, where its build was stamped with one; LiteRT and Core ML report none) |
-| `properties` | C / I | free-form facts the backend chose to report, `key` and `value` strings. The shape is contract; the content informational |
+| `properties` | C / I | the backend's own extras (below), `key` and `value` strings. The shape is contract; the content informational |
 | `tests` | C | the tests |
 | `ext` | — | experimental fields |
 
 `backend` / `platform` / `name` / `device_index` identify a device within the
-run. `device_index` is the backend's own numbering -- the one
+run. `platform` is written only for a backend with platforms -- OpenCL, whose
+platforms tell its devices on one processor apart (`Intel(R) OpenCL` and
+`Portable Computing Language` on one CPU) -- and absent means the backend's
+name. `device_index` is the backend's own numbering -- the one
 `--list-devices` prints and `--devices` takes -- and runs consecutively
 across an OpenCL backend's platforms. All three strings are
 whitespace-trimmed: drivers pad them (Intel's OpenCL runtime returns its CPU
@@ -388,9 +398,29 @@ name with five trailing spaces), and padding in an identity is two names for
 one device the day a driver changes how much of it there is. The index is
 part of that identity because a name is not unique — MoltenVK exposes one GPU
 twice, and a multi-GPU box has N identical cards; without it their readings
-fold into one block and every test ends up with two of everything. `driver`
-is deliberately **not** identity, so a baseline stays comparable across a
-driver update.
+fold into one block and every test ends up with two of everything.
+`software.driver` is deliberately **not** identity, so a baseline stays
+comparable across a driver update.
+
+**`software`**, all C and each key optional, is the path from the backend to
+the hardware, in the order a device line reads it (*Showing a device*):
+
+| key | meaning |
+|---|---|
+| `api_version` *(D2)* | the version of the backend's API the device is reached at: Vulkan's `apiVersion` (`1.4.351`), OpenCL's `CL_DEVICE_VERSION` number (`3.0`), CUDA's driver API (`13.0`), the HIP runtime's (`6.4`), the newest Metal GPU family the device supports (`4`) |
+| `implementation` | the implementation of the API under the backend, where it names one: WebGPU's `wgpu-native` (absent where the API names none, as `webgpu.h` names Dawn), a Vulkan driver's name (`KosmicKrisp`, `MoltenVK`, `llvmpipe`, `NVIDIA`). Never OpenCL's platform, which `platform` holds |
+| `version` | the implementation's version (wgpu-native's, where its build was stamped with one), or an ML runtime's own where the runtime is the implementation (ONNX Runtime's; LiteRT and Core ML report none) |
+| `native_api` *(D2)* | the API a layered implementation runs on, a word of its list (*Vocabulary*): KosmicKrisp and MoltenVK on `metal`, Dozen on `d3d12`, wgpu-native on `vulkan`, `metal`, `d3d12` or `opengles`, a SYCL device on `level_zero`, `opencl`, `cuda`, `hip` or `native_cpu`, LiteRT's GPU accelerator on `opencl`, `metal` or `webgpu` |
+| `provider` | ONNX Runtime's execution provider: `CoreMLExecutionProvider` |
+| `accelerator` | where an ML runtime ran it: Core ML's compute device (`neural_engine`, `gpu`, `cpu`), LiteRT's accelerator (`npu`, `gpu`, `cpu`), OpenVINO's `device_type` |
+| `driver` | the vendor software's version, in its own spelling: NVIDIA's `615.71.09`, Mesa's `26.0.8`, PoCL's `6.0+debian`, a plugin provider's own. Absent where the OS is the driver (Metal, Core ML: `system.os` holds the release), for LiteRT, and for a provider ONNX Runtime has built in |
+
+**`properties`** are what only that backend has and what explains one of
+its numbers: CPU's usable cores where fewer than all, Metal's working set,
+ROCm's wave size, oneAPI's sub-group sizes, OpenCL's largest allocation,
+Core ML's newest model spec. A property never holds what a typed field holds
+(`type`, `facts`, `software`), a path or an identifier; its key is in
+sentence case and its value carries its unit.
 
 ### Linking
 
@@ -744,6 +774,7 @@ Each family's category is the category its flag is listed under in
 | `form_factor_from` | `model`, `os`, `characteristics`, `battery`, `platform_role`, `chassis`, `device_tree`, `default` |
 | power source | `ac`, `battery` |
 | backend kind | `gpu` (CUDA, ROCm, Metal, oneAPI, Vulkan, OpenCL, WebGPU), `cpu` (CPU), `ai` (CoreML, LiteRT, ONNX); `portable`: Vulkan, OpenCL, ONNX, WebGPU |
+| `software.native_api` | `vulkan`, `metal`, `d3d12`, `d3d11`, `opengl`, `opengles`, `opencl`, `level_zero`, `cuda`, `hip`, `webgpu`, `native_cpu` |
 
 **Vendors**, with the ids an API's vendor id maps from — PCI ids, and the
 ids Khronos assigns above 0xFFFF to vendors with none — and a CPU's CPUID
@@ -942,18 +973,24 @@ before it.
 
 `--verbose` only (D). The `backends` array of the device catalog, exactly as
 the GUI's run screen and `--list-devices` see it, taken before the run: every
-backend compiled in, whether it was `available` and if not its `reason`, any
-`notes` from enumeration (a provider the runtime names but nothing here can
-run), and every device each backend saw — including the ones a `--devices`
-list left out. It is the evidence for "my NPU is not listed", which is a
-debugging question; in the CLI it costs an enumeration pass, which is why it
-is not on by default.
+backend compiled in (`name`, `flag`), whether it was `available` and if not
+its `reason`, its `warnings` (what the listing says of an available backend
+in any case: a plugin library that did not register, a runtime switch
+waiting for the next launch), any `notes` from enumeration (a provider the
+runtime names but nothing here can run), and in `devices` every device it
+saw — including the ones a `--devices` list left out. It is the evidence for
+"my NPU is not listed", which is a debugging question; in the CLI it costs an
+enumeration pass, which is why it is not on by default.
 
-Per device: `index`, `name`, `type`, and whichever of `arch`, `driver`,
-`api`, `origin` (ONNX plugin EPs only, e.g. `EP plugin (QNNExecutionProvider)`),
-`compute_units`, `clock_mhz`, `global_mem_bytes`, `max_alloc_bytes`,
-`fp16`, `fp64` the backend could answer. The keys are those of
-`include/common/inventory.h`, which is the one serializer for both uses.
+**A listed device is a run's device without its tests**, written by the
+one writer of a device (`include/common/run_document.h`,
+`writeDeviceJson()`): `backend`, `name`, `type`, `device_index`, and
+`platform` and `platform_index` for a backend with platforms; `processor`
+and `link`; `software`, `facts` and `properties` -- the description the
+backend gives the same device when it runs it. A backend's devices are
+listed flat, each naming its own platform. A listed device has no
+`evidence`: a listing's tokens are made under a key of its process's and are
+never written.
 
 **The listing's hardware.** `--list-devices` and the GUI's catalog link the
 devices they list as a run links its own (*Linking*): each backend's
@@ -964,12 +1001,111 @@ packages a run of the same backends, seeing the same devices, writes —
 prints the system, each package and processor (a CPU's clusters, a GPU's
 compute units) and under each processor the `backend:index` tokens of the
 devices that reach it. The catalog holds the same hardware beside `backends`,
-as `packages` and `processors` in the shapes of *Hardware*, and each of its
-devices names its `processor`. A listing's identity tokens are made under a
+as `system`, `packages` and `processors` in the shapes of *System* and
+*Hardware*, and each of its devices names its `processor`. A listing's identity tokens are made under a
 key of the listing process's own and are never written; the catalog holds
 the linker's answer only. A run's `inventory` is the `backends` array as
 enumerated, so its devices name no `processor`: the run's own devices name
 theirs.
+
+## Showing a device
+
+How XpuPeak shows a processor and a device, in the CLI and in the app alike:
+`include/common/device_text.h` and `app/lib/src/model/device_text.dart`,
+which give the same words. A reader may show a run differently; these are
+the views XpuPeak's own screens and listings hold to (I). They read typed
+fields only, so every backend's devices read alike.
+
+The processor says what the hardware is, once: its units, clock, memory,
+integrated or discrete, arch, ISA, clusters and engines. A device row says
+how a backend reaches it -- the API and its version, the implementation, the
+API that runs on, the ML runtime's provider or accelerator, the driver --
+and never repeats the hardware: an M1 Pro's twelve devices are three
+processors.
+
+**Numbers.** A clock in GHz to one decimal, a memory in GB (of 2^30 bytes) to
+one decimal and in whole MB below 1 GB, each rounded half up in its last
+place (2450 MHz is `2.5 GHz`); a count in words, `s` added for more than one
+(`1 core`, `30 SMs`, `32 threads`).
+
+### A processor
+
+Its **label** is its kind (`CPU`, `GPU`, `NPU`, `Accelerator`, or a newer
+build's word as written) and its units: a CPU's `cores`, any other's
+`compute_units` by `compute_unit` (`unit` where none is named) -- `CPU · 10
+cores`, `GPU · 30 SMs`, `NPU · 16 cores`. Its title is its `name`. Its
+**facts line** holds each of these that is known, in order, joined by ` · `,
+and never the units again:
+
+| kind | facts line |
+|---|---|
+| `cpu` | its clusters as counts and letters -- `X` prime, `P` performance, `E` efficiency, `LP` low power, any other kind its word (`8P + 2E`), when more than one cluster has a kind; `threads` where not `cores`; `sockets` where more than one; the fastest cluster's `max_mhz`, else `clock_mhz`; `isa`; each engine's `name` (`AMX`); `system.memory_bytes` |
+| `gpu` | `integrated` or `discrete`; `arch`; `clock_mhz`; `memory_bytes` of a discrete GPU |
+| any other | `arch`; `clock_mhz` |
+
+then `in <package name>` where the package's name is not the processor's.
+The M1 Pro's: `CPU · 10 cores`, `8P + 2E · arm64 · AMX · 32.0 GB`; `GPU · 16
+cores`, `integrated · Apple7`; `NPU · 16 cores`, `in Apple M1 Pro`. An RTX
+5060's: `GPU · 30 SMs`, `discrete · sm_120 · 2.5 GHz · 8.0 GB`.
+
+### A device
+
+Its **line** is what a list shows after its `backend:index` token or its
+backend's name: these parts, each where it says something, joined by ` · `:
+
+| part | from |
+|---|---|
+| API | the backend's API -- `Vulkan`, `OpenCL`, `CUDA`, `HIP` (ROCm), `Metal`, `SYCL` (oneAPI), `WebGPU`; none for the CPU backend and the ML runtimes -- and `software.api_version` |
+| Platform | `platform`, for a backend with platforms |
+| Implementation | `software.implementation`, else an ML runtime's own name (`ONNX Runtime`, `Core ML`, `LiteRT`) where `software.version` is its; then `software.version` |
+| Provider | `software.provider`, its `ExecutionProvider` suffix dropped, and `provider` |
+| Accelerator | `software.accelerator`: `Neural Engine`, `NPU`, `GPU`, `CPU`, else as written |
+
+`software.native_api` follows what runs on it, as `on <API>`: the
+implementation, else the accelerator, else the backend's API, which it then
+shows even without a version (`SYCL on Level Zero`). Its names are `Vulkan`,
+`Metal`, `Direct3D 12`, `Direct3D 11`, `OpenGL`, `OpenGL ES`, `OpenCL`, `Level
+Zero`, `CUDA`, `HIP`, `WebGPU` and `native CPU`, and any other word as
+written. A line never holds the name, the hardware, the driver or the
+extras. Devices of one backend on one processor whose lines read alike get
+`#<device_index>` as one more part (MoltenVK's twin of one GPU). A list with
+room adds the driver: the CLI listing as its last column.
+
+| backend | a device's line | driver |
+|---|---|---|
+| CPU | *(none)* | |
+| OpenCL | `OpenCL 3.0 · Portable Computing Language` | `6.0+debian` |
+| Vulkan | `Vulkan 1.4.359 · KosmicKrisp on Metal` | `26.2.99` |
+| WebGPU | `wgpu-native 29.0.1.1 on Vulkan` | `615.71.09` |
+| CUDA | `CUDA 13.0` | `615.71.09` |
+| ROCm | `HIP 6.4` | |
+| Metal | `Metal 4` | |
+| oneAPI | `SYCL on Level Zero` | `1.6.33578` |
+| ONNX | `ONNX Runtime 1.31.0 · CoreML provider` | |
+| Core ML | `Neural Engine` | |
+| LiteRT | `GPU on OpenCL` | |
+
+**One device in focus** -- the app's device card, the CLI's run header --
+shows these rows, each where known, in this order:
+
+| row | from |
+|---|---|
+| Hardware | the processor's units and facts line; with no processor (the CLI's run header, before anything is linked), the device's own `facts` read the same way, by its `type` |
+| Processor | `processor` |
+| Name | `name`, where the title above the rows is not it: the processor's name, or with no processor the device's own |
+| API, Platform, Implementation, Provider, Accelerator | the parts of its line |
+| Driver | `software.driver` |
+| *More from <backend>*, folded | each of `properties` |
+| *Linked by*, folded | `link` |
+
+The emulator's WebGPU device, under the processor `Goldfish GFXStream (Apple
+M1 Pro)`: Hardware `integrated · in AOSP ranchu`, Processor `gpu1`, Name its
+ANGLE string, Implementation `wgpu-native 29.0.1.1 on OpenGL ES`, Driver
+`OpenGL ES 3.1 (…)`, and its architecture folded under *More from WebGPU*.
+
+**Never shown**: a library's path; capability flags (an fp64 a device lacks is
+a skipped reading with its reason); PCI bus addresses and UUIDs, which only
+`evidence` holds, as tokens.
 
 ## Reading a run as hardware
 
@@ -1438,9 +1574,13 @@ XpuPeak.
 | `.clpeak.json` for a result (the app's files and these examples), with its `.clpeak.log` sidecar and `.clpeak.partial.json` checkpoint | `.xpupeak.json`, `.xpupeak.log`, `.xpupeak.partial.json` |
 | the app's history in `~/.clpeak` (`%USERPROFILE%\.clpeak`), or `<app documents>/clpeak` on a phone | `~/.xpupeak` (`%USERPROFILE%\.xpupeak`), or `<app documents>/xpupeak` |
 | `host`: `os`, `os_version`, `arch`, `cpu`, `logical_cores`, `memory_bytes` | `system`: the maker, model and marketing name, the SoC, the form factor, `virtual` and `translated`, the OS in detail, `arch`, `memory_bytes`. The CPU's cores go to its processor |
-| `build.backends`: names | objects with `kind` and `portable` |
+| `build.backends`: names | objects with `kind`, `portable` and `sdk` |
 | — | `run_id`, `conditions`, `annotations`, `invocation.standard` |
-| — | `packages[]`, `processors[]`; on devices `processor`, `link`, `facts`, `evidence`, `runtime` |
+| — | `packages[]`, `processors[]`; on devices `processor`, `link`, `facts`, `evidence`, `software` |
+| a device's `driver`, whatever each backend put there (the OS release on Apple, the CUDA version CUDA's driver supports) | `software.driver`, with one meaning: the vendor software's version; absent where the OS is the driver |
+| `platform` on every device, the backend's name for a backend without platforms | `platform` only for a backend with platforms (OpenCL) |
+| `properties`: whatever a backend chose | the backend's extras only: never a fact a typed field holds, a path or an identifier |
+| `inventory`: each backend's devices under platforms, with the listing's own fields (`arch`, `api`, `compute_units`, `fp16`, …) and a backend `info` line | each backend's devices flat, as a run's device without its tests; `warnings` |
 | device `type`: `gpu`, `cpu`, `accelerator`, `unknown` | `npu` too |
 | — | on tests `benchmark`, `dims`, `revision`; on readings `dims` and a `benchmark` of their own |
 | — | `ext` on the contract objects |
