@@ -174,9 +174,8 @@
   "devices": [
     {
       "backend": "CUDA",
-      "platform": "CUDA",
       "name": "NVIDIA GeForce RTX 5060",
-      "driver": "580.95.05",
+      "software": {"driver": "580.95.05"},
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",
@@ -430,9 +429,8 @@
     },
     {
       "backend": "Vulkan",
-      "platform": "Vulkan",
       "name": "NVIDIA GeForce RTX 5060",
-      "driver": "580.95.5",
+      "software": {"driver": "580.95.5"},
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",
@@ -518,9 +516,8 @@
     },
     {
       "backend": "Vulkan",
-      "platform": "Vulkan",
       "name": "llvmpipe (LLVM 19.1.1, 256 bits)",
-      "driver": "Mesa 25.0.7",
+      "software": {"driver": "Mesa 25.0.7"},
       "type": "cpu",
       "device_index": 1,
       "processor": "cpu0",
@@ -572,7 +569,7 @@
       "backend": "OpenCL",
       "platform": "NVIDIA CUDA",
       "name": "NVIDIA GeForce RTX 5060",
-      "driver": "580.95.05",
+      "software": {"driver": "580.95.05"},
       "type": "gpu",
       "platform_index": 0,
       "device_index": 0,
@@ -645,7 +642,7 @@
       "backend": "OpenCL",
       "platform": "Portable Computing Language",
       "name": "pthread-AMD Ryzen Threadripper PRO 3955WX 16-Cores",
-      "driver": "PoCL 6.0",
+      "software": {"driver": "PoCL 6.0"},
       "type": "cpu",
       "platform_index": 1,
       "device_index": 1,
@@ -696,7 +693,6 @@
     },
     {
       "backend": "CPU",
-      "platform": "CPU",
       "name": "AMD Ryzen Threadripper PRO 3955WX 16-Cores",
       "type": "cpu",
       "device_index": 0,
@@ -903,13 +899,12 @@
     },
     {
       "backend": "LiteRT",
-      "platform": "LiteRT 2.3.0",
       "name": "WebGPU (NVIDIA GeForce RTX 5060)",
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",
       "link": "sole",
-      "runtime": {"accelerator": "gpu", "version": "2.3.0"},
+      "software": {"accelerator": "gpu", "version": "2.3.0"},
       "evidence": {"default_gpu": true},
       "tests": [
         {
@@ -940,13 +935,12 @@
     },
     {
       "backend": "ONNX",
-      "platform": "ONNX Runtime 1.31.0",
       "name": "NVIDIA CUDA (NVIDIA GeForce RTX 5060)",
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",
       "link": "pci_bus",
-      "runtime": {"provider": "CUDAExecutionProvider", "version": "1.31.0"},
+      "software": {"provider": "CUDAExecutionProvider", "version": "1.31.0"},
       "evidence": {"pci_bus": "7e05b9d1c2a84f36"},
       "tests": [
         {
@@ -984,13 +978,12 @@
     },
     {
       "backend": "ONNX",
-      "platform": "ONNX Runtime 1.31.0",
       "name": "CPU",
       "type": "cpu",
       "device_index": 1,
       "processor": "cpu0",
       "link": "host",
-      "runtime": {"provider": "CPUExecutionProvider", "version": "1.31.0"},
+      "software": {"provider": "CPUExecutionProvider", "version": "1.31.0"},
       "evidence": {"host": true},
       "tests": [
         {

@@ -124,7 +124,7 @@ void main() {
     testWidgets('diagnostics are counts-only; contents stay in the file',
         (tester) async {
       final doc = RunDocument();
-      doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+      doc.runFor('CPU', 'CPU', 'M1 Pro');
       doc.log.addAll(const [
         LogEntry(
             level: LogLevel.warning,
@@ -150,7 +150,7 @@ void main() {
     testWidgets('no section unless verbose diagnostics are on',
         (tester) async {
       final doc = RunDocument();
-      doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+      doc.runFor('CPU', 'CPU', 'M1 Pro');
       doc.log.add(const LogEntry(
           level: LogLevel.warning, backend: 'CPU', message: 'a warning'));
       await tester.pumpWidget(_host(doc, diagnostics: false));
@@ -160,7 +160,7 @@ void main() {
 
     testWidgets('a run with no diagnostics shows no section', (tester) async {
       final doc = RunDocument();
-      doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+      doc.runFor('CPU', 'CPU', 'M1 Pro');
       await tester.pumpWidget(_host(doc));
       await tester.pump();
       expect(find.text('DIAGNOSTICS'), findsNothing);

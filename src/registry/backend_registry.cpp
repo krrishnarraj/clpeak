@@ -6,6 +6,7 @@
 #include <common/backend_registry.h>
 #include <common/peak.h>
 #include <algorithm>
+#include <type_traits>
 
 #ifdef ENABLE_OPENCL
 #include <opencl/cl_peak.h>
@@ -44,13 +45,26 @@
 namespace
 {
 
+// A backend class's build SDK (P::buildSdk()), or "" for one without.
+template <class P, class = void>
+struct BuildSdk
+{
+    static std::string get() { return ""; }
+};
+template <class P>
+struct BuildSdk<P, std::void_t<decltype(P::buildSdk())>>
+{
+    static std::string get() { return P::buildSdk(); }
+};
+
 // The class says which backend it is (P::kBackend); nothing is repeated here.
 template <class P>
 BackendEntry entry()
 {
     return {P::kBackend,
             [] { return P::enumerate(); },
-            []() -> std::unique_ptr<Peak> { return std::make_unique<P>(); }};
+            []() -> std::unique_ptr<Peak> { return std::make_unique<P>(); },
+            [] { return BuildSdk<P>::get(); }};
 }
 
 std::vector<BackendEntry> build()

@@ -216,9 +216,9 @@ static void webgpuIdentify(const WebgpuRuntime &rt, WGPUAdapter adapter,
 
 // The implementation under webgpu.h, and its version, as the loader found
 // them (WebgpuRuntime::implementation): empty for one that does not say.
-static RuntimeInfo webgpuRuntimeInfo(const WebgpuRuntime &rt)
+static SoftwareInfo webgpuSoftwareInfo(const WebgpuRuntime &rt)
 {
-  RuntimeInfo info;
+  SoftwareInfo info;
   info.implementation = rt.implementation;
   info.version = rt.version;
   return info;
@@ -369,18 +369,16 @@ int WebgpuPeak::runAll()
     logger::Identity identity;
     HardwareFacts facts;
     webgpuIdentify(*rt, holder.adapters[d], identity, facts);
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",
-      dev.info.driverDescription,
-      deviceProps,
-      -1,
-      static_cast<int>(d),
-      dev.info.deviceType,
-      identity,
-      facts,
-      webgpuRuntimeInfo(*rt),
-    });
+    DeviceDescription desc;
+    desc.name            = dev.info.deviceName;
+    desc.index           = static_cast<int>(d);
+    desc.type            = dev.info.deviceType;
+    desc.software        = webgpuSoftwareInfo(*rt);
+    desc.software.driver = dev.info.driverDescription;
+    desc.properties      = deviceProps;
+    desc.identity        = identity;
+    desc.facts           = facts;
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // Run one benchmark, unless the device has been lost: a lost WebGPU
@@ -448,43 +446,33 @@ BackendInventory WebgpuPeak::enumerate()
   inv.available = !holder.adapters.empty();
   if (!inv.available)
     inv.unavailableReason = "no adapters found";
-  if (!rt->path.empty())
-    inv.info = xpupeak::scrubPaths(rt->path);
-
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "WebGPU";
 
   for (size_t i = 0; i < holder.adapters.size(); i++)
   {
     WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
     InventoryDevice dev;
     dev.index = static_cast<int>(i);
+    dev.software = webgpuSoftwareInfo(*rt);
     if (rt->api.wgpuAdapterGetInfo(holder.adapters[i], &ai) == WGPUStatus_Success)
     {
       dev.name = wgpuAdapterDisplayName(ai);
-      dev.typeStr = wgpuAdapterTypeName(ai.adapterType);
       dev.type = wgpuDeviceType(ai.adapterType);
-      dev.arch = wgpuToStdString(ai.architecture);
-      dev.driverVersion = wgpuToStdString(ai.description);
-      dev.apiVersion = wgpuBackendTypeName(ai.backendType);
+      dev.software.driver = wgpuToStdString(ai.description);
+      const std::string arch = wgpuToStdString(ai.architecture);
+      if (!arch.empty())
+        dev.properties.push_back({"Architecture", arch});
       rt->api.wgpuAdapterInfoFreeMembers(ai);
     }
     // Who it is, as a run's beginDevice() says it (webgpuIdentify), so a
     // listing links like a run.
-    {
-      logger::Identity identity;
-      webgpuIdentify(*rt, holder.adapters[i], identity, dev.facts);
-      dev.evidence = xpupeak::listingEvidence(identity);
-    }
+    webgpuIdentify(*rt, holder.adapters[i], dev.identity, dev.facts);
     WGPULimits lim = WGPU_LIMITS_INIT;
     if (rt->api.wgpuAdapterGetLimits(holder.adapters[i], &lim) == WGPUStatus_Success)
-      dev.maxAllocBytes = lim.maxStorageBufferBindingSize;
-    dev.hasFp16 = rt->api.wgpuAdapterHasFeature(holder.adapters[i], WGPUFeatureName_ShaderF16) != 0;
-    plat.devices.push_back(std::move(dev));
+      dev.properties.push_back({"Max storage buf",
+                                std::to_string(lim.maxStorageBufferBindingSize >> 20) + " MB"});
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

@@ -10,6 +10,7 @@
 
 #include <common/benchmark_enums.h>
 #include <common/common.h>     // xpupeak::LogLevel
+#include <common/device_info.h>     // DeviceDescription, SoftwareInfo, DeviceProp
 #include <common/hardware_facts.h>  // HardwareFacts, DeviceEvidence, PackageInfo, ProcessorInfo
 #include <common/host_info.h>  // SystemInfo, RunConditions
 #include <common/inventory.h>
@@ -304,37 +305,16 @@ struct TestResult {
 std::string deviceKey(const std::string &name, int deviceIndex);
 
 
-// Free-form per-device fact (compute units, VRAM, clocks, driver internals)
-// captured once when the device is opened.  Not fields of a reading: they
-// describe the device, not a measurement.  Display strings; the typed facts
-// are HardwareFacts.
-struct DeviceProp {
-    std::string key;
-    std::string value;
-};
-
-// The facts and evidence a device keeps (`facts`, `evidence`) are
-// include/common/hardware_facts.h.
-
-// An ML runtime's view of where it ran; for a portable API, the
-// implementation that ran it.
-struct RuntimeInfo {
-    std::string provider;          // ONNX Runtime's execution provider: "CoreMLExecutionProvider"
-    std::string accelerator;       // LiteRT's accelerator, Core ML's compute device: "NPU", "GPU"
-    std::string version;           // the runtime's version: "1.31.0"; WebGPU's, its implementation's
-    std::string implementation;    // the implementation of the API under the backend: WebGPU's "wgpu-native"
-
-    bool empty() const
-    {
-        return provider.empty() && accelerator.empty() && version.empty() && implementation.empty();
-    }
-};
+// A device's properties (DeviceProp), facts, software (SoftwareInfo) and
+// evidence are include/common/device_info.h and hardware_facts.h.
 
 struct DeviceResult {
     std::string backend;       // "OpenCL" | "Vulkan" | "CUDA" | "Metal" | …
-    std::string platform;      // vendor platform; defaults to the backend name
+    // The platform it is on, for a backend with platforms (OpenCL); the
+    // backend's name for every other, which is what the file's absent
+    // `platform` means -- so the key below is the same either way.
+    std::string platform;
     std::string name;
-    std::string driver;
     DeviceType  type = DeviceType::Unknown;
 
     int platformIndex = -1;
@@ -349,13 +329,17 @@ struct DeviceResult {
     std::string    link;
     HardwareFacts  facts;      // what its API reported
     DeviceEvidence evidence;
-    RuntimeInfo    runtime;    // ML backends
+    SoftwareInfo   software;   // the software path its backend reached it by
     std::string    ext;        // experimental fields, raw JSON; "" for none
 
     std::vector<TestResult> tests;
 
-    // `driver` is metadata, not identity: a baseline stays comparable across
-    // a driver update, which is exactly the comparison people want.  The
+    // Whether it names a platform of its own: a backend with platforms.
+    bool hasPlatform() const { return !platform.empty() && platform != backend; }
+
+    // The driver (`software.driver`) is metadata, not identity: a baseline
+    // stays comparable across a driver update, which is exactly the
+    // comparison people want.  The
     // enumeration index IS identity, because a name is not unique -- MoltenVK
     // exposes one GPU twice, and a multi-GPU box has N identical cards.  Left
     // out, their readings fold into a single block and each test ends up with
@@ -397,9 +381,14 @@ struct BuildBackend {
     std::string name;                    // as the document's devices name it: "CUDA"
     std::string kind;                    // BackendKind: "gpu" | "cpu" | "ai"
     bool        portable = false;        // runs on more than one vendor's silicon
+    // The SDK the binary was built with, its name and version: "CUDA 13.0",
+    // "ROCm 6.4.1", "DPC++ 2026.1".  Empty for a backend built from headers
+    // alone (BackendEntry::sdk, include/common/backend_registry.h).
+    std::string sdk;
 };
 
-// The entry for one of this build's backends.
+// The entry for one of this build's backends, its SDK not filled: the
+// registry's (BackendEntry::sdk) is.
 BuildBackend buildBackendFor(Backend b);
 
 // What the binary that produced the file is made of.  The first question on
@@ -589,13 +578,43 @@ std::string extFromJson(const std::string &json);
 // the GUI event stream carries (src/ffi/logger_ffi.cpp).
 std::string dimsToJson(const Dims &dims);
 
-// The `packages` and `processors` arrays as a result writes them, as keys of
-// the object open in `w`, each left out when empty: the device catalog
+// A device's `software` and `facts` as the compact JSON objects the document
+// writes: what the GUI's live device event carries (src/ffi/logger_ffi.cpp),
+// so a live device card reads the saved one's fields.
+std::string softwareToJson(const SoftwareInfo &software);
+std::string factsToJson(const HardwareFacts &facts);
+
+// The `system`, `packages` and `processors` keys as a result writes them,
+// in the object open in `w`, each left out when empty: the device catalog
 // (inventory.cpp) holds its listing's hardware in the same shape, so one
 // reader parses both.
 class JsonWriter;
-void writeHardwareJson(JsonWriter &w, const std::vector<PackageInfo> &packages,
+void writeHardwareJson(JsonWriter &w, const SystemInfo *system,
+                       const std::vector<PackageInfo> &packages,
                        const std::vector<ProcessorInfo> &processors);
+
+// ---- Devices --------------------------------------------------------------
+
+// The device a description is, on `backend` (as the document names it:
+// "Vulkan"): its name, platform and driver whitespace-trimmed, its platform
+// the backend's name where it names none, its identity left out -- the
+// caller makes its evidence, under the run's key or the listing's.  What a
+// run records at beginDevice() and what a listing writes, so the two hold
+// one device the same way.
+DeviceResult deviceFromDescription(const std::string &backend, const DeviceDescription &desc);
+
+// Where a device object is written, which decides what it holds beyond the
+// keys every device has.
+enum class DeviceJson {
+    Result,       // a result's: evidence and tests, its dims canonical
+    Checkpoint,   // a checkpoint's: evidence and tests, its dims as authored
+    Listing,      // the listing's (inventory, catalog): neither, a device without its tests
+};
+
+// One device object, in the array open in `w`.  The one writer of a device:
+// the result, the checkpoint, the verbose `inventory` and the app's catalog
+// all write theirs through it (docs/format-v4.md, Device).
+void writeDeviceJson(JsonWriter &w, const DeviceResult &d, DeviceJson how);
 
 // One log entry as a single-line JSON object -- the form the document's
 // `log` array holds one per line, the run-log sidecar holds one per line, and

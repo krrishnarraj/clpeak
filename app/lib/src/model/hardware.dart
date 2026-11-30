@@ -1,8 +1,8 @@
 /// What a run happened on, as the document records it (docs/format-v4.md:
 /// System, Conditions, Hardware, Device): the machine, what it was doing,
 /// its packages and the processors in them, and each device's own view --
-/// its API's facts, the evidence that linked it and, for an ML runtime,
-/// where it ran.
+/// its API's facts, the evidence that linked it and the software path its
+/// backend reached it by.
 ///
 /// Read-only mirrors of include/common/run_document.h.  Every string is kept
 /// as the file has it, a newer build's words included; nothing here rewrites
@@ -183,7 +183,8 @@ class RunConditions {
 
 /// One backend compiled into the binary that wrote the file.
 class BuildBackend {
-  const BuildBackend({required this.name, this.kind = '', this.portable = false});
+  const BuildBackend(
+      {required this.name, this.kind = '', this.portable = false, this.sdk = ''});
 
   /// As `devices[].backend` names it.
   final String name;
@@ -191,6 +192,10 @@ class BuildBackend {
   /// `gpu`, `cpu` or `ai`.
   final String kind;
   final bool portable;
+
+  /// The SDK the binary was built with, its name and version: `CUDA 13.0`.
+  /// Empty for a backend built from headers alone.
+  final String sdk;
 }
 
 /// One chip or card: an SoC, a host CPU package, a discrete GPU.
@@ -397,6 +402,7 @@ class HardwareFacts {
   const HardwareFacts({
     this.vendorId = '',
     this.deviceId = '',
+    this.vendorName = '',
     this.arch = '',
     this.integrated,
     this.computeUnits = 0,
@@ -409,6 +415,10 @@ class HardwareFacts {
   /// The PCI ids, lower-case hex: a model's ids, not a unit's.
   final String vendorId;
   final String deviceId;
+
+  /// The vendor's own string, as the API gives it: `NVIDIA Corporation`.
+  /// A device's; a processor keeps its own in [ProcessorInfo.vendorName].
+  final String vendorName;
 
   /// `sm_120`, `gfx1201`, `Apple7`.
   final String arch;
@@ -424,6 +434,7 @@ class HardwareFacts {
   bool get isEmpty =>
       vendorId.isEmpty &&
       deviceId.isEmpty &&
+      vendorName.isEmpty &&
       arch.isEmpty &&
       integrated == null &&
       computeUnits == 0 &&
@@ -439,6 +450,7 @@ class HardwareFacts {
     return HardwareFacts(
       vendorId: _str(m, 'vendor_id'),
       deviceId: _str(m, 'device_id'),
+      vendorName: _str(m, 'vendor_name'),
       arch: _str(m, 'arch'),
       integrated: _bool(m, 'integrated'),
       computeUnits: _int(m, 'compute_units'),
@@ -492,33 +504,64 @@ class ProcessorInfo {
   }
 }
 
-/// An ML runtime's view of where a device ran: ONNX Runtime's execution
-/// provider, LiteRT's accelerator or Core ML's compute device, and the
-/// runtime's version.  For a portable API, the implementation that ran it
-/// (WebGPU's "wgpu-native"), and that implementation's version.
-class RuntimeInfo {
-  const RuntimeInfo({
+/// The software path a backend reaches a device by: a device's `software`
+/// (include/common/device_info.h, SoftwareInfo).  Every field is optional.
+class SoftwareInfo {
+  const SoftwareInfo({
+    this.apiVersion = '',
+    this.implementation = '',
+    this.version = '',
+    this.nativeApi = '',
     this.provider = '',
     this.accelerator = '',
-    this.version = '',
-    this.implementation = '',
+    this.driver = '',
   });
 
-  final String provider;
-  final String accelerator;
-  final String version;
+  /// The version of the backend's API the device is reached at: Vulkan's
+  /// `1.4.351`, OpenCL's `3.0`, CUDA's `13.0`.
+  final String apiVersion;
+
+  /// The implementation of the API under the backend, where it names one:
+  /// `wgpu-native`, `KosmicKrisp`, `llvmpipe`.
   final String implementation;
 
-  bool get isEmpty =>
-      provider.isEmpty && accelerator.isEmpty && version.isEmpty && implementation.isEmpty;
+  /// The implementation's version, or an ML runtime's own where the
+  /// runtime is the implementation (ONNX Runtime's `1.31.0`).
+  final String version;
 
-  factory RuntimeInfo.fromJson(Object? json) {
+  /// The API a layered implementation runs on, a word of [nativeApis]:
+  /// `metal`, `vulkan`, `level_zero`.
+  final String nativeApi;
+
+  /// ONNX Runtime's execution provider: `CoreMLExecutionProvider`.
+  final String provider;
+
+  /// Where an ML runtime ran it: `neural_engine`, `npu`, `gpu`, `cpu`.
+  final String accelerator;
+
+  /// The vendor software's version, in its own spelling; empty where the
+  /// OS is the driver.
+  final String driver;
+
+  bool get isEmpty =>
+      apiVersion.isEmpty &&
+      implementation.isEmpty &&
+      version.isEmpty &&
+      nativeApi.isEmpty &&
+      provider.isEmpty &&
+      accelerator.isEmpty &&
+      driver.isEmpty;
+
+  factory SoftwareInfo.fromJson(Object? json) {
     final m = _map(json);
-    return RuntimeInfo(
+    return SoftwareInfo(
+      apiVersion: _str(m, 'api_version'),
+      implementation: _str(m, 'implementation'),
+      version: _str(m, 'version'),
+      nativeApi: _str(m, 'native_api'),
       provider: _str(m, 'provider'),
       accelerator: _str(m, 'accelerator'),
-      version: _str(m, 'version'),
-      implementation: _str(m, 'implementation'),
+      driver: _str(m, 'driver'),
     );
   }
 }

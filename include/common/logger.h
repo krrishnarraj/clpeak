@@ -25,9 +25,7 @@ namespace xpupeak { struct CompareBaseline; }   // run_compare.h
 // Backends never see LogEvent; they feed data through RAII context handles:
 //
 //   auto backend = log->beginBackend("OpenCL");
-//   auto device  = backend.beginDevice({"M1 Pro", "Apple", "1.2.3",
-//                                        {{"Compute units", "16"}},
-//                                        0, 0, DeviceType::Gpu});
+//   auto device  = backend.beginDevice(openclDescribe(...));   // a DeviceDescription
 //   auto test    = device.beginTest({"global_bandwidth",
 //                                    "Global memory bandwidth", "bps"});
 //   test.emit("float",  123.45f);
@@ -61,7 +59,7 @@ using LogProp = DeviceProp;
 struct LogEvent {
   enum class Kind {
     BackendBegin,    // backend
-    DeviceBegin,     // + platform/device/driver, props, type, indices
+    DeviceBegin,     // + platform/device, props, facts, software, type, indices
     TestBegin,       // + the whole resolved test header (see below)
     Metric,          // + metric (Ok or non-Ok)
     TestSkippedAll,  // whole test unavailable: + metricNames, status, reason
@@ -74,11 +72,11 @@ struct LogEvent {
   Kind kind = Kind::Log;
 
   // Scope context — filled from the current scope state for every event
-  // (empty strings when the corresponding scope is not open).
+  // (empty strings when the corresponding scope is not open).  `platform`
+  // is the backend's name for a backend without platforms.
   std::string backend;
   std::string platform;
   std::string device;
-  std::string driver;
 
   // Open test.  Everything a live consumer needs to render the test's header
   // and resolve its unit, resolved once at beginTest() so nothing
@@ -103,8 +101,10 @@ struct LogEvent {
   // readings to it, rather than starting a new one.
   bool reopened = false;
 
-  // DeviceBegin
+  // DeviceBegin: the device as the document records it.
   std::vector<LogProp> props;
+  HardwareFacts facts;
+  SoftwareInfo  software;
   DeviceType type              = DeviceType::Unknown;
   int        platformIndex     = -1;
   int        deviceIndex       = -1;
@@ -144,49 +144,15 @@ public:
 
   using Prop = LogProp;
 
-  // Who a device is, as its API says: the evidence that links it to its
-  // processor (docs/format-v4.md, Linking).  The identifiers are raw and
-  // stay in the process -- a GPU's UUID is in effect a serial number -- so
-  // the document gets tokens of them, never the values
-  // (DeviceEvidence::tokens), made as the device opens under the run's key
-  // (xpupeak::evidenceFrom, include/common/hardware_link.h).  Each is in the
-  // one form every API's is written in -- xpupeak::uuidText(), luidText(),
-  // pciBusText(), registryText() -- or the same identifier read through two
-  // APIs gives two tokens.  The flags identify nothing and are kept as they
-  // are.
-  struct Identity {
-    std::string uuid;             // the API's device UUID: uuidText()
-    std::string luid;             // Windows' adapter LUID: luidText()
-    std::string pciBus;           // "0000:01:00.0": pciBusText()
-    std::string registryId;       // Metal's registryID: registryText()
-    bool host       = false;      // executes on the host CPU: a CPU driver, an ML runtime's CPU path
-    bool socNpu     = false;      // is the SoC's NPU
-    bool socGpu     = false;      // is the SoC's GPU (an Android GPU delegate)
-    bool defaultGpu = false;      // is the platform's default GPU (LiteRT WebGPU, Core ML on Metal)
-    bool socAccelerator = false;  // runs on the SoC, on no one unit it names (Android NNAPI)
-  };
+  // Who a device is, as its API says (include/common/device_info.h): the
+  // evidence that links it to its processor, made into tokens as the device
+  // opens under the run's key (xpupeak::evidenceFrom).
+  using Identity = DeviceIdentity;
 
-  struct DeviceSpec {
-    std::string name;
-    std::string platform;         // empty → auto-set to backend name
-    std::string driver_version;
-    std::vector<Prop> props;      // free-form properties (compute units, VRAM, …)
-    int platform_index = -1;      // if >= 0, printed as "Platform N: ..."
-    int device_index   = -1;      // if >= 0, printed as "Device N: ..."
-    // What the backend classified the device as -- the file's `type`.  Every
-    // backend knows; Unknown is only for a device its API declines to
-    // classify (Vulkan's OTHER, OpenCL's CUSTOM).
-    DeviceType type    = DeviceType::Unknown;
-
-    // Linking (filled by each backend's enumeration): who the device is,
-    // what its API reports of the hardware, typed, and for an ML runtime
-    // where it ran.  The facts reach the document as the device's `facts`;
-    // the identity, as its `evidence`.
-    Identity      identity{};
-    HardwareFacts facts{};
-    RuntimeInfo   runtime{};
-    std::string   ext{};          // experimental fields: a JSON object, or ""
-  };
+  // A device as its backend describes it, the same description its listing
+  // holds (include/common/device_info.h): beginDevice() records it as the
+  // document's device.  An empty `platform` is the backend's name.
+  using DeviceSpec = DeviceDescription;
 
   struct TestSpec {
     std::string tag;              // canonical tag, e.g. "global_memory_bandwidth"
@@ -369,7 +335,6 @@ protected:
   std::string curBackend;
   std::string curPlatform;
   std::string curDevice;
-  std::string curDriver;
   int         curDeviceIndex = -1;
   int         contextDepth = 0;   // 0=none, 1=backend, 2=device, 3=test
   Benchmark   curBenchmark = Benchmark::COUNT;   // the admission open, if any

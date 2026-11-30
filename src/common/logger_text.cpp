@@ -108,12 +108,12 @@ void LoggerText::renderDeviceBegin(const LogEvent &e)
     writeLine(deviceIndent, dline);
 
     // Properties
-    if (!e.driver.empty())
+    if (!e.software.driver.empty())
     {
         std::string dvLabel = "Driver version";
         while (dvLabel.size() < 17)
             dvLabel += ' ';
-        writeLine(propIndent, dvLabel + ": " + e.driver);
+        writeLine(propIndent, dvLabel + ": " + e.software.driver);
     }
 
     for (const auto &prop : e.props)
@@ -575,7 +575,7 @@ std::string processorFacts(const xpupeak::ProcessorMeasures &g, const RunDocumen
     if (!p && parts.empty() && dev)
     {
         if (!dev->platform.empty() && dev->platform != dev->backend) parts.push_back(dev->platform);
-        if (!dev->driver.empty()) parts.push_back(dev->driver);
+        if (!dev->software.driver.empty()) parts.push_back(dev->software.driver);
     }
     if (p)
         if (const PackageInfo *pkg = packageNamed(run, p->package))

@@ -118,7 +118,7 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why)
 // CPU the host.  What Core ML says of the hardware, and where the work runs.
 // A listing can ask it too.
 static void coremlIdentify(const coreml_device_info_t &dev, logger::Identity &ident,
-                           HardwareFacts &facts, RuntimeInfo &runtime)
+                           HardwareFacts &facts, SoftwareInfo &runtime)
 {
   switch (dev.kind)
   {
@@ -177,7 +177,6 @@ int CoreMLPeak::runAll()
   xpupeak::purgeCoreMLCompileCache();
 
   auto backendScope = log->beginBackend("CoreML");
-  const std::string os = coremlOsVersionString();
   const int spec = coremlSpecVersion();
 
   for (int idx = 0; idx < (int)devs.size(); idx++)
@@ -203,22 +202,14 @@ int CoreMLPeak::runAll()
     if (dev.coreCount > 0)
       details.push_back({"Neural Engine cores", std::to_string(dev.coreCount)});
 
-    logger::Identity identity;
-    HardwareFacts facts;
-    RuntimeInfo runtime;
-    coremlIdentify(dev, identity, facts, runtime);
-    auto deviceScope = backendScope.beginDevice({
-        dev.displayName,
-        "",   // platform defaults to the backend name
-        os,
-        details,
-        -1,
-        idx,
-        dev.deviceType,
-        identity,
-        facts,
-        runtime,
-    });
+    // No driver: the OS is Core ML's, and `system.os` holds its release.
+    DeviceDescription desc;
+    desc.name       = dev.displayName;
+    desc.index      = idx;
+    desc.type       = dev.deviceType;
+    desc.properties = details;
+    coremlIdentify(dev, desc.identity, desc.facts, desc.software);
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (FLOPS + OPS) ---------------------------------------------
@@ -257,7 +248,6 @@ BackendInventory CoreMLPeak::enumerate()
 {
   BackendInventory inv;
   inv.id = kBackend;
-  inv.info = coremlOsVersionString();
 
   std::string why;
   auto devs = coremlDevices(&why);
@@ -268,28 +258,17 @@ BackendInventory CoreMLPeak::enumerate()
   }
   inv.available = true;
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "Core ML";
   for (int i = 0; i < (int)devs.size(); i++)
   {
     InventoryDevice d;
     d.index = i;
     d.name = devs[i].displayName;
-    d.typeStr = devs[i].typeStr;
-    d.numComputeUnits = devs[i].coreCount > 0 ? (unsigned)devs[i].coreCount : 0;
     // Who it is, as a run's beginDevice() says it (coremlIdentify), so a
     // listing links like a run.
     d.type = devs[i].deviceType;
-    {
-      logger::Identity identity;
-      RuntimeInfo runtime;
-      coremlIdentify(devs[i], identity, d.facts, runtime);
-      d.evidence = xpupeak::listingEvidence(identity);
-    }
-    plat.devices.push_back(std::move(d));
+    coremlIdentify(devs[i], d.identity, d.facts, d.software);
+    inv.devices.push_back(std::move(d));
   }
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

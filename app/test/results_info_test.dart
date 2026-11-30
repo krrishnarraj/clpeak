@@ -46,7 +46,7 @@ void main() {
   testWidgets('a documented test offers info; an undocumented one does not',
       (tester) async {
     final doc = RunDocument();
-    final run = doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+    final run = doc.runFor('CPU', 'CPU', 'M1 Pro');
     run
         .openTest(_header(
           id: 'memory_latency',
@@ -89,7 +89,7 @@ void main() {
 
   testWidgets('each documented reading carries its own info', (tester) async {
     final doc = RunDocument();
-    doc.runFor('CPU', 'CPU', 'M1 Pro', '').openTest(_header(
+    doc.runFor('CPU', 'CPU', 'M1 Pro').openTest(_header(
           id: 'memory_latency',
           title: 'Memory latency (pointer-chase)',
           description: 'What the wait for one memory read costs.',
@@ -122,7 +122,7 @@ void main() {
   testWidgets('a heterogeneous test shows every reading without a headline',
       (tester) async {
     final doc = RunDocument();
-    doc.runFor('CUDA', 'CUDA', 'RTX 5060', '').openTest(const TestHeader(
+    doc.runFor('CUDA', 'CUDA', 'RTX 5060').openTest(const TestHeader(
           id: 'cublas_gemm',
           title: 'cuBLASLt GEMM peak',
           category: BenchCategory.compute,
@@ -154,7 +154,7 @@ void main() {
     // Lower is better here: the best reading is the smallest, and it is the
     // one the row collapses to.
     final doc = RunDocument();
-    doc.runFor('Metal', 'Metal', 'M1 Pro', '').openTest(_header(
+    doc.runFor('Metal', 'Metal', 'M1 Pro').openTest(_header(
           id: 'kernel_launch_latency',
           title: 'Kernel launch latency',
         ))
@@ -183,7 +183,7 @@ void main() {
 
   testWidgets('Expand all and Collapse all hold every test', (tester) async {
     final doc = RunDocument();
-    final run = doc.runFor('Metal', 'Metal', 'M1 Pro', '');
+    final run = doc.runFor('Metal', 'Metal', 'M1 Pro');
     for (final id in ['a', 'b']) {
       run.openTest(_header(id: id, title: 'Test $id'))
         ..metrics.add(MetricResult(id: '$id-1', value: 1e-6))
@@ -216,7 +216,7 @@ void main() {
   testWidgets('an unavailable test can still be explained', (tester) async {
     final doc = RunDocument();
     doc
-        .runFor('CPU', 'CPU', 'M1 Pro', '')
+        .runFor('CPU', 'CPU', 'M1 Pro')
         .openTest(const TestHeader(
           id: 'cpu_matrix_fp',
           title: 'Matrix engine (AMX)',
@@ -252,7 +252,7 @@ void main() {
   testWidgets('one missing reading leaves the measured table alone',
       (tester) async {
     final doc = RunDocument();
-    doc.runFor('Metal', 'Metal', 'M1 Pro', '').openTest(const TestHeader(
+    doc.runFor('Metal', 'Metal', 'M1 Pro').openTest(const TestHeader(
           id: 'mps_gemm',
           title: 'MPS GEMM peak',
           category: BenchCategory.compute,

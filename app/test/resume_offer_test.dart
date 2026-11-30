@@ -18,7 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _id = '20261017_201306';
 const _version = '4.0.0-1-gabc1234';
-const _catalog = 'CPU||0:Qualcomm CPU (part 0x002)';
+const _catalog = 'CPU|0:Qualcomm CPU (part 0x002)';
 const _os = 'Android 17';
 final _started = DateTime.utc(2026, 10, 17, 16, 13, 6);
 
@@ -255,7 +255,7 @@ void main() {
 
     test('other devices or runtimes', () async {
       final offer = decide(await leave(lines: _run()),
-          catalog: '$_catalog\nONNX|1.24.4|0:Qualcomm QNN (HTP)');
+          catalog: '$_catalog\nONNX|0:Qualcomm QNN (HTP) (1.24.4)');
       expect(offer.whyNot,
           'the devices or runtimes XpuPeak finds have changed since');
     });
@@ -392,13 +392,12 @@ void main() {
           'name': 'CPU',
           'flag': 'cpu',
           'available': true,
-          'platforms': [
+          'devices': [
             {
-              'index': 0,
-              'name': 'CPU',
-              'devices': [
-                {'index': 0, 'name': 'Qualcomm CPU (part 0x002)', 'type': 'CPU'},
-              ],
+              'backend': 'CPU',
+              'name': 'Qualcomm CPU (part 0x002)',
+              'type': 'cpu',
+              'device_index': 0,
             },
           ],
         },
@@ -407,7 +406,7 @@ void main() {
           'flag': 'cuda',
           'available': false,
           'reason': 'no driver',
-          'platforms': [],
+          'devices': [],
         },
       ],
     });

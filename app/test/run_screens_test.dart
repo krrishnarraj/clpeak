@@ -36,22 +36,22 @@ import 'finders.dart';
 final Map<String, dynamic> _catalogJson = {
   'backends': [
     _backend('Metal', 'metal', [
-      _device(0, 'Apple M1 Pro', 'GPU', 'gpu0'),
+      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0'),
     ]),
     _backend('Vulkan', 'vulkan', [
-      _device(0, 'Apple M1 Pro', 'Integrated GPU', 'gpu0'),
+      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0'),
     ]),
     _backend('OpenCL', 'opencl', [
-      _device(0, 'Apple M1 Pro', 'GPU', 'gpu0',
+      _device(0, 'Apple M1 Pro', 'gpu', 'gpu0',
           cu: 16, mhz: 1000, mem: 26800603136),
     ], platform: 'Apple'),
     _backend('CPU', 'cpu', [
-      _device(0, 'Apple M1 Pro', 'CPU', 'cpu0', cu: 10, mem: 34359738368),
+      _device(0, 'Apple M1 Pro', 'cpu', 'cpu0', cu: 10, mem: 34359738368),
     ]),
     _backend('CoreML', 'coreml', [
-      _device(0, 'Apple Neural Engine', 'NPU', 'npu0'),
-      _device(1, 'GPU via Core ML (Apple M1 Pro)', 'GPU', 'gpu0'),
-      _device(2, 'CPU via Core ML', 'CPU', 'cpu0'),
+      _device(0, 'Apple Neural Engine', 'npu', 'npu0'),
+      _device(1, 'GPU via Core ML (Apple M1 Pro)', 'gpu', 'gpu0'),
+      _device(2, 'CPU via Core ML', 'cpu', 'cpu0'),
     ]),
     {
       'name': 'LiteRT',
@@ -61,8 +61,8 @@ final Map<String, dynamic> _catalogJson = {
       'platforms': [],
     },
     _backend('ONNX', 'onnx', [
-      _device(0, 'Apple CoreML (Neural Engine)', 'NPU', 'npu0'),
-      _device(1, 'ONNX Runtime CPU', 'CPU', 'cpu0'),
+      _device(0, 'Apple CoreML (Neural Engine)', 'npu', 'npu0'),
+      _device(1, 'ONNX Runtime CPU', 'cpu', 'cpu0'),
     ]),
   ],
   'packages': [
@@ -114,8 +114,14 @@ Map<String, dynamic> _backend(
       'name': name,
       'flag': flag,
       'available': true,
-      'platforms': [
-        {'index': 0, 'name': platform ?? name, 'devices': devices},
+      'devices': [
+        for (final d in devices)
+          {
+            'backend': name,
+            'platform': ?platform,
+            if (platform != null) 'platform_index': 0,
+            ...d,
+          },
       ],
     };
 
@@ -123,13 +129,16 @@ Map<String, dynamic> _device(int index, String name, String type,
         String processor,
         {int cu = 0, int mhz = 0, int mem = 0}) =>
     {
-      'index': index,
+      'device_index': index,
       'name': name,
       'type': type,
       'processor': processor,
-      if (cu > 0) 'compute_units': cu,
-      if (mhz > 0) 'clock_mhz': mhz,
-      if (mem > 0) 'global_mem_bytes': mem,
+      if (cu > 0 || mhz > 0 || mem > 0)
+        'facts': {
+          if (cu > 0) 'compute_units': cu,
+          if (mhz > 0) 'clock_mhz': mhz,
+          if (mem > 0) 'memory_bytes': mem,
+        },
     };
 
 class _StubBindings implements XpuPeakBindings {
@@ -269,8 +278,8 @@ class _PinnedService extends BenchmarkService {
 /// A run in flight on the Neural Engine, through Core ML, after the GPU
 /// backends.
 RunDocument _liveDocument() => RunDocument()
-  ..runFor('Metal', 'Metal', 'Apple M1 Pro', '', 0)
-  ..runFor('CoreML', 'Core ML', 'Apple Neural Engine', '', 0);
+  ..runFor('Metal', 'Metal', 'Apple M1 Pro', 0)
+  ..runFor('CoreML', 'Core ML', 'Apple Neural Engine', 0);
 
 const _desktop = Size(1280, 860);
 const _phone = Size(390, 844);
@@ -324,7 +333,7 @@ void main() {
     expect([for (final d in groups[1].devices) d.backend.name],
         ['Metal', 'Vulkan', 'OpenCL', 'CoreML']);
     // A device's line says what its card does not.
-    expect(deviceDetail(groups[1].devices[1], groups[1]), 'Integrated GPU');
+    expect(deviceDetail(groups[1].devices[1], groups[1]), '');
     expect(deviceDetail(groups[1].devices[2], groups[1]),
         '16 CU · 1000 MHz · 25.0 GB');
     expect(deviceDetail(groups[1].devices[3], groups[1]),
@@ -410,12 +419,9 @@ void main() {
     expect([on(0), on(1), on(2)], [true, true, true]);
 
     // A device's row on its processor's card turns that one off alone.
-    await tester.tap(find.text('Integrated GPU'));
+    await tester.tap(find.text('GPU via Core ML (Apple M1 Pro)'));
     await tester.pump();
-    expect(
-        service.config
-            .isDeviceSelected('Vulkan', (platformIndex: 0, deviceIndex: 0)),
-        isFalse);
+    expect(on(1), isFalse);
     expect(find.text('8 of 9 selected'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

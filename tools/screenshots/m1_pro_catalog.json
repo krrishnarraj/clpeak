@@ -4,17 +4,12 @@
    "name": "Metal",
    "flag": "metal",
    "available": true,
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "Metal",
-     "devices": [
-      {
-       "index": 0,
-       "name": "Apple M1 Pro",
-       "type": "GPU"
-      }
-     ]
+     "backend": "Metal",
+     "name": "Apple M1 Pro",
+     "type": "gpu",
+     "device_index": 0
     }
    ]
   },
@@ -22,18 +17,15 @@
    "name": "Vulkan",
    "flag": "vulkan",
    "available": true,
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "Vulkan",
-     "devices": [
-      {
-       "index": 0,
-       "name": "Apple M1 Pro",
-       "type": "Integrated GPU",
-       "api": "1.4.359"
-      }
-     ]
+     "backend": "Vulkan",
+     "name": "Apple M1 Pro",
+     "type": "gpu",
+     "device_index": 0,
+     "software": {
+      "api_version": "1.4.359"
+     }
     }
    ]
   },
@@ -41,20 +33,26 @@
    "name": "OpenCL",
    "flag": "opencl",
    "available": true,
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "Apple",
-     "devices": [
+     "backend": "OpenCL",
+     "platform": "Apple",
+     "name": "Apple M1 Pro",
+     "type": "gpu",
+     "platform_index": 0,
+     "device_index": 0,
+     "software": {
+      "driver": "1.2 1.0"
+     },
+     "facts": {
+      "compute_units": 16,
+      "compute_unit": "core",
+      "clock_mhz": 1000
+     },
+     "properties": [
       {
-       "index": 0,
-       "name": "Apple M1 Pro",
-       "type": "GPU",
-       "driver": "1.2 1.0",
-       "compute_units": 16,
-       "clock_mhz": 1000,
-       "global_mem_bytes": 26800603136,
-       "max_alloc_bytes": 5025112064
+       "key": "Largest allocation",
+       "value": "4792 MB"
       }
      ]
     }
@@ -64,19 +62,17 @@
    "name": "CPU",
    "flag": "cpu",
    "available": true,
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "Native CPU",
-     "devices": [
-      {
-       "index": 0,
-       "name": "Apple M1 Pro",
-       "type": "CPU",
-       "compute_units": 10,
-       "global_mem_bytes": 34359738368
-      }
-     ]
+     "backend": "CPU",
+     "name": "Apple M1 Pro",
+     "type": "cpu",
+     "device_index": 0,
+     "facts": {
+      "isa": "arm64",
+      "cores": 10,
+      "threads": 10
+     }
     }
    ]
   },
@@ -84,29 +80,37 @@
    "name": "CoreML",
    "flag": "coreml",
    "available": true,
-   "info": "macOS 27.0",
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "Core ML",
-     "devices": [
-      {
-       "index": 0,
-       "name": "Apple Neural Engine",
-       "type": "NPU",
-       "compute_units": 16
-      },
-      {
-       "index": 1,
-       "name": "GPU via Core ML (Apple M1 Pro)",
-       "type": "GPU"
-      },
-      {
-       "index": 2,
-       "name": "CPU via Core ML",
-       "type": "CPU"
-      }
-     ]
+     "backend": "CoreML",
+     "name": "Apple Neural Engine",
+     "type": "npu",
+     "device_index": 0,
+     "software": {
+      "accelerator": "neural_engine"
+     },
+     "facts": {
+      "compute_units": 16,
+      "compute_unit": "core"
+     }
+    },
+    {
+     "backend": "CoreML",
+     "name": "GPU via Core ML (Apple M1 Pro)",
+     "type": "gpu",
+     "device_index": 1,
+     "software": {
+      "accelerator": "gpu"
+     }
+    },
+    {
+     "backend": "CoreML",
+     "name": "CPU via Core ML",
+     "type": "cpu",
+     "device_index": 2,
+     "software": {
+      "accelerator": "cpu"
+     }
     }
    ]
   },
@@ -114,24 +118,37 @@
    "name": "LiteRT",
    "flag": "litert",
    "available": true,
-   "info": "LiteRT ABI 1.0.0",
    "notes": [
-    "NPU via LiteRT: no libLiteRtDispatch_<vendor> library in /Users/kr/.cache/uv/archive-v0/NwrV7eNvWCIAF3CxobJpF/ai_edge_litert; --litert-npu-dir names where the vendor runtime is"
+    "NPU via LiteRT: no libLiteRtDispatch_<vendor> library in ~/.cache/uv/archive-v0/NwrV7eNvWCIAF3CxobJpF/ai_edge_litert; --litert-npu-dir names where the vendor runtime is"
    ],
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "LiteRT",
-     "devices": [
+     "backend": "LiteRT",
+     "name": "GPU via LiteRT (Metal)",
+     "type": "gpu",
+     "device_index": 0,
+     "software": {
+      "accelerator": "gpu"
+     },
+     "properties": [
       {
-       "index": 0,
-       "name": "GPU via LiteRT (Metal)",
-       "type": "GPU"
-      },
+       "key": "LiteRT",
+       "value": "ABI 1.0.0"
+      }
+     ]
+    },
+    {
+     "backend": "LiteRT",
+     "name": "CPU via LiteRT (XNNPACK)",
+     "type": "cpu",
+     "device_index": 1,
+     "software": {
+      "accelerator": "cpu"
+     },
+     "properties": [
       {
-       "index": 1,
-       "name": "CPU via LiteRT (XNNPACK)",
-       "type": "CPU"
+       "key": "LiteRT",
+       "value": "ABI 1.0.0"
       }
      ]
     }
@@ -141,23 +158,26 @@
    "name": "ONNX",
    "flag": "onnx",
    "available": true,
-   "info": "ONNX Runtime 1.30.0",
-   "platforms": [
+   "devices": [
     {
-     "index": 0,
-     "name": "ONNX Runtime",
-     "devices": [
-      {
-       "index": 0,
-       "name": "Apple CoreML (Neural Engine)",
-       "type": "NPU"
-      },
-      {
-       "index": 1,
-       "name": "ONNX Runtime CPU",
-       "type": "CPU"
-      }
-     ]
+     "backend": "ONNX",
+     "name": "Apple CoreML (Neural Engine)",
+     "type": "npu",
+     "device_index": 0,
+     "software": {
+      "version": "1.30.0",
+      "provider": "CoreMLExecutionProvider"
+     }
+    },
+    {
+     "backend": "ONNX",
+     "name": "ONNX Runtime CPU",
+     "type": "cpu",
+     "device_index": 1,
+     "software": {
+      "version": "1.30.0",
+      "provider": "CPUExecutionProvider"
+     }
     }
    ]
   }

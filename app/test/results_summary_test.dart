@@ -202,7 +202,7 @@ void main() {
     final doc = RunDocument();
     for (final backend in ['Metal', 'CPU']) {
       doc
-          .runFor(backend, backend, 'M1 Pro', '')
+          .runFor(backend, backend, 'M1 Pro')
           .openTest(const TestHeader(
             id: 'global_memory_bandwidth',
             title: 'Global memory bandwidth',

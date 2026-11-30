@@ -374,7 +374,7 @@ static std::string metadataPciInfo(const std::string &v)
 // NPU), and NNAPI the SoC, on no one unit it names.  A listing can ask it
 // too.
 static void onnxIdentify(const OrtRuntime &rt, const onnx_ep_info_t &ep, logger::Identity &ident,
-                         HardwareFacts &facts, RuntimeInfo &runtime)
+                         HardwareFacts &facts, SoftwareInfo &runtime)
 {
   runtime.provider = ep.providerKey;
   runtime.version  = rt.versionString;
@@ -553,27 +553,17 @@ int OnnxPeak::runAll()
       }
     }
 
-    // The driver slot names the device's own version: a plugin reports
-    // one for itself, while a built-in EP (or a plugin reporting none)
-    // is the runtime's own, which the "ONNX Runtime" prop repeats.
-    const std::string driver = !ep.epDevicePtr || ep.pluginVersion.empty()
-        ? rt->versionString : ep.pluginVersion;
-    logger::Identity identity;
-    HardwareFacts facts;
-    RuntimeInfo runtime;
-    onnxIdentify(*rt, ep, identity, facts, runtime);
-    auto deviceScope = backendScope.beginDevice({
-        ep.displayName,
-        "",   // platform defaults to "ONNX"
-        driver,
-        details,
-        -1,
-        idx,
-        ep.deviceType,
-        identity,
-        facts,
-        runtime,
-    });
+    // The driver names the device's own version, a plugin's for itself; a
+    // built-in EP has none beyond the runtime's (`software.version`).
+    DeviceDescription desc;
+    desc.name       = ep.displayName;
+    desc.index      = idx;
+    desc.type       = ep.deviceType;
+    desc.properties = details;
+    onnxIdentify(*rt, ep, desc.identity, desc.facts, desc.software);
+    if (ep.epDevicePtr)
+      desc.software.driver = ep.pluginVersion;
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // A device lost under a previous provider is not this one's problem.
@@ -727,8 +717,6 @@ BackendInventory OnnxPeak::enumerate()
     inv.unavailableReason = why.empty() ? "onnxruntime library not found" : why;
     return inv;
   }
-  inv.info = "ONNX Runtime " + rt->versionString;
-
   // Capabilities, not viability: a backend with providers that all fail
   // the probe still counts as available (with an empty device list), so
   // --list-devices reports the runtime rather than "library not found".
@@ -746,48 +734,40 @@ BackendInventory OnnxPeak::enumerate()
   for (const auto &sk : skipped)
     inv.notes.push_back("skipping " + sk.first.displayName + ": " + sk.second);
   // A plugin library someone named that did not register, or a Windows ML
-  // failure, is a fact about this listing and not a verbose-only note:
-  // it rides the info line, where a missing runtime's reason would be.
+  // failure, is a fact about this listing and not a verbose-only note: a
+  // warning, shown where a missing runtime's reason would be.
   {
     std::vector<std::string> loud, quiet;
     pluginNotes(*rt, loud, quiet);
     for (const auto &n : loud)
-      inv.info += "; " + n;
+      inv.warnings.push_back(n);
     for (const auto &n : quiet)
       inv.notes.push_back(n);
   }
-
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name  = "ONNX Runtime";
 
   for (int i = 0; i < (int)eps.size(); i++)
   {
     InventoryDevice dev;
     dev.index         = i;
     dev.name          = eps[i].displayName;
-    dev.typeStr       = eps[i].typeStr;
     // A device the runtime built in needs no qualifier; one a plugin
     // library registered does, or two rows for the same silicon read
     // as a duplicated listing.
     if (eps[i].epDevicePtr)
     {
       const std::string origin = onnxPluginOrigin(eps[i]);
-      dev.origin = origin.empty() ? "EP plugin" : "EP plugin (" + origin + ")";
+      if (!origin.empty())
+        dev.properties.push_back({"EP plugin", origin});
     }
     // Who it is, as a run's beginDevice() says it (onnxIdentify), so a
     // listing links like a run.
     dev.type = eps[i].deviceType;
-    {
-      logger::Identity identity;
-      RuntimeInfo runtime;
-      onnxIdentify(*rt, eps[i], identity, dev.facts, runtime);
-      dev.evidence = xpupeak::listingEvidence(identity);
-    }
-    plat.devices.push_back(std::move(dev));
+    onnxIdentify(*rt, eps[i], dev.identity, dev.facts, dev.software);
+    if (eps[i].epDevicePtr)
+      dev.software.driver = eps[i].pluginVersion;
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

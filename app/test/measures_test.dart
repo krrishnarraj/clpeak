@@ -98,8 +98,8 @@ void main() {
       expect(metal.evidence, {'registry': '9f2c41d0a7e3b5c8'});
       expect(metal.facts.vendorId, '106b');
       final onnx = doc.devicesOf('npu0').last;
-      expect(onnx.runtime.provider, 'CoreMLExecutionProvider');
-      expect(onnx.runtime.version, '1.31.0');
+      expect(onnx.software.provider, 'CoreMLExecutionProvider');
+      expect(onnx.software.version, '1.31.0');
       expect(onnx.evidence, {'soc': 'npu'});
 
       final simd = metal.findTest('simdgroup_matrix')!;
@@ -192,7 +192,7 @@ void main() {
 
     test('a dim key this build does not know is identity', () {
       final run = DeviceRun(
-          backend: 'X', platform: 'X', device: 'D', driver: '', index: 0);
+          backend: 'X', platform: 'X', device: 'D', index: 0);
       const header = TestHeader(
           id: 't',
           title: 't',
@@ -231,7 +231,7 @@ void main() {
 
     test('a reading without a family or a value has no key', () {
       final run = DeviceRun(
-          backend: 'X', platform: 'X', device: 'D', driver: '', index: 0);
+          backend: 'X', platform: 'X', device: 'D', index: 0);
       final test = run.openTest(const TestHeader(id: 't', title: 't'));
       expect(measureReading(run, test, const MetricResult(id: 'm', value: 1)),
           isNull);
@@ -275,7 +275,7 @@ void main() {
       // or a model that groups tests by category -- may not share.
       final doc = RunDocument();
       for (final backend in ['Vulkan', 'Metal']) {
-        doc.runFor(backend, backend, 'GPU', '', 0)
+        doc.runFor(backend, backend, 'GPU', 0)
           ..processor = 'gpu0'
           ..openTest(const TestHeader(
                   id: 'sp',

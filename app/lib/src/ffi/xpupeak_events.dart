@@ -17,7 +17,6 @@ sealed class XpuPeakEvent {
           backend: s('backend'),
           platform: s('platform'),
           device: s('device'),
-          driver: s('driver'),
           deviceIndex: deviceIndex(),
           type: s('type'),
           platformIndex: (m['platform_index'] as num?)?.toInt() ?? -1,
@@ -25,13 +24,14 @@ sealed class XpuPeakEvent {
             for (final p in (m['props'] as List? ?? const []))
               (key: (p['k'] as String? ?? ''), value: (p['v'] as String? ?? ''))
           ],
+          facts: HardwareFacts.fromJson(m['facts']),
+          software: SoftwareInfo.fromJson(m['software']),
         );
       case 'test_begin':
         return TestBeginEvent(
           backend: s('backend'),
           platform: s('platform'),
           device: s('device'),
-          driver: s('driver'),
           deviceIndex: deviceIndex(),
           header: TestHeader.fromEvent(m),
         );
@@ -40,7 +40,6 @@ sealed class XpuPeakEvent {
           backend: s('backend'),
           platform: s('platform'),
           device: s('device'),
-          driver: s('driver'),
           deviceIndex: deviceIndex(),
           testKey: s('variant').isEmpty
               ? s('test')
@@ -52,7 +51,6 @@ sealed class XpuPeakEvent {
           backend: s('backend'),
           platform: s('platform'),
           device: s('device'),
-          driver: s('driver'),
           deviceIndex: deviceIndex(),
           header: TestHeader.fromEvent(m),
           metricNames: [
@@ -104,21 +102,26 @@ class DeviceEvent extends XpuPeakEvent {
     required this.backend,
     required this.platform,
     required this.device,
-    required this.driver,
     required this.deviceIndex,
     required this.type,
     required this.platformIndex,
     required this.props,
+    this.facts = const HardwareFacts(),
+    this.software = const SoftwareInfo(),
   });
 
   final String backend;
   final String platform;
   final String device;
-  final String driver;
   final int deviceIndex;
   final String type; // "gpu" | "cpu" | "accelerator" | "unknown"
   final int platformIndex;
   final List<({String key, String value})> props;
+
+  /// What its API reports of the hardware, and the software path its
+  /// backend reaches it by: the document's `facts` and `software`.
+  final HardwareFacts facts;
+  final SoftwareInfo software;
 }
 
 /// A test opened.  Carries the whole resolved header — title, shape,
@@ -129,7 +132,6 @@ class TestBeginEvent extends XpuPeakEvent {
     required this.backend,
     required this.platform,
     required this.device,
-    required this.driver,
     required this.deviceIndex,
     required this.header,
   });
@@ -137,7 +139,6 @@ class TestBeginEvent extends XpuPeakEvent {
   final String backend;
   final String platform;
   final String device;
-  final String driver;
   final int deviceIndex;
   final TestHeader header;
 }
@@ -147,7 +148,6 @@ class MetricEvent extends XpuPeakEvent {
     required this.backend,
     required this.platform,
     required this.device,
-    required this.driver,
     required this.deviceIndex,
     required this.testKey,
     required this.metric,
@@ -156,7 +156,6 @@ class MetricEvent extends XpuPeakEvent {
   final String backend;
   final String platform;
   final String device;
-  final String driver;
   final int deviceIndex;
 
   /// Which open test this reading belongs to — `id` or `id@variant`, matching
@@ -174,7 +173,6 @@ class TestSkippedEvent extends XpuPeakEvent {
     required this.backend,
     required this.platform,
     required this.device,
-    required this.driver,
     required this.deviceIndex,
     required this.header,
     required this.metricNames,
@@ -185,7 +183,6 @@ class TestSkippedEvent extends XpuPeakEvent {
   final String backend;
   final String platform;
   final String device;
-  final String driver;
   final int deviceIndex;
   final TestHeader header;
   final List<String> metricNames;

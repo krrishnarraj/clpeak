@@ -40,20 +40,6 @@ std::string oneLine(const std::string &s)
     return out;
 }
 
-// Driver-reported names come as the driver spells them, padding included:
-// Intel's OpenCL runtime returns "AMD Ryzen Threadripper PRO 3955WX 16-Cores"
-// with five trailing spaces.  That padding reached the document, the device's
-// identity key and the GUI, where it is at best untidy and at worst two names
-// for one device if a driver ever changes how much of it there is.  Trimmed
-// once here rather than in eight backends.
-std::string trimmed(const std::string &s)
-{
-    const char *ws = " \t\n\r";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    return s.substr(b, s.find_last_not_of(ws) - b + 1);
-}
-
 // A device's identity as a document may hold it: whether it runs on the
 // host, is the SoC's NPU or GPU, is the default GPU, as they are, and its
 // identifiers only as tokens -- HMACs under the run's evidence key, which
@@ -131,7 +117,6 @@ LogEvent logger::makeEvent(LogEvent::Kind kind) const
     e.backend  = curBackend;
     e.platform = curPlatform;
     e.device      = curDevice;
-    e.driver      = curDriver;
     e.deviceIndex = curDeviceIndex;
 
     if (const TestResult *t = openTest())
@@ -371,7 +356,6 @@ logger::BackendScope::BackendScope(logger *log, const std::string &name)
     log->curBackend   = name;
     log->curPlatform.clear();
     log->curDevice.clear();
-    log->curDriver.clear();
     log->contextDepth = 1;
     log->dispatchEvent(log->makeEvent(LogEvent::Kind::BackendBegin));
 }
@@ -418,38 +402,23 @@ logger::DeviceScope::DeviceScope(logger *log, const DeviceSpec &spec)
 {
     assert(log->contextDepth == 1);
 
-    log->curPlatform    = spec.platform.empty() ? log->curBackend
-                                                : trimmed(spec.platform);
-    log->curDevice      = trimmed(spec.name);
-    log->curDriver      = trimmed(spec.driver_version);
-    log->curDeviceIndex = spec.device_index;
+    DeviceResult fresh  = deviceFromDescription(log->curBackend, spec);
+    fresh.evidence      = evidenceOf(spec.identity);
+    log->curPlatform    = fresh.platform;
+    log->curDevice      = fresh.name;
+    log->curDeviceIndex = spec.index;
     log->contextDepth = 2;
     log->curTestIdx   = logger::kNoIndex;
-
-    DeviceResult fresh;
-    fresh.backend       = log->curBackend;
-    fresh.platform      = log->curPlatform;
-    fresh.name          = log->curDevice;
-    fresh.driver        = log->curDriver;
-    fresh.type          = spec.type;
-    fresh.platformIndex = spec.platform_index;
-    fresh.deviceIndex   = spec.device_index;
-    fresh.properties    = spec.props;
-    fresh.facts         = spec.facts;
-    fresh.evidence      = evidenceOf(spec.identity);
-    fresh.runtime       = spec.runtime;
-    fresh.ext           = extFromJson(spec.ext);
 
     // Re-opening the same device (a backend that enumerates it twice) must
     // append to the block already recorded, not start a second one.
     if (DeviceResult *known = log->doc.findDevice(fresh.key()))
     {
         known->properties = fresh.properties;
-        known->driver     = fresh.driver;
         if (known->type == DeviceType::Unknown) known->type = fresh.type;
         if (!fresh.facts.empty())    known->facts    = fresh.facts;
         if (!fresh.evidence.empty()) known->evidence = fresh.evidence;
-        if (!fresh.runtime.empty())  known->runtime  = fresh.runtime;
+        if (!fresh.software.empty()) known->software = fresh.software;
         if (!fresh.ext.empty())      known->ext      = fresh.ext;
         log->curDeviceIdx = static_cast<std::size_t>(known - &log->doc.devices[0]);
     }
@@ -460,10 +429,12 @@ logger::DeviceScope::DeviceScope(logger *log, const DeviceSpec &spec)
     }
 
     LogEvent e = log->makeEvent(LogEvent::Kind::DeviceBegin);
-    e.props            = spec.props;
-    e.type             = spec.type;
-    e.platformIndex    = spec.platform_index;
-    e.deviceIndex      = spec.device_index;
+    e.props            = fresh.properties;
+    e.facts            = fresh.facts;
+    e.software         = fresh.software;
+    e.type             = fresh.type;
+    e.platformIndex    = fresh.platformIndex;
+    e.deviceIndex      = fresh.deviceIndex;
     e.showPlatformLine = (log->curPlatform != log->curBackend);
     log->dispatchEvent(e);
 }
@@ -492,7 +463,6 @@ void logger::DeviceScope::end()
         if (!xpupeak::cancelRequested() && std::uncaught_exceptions() == 0)
             checkpoint->deviceFinished(log->curBackend, log->curDeviceIndex, log->doc);
     log->curDevice.clear();
-    log->curDriver.clear();
     log->curPlatform.clear();
     log->curDeviceIndex = -1;
     log->curDeviceIdx = logger::kNoIndex;

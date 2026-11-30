@@ -345,7 +345,7 @@ void RunDocument::append(const RunDocument &other)
         if (existing->properties.empty()) existing->properties = d.properties;
         if (existing->facts.empty())      existing->facts      = d.facts;
         if (existing->evidence.empty())   existing->evidence   = d.evidence;
-        if (existing->runtime.empty())    existing->runtime    = d.runtime;
+        if (existing->software.empty())   existing->software   = d.software;
         if (existing->ext.empty())        existing->ext        = d.ext;
     }
 }
@@ -573,6 +573,7 @@ void writeBuild(JsonWriter &w, const BuildInfo &b)
         w.str("name", be.name);
         w.strIf("kind", be.kind);
         if (be.portable) w.boolean("portable", true);
+        w.strIf("sdk", be.sdk);
         w.endObject();
     }
     w.endArray();
@@ -852,14 +853,24 @@ void writeEvidence(JsonWriter &w, const DeviceEvidence &e)
     w.endObject();
 }
 
-void writeRuntime(JsonWriter &w, const RuntimeInfo &r)
+// The software path as keys of the object open, in the order a device line
+// reads it (docs/format-v4.md, Showing a device).
+void writeSoftwareKeys(JsonWriter &w, const SoftwareInfo &s)
 {
-    if (r.empty()) return;
-    w.beginObjectInline("runtime");
-    w.strIf("provider", r.provider);
-    w.strIf("accelerator", r.accelerator);
-    w.strIf("implementation", r.implementation);
-    w.strIf("version", r.version);
+    w.strIf("api_version", s.apiVersion);
+    w.strIf("implementation", s.implementation);
+    w.strIf("version", s.version);
+    w.strIf("native_api", s.nativeApi);
+    w.strIf("provider", s.provider);
+    w.strIf("accelerator", s.accelerator);
+    w.strIf("driver", s.driver);
+}
+
+void writeSoftware(JsonWriter &w, const SoftwareInfo &s)
+{
+    if (s.empty()) return;
+    w.beginObjectInline("software");
+    writeSoftwareKeys(w, s);
     w.endObject();
 }
 
@@ -900,26 +911,29 @@ void writeProcessors(JsonWriter &w, const std::vector<ProcessorInfo> &processors
     w.endArray();
 }
 
-void writeDevice(JsonWriter &w, const DeviceResult &d, bool shared)
+void writeDevice(JsonWriter &w, const DeviceResult &d, DeviceJson how)
 {
     w.beginObject();
     w.str("backend", d.backend);
-    w.str("platform", d.platform);
+    // Absent means the backend's name: written only for a backend with
+    // platforms (OpenCL), where it is identity of its own.
+    if (d.hasPlatform()) w.str("platform", d.platform);
     w.str("name", d.name);
-    w.strIf("driver", d.driver);
     w.str("type", deviceTypeString(d.type));
     if (d.platformIndex >= 0) w.integer("platform_index", d.platformIndex);
     if (d.deviceIndex   >= 0) w.integer("device_index",   d.deviceIndex);
     w.strIf("processor", d.processor);
     w.strIf("link", d.link);
-    writeRuntime(w, d.runtime);
+    writeSoftware(w, d.software);
     if (!d.facts.empty())
     {
         w.beginObject("facts");
         writeFacts(w, d.facts);
         w.endObject();
     }
-    writeEvidence(w, d.evidence);
+    // A listing's tokens are made under a key of its process's and mean
+    // nothing outside it: the linker's answer is written, never its evidence.
+    if (how != DeviceJson::Listing) writeEvidence(w, d.evidence);
     writeExt(w, d.ext);
     if (!d.properties.empty())
     {
@@ -933,9 +947,12 @@ void writeDevice(JsonWriter &w, const DeviceResult &d, bool shared)
         }
         w.endArray();
     }
-    w.beginArray("tests");
-    for (const TestResult &t : d.tests) writeTest(w, t, shared);
-    w.endArray();
+    if (how != DeviceJson::Listing)
+    {
+        w.beginArray("tests");
+        for (const TestResult &t : d.tests) writeTest(w, t, how == DeviceJson::Result);
+        w.endArray();
+    }
     w.endObject();
 }
 
@@ -1098,7 +1115,8 @@ void writeDocument(const RunDocument &doc, std::ostream &out,
     writeDimKeyClasses(w, doc, /*shared=*/progress == nullptr);
 
     w.beginArray("devices");
-    for (const DeviceResult &d : doc.devices) writeDevice(w, d, /*shared=*/progress == nullptr);
+    for (const DeviceResult &d : doc.devices)
+        writeDevice(w, d, progress ? DeviceJson::Checkpoint : DeviceJson::Result);
     w.endArray();
 
     // Results first; the two blocks a reader consults when they look wrong
@@ -1122,11 +1140,54 @@ void writeDocument(const RunDocument &doc, std::ostream &out,
 
 } // namespace
 
-void writeHardwareJson(JsonWriter &w, const std::vector<PackageInfo> &packages,
+void writeHardwareJson(JsonWriter &w, const SystemInfo *system,
+                       const std::vector<PackageInfo> &packages,
                        const std::vector<ProcessorInfo> &processors)
 {
+    if (system) writeSystem(w, *system);
     writePackages(w, packages);
     writeProcessors(w, processors);
+}
+
+void writeDeviceJson(JsonWriter &w, const DeviceResult &d, DeviceJson how)
+{
+    writeDevice(w, d, how);
+}
+
+namespace {
+
+// Driver-reported names come as the driver spells them, padding included:
+// Intel's OpenCL runtime returns "AMD Ryzen Threadripper PRO 3955WX 16-Cores"
+// with five trailing spaces.  That padding reached the document, the device's
+// identity key and the GUI, where it is at best untidy and at worst two names
+// for one device if a driver ever changes how much of it there is.  Trimmed
+// once here rather than in every backend.
+std::string trimmed(const std::string &s)
+{
+    const char *ws = " \t\n\r";
+    const size_t b = s.find_first_not_of(ws);
+    if (b == std::string::npos) return "";
+    return s.substr(b, s.find_last_not_of(ws) - b + 1);
+}
+
+} // namespace
+
+DeviceResult deviceFromDescription(const std::string &backend, const DeviceDescription &desc)
+{
+    DeviceResult d;
+    d.backend         = backend;
+    d.platform        = trimmed(desc.platform);
+    if (d.platform.empty()) d.platform = backend;
+    d.name            = trimmed(desc.name);
+    d.type            = desc.type;
+    d.platformIndex   = desc.platformIndex;
+    d.deviceIndex     = desc.index;
+    d.properties      = desc.properties;
+    d.facts           = desc.facts;
+    d.software        = desc.software;
+    d.software.driver = trimmed(desc.software.driver);
+    d.ext             = extFromJson(desc.ext);
+    return d;
 }
 
 std::string dimsToJson(const Dims &dims)
@@ -1135,6 +1196,26 @@ std::string dimsToJson(const Dims &dims)
     JsonWriter w(ss, /*compact=*/true);
     w.beginObject();
     writeDimEntries(w, dims);
+    w.endObject();
+    return ss.str();
+}
+
+std::string softwareToJson(const SoftwareInfo &software)
+{
+    std::ostringstream ss;
+    JsonWriter w(ss, /*compact=*/true);
+    w.beginObject();
+    writeSoftwareKeys(w, software);
+    w.endObject();
+    return ss.str();
+}
+
+std::string factsToJson(const HardwareFacts &facts)
+{
+    std::ostringstream ss;
+    JsonWriter w(ss, /*compact=*/true);
+    w.beginObject();
+    writeFacts(w, facts);
     w.endObject();
     return ss.str();
 }
@@ -1362,13 +1443,16 @@ void readEvidence(const JsonValue &v, DeviceEvidence &e)
     }
 }
 
-void readRuntime(const JsonValue &v, RuntimeInfo &r)
+void readSoftware(const JsonValue &v, SoftwareInfo &s)
 {
     if (!v.isObject()) return;
-    r.provider    = v.str("provider");
-    r.accelerator = v.str("accelerator");
-    r.implementation = v.str("implementation");
-    r.version     = v.str("version");
+    s.apiVersion     = v.str("api_version");
+    s.implementation = v.str("implementation");
+    s.version        = v.str("version");
+    s.nativeApi      = v.str("native_api");
+    s.provider       = v.str("provider");
+    s.accelerator    = v.str("accelerator");
+    s.driver         = v.str("driver");
 }
 
 void readBuild(const JsonValue &v, BuildInfo &b)
@@ -1387,6 +1471,7 @@ void readBuild(const JsonValue &v, BuildInfo &b)
                 be.name     = x.str("name");
                 be.kind     = x.str("kind");
                 be.portable = x.flag("portable");
+                be.sdk      = x.str("sdk");
             }
             if (!be.name.empty()) b.backends.push_back(std::move(be));
         }
@@ -1494,7 +1579,6 @@ DeviceResult readDevice(const JsonValue &v)
     d.backend       = v.str("backend");
     d.platform      = v.str("platform", d.backend);
     d.name          = v.str("name");
-    d.driver        = v.str("driver");
     d.type          = deviceTypeFromString(v.str("type"));
     d.platformIndex = static_cast<int>(v.num("platform_index", -1));
     d.deviceIndex   = static_cast<int>(v.num("device_index", -1));
@@ -1505,7 +1589,7 @@ DeviceResult readDevice(const JsonValue &v)
     d.link      = v.str("link");
     if (const JsonValue *f = v.find("facts"))    readFacts(*f, d.facts);
     if (const JsonValue *e = v.find("evidence")) readEvidence(*e, d.evidence);
-    if (const JsonValue *r = v.find("runtime"))  readRuntime(*r, d.runtime);
+    if (const JsonValue *s = v.find("software")) readSoftware(*s, d.software);
     d.ext = readExt(v);
     if (const JsonValue *ts = v.find("tests"))
         for (const JsonValue &t : ts->items()) d.tests.push_back(readTest(t));

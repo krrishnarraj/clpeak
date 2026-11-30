@@ -46,14 +46,6 @@ namespace
     return buf;
   }
 
-  // What one compute unit is called on this kind of device.
-  const char *unitWord(const std::string &typeStr)
-  {
-    if (typeStr == "CPU") return " threads";
-    if (typeStr == "NPU") return " cores";
-    return " CUs";
-  }
-
   std::string joined(const std::vector<std::string> &parts, const char *sep = ", ")
   {
     std::string out;
@@ -64,42 +56,6 @@ namespace
       out += parts[i];
     }
     return out;
-  }
-
-  // Everything known about a device beyond its name and type, as one
-  // comma-separated line.  Empty fields are simply absent.
-  std::string deviceDetails(const BackendInventory &b, const InventoryPlatform &p,
-                            const InventoryDevice &d)
-  {
-    std::vector<std::string> parts;
-    // The processor first: what --devices takes for every device on it.
-    if (!d.processor.empty())
-      parts.push_back("on " + d.processor);
-    // A backend with several platforms (OpenCL) says which one a device is
-    // on; the single synthetic platform of every other backend says nothing.
-    if (b.platforms.size() > 1)
-      parts.push_back("platform " + p.name);
-    if (!d.arch.empty())
-      parts.push_back(d.arch);
-    if (!d.apiVersion.empty())
-      parts.push_back("API " + d.apiVersion);
-    if (!d.driverVersion.empty())
-      parts.push_back("driver " + d.driverVersion);
-    if (d.numComputeUnits)
-      parts.push_back(std::to_string(d.numComputeUnits) + unitWord(d.typeStr));
-    if (d.maxClockMHz)
-      parts.push_back(std::to_string(d.maxClockMHz) + " MHz");
-    if (d.globalMemBytes)
-      parts.push_back(memorySize(d.globalMemBytes));
-    if (d.maxAllocBytes)
-      parts.push_back("max alloc " + memorySize(d.maxAllocBytes));
-    if (d.hasFp16)
-      parts.push_back("fp16");
-    if (d.hasFp64)
-      parts.push_back("fp64");
-    if (!d.origin.empty())
-      parts.push_back(d.origin);
-    return joined(parts);
   }
 
   std::string padded(const std::string &s, size_t width)
@@ -279,10 +235,9 @@ namespace
         os << under << l << "\n";
       std::vector<std::string> tokens;
       for (const BackendInventory &b : inv)
-        for (const InventoryPlatform &plat : b.platforms)
-          for (const InventoryDevice &d : plat.devices)
-            if (d.processor == p.id)
-              tokens.push_back(inventoryDeviceToken(b.id, d.index));
+        for (const InventoryDevice &d : b.devices)
+          if (d.processor == p.id)
+            tokens.push_back(inventoryDeviceToken(b.id, d.index));
       os << under << (tokens.empty() ? "no device listed here reaches it"
                                      : "devices: " + joined(tokens, "  "))
          << "\n";
@@ -315,33 +270,39 @@ std::string inventoryDeviceToken(Backend b, int index)
   return std::string(backendInfo(b).flag) + ":" + std::to_string(index);
 }
 
+DeviceResult inventoryDeviceResult(const BackendInventory &b, const InventoryDevice &d)
+{
+  DeviceResult dev = deviceFromDescription(backendInfo(b.id).name, d);
+  dev.processor = d.processor;
+  dev.link      = d.link;
+  return dev;
+}
+
 InventoryHardware linkInventory(std::vector<BackendInventory> &inv)
 {
   // The listing as a run's document would hold its devices, linked by the
   // run's own linker: the same rules, the same ids, the same --verbose lines.
+  // The evidence is made here, under this process's key, from the identity
+  // each description holds, and never leaves this function.
   RunDocument doc;
   doc.meta.system = probeSystem();
   for (const BackendInventory &b : inv)
-    for (const InventoryPlatform &p : b.platforms)
-      for (const InventoryDevice &d : p.devices)
-      {
-        DeviceResult dev;
-        dev.backend     = backendInfo(b.id).name;
-        dev.platform    = p.name;
-        dev.name        = d.name;
-        dev.type        = d.type;
-        dev.deviceIndex = d.index;
-        dev.facts       = d.facts;
-        dev.evidence    = d.evidence;
-        doc.devices.push_back(std::move(dev));
-      }
+    for (const InventoryDevice &d : b.devices)
+    {
+      DeviceResult dev = deviceFromDescription(backendInfo(b.id).name, d);
+      dev.evidence     = xpupeak::listingEvidence(d.identity);
+      doc.devices.push_back(std::move(dev));
+    }
   xpupeak::linkHardware(doc, xpupeak::LinkHost::Probe);
 
   size_t i = 0;
   for (BackendInventory &b : inv)
-    for (InventoryPlatform &p : b.platforms)
-      for (InventoryDevice &d : p.devices)
-        d.processor = doc.devices[i++].processor;
+    for (InventoryDevice &d : b.devices)
+    {
+      d.processor = doc.devices[i].processor;
+      d.link      = doc.devices[i].link;
+      i++;
+    }
 
   InventoryHardware hw;
   hw.system     = std::move(doc.meta.system);
@@ -373,19 +334,18 @@ bool resolveProcessorSelectors(const std::vector<BackendInventory> &inv,
     {
       if (!opts.enabledBackends.test(static_cast<size_t>(b.id)))
         continue;
-      for (const InventoryPlatform &p : b.platforms)
-        for (const InventoryDevice &d : p.devices)
-        {
-          if (d.processor != id)
-            continue;
-          tokens.push_back(inventoryDeviceToken(b.id, d.index));
-          const bool listed = std::any_of(opts.devices.begin(), opts.devices.end(),
-                                          [&](const DeviceSelector &s) {
-                                            return s.backend == b.id && s.index == d.index;
-                                          });
-          if (!listed)
-            opts.devices.push_back({b.id, d.index});
-        }
+      for (const InventoryDevice &d : b.devices)
+      {
+        if (d.processor != id)
+          continue;
+        tokens.push_back(inventoryDeviceToken(b.id, d.index));
+        const bool listed = std::any_of(opts.devices.begin(), opts.devices.end(),
+                                        [&](const DeviceSelector &s) {
+                                          return s.backend == b.id && s.index == d.index;
+                                        });
+        if (!listed)
+          opts.devices.push_back({b.id, d.index});
+      }
     }
     if (tokens.empty())
     {
@@ -396,60 +356,36 @@ bool resolveProcessorSelectors(const std::vector<BackendInventory> &inv,
   return true;
 }
 
-// The text a backend gives its listing -- `info`, `reason`, `notes`, a
-// device's `origin` -- can name a library by its path: a runtime that would
-// not load from --onnx-lib or --litert-lib, a plugin provider's library.
-// The array goes into a --verbose result, which is made to be shared, so
-// those paths are written as the log writes them (include/common/
-// path_scrub.h, docs/format-v4.md § Never recorded).  printInventory() keeps
-// them whole: --list-devices is for the person at that terminal.
+// The text a backend gives its listing -- `reason`, `warnings`, `notes` --
+// can name a library by its path: a runtime that would not load from
+// --onnx-lib or --litert-lib, a plugin provider's library.  The array goes
+// into a --verbose result, which is made to be shared, so those paths are
+// written as the log writes them (include/common/path_scrub.h,
+// docs/format-v4.md § Never recorded).  printInventory() keeps them whole:
+// --list-devices is for the person at that terminal.  A device is written as
+// a result writes one, without its tests (writeDeviceJson): its properties
+// hold no path by their own rule.
 void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &inv)
 {
+  auto texts = [&](const char *key, const std::vector<std::string> &list) {
+    if (list.empty())
+      return;
+    w.beginArray(key);
+    for (const auto &n : list) w.rawString(xpupeak::scrubPaths(n));
+    w.endArray();
+  };
   for (const auto &b : inv)
   {
     w.beginObject();
     w.str("name", backendInfo(b.id).name);
     w.str("flag", backendInfo(b.id).flag);
     w.boolean("available", b.available);
-    w.strIf("info", xpupeak::scrubPaths(b.info));
     w.strIf("reason", xpupeak::scrubPaths(b.unavailableReason));
-    if (!b.notes.empty())
-    {
-      w.beginArray("notes");
-      for (const auto &n : b.notes) w.rawString(xpupeak::scrubPaths(n));
-      w.endArray();
-    }
-    w.beginArray("platforms");
-    for (const auto &plat : b.platforms)
-    {
-      w.beginObject();
-      w.integer("index", plat.index);
-      w.str("name", plat.name);
-      w.beginArray("devices");
-      for (const auto &d : plat.devices)
-      {
-        w.beginObject();
-        w.integer("index", d.index);
-        w.str("name", d.name);
-        w.str("type", d.typeStr);
-        w.strIf("arch", d.arch);
-        w.strIf("driver", d.driverVersion);
-        w.strIf("api", d.apiVersion);
-        w.strIf("origin", xpupeak::scrubPaths(d.origin));
-        if (d.numComputeUnits) w.uint("compute_units", d.numComputeUnits);
-        if (d.maxClockMHz)     w.uint("clock_mhz", d.maxClockMHz);
-        if (d.globalMemBytes)  w.uint("global_mem_bytes", d.globalMemBytes);
-        if (d.maxAllocBytes)   w.uint("max_alloc_bytes", d.maxAllocBytes);
-        if (d.hasFp16)         w.boolean("fp16", true);
-        if (d.hasFp64)         w.boolean("fp64", true);
-        // The linker's answer, never its evidence: a listing's tokens are
-        // made under a key of this process's and mean nothing outside it.
-        w.strIf("processor", d.processor);
-        w.endObject();
-      }
-      w.endArray();
-      w.endObject();
-    }
+    texts("warnings", b.warnings);
+    texts("notes", b.notes);
+    w.beginArray("devices");
+    for (const auto &d : b.devices)
+      writeDeviceJson(w, inventoryDeviceResult(b, d), DeviceJson::Listing);
     w.endArray();
     w.endObject();
   }
@@ -468,7 +404,7 @@ std::string inventoryToJson(const std::vector<BackendInventory> &inv,
   writeInventoryBackends(w, inv);
   w.endArray();
   if (hw)
-    writeHardwareJson(w, hw->packages, hw->processors);
+    writeHardwareJson(w, &hw->system, hw->packages, hw->processors);
   w.endObject();
   return os.str();
 }
@@ -482,12 +418,11 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
   // Column widths from the whole listing, so every backend's rows line up.
   size_t tokenWidth = 0, nameWidth = 0;
   for (const auto &b : inv)
-    for (const auto &p : b.platforms)
-      for (const auto &d : p.devices)
-      {
-        tokenWidth = std::max(tokenWidth, inventoryDeviceToken(b.id, d.index).size());
-        nameWidth  = std::max(nameWidth, d.name.size());
-      }
+    for (const auto &d : b.devices)
+    {
+      tokenWidth = std::max(tokenWidth, inventoryDeviceToken(b.id, d.index).size());
+      nameWidth  = std::max(nameWidth, d.name.size());
+    }
   tokenWidth = std::max<size_t>(tokenWidth, 8) + 2;
   nameWidth  = std::min<size_t>(nameWidth, 40) + 2;
 
@@ -496,10 +431,7 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
   for (const auto &b : inv)
   {
     const BackendInfo &be = backendInfo(b.id);
-    os << "\n " << be.name;
-    if (!b.info.empty())
-      os << "  " << b.info;
-    os << "\n";
+    os << "\n " << be.name << "\n";
 
     if (!b.available)
     {
@@ -509,22 +441,23 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
       os << "\n";
       continue;
     }
+    for (const auto &w : b.warnings)
+      os << "   " << w << "\n";
 
-    bool any = false;
-    for (const auto &p : b.platforms)
-      for (const auto &d : p.devices)
-      {
-        any = true;
-        os << "   " << padded(inventoryDeviceToken(b.id, d.index), tokenWidth)
-           << padded(d.name, nameWidth);
-        if (!d.typeStr.empty())
-          os << "[" << d.typeStr << "]";
-        const std::string details = deviceDetails(b, p, d);
-        if (!details.empty())
-          os << "  " << details;
-        os << "\n";
-      }
-    if (!any)
+    for (const auto &d : b.devices)
+    {
+      os << "   " << padded(inventoryDeviceToken(b.id, d.index), tokenWidth)
+         << padded(d.name, nameWidth);
+      std::vector<std::string> details;
+      if (!d.processor.empty())
+        details.push_back("on " + d.processor);
+      if (!d.software.driver.empty())
+        details.push_back("driver " + d.software.driver);
+      if (!details.empty())
+        os << "  " << joined(details);
+      os << "\n";
+    }
+    if (b.devices.empty())
       os << "   no usable devices\n";
 
     if (xpupeak::verboseEnabled())

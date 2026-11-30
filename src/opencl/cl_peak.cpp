@@ -237,20 +237,20 @@ int clPeak::runAll()
         logger::Identity identity;
         HardwareFacts facts;
         openclIdentify(devices[d], devInfo, identity, facts);
-        auto deviceScope = backendScope.beginDevice({
-          devInfo.deviceName,
-          platformName,
-          devInfo.driverVersion,
-          {
+        DeviceDescription desc;
+        desc.name            = devInfo.deviceName;
+        desc.platform        = platformName;
+        desc.platformIndex   = static_cast<int>(p);
+        desc.index           = deviceIndex;
+        desc.type            = devInfo.deviceType;
+        desc.software.driver = devInfo.driverVersion;
+        desc.properties      = {
             {"Compute units", std::to_string(devInfo.numCUs)},
             {"Clock frequency", std::to_string(devInfo.maxClockFreq) + " MHz"},
-          },
-          static_cast<int>(p),
-          deviceIndex,
-          devInfo.deviceType,
-          identity,
-          facts,
-        });
+        };
+        desc.identity        = identity;
+        desc.facts           = facts;
+        auto deviceScope = backendScope.beginDevice(desc);
         currentDeviceScope = &deviceScope;
 
         // Every program the selected tests run, one per test (clGetTestKernels)
@@ -636,10 +636,8 @@ BackendInventory clPeak::enumerate()
     int deviceIndex = 0;  // consecutive across platforms, as runAll numbers them
     for (size_t p = 0; p < platforms.size(); p++)
     {
-      InventoryPlatform plat;
-      plat.index = static_cast<int>(p);
-      plat.name  = platforms[p].getInfo<CL_PLATFORM_NAME>();
-      trimString(plat.name);
+      std::string platName = platforms[p].getInfo<CL_PLATFORM_NAME>();
+      trimString(platName);
 
       try
       {
@@ -656,34 +654,24 @@ BackendInventory clPeak::enumerate()
           InventoryDevice dev;
           dev.index           = deviceIndex++;
           dev.name            = info.deviceName;
-          dev.typeStr         = (info.clDeviceType & CL_DEVICE_TYPE_CPU) ? "CPU"
-                              : (info.clDeviceType & CL_DEVICE_TYPE_GPU) ? "GPU"
-                              : (info.clDeviceType & CL_DEVICE_TYPE_ACCELERATOR) ? "Accelerator"
-                                                                       : "Other";
-          dev.driverVersion   = info.driverVersion;
-          dev.numComputeUnits = info.numCUs;
-          dev.maxClockMHz     = info.maxClockFreq;
-          dev.globalMemBytes  = info.maxGlobalSize;
-          dev.maxAllocBytes   = info.maxAllocSize;
-          dev.hasFp16         = info.halfSupported;
-          dev.hasFp64         = info.doubleSupported;
+          dev.platform        = platName;
+          dev.platformIndex   = static_cast<int>(p);
+          dev.software.driver = info.driverVersion;
+          if (info.maxAllocSize)
+            dev.properties.push_back(
+                {"Largest allocation",
+                 std::to_string(info.maxAllocSize / (1024 * 1024)) + " MB"});
           // Who it is and its type, as a run's beginDevice() says them
           // (openclIdentify), so a listing links like a run.
           dev.type = info.deviceType;
-          {
-            logger::Identity identity;
-            openclIdentify(devices[d], info, identity, dev.facts);
-            dev.evidence = xpupeak::listingEvidence(identity);
-          }
-          plat.devices.push_back(std::move(dev));
+          openclIdentify(devices[d], info, dev.identity, dev.facts);
+          inv.devices.push_back(std::move(dev));
         }
       }
       catch (cl::Error &)
       {
-        // No usable devices on this platform — leave plat.devices empty.
+        // No usable devices on this platform: it lists none.
       }
-
-      inv.platforms.push_back(std::move(plat));
     }
   }
   catch (cl::Error &error)
@@ -691,7 +679,7 @@ BackendInventory clPeak::enumerate()
     inv.available = false;
     inv.unavailableReason = std::string("no platforms found (") + error.what() +
                             " " + std::to_string(error.err()) + ")";
-    inv.platforms.clear();
+    inv.devices.clear();
   }
 
   return inv;

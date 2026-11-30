@@ -187,22 +187,20 @@ int CudaPeak::runAll()
     logger::Identity identity;
     HardwareFacts facts;
     cudaIdentify(dev.device, identity, facts);
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",   // platform defaults to "CUDA"
-      dev.info.driverVersion,
-      {
+    DeviceDescription desc;
+    desc.name            = dev.info.deviceName;
+    desc.index           = idx;
+    desc.type            = dev.info.deviceType;
+    desc.software.driver = dev.info.driverVersion;
+    desc.properties      = {
         {"Arch",    dev.info.archName},
         {"Toolkit", dev.info.runtimeVersion},
         {"SMs",   std::to_string(dev.info.numSMs)},
         {"VRAM",  std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-      },
-      -1,
-      idx,
-      dev.info.deviceType,
-      identity,
-      facts,
-    });
+    };
+    desc.identity        = identity;
+    desc.facts           = facts;
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -273,10 +271,6 @@ BackendInventory CudaPeak::enumerate()
   }
   inv.available = true;
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "CUDA";
-
   for (int i = 0; i < n; i++)
   {
     CUdevice d;
@@ -291,20 +285,13 @@ BackendInventory CudaPeak::enumerate()
     InventoryDevice dev;
     dev.index = i;
     dev.name = name;
-    dev.typeStr = "GPU";
-    dev.arch = "sm_" + std::to_string(maj) + std::to_string(min);
     // Who it is, as a run's beginDevice() says it (cudaIdentify), so a
     // listing links like a run.
     dev.type = DeviceType::Gpu;
-    {
-      logger::Identity identity;
-      cudaIdentify(d, identity, dev.facts);
-      dev.evidence = xpupeak::listingEvidence(identity);
-    }
-    plat.devices.push_back(std::move(dev));
+    cudaIdentify(d, dev.identity, dev.facts);
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

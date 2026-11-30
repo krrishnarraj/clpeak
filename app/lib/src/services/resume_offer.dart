@@ -211,18 +211,32 @@ class ResumeOffer {
   }
 
   /// A device catalog as a run notes it, one line per usable backend: its
-  /// name, its runtime facts (the ONNX Runtime version, the OS release) and
-  /// its devices by index.  A continuation runs on the same devices and
-  /// runtimes when this matches.
+  /// name, then its devices by index, each with its software path where it
+  /// has one (the ONNX Runtime version, a driver).  A continuation runs on
+  /// the same devices and the same software when this matches.
   static String fingerprint(BackendCatalog catalog) => [
         for (final b in catalog.usable)
           [
             b.name,
-            b.info,
-            for (final p in b.platforms)
-              for (final d in p.devices) '${d.index}:${d.name}',
+            for (final d in b.devices) _deviceFingerprint(d),
           ].join('|'),
       ].join('\n');
+
+  static String _deviceFingerprint(CatalogDevice d) {
+    final s = d.software;
+    final software = [
+      s.apiVersion,
+      s.implementation,
+      s.version,
+      s.nativeApi,
+      s.provider,
+      s.accelerator,
+      s.driver,
+    ].where((f) => f.isNotEmpty).join(',');
+    return software.isEmpty
+        ? '${d.index}:${d.name}'
+        : '${d.index}:${d.name} ($software)';
+  }
 
   /// How many devices a run's command line selects: its `--devices` list --
   /// a processor id (`gpu0`) standing for every device the catalog lists on

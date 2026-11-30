@@ -641,22 +641,27 @@ class BenchmarkService extends ChangeNotifier {
         currentBackend = backend;
         currentTest = '';
       case DeviceEvent():
-        _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
-                event.deviceIndex)
-            .props = event.props;
+        // The device as the file will record it, so the live card is the
+        // saved one: its type, its own facts and its software path.
+        _document.runFor(event.backend, event.platform, event.device,
+            event.deviceIndex)
+          ..props = event.props
+          ..type = event.type
+          ..platformIndex = event.platformIndex
+          ..facts = event.facts
+          ..software = event.software;
       case TestBeginEvent(:final header):
         // The test's row is created here, from the header the native side
         // resolved: shape, direction and unit are known before the first
         // reading arrives, so nothing has to be back-filled off the rows.
         _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
+            .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .openTest(header);
         currentTest = header.title;
       case MetricEvent(:final testKey, :final metric):
         _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
+            .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .findTest(testKey)
             ?.metrics
@@ -665,7 +670,7 @@ class BenchmarkService extends ChangeNotifier {
         // One row per named reading, as the file records them -- a whole-test
         // skip used to collapse to a single nameless placeholder.
         _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
+            .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .openTest(header)
             .metrics

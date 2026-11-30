@@ -262,24 +262,22 @@ int OneapiPeak::runAll()
     logger::Identity identity;
     HardwareFacts facts;
     oneapiIdentify(devices[idx], identity, facts);
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",
-      dev.info.driverVersion,
-      {
+    DeviceDescription desc;
+    desc.name            = dev.info.deviceName;
+    desc.index           = idx;
+    desc.type            = dev.info.deviceType;
+    desc.software.driver = dev.info.driverVersion;
+    desc.properties      = {
         {"Vendor",  dev.info.vendor},
         {"Type",    deviceTypeStr(devices[idx])},
         {"Backend", dev.info.backendName},
         {"CUs",     std::to_string(dev.info.numCUs)},
         {"SG",      std::to_string(dev.info.preferredSubGroupSize)},
         {"VRAM",    std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-      },
-      -1,
-      idx,
-      dev.info.deviceType,
-      identity,
-      facts,
-    });
+    };
+    desc.identity        = identity;
+    desc.facts           = facts;
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -319,17 +317,12 @@ BackendInventory OneapiPeak::enumerate()
   }
   inv.available = true;
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "oneAPI/SYCL";
-
   for (int i = 0; i < (int)devs.size(); i++)
   {
     InventoryDevice d;
     d.index = i;
     try { d.name = devs[i].get_info<sycl::info::device::name>(); }
     catch (...) { d.name = "<unknown>"; }
-    d.typeStr = deviceTypeStr(devs[i]);
     // Who it is and its type, as a run's beginDevice() says them
     // (oneapiIdentify; the type as oneapi_device.cpp reads it), so a listing
     // links like a run.
@@ -337,15 +330,10 @@ BackendInventory OneapiPeak::enumerate()
            : devs[i].is_cpu()           ? DeviceType::Cpu
            : devs[i].is_accelerator()   ? DeviceType::Accelerator
                                         : DeviceType::Unknown;
-    {
-      logger::Identity identity;
-      oneapiIdentify(devs[i], identity, d.facts);
-      d.evidence = xpupeak::listingEvidence(identity);
-    }
-    plat.devices.push_back(std::move(d));
+    oneapiIdentify(devs[i], d.identity, d.facts);
+    inv.devices.push_back(std::move(d));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

@@ -560,7 +560,7 @@ class _DeviceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final p = processor;
-    final rt = run.runtime;
+    final rt = run.software;
     final entries = <(String, String)>[
       if (run.platform.isNotEmpty && run.platform != run.backend)
         ('Platform', run.platform),

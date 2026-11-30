@@ -35,8 +35,8 @@ void _add(
   String? platform,
   String driver = '24.2.0',
 }) {
-  doc
-      .runFor(backend, platform ?? backend, device, driver)
+  (doc.runFor(backend, platform ?? backend, device)
+        ..software = SoftwareInfo(driver: driver))
       .openTest(TestHeader(
         id: test,
         title: title,

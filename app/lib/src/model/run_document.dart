@@ -1,3 +1,4 @@
+import 'device_info.dart';
 import 'hardware.dart';
 import 'result_model.dart';
 
@@ -143,14 +144,15 @@ class DeviceRun {
     required this.backend,
     required this.platform,
     required this.device,
-    required this.driver,
     this.index = -1,
   });
 
   final String backend;
+
+  /// The platform it is on for a backend with platforms (OpenCL), else the
+  /// backend's name: identity, beside the name and the index.
   final String platform;
   final String device;
-  final String driver;
 
   /// Enumeration index within the backend, or -1 where the backend reports
   /// none.  Part of the identity, because a name is not one: MoltenVK exposes
@@ -159,11 +161,11 @@ class DeviceRun {
 
   /// Device props — from the live event stream during a run, and from the
   /// file's device object when a saved run is reopened.
-  List<({String key, String value})> props = [];
+  List<DeviceProperty> props = [];
 
-  // What the saved file adds about the device (docs/format-v4.md, Device).
-  // A live run's devices have none of it until the run is linked and
-  // saved; the results screen shows the saved file once there is one.
+  // What the file says about the device (docs/format-v4.md, Device).  A
+  // live run's device event carries its type, facts and software; its
+  // processor and link wait for the run to be linked and saved.
 
   /// What the device is: `gpu`, `cpu`, `npu`, `accelerator`, `unknown` --
   /// or a newer build's word, as written.  Empty where nothing said.
@@ -186,8 +188,26 @@ class DeviceRun {
   /// The identity evidence that linked it: tokens, never identifiers.
   Map<String, Object> evidence = const {};
 
-  /// An ML runtime's view of where it ran.
-  RuntimeInfo runtime = const RuntimeInfo();
+  /// The software path its backend reached it by, the driver among it.
+  SoftwareInfo software = const SoftwareInfo();
+
+  /// The driver's version: metadata, not identity.
+  String get driver => software.driver;
+
+  /// The device as the presenters read it (device_text.dart).
+  DeviceDescription get description => DeviceDescription(
+        backend: backend,
+        platform: platform,
+        platformIndex: platformIndex,
+        index: index,
+        name: device,
+        type: type,
+        processor: processor,
+        link: link,
+        facts: facts,
+        software: software,
+        properties: props,
+      );
 
   final List<CategoryGroup> categories = [];
 
@@ -548,7 +568,7 @@ class RunMeta {
     final invocation =
         m['invocation'] is Map ? m['invocation'] as Map : const {};
     final backends = [
-      // Each `{name, kind, portable}`.
+      // Each `{name, kind, portable, sdk}`.
       for (final b in (build['backends'] is List
           ? build['backends'] as List
           : const []))
@@ -557,6 +577,7 @@ class RunMeta {
             name: b['name'] as String,
             kind: b['kind'] is String ? b['kind'] as String : '',
             portable: b['portable'] == true,
+            sdk: b['sdk'] is String ? b['sdk'] as String : '',
           )
         else if (b is String)
           BuildBackend(name: b),
@@ -655,7 +676,7 @@ class RunDocument {
   List<LogEntry> get problems => log.where((e) => e.level.isProblem).toList();
 
   DeviceRun runFor(String backend, String platform, String device,
-      String driver, [int index = -1]) {
+      [int index = -1]) {
     final key = '$backend|$platform|$device|#$index';
     for (final r in runs) {
       if (r.key == key) return r;
@@ -664,7 +685,6 @@ class RunDocument {
         backend: backend,
         platform: platform,
         device: device,
-        driver: driver,
         index: index);
     runs.add(r);
     return r;
@@ -690,23 +710,16 @@ class RunDocument {
         dm['backend'] as String? ?? '',
         dm['platform'] as String? ?? dm['backend'] as String? ?? '',
         dm['name'] as String? ?? '',
-        dm['driver'] as String? ?? '',
         (dm['device_index'] as num?)?.toInt() ?? -1,
       );
-      run.props = [
-        for (final p in (dm['properties'] as List? ?? const []))
-          (
-            key: (p as Map<String, dynamic>)['key'] as String? ?? '',
-            value: p['value'] as String? ?? '',
-          ),
-      ];
+      run.props = propertiesFromJson(dm['properties']);
       run.type = dm['type'] is String ? dm['type'] as String : '';
       run.platformIndex = (dm['platform_index'] as num?)?.toInt() ?? -1;
       run.processor = dm['processor'] is String ? dm['processor'] as String : '';
       run.link = dm['link'] is String ? dm['link'] as String : '';
       run.facts = HardwareFacts.fromJson(dm['facts']);
       run.evidence = evidenceFromJson(dm['evidence']);
-      run.runtime = RuntimeInfo.fromJson(dm['runtime']);
+      run.software = SoftwareInfo.fromJson(dm['software']);
       for (final t in (dm['tests'] as List? ?? const [])) {
         final tm = t as Map<String, dynamic>;
         final test = run.openTest(TestHeader.fromJson(tm));

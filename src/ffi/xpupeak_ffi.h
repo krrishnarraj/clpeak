@@ -29,13 +29,13 @@ XPUPEAK_FFI_EXPORT const char *xpupeak_version(void);
 
 // Device catalog for every backend compiled into this library, as the
 // inventoryToJson() document (include/common/inventory.h has the keys):
-//   {"backends":[{"name","flag","available",info?,reason?,notes?,
-//     "platforms":[{"index","name",
-//       "devices":[{"index","name","type",arch?,driver?,api?,...}]}]}]}
+//   {"backends":[{"name","flag","available",reason?,warnings?,notes?,
+//     "devices":[<the result's device without its tests>]}],
+//    system?, packages?, processors?}
 // `flag` is the backend's command-line name; `--devices <flag>:<index>`
 // names a device, and a run's argv narrows to exactly the devices listed.
-// `reason` says why an unavailable backend is unavailable; `info` is a
-// backend-level fact (the ONNX Runtime version, the OS release).
+// `reason` says why an unavailable backend is unavailable; `warnings` what
+// the listing says of an available one in any case.
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_backend_catalog_json(void);
 
 XPUPEAK_FFI_EXPORT void xpupeak_free_string(char *s);
@@ -168,11 +168,11 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_webgpu_status_json(void);
 //
 // The documents mirror LogEvent (include/common/logger.h).  Kinds ("t"):
 //   backend_begin {backend}
-//   device        {backend, platform, device, driver, platform_index,
-//                  type, props:[{k,v}...]}
+//   device        {backend, platform, device, platform_index,
+//                  type, props:[{k,v}...], software?, facts?}
+//                  -- `software` and `facts` in the result's shapes
 //
-// Every event carries `backend`, `platform`, `device`, `driver` and
-// `device_index`.  The index is part of the device's identity, not a detail of
+// Every event carries `backend`, `platform`, `device` and `device_index`.  The index is part of the device's identity, not a detail of
 // the device event: a name does not identify a device on its own (MoltenVK
 // exposes one GPU twice, and a multi-GPU box has N identical cards), and two
 // devices whose readings merge produce a test with two of everything.

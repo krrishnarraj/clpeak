@@ -90,23 +90,21 @@ int MetalPeak::runAll()
         logger::Identity identity;
         HardwareFacts facts;
         metalIdentify(impl->allDevices[d], dev.info, identity, facts);
-        auto deviceScope = backendScope.beginDevice({
-            dev.info.deviceName,
-            "",
-            dev.info.osVersion,
-            {
+        // No driver: the OS is Metal's, and `system.os` holds its release.
+        DeviceDescription desc;
+        desc.name       = dev.info.deviceName;
+        desc.index      = static_cast<int>(d);
+        desc.type       = dev.info.deviceType;
 #if !TARGET_OS_IPHONE
-                {"Apple family", familySS.str()},
-                {"Working set", std::to_string(dev.info.recommendedMaxWorkingSetSize / (1024*1024)) + " MB"},
-                {"GPU cores", std::to_string(dev.info.gpuCoreCount)}
+        desc.properties = {
+            {"Apple family", familySS.str()},
+            {"Working set", std::to_string(dev.info.recommendedMaxWorkingSetSize / (1024*1024)) + " MB"},
+            {"GPU cores", std::to_string(dev.info.gpuCoreCount)},
+        };
 #endif
-             },
-            -1,
-            static_cast<int>(d),
-            dev.info.deviceType,
-            identity,
-            facts,
-        });
+        desc.identity   = identity;
+        desc.facts      = facts;
+        auto deviceScope = backendScope.beginDevice(desc);
         currentDeviceScope = &deviceScope;
 
         // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -148,32 +146,23 @@ BackendInventory MetalPeak::enumerate()
     }
 
     inv.available = true;
-    InventoryPlatform plat;
-    plat.index = 0;
-    plat.name  = "Metal";
-
     for (NSUInteger i = 0; i < devs.count; i++)
     {
         InventoryDevice dev;
         dev.index   = static_cast<int>(i);
         dev.name    = [devs[i].name UTF8String];
-        dev.typeStr = "GPU";
         // Who it is, as a run's beginDevice() says it (metalIdentify), so a
         // listing links like a run.  The family and core count come from
         // the device's init, as runAll() reads them.
         MetalDevice probe;
         if (probe.init(static_cast<int>(i)))
         {
-            logger::Identity identity;
-            metalIdentify(devs[i], probe.info, identity, dev.facts);
-            dev.type     = probe.info.deviceType;
-            dev.evidence = xpupeak::listingEvidence(identity);
-            dev.arch     = dev.facts.arch;
+            metalIdentify(devs[i], probe.info, dev.identity, dev.facts);
+            dev.type = probe.info.deviceType;
         }
-        plat.devices.push_back(std::move(dev));
+        inv.devices.push_back(std::move(dev));
     }
 
-    inv.platforms.push_back(std::move(plat));
     return inv;
 }
 

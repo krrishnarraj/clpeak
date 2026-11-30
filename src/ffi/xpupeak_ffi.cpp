@@ -442,7 +442,11 @@ int xpuPeakLaunch(int argc, const char **argv, XpuPeakEventCallback on_event,
         combined.meta.runId         = newRunId();
         combined.meta.evidenceKey   = newEvidenceKey();
         for (const auto &be : backendRegistry())
-            combined.meta.build.backends.push_back(buildBackendFor(be.id));
+        {
+            BuildBackend built = buildBackendFor(be.id);
+            built.sdk = be.sdk();
+            combined.meta.build.backends.push_back(std::move(built));
+        }
 #ifdef XPUPEAK_BUILD_CONFIG
         combined.meta.build.config = XPUPEAK_BUILD_CONFIG;
 #endif

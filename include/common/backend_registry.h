@@ -2,6 +2,7 @@
 #define XPUPEAK_BACKEND_REGISTRY_H
 
 #include <memory>
+#include <string>
 #include <vector>
 #include <common/benchmark_enums.h>
 #include <common/inventory.h>
@@ -15,6 +16,11 @@ struct BackendEntry
     Backend id;
     BackendInventory (*enumerate)();
     std::unique_ptr<Peak> (*create)();
+    // The SDK the backend was built with, its name and version ("CUDA
+    // 13.0"): the result's `build.backends[].sdk`.  A backend class gives it
+    // by a `static std::string buildSdk()`; one that has none -- built from
+    // headers alone -- gives "".
+    std::string (*sdk)();
 };
 
 // Every backend in this build, in Backend order -- the one order --help,

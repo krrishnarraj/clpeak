@@ -517,7 +517,7 @@ static std::string pendingNote()
 // run's only GPU and never one of several.  The CPU is the host.  A listing
 // can ask it too.
 static void litertIdentify(const litert_device_info_t &dev, logger::Identity &ident,
-                           HardwareFacts &facts, RuntimeInfo &runtime)
+                           HardwareFacts &facts, SoftwareInfo &runtime)
 {
   switch (dev.accel)
   {
@@ -612,22 +612,14 @@ int LitertPeak::runAll()
     if (!dev.detail.empty())
       details.push_back({"Device", dev.detail});
 
-    logger::Identity identity;
-    HardwareFacts facts;
-    RuntimeInfo runtime;
-    litertIdentify(dev, identity, facts, runtime);
-    auto deviceScope = backendScope.beginDevice({
-        dev.displayName,
-        "",   // platform defaults to the backend name
-        rt->abiVersion,
-        details,
-        -1,
-        idx,
-        dev.deviceType,
-        identity,
-        facts,
-        runtime,
-    });
+    // No driver: the C API's version is LiteRT's own, a property.
+    DeviceDescription desc;
+    desc.name       = dev.displayName;
+    desc.index      = idx;
+    desc.type       = dev.deviceType;
+    desc.properties = details;
+    litertIdentify(dev, desc.identity, desc.facts, desc.software);
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // LiteRT's accelerator delegates narrate on stderr from their own worker
@@ -751,38 +743,28 @@ BackendInventory LitertPeak::enumerate()
     inv.unavailableReason = why.empty() ? "LiteRT library (libLiteRt) not found" : why;
     return inv;
   }
-  inv.info = "LiteRT ABI " + rt->abiVersion;
   inv.available = true;
   const std::string pending = pendingNote();
   if (!pending.empty())
-    inv.info += "; " + pending;
+    inv.warnings.push_back(pending);
 
   std::vector<std::pair<litert_device_info_t, std::string>> skipped;
   auto devs = litertUsableDevices(*rt, &skipped);
   for (const auto &sk : skipped)
     inv.notes.push_back(sk.first.displayName + ": " + sk.second);
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "LiteRT";
   for (int i = 0; i < (int)devs.size(); i++)
   {
     InventoryDevice d;
     d.index = i;
     d.name = devs[i].displayName;
-    d.typeStr = devs[i].typeStr;
+    d.properties.push_back({"LiteRT", "ABI " + rt->abiVersion});
     // Who it is, as a run's beginDevice() says it (litertIdentify), so a
     // listing links like a run.
     d.type = devs[i].deviceType;
-    {
-      logger::Identity identity;
-      RuntimeInfo runtime;
-      litertIdentify(devs[i], identity, d.facts, runtime);
-      d.evidence = xpupeak::listingEvidence(identity);
-    }
-    plat.devices.push_back(std::move(d));
+    litertIdentify(devs[i], d.identity, d.facts, d.software);
+    inv.devices.push_back(std::move(d));
   }
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

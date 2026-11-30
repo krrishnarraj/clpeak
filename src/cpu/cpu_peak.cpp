@@ -398,7 +398,11 @@ int CpuPeak::runAll()
   // Its vendor's own string -- CPUID's, the MIDR implementer's name, Apple's
   // -- is the one an Apple CPU, with neither CPUID nor a MIDR to read, is
   // known by.
-  logger::DeviceSpec spec{info.name, "", "", props, -1, 0, DeviceType::Cpu};
+  logger::DeviceSpec spec;
+  spec.name       = info.name;
+  spec.index      = 0;
+  spec.type       = DeviceType::Cpu;
+  spec.properties = props;
   spec.identity.host    = true;
   spec.facts.cpu        = info.facts;
   spec.facts.vendorName = info.vendor;
@@ -478,28 +482,19 @@ BackendInventory CpuPeak::enumerate()
   detectCpuInfo(info);
 
   inv.available = true;
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name  = "Native CPU";
-
   InventoryDevice d;
   d.index           = 0;
   d.name            = info.name;
-  d.typeStr         = "CPU";
-  d.numComputeUnits = (unsigned)info.logicalCores;
-  d.maxClockMHz     = (unsigned)info.clockMHz;
-  d.globalMemBytes  = info.totalMemBytes;
   // The host CPU and its facts, as runAll()'s DeviceSpec gives them: the
   // listing's cpu0 takes its clusters from here, as a run's does.  The OS's
   // word only -- the cache probe that measures an unsized level runs with
   // the tests, not here.
   d.type             = DeviceType::Cpu;
-  d.evidence.host    = true;
+  d.identity.host    = true;
   d.facts.cpu        = info.facts;
   d.facts.vendorName = info.vendor;
-  plat.devices.push_back(std::move(d));
+  inv.devices.push_back(std::move(d));
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

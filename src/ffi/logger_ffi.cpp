@@ -84,7 +84,6 @@ std::string ffiEventToJson(const LogEvent &e)
     appendStr(ss, "backend",  e.backend);
     appendStr(ss, "platform", e.platform);
     appendStr(ss, "device",   e.device);
-    appendStr(ss, "driver",   e.driver);
     // Scope, not a DeviceBegin detail: a device name is not unique (MoltenVK
     // exposes one GPU twice), so every event has to say which one it is on.
     ss << ",\"device_index\":" << e.deviceIndex;
@@ -102,6 +101,11 @@ std::string ffiEventToJson(const LogEvent &e)
                << "\",\"v\":\"" << jsonEscape(e.props[i].value) << "\"}";
         }
         ss << "]";
+        // The device as the document will record it, so a live device card
+        // is the saved one: its own facts and its software path, in the
+        // document's shapes (docs/format-v4.md, Device).
+        if (!e.software.empty()) ss << ",\"software\":" << softwareToJson(e.software);
+        if (!e.facts.empty())    ss << ",\"facts\":" << factsToJson(e.facts);
         break;
 
     case LogEvent::Kind::TestBegin:

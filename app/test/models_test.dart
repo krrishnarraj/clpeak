@@ -12,61 +12,79 @@ BackendCatalog _catalog() => BackendCatalog.fromJson({
           'name': 'Metal',
           'flag': 'metal',
           'available': true,
-          'platforms': [
+          'devices': [
             {
-              'index': 0,
-              'name': 'Metal',
-              'devices': [
-                {'index': 0, 'name': 'Apple M1 Pro', 'type': 'GPU'}
-              ]
-            }
+              'backend': 'Metal',
+              'name': 'Apple M1 Pro',
+              'type': 'gpu',
+              'device_index': 0,
+            },
           ]
         },
         {
           'name': 'OpenCL',
           'flag': 'opencl',
           'available': true,
-          'platforms': [
+          'devices': [
             {
-              'index': 0,
-              'name': 'Apple',
-              'devices': [
-                {'index': 0, 'name': 'M1 Pro CPU', 'type': 'CPU'},
-                {'index': 1, 'name': 'M1 Pro GPU', 'type': 'GPU'},
-              ]
-            }
+              'backend': 'OpenCL',
+              'platform': 'Apple',
+              'name': 'M1 Pro CPU',
+              'type': 'cpu',
+              'platform_index': 0,
+              'device_index': 0,
+            },
+            {
+              'backend': 'OpenCL',
+              'platform': 'Apple',
+              'name': 'M1 Pro GPU',
+              'type': 'gpu',
+              'platform_index': 0,
+              'device_index': 1,
+            },
           ]
         },
         {
           'name': 'CPU',
           'flag': 'cpu',
           'available': true,
-          'platforms': [
+          'devices': [
             {
-              'index': 0,
-              'name': 'CPU',
-              'devices': [
-                {'index': 0, 'name': 'Apple M1 Pro', 'type': 'CPU'}
-              ]
-            }
+              'backend': 'CPU',
+              'name': 'Apple M1 Pro',
+              'type': 'cpu',
+              'device_index': 0,
+            },
           ]
         },
         {
           'name': 'ONNX',
           'flag': 'onnx',
           'available': true,
-          'platforms': [
+          'devices': [
             {
-              'index': 0,
-              'name': 'ONNX Runtime 1.20.1',
-              'devices': [
-                {'index': 0, 'name': 'CPUExecutionProvider', 'type': 'CPU'},
-                {'index': 1, 'name': 'CoreMLExecutionProvider', 'type': 'NPU'},
-              ]
-            }
+              'backend': 'ONNX',
+              'name': 'CPUExecutionProvider',
+              'type': 'cpu',
+              'device_index': 0,
+              'software': {
+                'version': '1.20.1',
+                'provider': 'CPUExecutionProvider',
+              },
+            },
+            {
+              'backend': 'ONNX',
+              'name': 'CoreMLExecutionProvider',
+              'type': 'npu',
+              'device_index': 1,
+              'software': {
+                'version': '1.20.1',
+                'provider': 'CoreMLExecutionProvider',
+              },
+            },
           ]
         },
-        {'name': 'Vulkan', 'flag': 'vulkan', 'available': false, 'platforms': []},
+        {'name': 'Vulkan', 'flag': 'vulkan', 'available': false, 'devices': []},
       ]
     });
 
@@ -104,15 +122,19 @@ void main() {
             'name': 'Core ML',
             'flag': 'coreml',
             'available': true,
-            'platforms': [
+            'devices': [
               {
-                'index': 0,
-                'name': 'Core ML',
-                'devices': [
-                  {'index': 0, 'name': 'Apple Neural Engine', 'type': 'NPU'},
-                  {'index': 1, 'name': 'CPU via Core ML', 'type': 'CPU'},
-                ]
-              }
+                'backend': 'Core ML',
+                'name': 'Apple Neural Engine',
+                'type': 'npu',
+                'device_index': 0,
+              },
+              {
+                'backend': 'Core ML',
+                'name': 'CPU via Core ML',
+                'type': 'cpu',
+                'device_index': 1,
+              },
             ]
           },
         ]
@@ -349,7 +371,7 @@ void main() {
 
     test('groups by run, category, test', () {
       final doc = RunDocument();
-      final metal = doc.runFor('Metal', 'Metal', 'M1', 'd');
+      final metal = doc.runFor('Metal', 'Metal', 'M1');
       metal.openTest(header())
         ..metrics.add(const MetricResult(id: 'float', value: 100))
         ..metrics.add(const MetricResult(id: 'float2', value: 120));
@@ -364,7 +386,7 @@ void main() {
           .metrics
           .add(const MetricResult(id: 'float', value: 200));
       doc
-          .runFor('CPU', 'CPU', 'M1', 'd')
+          .runFor('CPU', 'CPU', 'M1')
           .openTest(header())
           .metrics
           .add(const MetricResult(id: 'float', value: 50));
@@ -380,7 +402,7 @@ void main() {
 
     test('a reopened test appends rather than duplicating', () {
       final doc = RunDocument();
-      final run = doc.runFor('CUDA', 'CUDA', 'RTX', 'd');
+      final run = doc.runFor('CUDA', 'CUDA', 'RTX');
       run
           .openTest(header(id: 'cublas_gemm', title: 'cuBLASLt GEMM peak'))
           .metrics
@@ -397,7 +419,7 @@ void main() {
 
     test('variants of one test are separate rows', () {
       final doc = RunDocument();
-      final run = doc.runFor('CPU', 'CPU', 'M1', 'd');
+      final run = doc.runFor('CPU', 'CPU', 'M1');
       run.openTest(header(variant: 'SSE2'));
       run.openTest(header(variant: 'AVX2+FMA'));
       expect(run.categories.single.tests, hasLength(2));
@@ -411,7 +433,7 @@ void main() {
 
     test('a heterogeneous test never collapses', () {
       final doc = RunDocument();
-      final t = doc.runFor('CUDA', 'CUDA', 'RTX', 'd').openTest(header(
+      final t = doc.runFor('CUDA', 'CUDA', 'RTX').openTest(header(
           id: 'cublas_gemm',
           title: 'cuBLASLt GEMM peak',
           shape: TestShape.heterogeneous,
@@ -425,7 +447,7 @@ void main() {
 
     test('a single-reading test collapses whatever its shape', () {
       final doc = RunDocument();
-      final t = doc.runFor('Metal', 'Metal', 'M1', 'd').openTest(header(
+      final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header(
           id: 'mps-attention',
           title: 'MPS attention',
           shape: TestShape.heterogeneous));
@@ -436,7 +458,7 @@ void main() {
 
     test('documentation rides the header and the readings', () {
       final doc = RunDocument();
-      final t = doc.runFor('CPU', 'CPU', 'M1', 'd').openTest(header(
+      final t = doc.runFor('CPU', 'CPU', 'M1').openTest(header(
             id: 'memory_latency',
             title: 'Memory latency (pointer-chase)',
             category: BenchCategory.latency,
@@ -466,7 +488,7 @@ void main() {
 
     test('an undocumented test offers no info', () {
       final doc = RunDocument();
-      final t = doc.runFor('Metal', 'Metal', 'M1', 'd').openTest(header());
+      final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header());
       t.metrics.add(const MetricResult(id: 'float', value: 100));
       expect(t.hasInfo, isFalse);
       expect(t.hasMetricNotes, isFalse);
@@ -474,7 +496,7 @@ void main() {
 
     test('lower-is-better picks the minimum; bars stay magnitude', () {
       final doc = RunDocument();
-      final t = doc.runFor('Metal', 'Metal', 'M1', 'd').openTest(header(
+      final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header(
           id: 'kernel_launch_latency',
           title: 'Kernel launch latency',
           category: BenchCategory.latency,
@@ -496,7 +518,7 @@ void main() {
 
     test('all-skipped tests partition into unsupported', () {
       final doc = RunDocument();
-      final run = doc.runFor('Metal', 'Metal', 'M1', 'd');
+      final run = doc.runFor('Metal', 'Metal', 'M1');
       run.openTest(header()).metrics.add(const MetricResult(id: 'float', value: 100));
       run
           .openTest(header(
@@ -514,7 +536,7 @@ void main() {
 
     test('unavailable collects whole tests and individual readings', () {
       final doc = RunDocument();
-      final run = doc.runFor('CUDA', 'CUDA', 'RTX', 'd');
+      final run = doc.runFor('CUDA', 'CUDA', 'RTX');
       // A test that measured most of its readings, missing one.
       run.openTest(header(
           id: 'cublas_gemm',
@@ -651,11 +673,11 @@ void main() {
       // cards.  Keyed on the name alone they folded into one run, and every
       // test came out with two of every reading.
       final doc = RunDocument();
-      doc.runFor('Vulkan', 'Vulkan', 'Apple M1 Pro', '26.1.99', 0)
+      doc.runFor('Vulkan', 'Vulkan', 'Apple M1 Pro', 0)
           .openTest(header())
           .metrics
           .add(const MetricResult(id: 'float', value: 100));
-      doc.runFor('Vulkan', 'Vulkan', 'Apple M1 Pro', '26.1.99', 1)
+      doc.runFor('Vulkan', 'Vulkan', 'Apple M1 Pro', 1)
           .openTest(header())
           .metrics
           .add(const MetricResult(id: 'float', value: 90));
@@ -671,8 +693,10 @@ void main() {
       // Driver is metadata, not identity: a baseline stays comparable across
       // one, which is exactly the comparison people want.
       final doc = RunDocument();
-      doc.runFor('CUDA', 'CUDA', 'RTX 5060', '580.65', 0);
-      doc.runFor('CUDA', 'CUDA', 'RTX 5060', '581.00', 0);
+      doc.runFor('CUDA', 'CUDA', 'RTX 5060', 0).software =
+          const SoftwareInfo(driver: '580.65');
+      doc.runFor('CUDA', 'CUDA', 'RTX 5060', 0).software =
+          const SoftwareInfo(driver: '581.00');
       expect(doc.runs, hasLength(1));
     });
 
@@ -686,7 +710,7 @@ void main() {
     test('rename round-trips through json', () {
       final doc = RunDocument();
       doc
-          .runFor('CPU', 'CPU', 'M1', '')
+          .runFor('CPU', 'CPU', 'M1')
           .openTest(const TestHeader(id: 't', title: 't'))
           .metrics
           .add(const MetricResult(id: 'm', value: 1));

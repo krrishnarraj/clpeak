@@ -186,23 +186,21 @@ int RocmPeak::runAll()
     hipDeviceProp_t props;
     if (hipGetDeviceProperties(&props, idx) == hipSuccess)
       rocmIdentify(idx, props, identity, facts);
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",
-      dev.info.driverVersion,
-      {
+    DeviceDescription desc;
+    desc.name            = dev.info.deviceName;
+    desc.index           = idx;
+    desc.type            = dev.info.deviceType;
+    desc.software.driver = dev.info.driverVersion;
+    desc.properties      = {
         {"Arch",  dev.info.archName},
         {"HIP",   dev.info.runtimeVersion},
         {"CUs",   std::to_string(dev.info.numCUs)},
         {"Wave",  std::to_string(dev.info.warpSize)},
         {"VRAM",  std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-      },
-      -1,
-      idx,
-      dev.info.deviceType,
-      identity,
-      facts,
-    });
+    };
+    desc.identity        = identity;
+    desc.facts           = facts;
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // Said once here, since every test of XpuPeak's own kernels below will skip
@@ -283,10 +281,6 @@ BackendInventory RocmPeak::enumerate()
   }
   inv.available = true;
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "ROCm/HIP";
-
   for (int i = 0; i < n; i++)
   {
     hipDeviceProp_t props;
@@ -296,20 +290,13 @@ BackendInventory RocmPeak::enumerate()
     InventoryDevice dev;
     dev.index = i;
     dev.name = props.name;
-    dev.typeStr = "GPU";
-    dev.arch = props.gcnArchName;
     // Who it is, as a run's beginDevice() says it (rocmIdentify), so a
     // listing links like a run.
     dev.type = DeviceType::Gpu;
-    {
-      logger::Identity identity;
-      rocmIdentify(i, props, identity, dev.facts);
-      dev.evidence = xpupeak::listingEvidence(identity);
-    }
-    plat.devices.push_back(std::move(dev));
+    rocmIdentify(i, props, dev.identity, dev.facts);
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 

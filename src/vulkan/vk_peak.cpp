@@ -654,17 +654,16 @@ int vkPeak::runAll()
     logger::Identity identity;
     HardwareFacts facts;
     vulkanIdentify(physicalDevices[d], identity, facts);
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",   // platform defaults to "Vulkan"
-      dev.info.driverVersion,
-      deviceProps,
-      -1,
-      static_cast<int>(d),
-      dev.info.deviceType,
-      identity,
-      facts,
-    });
+    DeviceDescription desc;
+    desc.name                = dev.info.deviceName;
+    desc.index               = static_cast<int>(d);
+    desc.type                = dev.info.deviceType;
+    desc.software.apiVersion = dev.info.apiVersion;
+    desc.software.driver     = dev.info.driverVersion;
+    desc.properties          = deviceProps;
+    desc.identity            = identity;
+    desc.facts               = facts;
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -735,10 +734,6 @@ BackendInventory vkPeak::enumerate()
   if (!inv.available)
     inv.unavailableReason = "no devices found";
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name  = "Vulkan";
-
   for (size_t i = 0; i < vk.physicalDevices.size(); i++)
   {
     VkPhysicalDeviceProperties props;
@@ -747,10 +742,6 @@ BackendInventory vkPeak::enumerate()
     InventoryDevice dev;
     dev.index   = static_cast<int>(i);
     dev.name    = props.deviceName;
-    dev.typeStr = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)   ? "Discrete GPU"
-                : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? "Integrated GPU"
-                : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)            ? "CPU"
-                                                                               : "Other";
     // Who it is and its type, as a run's beginDevice() says them
     // (vulkanIdentify; the type as vulkan_device.cpp reads it), so a
     // listing links like a run.
@@ -759,22 +750,17 @@ BackendInventory vkPeak::enumerate()
                 props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                 props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU) ? DeviceType::Gpu
                                                                           : DeviceType::Unknown;
-    {
-      logger::Identity identity;
-      vulkanIdentify(vk.physicalDevices[i], identity, dev.facts);
-      dev.evidence = xpupeak::listingEvidence(identity);
-    }
+    vulkanIdentify(vk.physicalDevices[i], dev.identity, dev.facts);
     {
       std::ostringstream api;
       api << VK_VERSION_MAJOR(props.apiVersion) << "."
           << VK_VERSION_MINOR(props.apiVersion) << "."
           << VK_VERSION_PATCH(props.apiVersion);
-      dev.apiVersion = api.str();
+      dev.software.apiVersion = api.str();
     }
-    plat.devices.push_back(std::move(dev));
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
