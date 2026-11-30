@@ -143,7 +143,20 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 - Showing a processor or a device -- a label, a facts line, a device's line
   or card rows? → `lib/src/model/device_text.dart`, the twin of
   `include/common/device_text.h` (the same words, docs/format-v4.md
-  § Showing a device)
+  § Showing a device), and nothing else: the dashboard's and the custom
+  run's cards (`groupDevices`: the processor's label and facts line, each
+  row its backend's name and `deviceLines()`), the Summary's cards
+  (`flagshipLabel` / `flagshipFacts`) and a backend tab's device card
+  (`deviceRows()`, titled with the processor's name, the extras and
+  `Linked by` folded).  No capability chips, no hardware on a device row,
+  no device name in a list but on a card of devices nothing linked, no
+  driver but on the device card.  A card's capitals line is the label
+  through `capitals()` (`format.dart`), which keeps an abbreviation's
+  plural (`30 SMs`).  A live run's device card is its saved one: its
+  device event carries `type`, `facts` and `software`, and `ResultsBody`'s
+  `deviceCatalog` (the catalog the run was launched on, found by
+  `BackendCatalog.deviceFor`) gives the processor until the run is linked
+  and saved
 - The device catalog, and the processors its devices are views of? →
   `BackendCatalog` (`lib/src/model/catalog.dart`): `backends` as each
   enumerated, each one's devices flat in the result's device shape
@@ -152,7 +165,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   document's `PackageInfo` / `ProcessorInfo`, `hardware.dart`), linked by the
   native side as a run links its devices; each `CatalogDevice.processor`
   names its processor and `devicesOf(id)` lists a processor's devices with
-  their `--devices` tokens.  `--devices` takes the processor id too (`gpu0`:
+  their `--devices` tokens.  OpenCL's devices carry their platform and its
+  index themselves, which is all `RunConfig`'s `DeviceRef` takes
+  (`deviceRef()`).  `--devices` takes the processor id too (`gpu0`:
   every device on it), which `ResumeOffer.plannedDevices` counts as those
   devices.  A catalog from an older native library has none of it
 - Argv construction (device/category/time flags)? → `lib/src/model/run_config.dart`
@@ -307,8 +322,8 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   backend's best and its "via" link opening that backend on that device,
   then `BackendTiles` and `SystemPanel` -- then a tab per backend with its
   device view (device chips where the backend reached several, the
-  device's kind card, each category's tests as rows that open onto their
-  readings, Expand all / Collapse all).  A live run has only the
+  device's card in its kind's tint, each category's tests as rows that
+  open onto their readings, Expand all / Collapse all).  A live run has only the
   backend tabs, following the device in flight; the just-finished screen
   shows `BenchmarkService.savedDocument`, the file read back, since only it
   holds the hardware.  A file whose devices nothing linked is summarised

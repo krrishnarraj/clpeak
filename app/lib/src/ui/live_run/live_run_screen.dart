@@ -45,6 +45,9 @@ class LiveRunScreen extends StatelessWidget {
             Expanded(
               child: ResultsBody(
                 document: service.document,
+                // Where the live card takes its processor from: the run
+                // links its devices only before the save.
+                deviceCatalog: service.catalog,
                 showDiagnostics: context
                     .select<SettingsService, bool>((s) => s.verbose),
               ),
@@ -75,21 +78,14 @@ class _ControlBar extends StatelessWidget {
   }
 
   /// The device's kind, from the catalog it was listed in (a live run's
-  /// devices carry none until the file is linked and saved).
+  /// devices name no processor until the file is linked and saved), else
+  /// its type.
   String _kindOf(DeviceRun run) {
     final catalog = service.catalog;
-    for (final b in catalog.backends) {
-      if (b.name != run.backend) continue;
-      for (final p in b.platforms) {
-        if (b.platforms.length > 1 && p.name != run.platform) continue;
-        for (final d in p.devices) {
-          if (run.index >= 0 ? d.index == run.index : d.name == run.device) {
-            return kindOfDevice(catalog, d);
-          }
-        }
-      }
-    }
-    return run.type.isEmpty ? 'other' : kindOfDeviceType(run.type);
+    final listed =
+        catalog.deviceFor(run.backend, index: run.index, name: run.device);
+    if (listed != null) return kindOfDevice(catalog, listed);
+    return run.type.isEmpty ? 'other' : run.type;
   }
 
   @override

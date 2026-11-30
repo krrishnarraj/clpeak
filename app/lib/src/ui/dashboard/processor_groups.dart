@@ -7,7 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../model/catalog.dart';
-import '../../model/hardware.dart';
+import '../../model/device_text.dart';
 import '../../model/run_config.dart';
 import '../common/format.dart';
 
@@ -74,17 +74,23 @@ class ProcessorGrid extends StatelessWidget {
   }
 }
 
-/// One listed device with the backend and platform that list it.
+/// One listed device with the backend that lists it, and its line on its
+/// card.
 class GroupDevice {
-  const GroupDevice(this.backend, this.platform, this.device);
+  const GroupDevice(this.backend, this.device, {this.line = ''});
 
   final CatalogBackend backend;
-  final CatalogPlatform platform;
   final CatalogDevice device;
 
+  /// What the card shows after the backend's name: the device's line
+  /// (device_text.dart) -- its software path, never its name or the
+  /// hardware, which the card's head holds.  A card of devices nothing
+  /// linked has no processor to name, so there it starts with the device's
+  /// own name.
+  final String line;
+
   /// How [RunConfig] names it within its backend.
-  DeviceRef get ref =>
-      (platformIndex: platform.index, deviceIndex: device.index);
+  DeviceRef get ref => deviceRef(device);
 }
 
 /// One card: a processor and its devices in run order (by backend, then
@@ -103,34 +109,25 @@ class ProcessorGroup {
   /// `cpu`, `gpu`, `npu`, …: the card's hue.
   final String kind;
 
-  /// The card's capitals line: `GPU · 16 CORES`, or `GPU · 3 DEVICES` for
-  /// the devices of a kind.
+  /// The card's capitals line: `GPU · 16 CORES` (the processor's label),
+  /// or `GPU · 3 DEVICES` for the devices of a kind.
   final String label;
 
   /// The processor's name; null for the devices of a kind.
   final String? name;
 
-  /// The rest of what the catalog knows of the processor, in one line.
+  /// The processor's facts line (device_text.dart).
   final String facts;
 
   final List<GroupDevice> devices;
 }
 
-/// A device's kind from the type its backend reports (`GPU`, `Integrated
-/// GPU`, `NPU`, …): `cpu`, `gpu`, `npu`, `accelerator`, or `other`.
-String kindOfDeviceType(String type) {
-  final t = type.toLowerCase();
-  if (t.contains('npu')) return 'npu';
-  if (t.contains('gpu')) return 'gpu';
-  if (t.contains('cpu')) return 'cpu';
-  if (t.contains('accelerator')) return 'accelerator';
-  return 'other';
-}
-
-/// The kind of a listed device: its processor's, else its type's.
+/// The kind of a listed device: its processor's, else its type (a word of
+/// the vocabulary), else `other`.
 String kindOfDevice(BackendCatalog catalog, CatalogDevice device) {
   final kind = catalog.processorById(device.processor)?.kind ?? '';
-  return kind.isNotEmpty ? kind : kindOfDeviceType(device.type);
+  if (kind.isNotEmpty) return kind;
+  return device.type.isEmpty ? 'other' : device.type;
 }
 
 /// The catalog's usable devices, a card per processor in the order a run
@@ -141,40 +138,56 @@ List<ProcessorGroup> groupDevices(BackendCatalog catalog,
     {bool empty = false}) {
   final all = [
     for (final b in catalog.usable)
-      for (final p in b.platforms)
-        for (final d in p.devices) GroupDevice(b, p, d),
+      for (final d in b.devices) GroupDevice(b, d),
   ];
+  // Each card's rows with their lines, twins of one backend marked.
+  List<GroupDevice> lined(List<GroupDevice> mine, {bool named = false}) {
+    final lines = deviceLines([for (final g in mine) g.device]);
+    return [
+      for (var i = 0; i < mine.length; i++)
+        GroupDevice(mine[i].backend, mine[i].device,
+            line: named
+                ? [mine[i].device.name, lines[i]]
+                    .where((s) => s.isNotEmpty)
+                    .join(' · ')
+                : lines[i]),
+    ];
+  }
+
   final groups = <ProcessorGroup>[];
-  final claimed = <GroupDevice>{};
+  final claimed = <CatalogDevice>{};
   for (final processor in catalog.processors) {
     final mine = [
       for (final g in all)
         if (g.device.processor == processor.id) g,
     ];
     if (mine.isEmpty && !empty) continue;
-    claimed.addAll(mine);
+    claimed.addAll([for (final g in mine) g.device]);
     final kind = processor.kind.isNotEmpty
         ? processor.kind
-        : (mine.isEmpty ? 'other' : kindOfDeviceType(mine.first.device.type));
+        : (mine.isEmpty ? 'other' : kindOfDevice(catalog, mine.first.device));
+    final label = processorLabel(processor);
     groups.add(ProcessorGroup(
       kind: kind,
-      label: processorLabel(processor, kind),
+      label: label.isEmpty ? _kindWord(kind) : capitals(label),
       name: processor.name.isEmpty ? null : processor.name,
-      facts: processorFacts(processor, catalog.packageById(processor.package)),
-      devices: mine,
+      facts: processorLine(processor,
+          package: catalog.packageById(processor.package),
+          systemMemoryBytes: catalog.system.memoryBytes),
+      devices: lined(mine),
     ));
   }
   final byKind = <String, List<GroupDevice>>{};
   for (final g in all) {
-    if (claimed.contains(g)) continue;
-    byKind.putIfAbsent(kindOfDeviceType(g.device.type), () => []).add(g);
+    if (claimed.contains(g.device)) continue;
+    byKind.putIfAbsent(kindOfDevice(catalog, g.device), () => []).add(g);
   }
   for (final MapEntry(key: kind, value: devices) in byKind.entries) {
     groups.add(ProcessorGroup(
       kind: kind,
       label: '${_kindWord(kind)} · ${devices.length} '
           '${devices.length == 1 ? 'DEVICE' : 'DEVICES'}',
-      devices: devices,
+      devices: lined(devices, named: true),
     ));
   }
   return groups;
@@ -182,89 +195,3 @@ List<ProcessorGroup> groupDevices(BackendCatalog catalog,
 
 String _kindWord(String kind) =>
     kind == 'other' ? 'OTHER' : kind.toUpperCase();
-
-/// `GPU · 16 CORES`: the kind and how many cores (or compute units) the
-/// processor has, where the catalog says.
-String processorLabel(ProcessorInfo p, String kind) {
-  final f = p.facts;
-  String? count;
-  if (kind == 'cpu') {
-    final n = f.cpu.cores;
-    if (n > 0) count = '$n ${n == 1 ? 'CORE' : 'CORES'}';
-  } else if (f.computeUnits > 0) {
-    final n = f.computeUnits;
-    final unit = f.computeUnit.isEmpty ? 'unit' : f.computeUnit;
-    // An abbreviation (SM, CU) takes no plural.
-    final word = n == 1 || unit.toUpperCase() == unit ? unit : '${unit}s';
-    count = '$n ${word.toUpperCase()}';
-  }
-  return count == null ? _kindWord(kind) : '${_kindWord(kind)} · $count';
-}
-
-/// The rest of a processor's facts in one line: its clusters, clock, ISA
-/// and matrix engines for a CPU; architecture, clock and memory for the
-/// others; and the package it sits in where that names something more.
-String processorFacts(ProcessorInfo p, PackageInfo? package) {
-  final f = p.facts;
-  String clock(int mhz) => '${(mhz / 1000).toStringAsFixed(1)} GHz';
-  final parts = <String>[];
-  if (p.kind == 'cpu') {
-    final cpu = f.cpu;
-    if (cpu.threads > 0 && cpu.threads != cpu.cores) {
-      parts.add('${cpu.threads} threads');
-    }
-    final clusters = [
-      for (final c in cpu.clusters)
-        if (c.cores > 0 && c.kind.isNotEmpty)
-          '${c.cores}${switch (c.kind) {
-            'prime' => 'X',
-            'performance' => 'P',
-            'efficiency' => 'E',
-            'low_power' => 'LP',
-            final k => ' $k',
-          }}',
-    ];
-    if (clusters.length > 1) parts.add(clusters.join(' + '));
-    final maxMhz =
-        cpu.clusters.fold(0, (m, c) => c.maxMhz > m ? c.maxMhz : m);
-    if (maxMhz > 0) parts.add(clock(maxMhz));
-    if (cpu.sockets > 1) parts.add('${cpu.sockets} sockets');
-    if (cpu.isa.isNotEmpty) parts.add(cpu.isa);
-    for (final e in cpu.engines) {
-      if (e.name.isNotEmpty) parts.add(e.name);
-    }
-  } else {
-    if (f.arch.isNotEmpty) parts.add(f.arch);
-    if (f.clockMhz > 0) parts.add(clock(f.clockMhz));
-    if (f.integrated == true) {
-      parts.add('integrated');
-    } else if (f.memoryBytes > 0) {
-      parts.add(formatBytes(f.memoryBytes));
-    }
-  }
-  if (package != null &&
-      package.name.isNotEmpty &&
-      package.name != p.name) {
-    parts.add('in ${package.name}');
-  }
-  return parts.join(' · ');
-}
-
-/// What tells one of a card's devices apart, after its backend: its own
-/// name where that is not the card's, its type where that says more than
-/// the kind, its OpenCL platform where there are several, where an ONNX
-/// plugin came from, and what its API reports of it.
-String deviceDetail(GroupDevice g, ProcessorGroup group,
-    {bool specs = true}) {
-  final d = g.device;
-  final type = d.type.trim();
-  return [
-    if (d.name.isNotEmpty && d.name != group.name) d.name,
-    if (type.isNotEmpty && type.toLowerCase() != group.kind) type,
-    if (g.backend.platforms.length > 1) 'platform ${g.platform.name}',
-    if (d.origin.isNotEmpty) d.origin,
-    if (specs && d.computeUnits > 0) '${d.computeUnits} CU',
-    if (specs && d.clockMHz > 0) '${d.clockMHz} MHz',
-    if (specs && d.globalMemBytes > 0) formatBytes(d.globalMemBytes),
-  ].join(' · ');
-}

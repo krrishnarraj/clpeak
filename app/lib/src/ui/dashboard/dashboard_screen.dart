@@ -304,8 +304,9 @@ class _ResumePanel extends StatelessWidget {
   }
 }
 
-/// A processor in its kind's tint, and each backend's view of it: what the
-/// backend calls it where that differs, and what its API reports.
+/// A processor in its kind's tint -- its label, name and facts line -- and
+/// each backend's view of it: the backend's name and the device's line, the
+/// software path it reaches the processor by.
 class _ProcessorCard extends StatelessWidget {
   const _ProcessorCard({required this.group, required this.compact});
 
@@ -331,7 +332,8 @@ class _ProcessorCard extends StatelessWidget {
             Text('No backend reaches it.', style: sub),
           ] else ...[
             SizedBox(height: group.facts.isEmpty ? 2 : 12),
-            for (final g in group.devices) _DeviceLine(device: g, group: group),
+            for (final g in group.devices)
+              _DeviceLine(device: g, kind: group.kind),
           ],
         ],
       ),
@@ -340,48 +342,33 @@ class _ProcessorCard extends StatelessWidget {
 }
 
 class _DeviceLine extends StatelessWidget {
-  const _DeviceLine({required this.device, required this.group});
+  const _DeviceLine({required this.device, required this.kind});
 
   final GroupDevice device;
-  final ProcessorGroup group;
+  final String kind;
 
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final h = t.kind(group.kind);
-    final detail = deviceDetail(device, group);
-    final caps = <String>[
-      if (device.device.fp16) 'fp16',
-      if (device.device.fp64) 'fp64',
-    ];
+    final h = t.kind(kind);
+    final line = device.line;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: h.rule)),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(backendName(device.backend.name),
-                    style: t.title.copyWith(fontSize: 14.5, color: h.tintInk)),
-                // Wraps rather than ellipsizes — driver-reported device
-                // names run long, and the tail is what distinguishes two
-                // of them.
-                if (detail.isNotEmpty) ...[
-                  const SizedBox(height: 1),
-                  Text(detail,
-                      style: t.small.copyWith(fontSize: 12.5, color: h.tintSub)),
-                ],
-              ],
-            ),
-          ),
-          for (final cap in caps) ...[
-            const SizedBox(width: 6),
-            CTag(text: cap, color: h.tintInk, fill: t.tagOnTint),
+          Text(backendName(device.backend.name),
+              style: t.title.copyWith(fontSize: 14.5, color: h.tintInk)),
+          // Wraps rather than ellipsizes: an implementation's version and
+          // the API under it are the tail of the line, and what tells two
+          // paths to one processor apart.
+          if (line.isNotEmpty) ...[
+            const SizedBox(height: 1),
+            Text(line,
+                style: t.small.copyWith(fontSize: 12.5, color: h.tintSub)),
           ],
         ],
       ),
