@@ -212,6 +212,12 @@ abstract final class CGlyphs {
   /// Run (drawn filled).
   static const play = 'M7 4.5v15l13-7.5z';
 
+  /// Pause a run: two bars.
+  static const pause = 'M8.5 5v14M15.5 5v14';
+
+  /// Cancel, close.
+  static const close = 'M6 6l12 12M18 6L6 18';
+
   static const back = 'M15 6l-6 6 6 6';
   static const forward = 'M9 6l6 6-6 6';
   static const chevronDown = 'M6 9l6 6 6-6';

@@ -15,13 +15,8 @@ import '../dashboard/processor_groups.dart';
 class RunConfigScreen extends StatelessWidget {
   const RunConfigScreen({super.key});
 
-  /// What its route is named, so the sidebar's Customize can tell the
-  /// screen is open already.
-  static const routeName = '/custom-run';
-
-  /// The screen's route, as the dashboard and the sidebar push it.
+  /// The screen's route, as the dashboard pushes it.
   static Route<void> route() => MaterialPageRoute<void>(
-        settings: const RouteSettings(name: routeName),
         builder: (_) => const RunConfigScreen(),
       );
 
@@ -177,8 +172,8 @@ class RunConfigScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
                       ],
-                      // Not "Run benchmark": on desktop the sidebar's pill
-                      // of that name, a full run, is beside this one.
+                      // Not "Run benchmark": that is the dashboard's full
+                      // run, which this page opens from.
                       CButton(
                         label: ready ? 'Start custom run' : 'Detecting…',
                         glyph: CGlyphs.play,

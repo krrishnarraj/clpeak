@@ -97,7 +97,8 @@ class QuietPill extends StatelessWidget {
     this.glyph,
     this.onPressed,
     this.stretch = false,
-  });
+    this.iconOnly = false,
+  }) : assert(!iconOnly || glyph != null);
 
   final String label;
 
@@ -108,27 +109,43 @@ class QuietPill extends StatelessWidget {
   /// Fill the width given and centre the label.
   final bool stretch;
 
+  /// The glyph alone in a 44 px circle, where a phone has no room for the
+  /// words; [label] is then what a screen reader names it.  No tooltip: the
+  /// live run shows this, and a tooltip animates.
+  final bool iconOnly;
+
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final enabled = onPressed != null;
     return CTap(
       onTap: onPressed,
+      semanticLabel: iconOnly ? label : null,
       focusRadius: BorderRadius.circular(CP.rPill),
       builder: (context, hovered, pressed) {
         final fg = enabled ? t.ink : t.muted;
+        final decoration = BoxDecoration(
+          color: pressed
+              ? t.surface2
+              : hovered
+                  ? hoverWash(t, t.surface)
+                  : t.surface,
+          border: Border.all(color: t.line),
+          borderRadius: BorderRadius.circular(CP.rPill),
+        );
+        if (iconOnly) {
+          return Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: decoration,
+            child: CGlyph(glyph!, size: 18, color: fg, stroke: 2.2),
+          );
+        }
         return Container(
           height: 44,
           padding: EdgeInsets.fromLTRB(glyph == null ? 16 : 12, 0, 16, 0),
-          decoration: BoxDecoration(
-            color: pressed
-                ? t.surface2
-                : hovered
-                    ? hoverWash(t, t.surface)
-                    : t.surface,
-            border: Border.all(color: t.line),
-            borderRadius: BorderRadius.circular(CP.rPill),
-          ),
+          decoration: decoration,
           child: Row(
             mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,

@@ -199,8 +199,7 @@ class _StubBindings implements XpuPeakBindings {
 /// rather than run.
 class _PinnedService extends BenchmarkService {
   _PinnedService(RunHistoryStore history,
-      {this.devicesFound = true,
-      this.live = false,
+      {this.live = false,
       this.offer,
       RunDocument? doc})
       : _doc = doc ?? RunDocument(),
@@ -209,8 +208,6 @@ class _PinnedService extends BenchmarkService {
     _pinnedConfig = RunConfig.allDevices(_pinnedCatalog);
   }
 
-  /// The catalog has loaded ([catalogReady]).
-  final bool devicesFound;
   bool live;
   bool cancellingRun = false;
   final ResumeOffer? offer;
@@ -226,7 +223,7 @@ class _PinnedService extends BenchmarkService {
   @override
   RunConfig get config => _pinnedConfig;
   @override
-  bool get catalogReady => devicesFound;
+  bool get catalogReady => true;
   @override
   bool get isLoadingCatalog => false;
   @override
@@ -472,55 +469,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  group('the sidebar', () {
-    testWidgets('waits for the devices, as the dashboard does',
-        (tester) async {
-      final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
-          devicesFound: false);
-      await _pump(tester, service, size: _desktop);
-      expect(find.text('Detecting devices…'), findsOneWidget);
-      await tester.tap(find.text('Run benchmark'));
-      await tester.tap(find.text('Customize'));
-      await tester.pump();
-      expect(service.starts, isEmpty);
-      expect(find.text('Custom run'), findsNothing);
-    });
-
-    testWidgets('runs the full run, and opens the custom one once',
-        (tester) async {
-      final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp));
-      await _pump(tester, service, size: _desktop);
-      // The sidebar's pill comes first; the dashboard's own is the other.
-      await tester.tap(find.text('Run benchmark').first);
-      await tester.pump();
-      expect(service.starts, [RunPreset.full]);
-
-      // From another tab: Customize opens the custom run over Benchmark.
-      await tester.tap(find.text('Settings'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Customize').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Custom run'), findsOneWidget);
-      // Again, with it open: nothing more is pushed.
-      await tester.tap(find.text('Customize').first);
-      await tester.pumpAndSettle();
-      await pageBack(tester);
-      await tester.pumpAndSettle();
-      expect(find.text('Custom run'), findsNothing);
-      expect(find.text('THIS SYSTEM'), findsOneWidget);
-    });
-
-    testWidgets('holds both while a run is in flight', (tester) async {
-      final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
-          live: true, doc: _liveDocument());
-      await _pump(tester, service, size: _desktop);
-      await tester.tap(find.text('Run benchmark'));
-      await tester.tap(find.text('Customize'));
-      await tester.pump();
-      expect(service.starts, isEmpty);
-      expect(find.text('Custom run'), findsNothing);
-      await _unmount(tester);
-    });
+  testWidgets('the sidebar offers no run of its own: the dashboard does',
+      (tester) async {
+    final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp));
+    await _pump(tester, service, size: _desktop);
+    // The dashboard's launcher alone.
+    expect(find.text('Run benchmark'), findsOneWidget);
+    expect(find.text('Customize'), findsOneWidget);
+    await tester.tap(find.text('Run benchmark'));
+    await tester.pump();
+    expect(service.starts, [RunPreset.full]);
+    await _unmount(tester);
   });
 
   group('the live run', () {
@@ -535,13 +494,14 @@ void main() {
         await _pump(tester, service, size: size, theme: ThemeMode.dark);
         await tester.pump(const Duration(seconds: 3));
 
-        expect(find.text('Benchmarking'), findsOneWidget);
+        // The bar says the state and the time, nothing more: the test, the
+        // device and the count are the results' to show.
         expect(find.text('RUNNING · NPU'), findsOneWidget);
-        expect(find.text('Single-precision GEMM'), findsOneWidget);
-        // In the status card, and as the live results' device.
-        expect(find.text('Apple Neural Engine'), findsNWidgets(2));
-        expect(find.text('57'), findsOneWidget);
         expect(find.text('7m 42s'), findsOneWidget);
+        expect(find.text('Benchmarking'), findsNothing);
+        expect(find.text('Single-precision GEMM'), findsNothing);
+        expect(find.text('Apple Neural Engine'), findsOneWidget);
+        expect(find.text('57'), findsNothing);
 
         // Nothing that animates on its own...
         for (final type in [
@@ -572,25 +532,18 @@ void main() {
           live: true, doc: _liveDocument())
         ..currentBackend = 'CoreML';
       await _pump(tester, service, size: _desktop);
-      // The backend as people read it; the service keeps the file's word.
-      expect(find.text('Preparing Core ML…'), findsOneWidget);
+      expect(find.text('RUNNING · NPU'), findsOneWidget);
 
       await tester.tap(find.text('Pause'));
       await tester.pump();
       expect(service.pauses, [true]);
-      expect(find.text('Pausing'), findsOneWidget);
-      expect(find.text('Pausing — the reading in progress finishes first…'),
-          findsOneWidget);
+      expect(find.text('PAUSING'), findsOneWidget);
 
       service
         ..held = true
         ..notifyListeners();
       await tester.pump();
       expect(find.text('PAUSED'), findsOneWidget);
-      expect(
-          find.text('Paused — the run waits before its next reading until '
-              'you resume it.'),
-          findsOneWidget);
       await tester.tap(find.text('Resume'));
       await tester.pump();
       expect(service.pauses, [true, false]);
@@ -600,17 +553,67 @@ void main() {
         ..coolingDown = true
         ..notifyListeners();
       await tester.pump();
-      expect(find.text('Cooling down'), findsOneWidget);
-      expect(find.text('Paused — the device is hot; resuming once it cools…'),
-          findsOneWidget);
+      expect(find.text('COOLING DOWN'), findsOneWidget);
 
       await tester.tap(find.text('Cancel'));
       await tester.pump();
       expect(find.text('CANCELLING'), findsOneWidget);
-      expect(find.text('Cancelling — finishing the current test…'),
-          findsOneWidget);
+      expect(find.text('Cancelling…'), findsOneWidget);
       expect(find.text('Pause'), findsNothing);
       expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+
+    for (final verbose in [false, true]) {
+      testWidgets(
+          'shows diagnostics only with the setting on (verbose: $verbose)',
+          (tester) async {
+        SharedPreferences.setMockInitialValues({'verbose': verbose});
+        final doc = _liveDocument()
+          ..log.add(const LogEntry(
+              level: LogLevel.warning, backend: 'CoreML', message: 'a line'));
+        final service = _PinnedService(
+            RunHistoryStore(directoryOverride: _tmp),
+            live: true,
+            doc: doc)
+          ..currentBackend = 'CoreML';
+        await _pump(tester, service, size: _desktop);
+        expect(find.text('DIAGNOSTICS'), verbose ? findsOneWidget : findsNothing);
+        expect(tester.takeException(), isNull);
+        await _unmount(tester);
+      });
+    }
+
+    testWidgets("a phone's round buttons pause, resume and cancel",
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
+          live: true, doc: _liveDocument())
+        ..currentBackend = 'CoreML';
+      await _pump(tester, service, size: _phone);
+      expect(find.text('RUNNING · NPU'), findsOneWidget);
+      // Glyphs, named for screen readers; no words beside them.
+      expect(find.text('Pause'), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await tester.pump();
+      expect(service.pauses, [true]);
+
+      service
+        ..held = true
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.text('PAUSED'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Resume'));
+      await tester.pump();
+      expect(service.pauses, [true, false]);
+
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pump();
+      expect(find.text('CANCELLING'), findsOneWidget);
+      expect(find.bySemanticsLabel('Pause'), findsNothing);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
       await _unmount(tester);
     });
   });

@@ -20,9 +20,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Widget _host(RunDocument doc) => MaterialApp(
+Widget _host(RunDocument doc, {bool diagnostics = true}) => MaterialApp(
       theme: XpuPeakTheme.dark(),
-      home: Scaffold(body: ResultsBody(document: doc)),
+      home: Scaffold(
+          body: ResultsBody(document: doc, showDiagnostics: diagnostics)),
     );
 
 String _header({bool verbose = false}) => jsonEncode({
@@ -144,6 +145,17 @@ void main() {
       expect(find.textContaining('CPU providers only'), findsNothing);
       expect(find.textContaining('STREAM array'), findsNothing);
       expect(find.text('FULL LOG (2)'), findsNothing);
+    });
+
+    testWidgets('no section unless verbose diagnostics are on',
+        (tester) async {
+      final doc = RunDocument();
+      doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+      doc.log.add(const LogEntry(
+          level: LogLevel.warning, backend: 'CPU', message: 'a warning'));
+      await tester.pumpWidget(_host(doc, diagnostics: false));
+      await tester.pump();
+      expect(find.text('DIAGNOSTICS'), findsNothing);
     });
 
     testWidgets('a run with no diagnostics shows no section', (tester) async {

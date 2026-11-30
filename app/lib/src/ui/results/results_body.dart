@@ -25,7 +25,7 @@ class ResultsBody extends StatefulWidget {
     super.key,
     required this.document,
     this.header,
-    this.showDiagnostics = true,
+    this.showDiagnostics = false,
     this.catalog,
   });
 
@@ -34,9 +34,8 @@ class ResultsBody extends StatefulWidget {
   /// Optional first row above the results (e.g. the live-run status).
   final Widget? header;
 
-  /// Whether to show the diagnostics section when the log is non-empty.
-  /// The live run passes false unless the run was started with verbose
-  /// diagnostics enabled; saved runs leave the default true.
+  /// Whether to show the diagnostics section when the log is non-empty:
+  /// Settings' Verbose diagnostics, which every screen passes.
   final bool showDiagnostics;
 
   /// The headlines the Summary shows; the app's bundled catalog
@@ -101,6 +100,11 @@ class _ResultsBodyState extends State<ResultsBody> {
         _forcedGen++;
         _forcedExpanded = false;
       });
+
+  // The devices ([DeviceRun.key]) whose "Not available" list is open: closed
+  // until the user opens it, and kept here rather than in the row, which
+  // the lazy list drops once it scrolls away.
+  final Set<String> _unavailableOpen = {};
 
   // The phone's tab strip scrolls sideways, so the tab on show -- opened by
   // a "via" link or a tile, or the backend a live run moved on to -- can sit
@@ -177,15 +181,21 @@ class _ResultsBodyState extends State<ResultsBody> {
         : (_finished ? _summary : runs.last.backend);
 
     final rows = tab == _summary ? _summaryRows(wide) : _backendRows(tab, wide);
+    // Under a pinned strip the list starts a gap below it, so a row scrolled
+    // up is cut off clear of the strip rather than at its edge; the list's
+    // own top padding gives up as much, leaving the first row where it was.
+    final stripGap = wide ? 10.0 : 8.0;
+    final pinned = tabs.length >= 2;
     final list = ListView.builder(
       // A list per tab, each keeping its own place: a backend opened from
       // the Summary's foot starts at its top, not at the Summary's offset.
       key: PageStorageKey<String>('results:$tab'),
-      padding: padding,
+      padding:
+          pinned ? padding.copyWith(top: padding.top - stripGap) : padding,
       itemCount: rows.length,
       itemBuilder: (context, i) => RepaintBoundary(child: rows[i].build()),
     );
-    if (tabs.length < 2) return list;
+    if (!pinned) return list;
     if (!wide) _reveal(tab);
     // Pinned over the list, so another backend is a tap away however far
     // down this one has been read.  Framed and wrapping on a wide window;
@@ -195,8 +205,8 @@ class _ResultsBodyState extends State<ResultsBody> {
         Padding(
           key: _strip,
           padding: wide
-              ? const EdgeInsets.fromLTRB(34, 10, 34, 0)
-              : const EdgeInsets.only(top: 8),
+              ? EdgeInsets.fromLTRB(34, 10, 34, stripGap)
+              : EdgeInsets.only(top: 8, bottom: stripGap),
           child: CTabStrip(
             tabs: [
               for (final name in tabs)
@@ -278,7 +288,6 @@ class _ResultsBodyState extends State<ResultsBody> {
         if (g.supported case final tests when tests.isNotEmpty) (g, tests),
     ];
     final unavailable = selected.unavailable;
-    final total = mine.fold(0, (n, r) => n + r.tests.length);
     final gap = wide ? 20.0 : 14.0;
 
     // Flat: every test is a row of the lazily built list, so only the ones
@@ -291,8 +300,6 @@ class _ResultsBodyState extends State<ResultsBody> {
       _WidgetRow(
         _BackendHeading(
           backend: backend,
-          tests: total,
-          devices: mine.length,
           wide: wide,
           onExpandAll: groups.isEmpty ? null : _expandAll,
           onCollapseAll: groups.isEmpty ? null : _collapseAll,
@@ -338,7 +345,17 @@ class _ResultsBodyState extends State<ResultsBody> {
           ),
       ],
       if (unavailable.isNotEmpty)
-        _WidgetRow(_UnavailableSection(items: unavailable, wide: wide),
+        _WidgetRow(
+            _UnavailableSection(
+              items: unavailable,
+              wide: wide,
+              open: _unavailableOpen.contains(selected.key),
+              onToggle: () => setState(() {
+                if (!_unavailableOpen.remove(selected.key)) {
+                  _unavailableOpen.add(selected.key);
+                }
+              }),
+            ),
             padTop: gap + 6),
       if (widget.showDiagnostics && doc.log.isNotEmpty)
         _WidgetRow(_DiagnosticsSection(log: doc.log), padTop: gap + 6),
@@ -419,20 +436,17 @@ class _Note extends StatelessWidget {
       );
 }
 
-/// The backend's name and reach, with Expand all and Collapse all.
+/// The backend's name, with Expand all and Collapse all: labelled on a
+/// wide window, glyphs beside the name on a phone.
 class _BackendHeading extends StatelessWidget {
   const _BackendHeading({
     required this.backend,
-    required this.tests,
-    required this.devices,
     required this.wide,
     this.onExpandAll,
     this.onCollapseAll,
   });
 
   final String backend;
-  final int tests;
-  final int devices;
   final bool wide;
 
   /// Null where the device has no test to open.
@@ -443,69 +457,39 @@ class _BackendHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final size = wide ? 28.0 : 24.0;
-    final block = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          header: true,
-          headingLevel: 2,
-          child: Text(
-            backendName(backend),
-            style: t.h2.copyWith(
-                fontSize: size, height: 1.15, letterSpacing: size * -0.035),
-          ),
-        ),
-        Text(
-          '${countOf(tests, 'test')} on ${countOf(devices, 'device')}',
-          style: t.bodyMuted.copyWith(fontSize: wide ? 14 : 13.5),
-        ),
-      ],
+    final title = Semantics(
+      header: true,
+      headingLevel: 2,
+      child: Text(
+        backendName(backend),
+        style: t.h2.copyWith(
+            fontSize: size, height: 1.15, letterSpacing: size * -0.035),
+      ),
     );
     final controls = onExpandAll != null;
-    final expand = QuietPill(
-      label: 'Expand all',
-      glyph: CGlyphs.expandAll,
-      onPressed: onExpandAll,
-      stretch: !wide,
-    );
-    final collapse = QuietPill(
-      label: 'Collapse all',
-      glyph: CGlyphs.collapseAll,
-      onPressed: onCollapseAll,
-      stretch: !wide,
-    );
-    if (wide) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(
-          children: [
-            Expanded(child: block),
-            if (controls) ...[
-              const SizedBox(width: 16),
-              expand,
-              const SizedBox(width: 8),
-              collapse,
-            ],
+    return Padding(
+      padding: EdgeInsets.only(left: wide ? 4 : 8, right: wide ? 4 : 0),
+      child: Row(
+        children: [
+          Expanded(child: title),
+          if (controls) ...[
+            SizedBox(width: wide ? 16 : 8),
+            QuietPill(
+              label: 'Expand all',
+              glyph: CGlyphs.expandAll,
+              iconOnly: !wide,
+              onPressed: onExpandAll,
+            ),
+            const SizedBox(width: 8),
+            QuietPill(
+              label: 'Collapse all',
+              glyph: CGlyphs.collapseAll,
+              iconOnly: !wide,
+              onPressed: onCollapseAll,
+            ),
           ],
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: block),
-        if (controls) ...[
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(child: expand),
-              const SizedBox(width: 8),
-              Expanded(child: collapse),
-            ],
-          ),
         ],
-      ],
+      ),
     );
   }
 }
@@ -1146,12 +1130,20 @@ class _BestBadge extends StatelessWidget {
 /// page: whole tests it does not support, and the individual readings missing
 /// from tests that otherwise ran.  Both answer the same question, and keeping
 /// a dead row out of the tables above is what lets them be nothing but
-/// measurements.
+/// measurements.  Closed until opened: it is the page's least read part,
+/// and a long one on a device that supports little.
 class _UnavailableSection extends StatelessWidget {
-  const _UnavailableSection({required this.items, required this.wide});
+  const _UnavailableSection({
+    required this.items,
+    required this.wide,
+    required this.open,
+    required this.onToggle,
+  });
 
   final List<UnavailableItem> items;
   final bool wide;
+  final bool open;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -1170,68 +1162,90 @@ class _UnavailableSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GroupHeading(
-          label: 'Not available on this device',
-          count: count,
-          wide: wide,
-          muted: true,
-        ),
-        SizedBox(height: wide ? 10 : 8),
-        CEmptyBox(
-          padding: EdgeInsets.zero,
-          radius: wide ? CP.rCard : 22,
-          center: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < items.length; i++)
-                Container(
-                  decoration: i == 0
-                      ? null
-                      : BoxDecoration(
-                          border: Border(top: BorderSide(color: t.line))),
-                  padding: wide
-                      ? const EdgeInsets.fromLTRB(20, 12, 20, 12)
-                      : const EdgeInsets.fromLTRB(18, 11, 18, 11),
-                  child: Builder(builder: (context) {
-                    final item = items[i];
-                    final title = _NameWithInfo(
-                      name: item.title,
-                      description: item.description,
-                      style: titleStyle,
-                      small: true,
-                    );
-                    final why = item.reason.isNotEmpty
-                        ? item.reason
-                        : switch (item.status) {
-                            ResultStatus.unsupported => 'Not supported',
-                            ResultStatus.skipped => 'Skipped',
-                            ResultStatus.error => 'Failed',
-                            ResultStatus.ok => '',
-                          };
-                    if (wide) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(flex: 5, child: title),
-                          const SizedBox(width: 16),
-                          Expanded(
-                              flex: 4, child: Text(why, style: reasonStyle)),
-                        ],
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        title,
-                        if (why.isNotEmpty) Text(why, style: reasonStyle),
-                      ],
-                    );
-                  }),
+        CTap(
+          onTap: onToggle,
+          expanded: open,
+          focusRadius: BorderRadius.circular(CP.rControl),
+          builder: (context, hovered, pressed) => Container(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: hovered || pressed ? hoverWash(t, t.ground) : null,
+              borderRadius: BorderRadius.circular(CP.rControl),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GroupHeading(
+                    label: 'Not available on this device',
+                    count: count,
+                    wide: wide,
+                    muted: true,
+                  ),
                 ),
-            ],
+                _Chevron(open: open, size: 20),
+                SizedBox(width: wide ? 6 : 8),
+              ],
+            ),
           ),
         ),
+        if (open) ...[
+          SizedBox(height: wide ? 4 : 2),
+          CEmptyBox(
+            padding: EdgeInsets.zero,
+            radius: wide ? CP.rCard : 22,
+            center: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < items.length; i++)
+                  Container(
+                    decoration: i == 0
+                        ? null
+                        : BoxDecoration(
+                            border: Border(top: BorderSide(color: t.line))),
+                    padding: wide
+                        ? const EdgeInsets.fromLTRB(20, 12, 20, 12)
+                        : const EdgeInsets.fromLTRB(18, 11, 18, 11),
+                    child: Builder(builder: (context) {
+                      final item = items[i];
+                      final title = _NameWithInfo(
+                        name: item.title,
+                        description: item.description,
+                        style: titleStyle,
+                        small: true,
+                      );
+                      final why = item.reason.isNotEmpty
+                          ? item.reason
+                          : switch (item.status) {
+                              ResultStatus.unsupported => 'Not supported',
+                              ResultStatus.skipped => 'Skipped',
+                              ResultStatus.error => 'Failed',
+                              ResultStatus.ok => '',
+                            };
+                      if (wide) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 5, child: title),
+                            const SizedBox(width: 16),
+                            Expanded(
+                                flex: 4, child: Text(why, style: reasonStyle)),
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          title,
+                          if (why.isNotEmpty) Text(why, style: reasonStyle),
+                        ],
+                      );
+                    }),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

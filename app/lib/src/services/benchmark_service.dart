@@ -100,11 +100,6 @@ class BenchmarkService extends ChangeNotifier {
   String currentBackend = '';
   String currentTest = '';
 
-  /// Whether the in-flight (or just-finished) run records verbose
-  /// diagnostics (`--verbose`).  The live view hides its DIAGNOSTICS panel
-  /// when this is false, so a non-verbose run shows no diagnostics UI.
-  bool runVerbose = false;
-
   /// The run is paused until the device cools: the latest of the native
   /// side's "thermal status ..." lines is the pause's warning, not the info
   /// line that ends it (src/common/thermal.cpp).
@@ -401,7 +396,6 @@ class BenchmarkService extends ChangeNotifier {
     await _launch(
       id: id,
       document: RunDocument(),
-      verbose: verbose,
       plannedDevices: _config.selectedDevices.values
           .fold(0, (n, devices) => n + devices.length),
       args: (resultPath) => [
@@ -427,7 +421,6 @@ class BenchmarkService extends ChangeNotifier {
     await _launch(
       id: offer.id,
       document: saved,
-      verbose: meta?.verbose ?? false,
       plannedDevices:
           ResumeOffer.plannedDevices(meta?.argv ?? const [], _catalog),
       args: (resultPath) => [
@@ -441,14 +434,12 @@ class BenchmarkService extends ChangeNotifier {
   Future<void> _launch({
     required String id,
     required RunDocument document,
-    required bool verbose,
     required int plannedDevices,
     required List<String> Function(String resultPath) args,
   }) async {
     _document = document;
     currentBackend = '';
     currentTest = '';
-    runVerbose = verbose;
     coolingDown = false;
     paused = false;
     held = false;

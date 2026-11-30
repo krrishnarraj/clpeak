@@ -160,10 +160,11 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `_DiagnosticsSection` at the foot of `results_body.dart` is counts-only
   (total lines + a pointer at the exported file): rendering per-line rows
   made the GUI sluggish on phones during heavy runs, so the file a user
-  exports is where the contents are read.  The live run (and its
-  just-finished results) hides the section unless that run was started
-  verbose (`BenchmarkService.runVerbose` → `ResultsBody.showDiagnostics`);
-  saved runs always show it when the file holds a log.  Settings → "Verbose diagnostics"
+  exports is where the contents are read.  Every screen shows the section
+  only while Settings' Verbose diagnostics is on
+  (`SettingsService.verbose` → `ResultsBody.showDiagnostics`): the live and
+  just-finished runs watch the setting, a saved run's screen is handed it
+  as it opens.  Settings → "Verbose diagnostics"
   (`settings_screen.dart`) turns debug-level recording on for every run and
   links to the issue tracker, which is how a problem on a phone reaches a
   maintainer
@@ -444,11 +445,8 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   and remembers it among the last three opened
   (`SettingsService.recentRunIds`), as it does a run that just finished.
   History's count and the recent runs are read from
-  `RunHistoryStore.indexed()` whenever `changes` ticks.  Over the
-  destinations, the sidebar's two pills: Run benchmark (a full run, as the
-  dashboard's Run) and Customize (`RunConfigScreen.route()` over the
-  Benchmark tab, unless it is open), offered once devices are found and
-  while no run is in flight
+  `RunHistoryStore.indexed()` whenever `changes` ticks.  Runs start from
+  the dashboard alone: the sidebar has no run actions
 - Colours / type / geometry? → `lib/src/theme/xpupeak_theme.dart`:
   `CP.of(context)` -- the neutrals (`ground`, `surface`, `ink`, `muted`,
   `line`, …), `kind(kind)` for a processor kind's `KindHue` (CPU, GPU, NPU;

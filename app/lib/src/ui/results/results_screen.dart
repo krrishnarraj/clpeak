@@ -7,6 +7,7 @@ import '../../services/benchmark_service.dart';
 import '../../services/export_service.dart';
 import '../../services/resume_offer.dart';
 import '../../services/run_history_store.dart';
+import '../../services/settings_service.dart';
 import '../../theme/xpupeak_theme.dart';
 import '../common/format.dart';
 import '../common/kit.dart';
@@ -120,7 +121,9 @@ class LiveResultsScreen extends StatelessWidget {
                 ),
               Expanded(
                   child: ResultsBody(
-                      document: shown, showDiagnostics: service.runVerbose)),
+                      document: shown,
+                      showDiagnostics: context
+                          .select<SettingsService, bool>((s) => s.verbose))),
             ],
           ),
         ),
@@ -136,6 +139,7 @@ class SavedResultsScreen extends StatelessWidget {
     required this.document,
     required this.summary,
     this.notice,
+    this.showDiagnostics = false,
   });
 
   final RunDocument document;
@@ -143,6 +147,11 @@ class SavedResultsScreen extends StatelessWidget {
 
   /// A line over the results: what a run that did not finish saved.
   final String? notice;
+
+  /// Settings' Verbose diagnostics, as it stood when the screen was opened:
+  /// it cannot change while the screen is open, since choosing Settings
+  /// closes it.
+  final bool showDiagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -174,7 +183,9 @@ class SavedResultsScreen extends StatelessWidget {
                 text: 'Measured in ${parts + 1} parts: $stopped'
                     '${at == null ? '' : ' on ${_when(at)}'}$why.',
               ),
-            Expanded(child: ResultsBody(document: document)),
+            Expanded(
+                child: ResultsBody(
+                    document: document, showDiagnostics: showDiagnostics)),
           ],
         ),
       ),
@@ -186,6 +197,7 @@ class SavedResultsScreen extends StatelessWidget {
 Future<void> openCheckpoint(BuildContext context,
     {required String id, required DateTime startedAt}) async {
   final history = context.read<RunHistoryStore>();
+  final verbose = context.read<SettingsService>().verbose;
   final navigator = Navigator.of(context);
   final messenger = ScaffoldMessenger.of(context);
   final doc = await history.loadCheckpoint(id);
@@ -208,6 +220,7 @@ Future<void> openCheckpoint(BuildContext context,
       builder: (_) => SavedResultsScreen(
             document: doc,
             summary: summary,
+            showDiagnostics: verbose,
             notice: 'Not finished: the app stopped part-way, and these '
                 '$tests ${tests == 1 ? 'test is' : 'tests are'} what it saved.',
           )));

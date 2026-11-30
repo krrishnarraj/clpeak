@@ -98,10 +98,15 @@ void main() {
       await tester.pump();
 
       // Core ML's tab, on the Neural Engine its best was measured on.
-      expect(find.text('6 tests on 3 devices'), findsOneWidget);
       expect(find.text('NPU · CORE ML'), findsOneWidget);
-      expect(find.text('Expand all'), findsOneWidget);
-      expect(find.text('Collapse all'), findsOneWidget);
+      expect(find.text('6 tests on 3 devices'), findsNothing);
+      // Labelled on a desktop; glyphs on a phone, named for screen readers.
+      final semantics = tester.ensureSemantics();
+      for (final label in ['Expand all', 'Collapse all']) {
+        expect(find.text(label), wide ? findsOneWidget : findsNothing);
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+      }
+      semantics.dispose();
 
       // The tab on show is on screen, even past the edge of a phone's
       // sideways strip.

@@ -189,11 +189,13 @@ void main() {
         ..metrics.add(MetricResult(id: '$id-1', value: 1e-6))
         ..metrics.add(MetricResult(id: '$id-2', value: 2e-6));
     }
+    // A phone's width: the two are glyphs, found by their names.
+    final semantics = tester.ensureSemantics();
     await tester.pumpWidget(_host(doc));
     await tester.pump();
     expect(find.text('a-2'), findsNothing);
 
-    await tester.tap(find.text('Expand all'));
+    await tester.tap(find.bySemanticsLabel('Expand all'));
     await tester.pump();
     expect(find.text('a-2'), findsOneWidget);
     expect(find.text('b-2'), findsOneWidget);
@@ -204,10 +206,11 @@ void main() {
     expect(find.text('a-2'), findsNothing);
     expect(find.text('b-2'), findsOneWidget);
 
-    await tester.tap(find.text('Collapse all'));
+    await tester.tap(find.bySemanticsLabel('Collapse all'));
     await tester.pump();
     expect(find.text('a-2'), findsNothing);
     expect(find.text('b-2'), findsNothing);
+    semantics.dispose();
   });
 
   testWidgets('an unavailable test can still be explained', (tester) async {
@@ -231,9 +234,13 @@ void main() {
     await tester.pumpWidget(_host(doc));
     await tester.pump();
 
-    // Listed at the foot, with its reason, and its info a tap away.
+    // Listed at the foot, closed until opened; then with its reason, and
+    // its info a tap away.
     expect(find.text('Not available on this device'), findsOneWidget);
     expect(find.text('1 test'), findsOneWidget);
+    expect(find.text('no AMX on this CPU'), findsNothing);
+    await tester.tap(find.text('Not available on this device'));
+    await tester.pump();
     expect(find.text('no AMX on this CPU'), findsOneWidget);
     await tester.tap(_info);
     await tester.pump();
@@ -273,7 +280,14 @@ void main() {
 
     // It is listed once, at the foot, by its test.
     expect(find.text('1 reading'), findsOneWidget);
+    await tester.tap(find.text('Not available on this device'));
+    await tester.pump();
     expect(find.textContaining('MPS GEMM peak › bf16'), findsOneWidget);
     expect(find.text('requires M3+'), findsOneWidget);
+
+    // And closes again.
+    await tester.tap(find.text('Not available on this device'));
+    await tester.pump();
+    expect(find.text('requires M3+'), findsNothing);
   });
 }

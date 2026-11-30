@@ -18,6 +18,7 @@ import '../../services/compare_loading.dart';
 import '../../services/export_service.dart';
 import '../../services/resume_offer.dart';
 import '../../services/run_history_store.dart';
+import '../../services/settings_service.dart';
 import '../../theme/xpupeak_theme.dart';
 import '../common/format.dart';
 import '../common/kit.dart';
@@ -890,6 +891,7 @@ class _RunRow extends StatelessWidget {
     final history = context.read<RunHistoryStore>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final verbose = context.read<SettingsService>().verbose;
     final doc = await history.load(summary);
     if (doc == null) {
       messenger.showSnackBar(
@@ -898,7 +900,8 @@ class _RunRow extends StatelessWidget {
     }
     await navigator.push(MaterialPageRoute(
         settings: savedRunRoute(summary.id),
-        builder: (_) => SavedResultsScreen(document: doc, summary: summary)));
+        builder: (_) => SavedResultsScreen(
+            document: doc, summary: summary, showDiagnostics: verbose)));
   }
 
   Future<void> _rename(BuildContext context) async {
