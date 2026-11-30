@@ -90,14 +90,16 @@ std::string inventoryToJson(const std::vector<BackendInventory> &inv,
 class JsonWriter;
 void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &inv);
 
-// --list-devices.  With `hw`, the hardware first: the system, then each
-// package and its processors -- a CPU's clusters, a GPU's units -- and under
-// each processor the `backend:index` tokens that reach it, its own id being
-// what --devices takes for all of them.  Then one format for every backend:
-// a header per backend, then one line per device that starts with the exact
-// `backend:index` token --devices takes, so what a user reads is what they
-// pass.  Backends print in the order given, which is the registry's -- the
-// run order.
+// --list-devices, grouped by processor as the app's cards are, in the
+// presenter's words (include/common/device_text.h): the system line; each
+// processor of `hw` with its id (what --devices takes for all its devices),
+// name, label and facts line, then its devices in run order, one aligned row
+// each -- the exact `backend:index` token --devices takes, the device's
+// line, its driver; the backends' warnings; the backends with nothing to
+// run.  --verbose adds a CPU's CPUID, caches and clusters, a discrete GPU's
+// PCI ids, each device's name where it is not its processor's, its extras
+// and what linked it, and the backends' notes.  No backend headers, no type
+// brackets, no capability words.
 void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
                     const InventoryHardware *hw = nullptr);
 

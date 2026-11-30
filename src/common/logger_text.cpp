@@ -1,4 +1,5 @@
 #include <common/logger_text.h>
+#include <common/device_text.h>
 #include <common/measures.h>
 #include <common/path_scrub.h>
 #include <common/run_compare.h>
@@ -89,42 +90,37 @@ void LoggerText::renderBackendBegin(const LogEvent &e)
 
 void LoggerText::renderDeviceBegin(const LogEvent &e)
 {
-    // Indent setup: platform line (if shown) pushes device one level deeper
-    int deviceIndent = e.showPlatformLine ? 2 : 1;
-    propIndent       = deviceIndent + 1;   // props indented under device
-    indentLevel      = deviceIndent;
+    // The device card's rows, in its words (include/common/device_text.h):
+    // Hardware from the device's own facts, since a run links its devices
+    // only before the save, and so no Processor; the backend's extras under
+    // --verbose.  OpenCL's platform is its Platform row.
+    propIndent  = 2;
+    indentLevel = 1;
+    writeLine(1, e.deviceIndex >= 0 ? "Device " + std::to_string(e.deviceIndex) + ": " + e.device
+                                    : "Device: " + e.device);
 
-    if (e.showPlatformLine)
-    {
-        std::string pline = e.platformIndex >= 0
-            ? "Platform " + std::to_string(e.platformIndex) + ": " + e.platform
-            : "Platform: " + e.platform;
-        writeLine(1, pline);
-    }
+    DeviceResult d;
+    d.backend       = e.backend;
+    d.platform      = e.platform;
+    d.name          = e.device;
+    d.type          = e.type;
+    d.platformIndex = e.platformIndex;
+    d.deviceIndex   = e.deviceIndex;
+    d.facts         = e.facts;
+    d.software      = e.software;
+    d.properties    = e.props;
+    std::vector<xpupeak::DeviceRow> rows;
+    for (const xpupeak::DeviceRow &r : xpupeak::deviceRows(d))
+        if (verbose || !r.extra)
+            rows.push_back(r);
 
-    std::string dline = e.deviceIndex >= 0
-        ? "Device " + std::to_string(e.deviceIndex) + ": " + e.device
-        : "Device: " + e.device;
-    writeLine(deviceIndent, dline);
-
-    // Properties
-    if (!e.software.driver.empty())
-    {
-        std::string dvLabel = "Driver version";
-        while (dvLabel.size() < 17)
-            dvLabel += ' ';
-        writeLine(propIndent, dvLabel + ": " + e.software.driver);
-    }
-
-    for (const auto &prop : e.props)
-    {
-        std::string line = prop.key;
-        // Right-align key to match "Driver version  " width (17 chars)
-        while (line.size() < 17)
-            line += ' ';
-        line += ": " + prop.value;
-        writeLine(propIndent, line);
-    }
+    // The labels padded to the widest, "Implementation" at least, so a
+    // device's rows line up with the next one's.
+    size_t width = 14;
+    for (const xpupeak::DeviceRow &r : rows)
+        width = std::max(width, r.label.size());
+    for (const xpupeak::DeviceRow &r : rows)
+        writeLine(propIndent, r.label + std::string(width + 1 - r.label.size(), ' ') + ": " + r.value);
 
     out.flush();
 }
@@ -478,9 +474,20 @@ std::string joinedWith(const std::vector<std::string> &parts, const char *sep)
     return out;
 }
 
+// The columns a terminal gives a UTF-8 string, one per code point: the
+// presenter's " · " is four bytes and three columns.
+size_t columns(const std::string &s)
+{
+    size_t n = 0;
+    for (unsigned char c : s)
+        if ((c & 0xC0) != 0x80) n++;
+    return n;
+}
+
 std::string padTo(const std::string &s, size_t width)
 {
-    return s.size() >= width ? s : s + std::string(width - s.size(), ' ');
+    const size_t n = columns(s);
+    return n >= width ? s : s + std::string(width - n, ' ');
 }
 
 std::string scaled(double value, const UnitInfo &unit)
@@ -509,79 +516,23 @@ const PackageInfo *packageNamed(const RunDocument &run, const std::string &id)
     return nullptr;
 }
 
-std::string gigahertz(unsigned mhz)
-{
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.1f GHz", mhz / 1000.0);
-    return buf;
-}
+// A processor as every view shows it (include/common/device_text.h): its
+// label and facts line, the CPU's with the system's memory.  A device linked
+// to none is a processor of its own, read from its own facts by its type.
+struct ProcessorText {
+    std::string label, line;
+};
 
-std::string memoryText(std::uint64_t bytes)
+ProcessorText processorText(const xpupeak::ProcessorMeasures &g, const RunDocument &run)
 {
-    char buf[32];
-    const double gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
-    if (gb >= 1.0)
-        std::snprintf(buf, sizeof(buf), "%.1f GB", gb);
-    else
-        std::snprintf(buf, sizeof(buf), "%.0f MB", gb * 1024.0);
-    return buf;
-}
-
-// One processor's facts in a line, as the app's processorFacts() lists them.
-std::string processorFacts(const xpupeak::ProcessorMeasures &g, const RunDocument &run)
-{
-    const ProcessorInfo *p = g.processor;
-    const DeviceResult *dev = g.devices.empty() ? nullptr : g.devices.front();
-    const HardwareFacts none;
-    const HardwareFacts &f = p ? p->facts : (dev ? dev->facts : none);
-    std::vector<std::string> parts;
-    if (g.kind() == "cpu")
-    {
-        const CpuFacts &c = f.cpu;
-        if (c.cores) parts.push_back(std::to_string(c.cores) + " cores");
-        if (c.threads && c.threads != c.cores) parts.push_back(std::to_string(c.threads) + " threads");
-        std::vector<std::string> kinds;
-        unsigned maxMhz = 0;
-        for (const CpuCluster &k : c.clusters)
-        {
-            maxMhz = std::max(maxMhz, k.maxMhz);
-            if (!k.cores || k.kind.empty()) continue;
-            const std::string tag = k.kind == "prime" ? "X" : k.kind == "performance" ? "P"
-                                  : k.kind == "efficiency" ? "E" : k.kind == "low_power" ? "LP"
-                                                                                    : " " + k.kind;
-            kinds.push_back(std::to_string(k.cores) + tag);
-        }
-        if (kinds.size() > 1) parts.push_back(joinedWith(kinds, " + "));
-        if (maxMhz) parts.push_back(gigahertz(maxMhz));
-        if (c.sockets > 1) parts.push_back(std::to_string(c.sockets) + " sockets");
-        if (!c.isa.empty()) parts.push_back(c.isa);
-        for (const CpuEngine &e : c.engines)
-            if (!e.name.empty()) parts.push_back(e.name);
-    }
-    else
-    {
-        if (f.computeUnits)
-        {
-            const std::string unit = f.computeUnit.empty() ? "unit" : f.computeUnit;
-            parts.push_back(std::to_string(f.computeUnits) + " " + unit + (f.computeUnits == 1 ? "" : "s"));
-        }
-        if (!f.arch.empty()) parts.push_back(f.arch);
-        if (f.clockMhz) parts.push_back(gigahertz(f.clockMhz));
-        if (f.integrated == 1)
-            parts.push_back("integrated");
-        else if (f.memoryBytes)
-            parts.push_back(memoryText(f.memoryBytes));
-    }
-    if (!p && parts.empty() && dev)
-    {
-        if (!dev->platform.empty() && dev->platform != dev->backend) parts.push_back(dev->platform);
-        if (!dev->software.driver.empty()) parts.push_back(dev->software.driver);
-    }
-    if (p)
-        if (const PackageInfo *pkg = packageNamed(run, p->package))
-            if (!trimmedText(pkg->name).empty() && trimmedText(pkg->name) != trimmedText(p->name))
-                parts.push_back("in " + trimmedText(pkg->name));
-    return joinedWith(parts, ", ");
+    if (const ProcessorInfo *p = g.processor)
+        return {xpupeak::processorLabel(*p),
+                xpupeak::processorLine(*p, packageNamed(run, p->package), run.meta.system.memoryBytes)};
+    ProcessorInfo own;
+    own.kind = g.kind();
+    own.name = g.name();
+    if (!g.devices.empty()) own.facts = g.devices.front()->facts;
+    return {xpupeak::processorLabel(own), xpupeak::processorLine(own)};
 }
 
 // A device by its backend, and by its backend's name for it where that
@@ -635,11 +586,20 @@ std::string valueWithBackend(const xpupeak::CompareValue &v)
     return scaled(v.value(), v.units()) + " " + v.backend();
 }
 
+// A processor's id, or for a device linked to none its backend.
+std::string groupId(const xpupeak::ProcessorMeasures &g)
+{
+    return g.linked() ? g.id : (g.devices.empty() ? g.id : g.devices.front()->backend);
+}
+
+std::string groupName(const xpupeak::ProcessorMeasures &g)
+{
+    return g.name().empty() ? "(unnamed)" : g.name();
+}
+
 std::string groupTitle(const xpupeak::ProcessorMeasures &g)
 {
-    const std::string id = g.linked() ? g.id : (g.devices.empty() ? g.id : g.devices.front()->backend);
-    const std::string name = g.name().empty() ? "(unnamed)" : g.name();
-    return id + "  " + name;
+    return groupId(g) + "  " + groupName(g);
 }
 
 std::string categoryWord(Category c)
@@ -720,21 +680,31 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
         }
     wordsWidth = std::min<size_t>(wordsWidth, 48);
 
+    // Each processor as --list-devices shows it: its id, name and label,
+    // its facts line under the name, and its headlines under that.
+    size_t idWidth = 0, nameWidth = 0;
     for (const xpupeak::ProcessorMeasures &g : measures.groups)
     {
-        out << "\n  " << groupTitle(g);
-        const std::string kind = g.kind();
-        out << "  [" << (kind.empty() ? "device" : kind) << "]";
-        const std::string facts = processorFacts(g, run);
-        if (!facts.empty()) out << "  " << facts;
-        out << "\n";
+        idWidth   = std::max(idWidth, columns(groupId(g)));
+        nameWidth = std::max(nameWidth, columns(groupName(g)));
+    }
+    const std::string under(2 + idWidth + 2, ' ');
 
+    for (const xpupeak::ProcessorMeasures &g : measures.groups)
+    {
+        const ProcessorText text = processorText(g, run);
+        out << "\n  " << padTo(groupId(g), idWidth + 2)
+            << (text.label.empty() ? groupName(g) : padTo(groupName(g), nameWidth + 3) + text.label)
+            << "\n";
+        if (!text.line.empty()) out << under << text.line << "\n";
+
+        const std::string kind = g.kind();
         bool any = false;
         for (const xpupeak::Headline &h : catalog.headlines)
         {
             if (!h.appliesTo(kind)) continue;
             any = true;
-            out << "    " << padTo(h.title, titleWidth) << "  ";
+            out << under << padTo(h.title, titleWidth) << "  ";
             xpupeak::HeadlineValue v;
             if (!g.headline(h, v))
             {
@@ -748,12 +718,12 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
             out << "\n";
         }
         if (!any)
-            out << "    No headline applies to this kind of device.\n";
+            out << under << "No headline applies to this kind of device.\n";
         if (!g.devices.empty())
         {
             std::vector<std::string> through;
             for (const DeviceResult *d : g.devices) through.push_back(deviceLabel(*d, g.devices));
-            out << "    measured through " << joinedWith(through, ", ") << "\n";
+            out << under << "measured through " << joinedWith(through, ", ") << "\n";
         }
     }
     out << "\n";
@@ -799,6 +769,17 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
     for (const xpupeak::PairCompare &p : c.pairs)
     {
         out << "\n " << groupTitle(*p.a) << "  against the baseline's  " << groupTitle(*p.b) << "\n";
+        // What each part is, as every view shows a processor: where two
+        // models were paired by kind, the first thing that tells them apart.
+        const ProcessorText ta = processorText(*p.a, run);
+        const ProcessorText tb = processorText(*p.b, baseline.document);
+        const size_t labelWidth = std::max(columns(ta.label), columns(tb.label));
+        auto side = [&](const char *which, const ProcessorText &t) {
+            std::string row = std::string("   ") + which + "  " + padTo(t.label, labelWidth) + "  " + t.line;
+            out << row.substr(0, row.find_last_not_of(' ') + 1) << "\n";
+        };
+        side("this run", ta);
+        side("baseline", tb);
         // A processor one side measured nothing on -- the host CPU of a run
         // that did not reach it -- has nothing to set beside the other's.
         if (p.a->byKey.empty() || p.b->byKey.empty())
