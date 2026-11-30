@@ -58,11 +58,10 @@ static inline std::string coopmatTileName(const coopmat_tile_t &t)
   return name;
 }
 
-// Vulkan device info (mirrors OpenCL device_info_t for display)
+// What the run's benchmarks need of a device.  What it shows is its
+// DeviceDescription, built apart by vulkanDescribe() (vk_peak.cpp).
 struct vk_device_info_t {
   std::string deviceName;
-  std::string driverVersion;
-  std::string apiVersion;
   // Which driver this is (VkPhysicalDeviceDriverProperties::driverID), 0 when
   // it does not say.  Not the vendor ID: one Adreno runs under Qualcomm's
   // driver or Mesa's Turnip, two different shader compilers, and a crash gate

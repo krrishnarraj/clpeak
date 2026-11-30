@@ -6,7 +6,7 @@
 #include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
-#include <common/path_scrub.h>
+#include <common/vocabulary.h>
 
 #include <chrono>
 #include <cstring>
@@ -174,54 +174,98 @@ std::string trimmed(const std::string &s)
 
 } // namespace
 
-// Who the adapter is, as WGPUAdapterInfo says, and what it says of the
-// hardware (include/common/hardware_link.h).  webgpu.h names no UUID, LUID,
-// PCI address or registry ID, so nothing here links strongly: a GPU joins
-// the other backends' views of it by its vendor (the sole rule), or, where
-// the implementation names no vendor -- wgpu-native over Metal reports
-// vendor and device id 0 and an empty vendor string -- as the run's one GPU
-// (the wildcard rule).  The adapter type is what places it: an integrated
-// GPU is in the host's package, as Metal's view of it is, so a WebGPU-only
-// run on a Mac still puts it on the SoC; a CPU adapter (lavapipe,
-// SwiftShader, WARP) is the host CPU.  A listing asks it too.
-static void webgpuIdentify(const WebgpuRuntime &rt, WGPUAdapter adapter,
-                           logger::Identity &id, HardwareFacts &facts)
+// The API the implementation runs this adapter on, as a NativeApi word:
+// wgpu-native's Vulkan, Metal, Direct3D or OpenGL ES.  None for an adapter
+// that does not say, or for the null backend.
+static const char *webgpuNativeApi(WGPUBackendType bt)
 {
-  WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
-  if (rt.api.wgpuAdapterGetInfo(adapter, &ai) != WGPUStatus_Success)
-    return;
-  // The ids the API under it gives: PCI ids on Vulkan and D3D12 (a Khronos
-  // id for a vendor with none, as Vulkan's own), 0 where it has none.  A
-  // device id says which model only beside its vendor's.
-  facts.vendorId = xpupeak::pciIdText(ai.vendorID);
-  if (!facts.vendorId.empty())
-    facts.deviceId = xpupeak::pciIdText(ai.deviceID);
-#if defined(__APPLE__) && defined(__aarch64__)
-  // Over Metal on Apple silicon the GPU is Apple's own -- the only one Metal
-  // lists there -- under Apple's PCI vendor id, as metalIdentify() says it:
-  // wgpu-native gives no ids at all.
-  else if (ai.backendType == WGPUBackendType_Metal)
-    facts.vendorId = xpupeak::pciIdText(0x106b);
-#endif
-  facts.vendorName = trimmed(wgpuToStdString(ai.vendor));
-  switch (ai.adapterType)
+  using xpupeak::NativeApi;
+  switch (bt)
   {
-  case WGPUAdapterType_IntegratedGPU: facts.integrated = 1; break;
-  case WGPUAdapterType_DiscreteGPU:   facts.integrated = 0; break;
-  case WGPUAdapterType_CPU:           id.host = true; break;
-  default:                            break;
+  case WGPUBackendType_Vulkan:   return xpupeak::toString(NativeApi::Vulkan);
+  case WGPUBackendType_Metal:    return xpupeak::toString(NativeApi::Metal);
+  case WGPUBackendType_D3D12:    return xpupeak::toString(NativeApi::D3d12);
+  case WGPUBackendType_D3D11:    return xpupeak::toString(NativeApi::D3d11);
+  case WGPUBackendType_OpenGL:   return xpupeak::toString(NativeApi::Opengl);
+  case WGPUBackendType_OpenGLES: return xpupeak::toString(NativeApi::Opengles);
+  case WGPUBackendType_WebGPU:   return xpupeak::toString(NativeApi::Webgpu);
+  default:                       return "";
   }
-  rt.api.wgpuAdapterInfoFreeMembers(ai);
 }
 
-// The implementation under webgpu.h, and its version, as the loader found
-// them (WebgpuRuntime::implementation): empty for one that does not say.
-static SoftwareInfo webgpuSoftwareInfo(const WebgpuRuntime &rt)
+// One adapter, as both the listing and the run describe it (include/common/
+// AGENTS.md § What a backend describes at beginDevice()), from
+// WGPUAdapterInfo and the adapter's limits.  It takes only the runtime and the
+// adapter, so enumerate() calls it with what it holds.
+//
+// Who the adapter is, and what it says of the hardware
+// (include/common/hardware_link.h).  webgpu.h names no UUID, LUID, PCI
+// address or registry ID, so nothing here links strongly: a GPU joins the
+// other backends' views of it by its vendor (the sole rule), or, where the
+// implementation names no vendor -- wgpu-native over Metal reports vendor and
+// device id 0 and an empty vendor string -- as the run's one GPU (the
+// wildcard rule).  The adapter type is what places it: an integrated GPU is
+// in the host's package, as Metal's view of it is, so a WebGPU-only run on a
+// Mac still puts it on the SoC; a CPU adapter (lavapipe, SwiftShader, WARP)
+// is the host CPU.
+//
+// The software path: the implementation and its version as the loader found
+// them (WebgpuRuntime::implementation: empty for one that does not say), the
+// API under it from the adapter's backend type, and the adapter's
+// description, which is where wgpu-native puts the driver's own version.
+// The extras are the implementation's word for the architecture and the
+// largest storage buffer a shader can bind, which bounds the bandwidth
+// tests' buffers.  Never the library's path.
+static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter adapter,
+                                        int index)
 {
-  SoftwareInfo info;
-  info.implementation = rt.implementation;
-  info.version = rt.version;
-  return info;
+  DeviceDescription desc;
+  desc.index = index;
+  desc.software.implementation = rt.implementation;
+  desc.software.version = rt.version;
+
+  WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
+  if (rt.api.wgpuAdapterGetInfo(adapter, &ai) == WGPUStatus_Success)
+  {
+    logger::Identity &id = desc.identity;
+    HardwareFacts &facts = desc.facts;
+    desc.name = wgpuAdapterDisplayName(ai);
+    desc.type = wgpuDeviceType(ai.adapterType);
+    desc.software.nativeApi = webgpuNativeApi(ai.backendType);
+    desc.software.driver = trimmed(wgpuToStdString(ai.description));
+    const std::string arch = trimmed(wgpuToStdString(ai.architecture));
+    if (!arch.empty())
+      desc.properties.push_back({"Architecture", arch});
+
+    // The ids the API under it gives: PCI ids on Vulkan and D3D12 (a Khronos
+    // id for a vendor with none, as Vulkan's own), 0 where it has none.  A
+    // device id says which model only beside its vendor's.
+    facts.vendorId = xpupeak::pciIdText(ai.vendorID);
+    if (!facts.vendorId.empty())
+      facts.deviceId = xpupeak::pciIdText(ai.deviceID);
+#if defined(__APPLE__) && defined(__aarch64__)
+    // Over Metal on Apple silicon the GPU is Apple's own -- the only one Metal
+    // lists there -- under Apple's PCI vendor id, as metalIdentify() says it:
+    // wgpu-native gives no ids at all.
+    else if (ai.backendType == WGPUBackendType_Metal)
+      facts.vendorId = xpupeak::pciIdText(0x106b);
+#endif
+    facts.vendorName = trimmed(wgpuToStdString(ai.vendor));
+    switch (ai.adapterType)
+    {
+    case WGPUAdapterType_IntegratedGPU: facts.integrated = 1; break;
+    case WGPUAdapterType_DiscreteGPU:   facts.integrated = 0; break;
+    case WGPUAdapterType_CPU:           id.host = true; break;
+    default:                            break;
+    }
+    rt.api.wgpuAdapterInfoFreeMembers(ai);
+  }
+
+  WGPULimits lim = WGPU_LIMITS_INIT;
+  if (rt.api.wgpuAdapterGetLimits(adapter, &lim) == WGPUStatus_Success)
+    desc.properties.push_back({"Largest storage buffer",
+                               std::to_string(lim.maxStorageBufferBindingSize >> 20) + " MB"});
+  return desc;
 }
 
 WebgpuPeak::WebgpuPeak() = default;
@@ -353,31 +397,7 @@ int WebgpuPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    std::vector<logger::Prop> deviceProps;
-    deviceProps.push_back({"WebGPU backend", dev.info.backendName});
-    deviceProps.push_back({"Adapter type", dev.info.adapterTypeStr});
-    if (!dev.info.architecture.empty())
-      deviceProps.push_back({"Architecture", dev.info.architecture});
-    deviceProps.push_back({"Max storage buf",
-                           std::to_string(dev.info.maxStorageBufferBindingSize >> 20) + " MB"});
-    // The path as a shared file may hold it: --webgpu-lib can point into a
-    // home directory (docs/format-v4.md § Never recorded).  "Library", not
-    // "Runtime": the device's `runtime` is the implementation and its version.
-    if (!rt->path.empty())
-      deviceProps.push_back({"Library", xpupeak::scrubPaths(rt->path)});
-
-    logger::Identity identity;
-    HardwareFacts facts;
-    webgpuIdentify(*rt, holder.adapters[d], identity, facts);
-    DeviceDescription desc;
-    desc.name            = dev.info.deviceName;
-    desc.index           = static_cast<int>(d);
-    desc.type            = dev.info.deviceType;
-    desc.software        = webgpuSoftwareInfo(*rt);
-    desc.software.driver = dev.info.driverDescription;
-    desc.properties      = deviceProps;
-    desc.identity        = identity;
-    desc.facts           = facts;
+    const DeviceDescription desc = webgpuDescribe(*rt, holder.adapters[d], static_cast<int>(d));
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -449,27 +469,11 @@ BackendInventory WebgpuPeak::enumerate()
 
   for (size_t i = 0; i < holder.adapters.size(); i++)
   {
-    WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
+    // The description a run's beginDevice() gets (webgpuDescribe), so a
+    // listing shows and links its devices as a run would.
     InventoryDevice dev;
-    dev.index = static_cast<int>(i);
-    dev.software = webgpuSoftwareInfo(*rt);
-    if (rt->api.wgpuAdapterGetInfo(holder.adapters[i], &ai) == WGPUStatus_Success)
-    {
-      dev.name = wgpuAdapterDisplayName(ai);
-      dev.type = wgpuDeviceType(ai.adapterType);
-      dev.software.driver = wgpuToStdString(ai.description);
-      const std::string arch = wgpuToStdString(ai.architecture);
-      if (!arch.empty())
-        dev.properties.push_back({"Architecture", arch});
-      rt->api.wgpuAdapterInfoFreeMembers(ai);
-    }
-    // Who it is, as a run's beginDevice() says it (webgpuIdentify), so a
-    // listing links like a run.
-    webgpuIdentify(*rt, holder.adapters[i], dev.identity, dev.facts);
-    WGPULimits lim = WGPU_LIMITS_INIT;
-    if (rt->api.wgpuAdapterGetLimits(holder.adapters[i], &lim) == WGPUStatus_Success)
-      dev.properties.push_back({"Max storage buf",
-                                std::to_string(lim.maxStorageBufferBindingSize >> 20) + " MB"});
+    static_cast<DeviceDescription &>(dev) =
+        webgpuDescribe(*rt, holder.adapters[i], static_cast<int>(i));
     inv.devices.push_back(std::move(dev));
   }
 
