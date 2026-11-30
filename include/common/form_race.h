@@ -9,8 +9,9 @@
 // (src/coreml/coreml_bench.h), and the Vulkan, OpenCL and oneAPI compute
 // peaks the two sub-group widths their affine chain can be built at, across
 // the vector widths (src/vulkan/compute_kernel.cpp, src/opencl/compute_test.cpp,
-// src/oneapi/compute_float.cpp); LiteRT's int8 layers, with two choices to
-// make, race as a MultiFormRace (below).
+// src/oneapi/compute_float.cpp), and WebGPU's the two spellings of their
+// multiply-add, fma() and a*b + c (src/webgpu/compute_kernel.cpp); LiteRT's
+// int8 layers, with two choices to make, race as a MultiFormRace (below).
 //
 // Each point a race stays open costs a second build and a second
 // measurement, so a race closes as soon as its readings allow: once one form

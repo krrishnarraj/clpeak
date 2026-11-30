@@ -14,7 +14,7 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 | `webgpu_device.cpp` | `WebgpuDevice`: adapter info/limits/feature probing, device creation requesting full adapter limits and optional `ShaderF16` feature, error scopes, buffer/texture/pipeline helpers |
 | `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration, `runKernel()` calibrated timing, `runAll()`, `enumerate()` |
 | `wgsl_shaders.h` | WGSL compute shader generators matching the exact MAD-chain, DP4a, bandwidth, and latency op/byte budgets in `include/common/common.h` |
-| `compute_kernel.cpp` | Shared compute-peak runner (output storage + uniform seed buffer, squaring vs alt chain race with `MAX_ALT_CHAIN_RATIO` guard) |
+| `compute_kernel.cpp` | Shared compute-peak runner (output storage + uniform seed buffer, squaring vs alt chain race with `MAX_ALT_CHAIN_RATIO` guard, and the float families' `fma()` vs `a*b + c` spelling race, a `FormRace`) |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP` (`f16`), `runComputeMP` (`f16 -> f32`) |
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt8DP` (`dot4I8Packed`) |
 | `global_bandwidth.cpp` | `runGlobalBandwidth` (`float` / `float2` / `float4`) |
@@ -64,7 +64,9 @@ measurement, so `webgpu` sits under the same measure keys:
   `pixel_format: rgba32f` (the walk shapes raced are Vulkan's, by Vulkan's
   names, in the `--verbose` log), transfer `direction` and `memory: pinned`
   (a mappable buffer the implementation allocated).  Latency: `op`.
-- No `revision`: no method has changed since the backend shipped (3.1.0).
+- `revision` 2 on the float families (fp32, fp16, mixed precision): since
+  3.1.0 shipped them they race the spelling of their multiply-add
+  (`compute_float.cpp`'s header).  The rest have none: no method has changed.
 - int8_dp on a GPU without the instruction measures the implementation's
   lowering of `dot4I8Packed`; why Apple's GPUs read below Vulkan's is beside
   `runComputeInt8DP()`.

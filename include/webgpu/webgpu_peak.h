@@ -152,6 +152,10 @@ struct wgpu_compute_variant_t
   // independent chains.  The test's own (its data type) are the desc's `dims`.
   Dims dims;
   std::string altWgsl;
+  // The same two shapes with the multiply-add spelled the other way, for a
+  // test that races the spelling (wgpu_compute_desc_t::spelling).
+  std::string otherWgsl;
+  std::string otherAltWgsl;
 };
 
 struct wgpu_compute_desc_t
@@ -165,6 +169,12 @@ struct wgpu_compute_desc_t
   // The coordinates every reading shares (logger::TestSpec::dims): the data
   // type, as Vulkan's and OpenCL's runners author theirs.
   Dims dims;
+  // The method's version (logger::TestSpec::revision).
+  int revision = 1;
+  // What the variants' two spellings of the multiply-add are called in the
+  // --verbose log -- `wgsl`/`altWgsl`'s first, `otherWgsl`/`otherAltWgsl`'s
+  // second -- for a test that races them; unset for one that does not.
+  const char *spelling[2] = {nullptr, nullptr};
 
   std::vector<wgpu_compute_variant_t> variants;
 

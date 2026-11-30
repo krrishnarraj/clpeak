@@ -168,15 +168,27 @@ static inline std::string emitChainResult(bool alt, bool isInt, uint32_t chains)
   return "(((x0 + x1) + (x2 + x3)) + ((x4 + x5) + (x6 + x7)))";
 }
 
+// The multiply-add is spelled two ways, fma() and the contracted a*b + c, and
+// the float families race them (runComputeKernel), because the spelling alone
+// halves the rate on one stack and nothing in the API says which.  Dawn over
+// D3D12 writes fma() as HLSL mad() and compiles it with IEEE strictness
+// (DXC -Gis), which marks the FMad dx.precise -- and a precise FMad is never
+// fused, so the driver issues a multiply and an add.  On a UHD 630 (Gen9.5,
+// driver 101.2145) fma() read 205 GFLOPS in fp32 and mixed precision, at every
+// width and in both shapes, against Vulkan's 413 and the contracted fp16
+// chain's full double rate of 826.  The contracted form is no safe default
+// either: whether it is fused is the compiler's choice, not the shader's.
+// Mirrors Vulkan's defaults (mad_chain.glsl): fma() first for fp32 and mixed
+// precision, a*b + c first for fp16.
+
 // Single-precision (fp32) or half-precision (fp16) compute shader.
 // Per-WI budget: COMPUTE_FP_WORK_PER_WI = 4096 FLOPs across all widths.
-static inline std::string makeComputeFpWgsl(ScalarType t, uint32_t width, bool alt)
+static inline std::string makeComputeFpWgsl(ScalarType t, uint32_t width, bool alt,
+                                            bool useFma)
 {
   // Register budget: 4 32-bit registers per lane -> fp32 uses 4/2/1 chains,
   // fp16 packs two per 32-bit register so uses 8/4/2 chains.
   const uint32_t chains = (t == ScalarType::F16) ? (8 / width) : (4 / width);
-  // Contracted a*b + c for fp16 (matches Vulkan compute_hp_v*), fma for fp32.
-  const bool useFma = (t == ScalarType::F32);
   const uint32_t totalMad16 = 128 / width; // 128 / 64 / 32 -> 4096 FLOPs/WI
   const uint32_t trips = alt ? totalMad16 : (totalMad16 / 8);
   const std::string mad16 = emitMad16(t, useFma, alt, false, chains);
@@ -215,11 +227,11 @@ static inline std::string makeComputeFpWgsl(ScalarType t, uint32_t width, bool a
 
 // Mixed-precision (fp16 inputs, fp32 accumulators) compute shader.
 // Per-WI budget: COMPUTE_FP_WORK_PER_WI = 4096 FLOPs across all widths.
-static inline std::string makeComputeMpWgsl(uint32_t width, bool alt)
+static inline std::string makeComputeMpWgsl(uint32_t width, bool alt, bool useFma)
 {
   const uint32_t chains = 4 / width;
   const uint32_t trips = 16 / width; // 16 / 8 / 4 trips * MAD_128 * 2 * width = 4096
-  const std::string mad16 = emitMad16(ScalarType::F32, true, alt, false, chains);
+  const std::string mad16 = emitMad16(ScalarType::F32, useFma, alt, false, chains);
   const std::string f32Ty = wgslType(ScalarType::F32, width);
   const std::string f16Ty = wgslType(ScalarType::F16, width);
 

@@ -225,7 +225,10 @@ static const unsigned int IMAGE_FETCH_PER_WI = 16;
 //
 // Vulkan, OpenCL and oneAPI race these and report the fastest.  Metal, which
 // never runs on Alchemist, races the two shapes alone.  That covers every
-// backend that can run on Alchemist.
+// backend that can pin a sub-group width on Alchemist; WebGPU cannot, and
+// races the two shapes and its float families' two spellings of the mad --
+// fma() and a*b + c, one of which Dawn over D3D12 runs at half rate
+// (src/webgpu/wgsl_shaders.h).
 //
 // CUDA and ROCm deliberately do not race.  Each targets a single vendor, and
 // racing costs roughly 2x the compute-test budget: on NVIDIA the squaring

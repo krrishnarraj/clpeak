@@ -3,7 +3,9 @@
 #include "webgpu_runtime.h"
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
+#include <common/form_race.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -12,8 +14,9 @@
 //
 // Allocates one output storage buffer (@binding(0)) and one 16-byte uniform
 // seed buffer (@binding(1)), builds each variant's pipeline (racing squaring
-// and alt chain shapes with the MAX_ALT_CHAIN_RATIO fold guard), and emits
-// the best rate.
+// and alt chain shapes with the MAX_ALT_CHAIN_RATIO fold guard, in each
+// spelling of the multiply-add a float family races), and emits the best
+// rate.
 // ---------------------------------------------------------------------------
 
 int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
@@ -31,6 +34,7 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   if (d.axis)
     testSpec.axis = d.axis;
   testSpec.dims = d.dims;
+  testSpec.revision = d.revision;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   auto note = [](const char *text) -> const char *
@@ -129,9 +133,13 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   bgDesc.entries = bgEntries;
   WGPUBindGroup bindGroup = rt.api.wgpuDeviceCreateBindGroup(dev.device, &bgDesc);
 
-  auto timeShape = [&](const std::string &wgsl, bool *built) -> float
+  // Builds one shader and times it; `buildUs` is what the build took.
+  auto timeShape = [&](const std::string &wgsl, bool *built, double *buildUs) -> float
   {
+    const auto t0 = std::chrono::steady_clock::now();
     WGPUComputePipeline pipe = dev.createComputePipeline(wgsl, pipeLayout);
+    *buildUs += std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - t0).count();
     *built = (pipe != nullptr);
     if (!pipe)
       return -1.0f;
@@ -142,50 +150,106 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
     return timed;
   };
 
-  auto toValue = [&](float timed) -> float
+  auto toValue = [&](float timed) -> double
   {
-    return static_cast<float>(
-        static_cast<double>(globalWIs) * static_cast<double>(d.workPerWI) * 1e6 / timed);
+    return static_cast<double>(globalWIs) * static_cast<double>(d.workPerWI) * 1e6 / timed;
   };
+
+  // One spelling's reading: its first shape, raced against its alt shape
+  // under the fold guard.  `built` and `ran` say how far the first shape got;
+  // without it there is no reading, and nothing to guard the alt shape with.
+  struct Reading
+  {
+    double value = 0.0;
+    double buildUs = 0.0;
+    bool built = false;
+    bool ran = false;
+  };
+  auto readShapes = [&](const char *label, const char *spelling,
+                        const std::string &first, const std::string &alt) -> Reading
+  {
+    Reading r;
+    float timed = timeShape(first, &r.built, &r.buildUs);
+    r.ran = r.built && timed > 0.0f;
+    if (!r.ran)
+      return r;
+    r.value = toValue(timed);
+    if (alt.empty())
+      return r;
+    bool altBuilt = false;
+    float altTimed = timeShape(alt, &altBuilt, &r.buildUs);
+    if (!altBuilt || altTimed <= 0.0f)
+      return r;
+    const double altValue = toValue(altTimed);
+    XPUPEAK_VLOG("%s %s: %s%sfirst shape %.1f, alt shape %.1f %s\n",
+                 d.resultTag, label, spelling ? spelling : "", spelling ? ": " : "",
+                 r.value, altValue, d.unit);
+    if (altValue > r.value * MAX_ALT_CHAIN_RATIO)
+      XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a compiler fold\n",
+                   d.resultTag, label, altValue / r.value);
+    else if (altValue > r.value)
+      r.value = altValue;
+    return r;
+  };
+
+  // The spelling race (wgsl_shaders.h): both spellings at each vector width
+  // until one trails or the two tie.  Whether a compiler fuses a spelling
+  // does not change with the vector width, so a tie closes it too -- unlike
+  // the sub-group race Vulkan's and OpenCL's affine chains run.  No fold
+  // guard stands between the spellings: each one's quadratic first shape
+  // guards its own alt shape, and a slow spelling may trail by any factor
+  // (fma() runs 26x slower under Qualcomm's OpenCL compiler).
+  xpupeak::FormRace spellingRace;
+  if (!d.spelling[1])
+    spellingRace.drop(true);
 
   for (const auto &v : d.variants)
   {
-    bool built = false;
-    float timed = timeShape(v.wgsl, &built);
-    if (!built)
-    {
-      skipRow(v, ResultStatus::Error, "Pipeline creation failed");
-      continue;
-    }
-    if (timed <= 0.0f)
-    {
-      skipRow(v, ResultStatus::Error, "WebGPU dispatch failed");
-      continue;
-    }
-    float value = toValue(timed);
+    const std::string *first[2] = {&v.wgsl, &v.otherWgsl};
+    const std::string *alt[2] = {&v.altWgsl, &v.otherAltWgsl};
+    Reading r[2];
+    for (int f = 0; f < 2; f++)
+      if (spellingRace.runs(f == 1) && !first[f]->empty())
+        r[f] = readShapes(v.label, d.spelling[f], *first[f], *alt[f]);
 
-    if (!v.altWgsl.empty())
+    if (!r[0].ran && !r[1].ran)
     {
-      bool altBuilt = false;
-      float altTimed = timeShape(v.altWgsl, &altBuilt);
-      if (altBuilt && altTimed > 0.0f)
+      skipRow(v, ResultStatus::Error,
+              (r[0].built || r[1].built) ? "WebGPU dispatch failed" : "Pipeline creation failed");
+      continue;
+    }
+
+    if (spellingRace.runs(false) && spellingRace.runs(true))
+    {
+      // A spelling the other ran without drops out; a tie or a clear loser
+      // settles the race.
+      if (!r[0].ran || !r[1].ran)
+        spellingRace.drop(!r[1].ran);
+      else
       {
-        double altValue = toValue(altTimed);
-        XPUPEAK_VLOG("%s %s: first shape %.1f, alt shape %.1f %s\n",
-                     d.resultTag, v.label, value, altValue, d.unit);
-        if (altValue > static_cast<double>(value) * MAX_ALT_CHAIN_RATIO)
+        const double rate[2] = {r[0].value, r[1].value};
+        const double buildUs[2] = {r[0].buildUs, r[1].buildUs};
+        spellingRace.settle(rate, buildUs);
+        const bool lead = rate[1] > rate[0];
+        const double margin = rate[lead] / rate[!lead];
+        if (spellingRace.runs(false) != spellingRace.runs(true))
         {
-          XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a compiler fold\n",
-                       d.resultTag, v.label, altValue / value);
+          const bool kept = spellingRace.runs(true);
+          if (margin >= xpupeak::kFormRaceBehind)
+            XPUPEAK_VLOG("%s %s: %s trails %s by %.1fx -- dropped from here\n",
+                         d.resultTag, v.label, d.spelling[!kept], d.spelling[kept], margin);
+          else
+            XPUPEAK_VLOG("%s %s: %s and %s tie -- %s from here\n",
+                         d.resultTag, v.label, d.spelling[0], d.spelling[1], d.spelling[kept]);
         }
-        else if (altValue > value)
-        {
-          value = static_cast<float>(altValue);
-        }
+        else
+          XPUPEAK_VLOG("%s %s: %s leads by %.2fx\n",
+                       d.resultTag, v.label, d.spelling[lead], margin);
       }
     }
 
-    test.emit(v.label, value, note(v.description), v.dims);
+    test.emit(v.label, static_cast<float>(std::max(r[0].value, r[1].value)),
+              note(v.description), v.dims);
   }
 
   rt.api.wgpuBindGroupRelease(bindGroup);
