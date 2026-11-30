@@ -1,5 +1,6 @@
 #include <common/inventory.h>
 #include <common/common.h>
+#include <common/device_text.h>
 #include <common/hardware_link.h>
 #include <common/json_writer.h>
 #include <common/options.h>
@@ -444,20 +445,31 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
     for (const auto &w : b.warnings)
       os << "   " << w << "\n";
 
+    // Each device's line and driver from the presenter (device_text.h).
+    std::vector<DeviceResult> devices;
     for (const auto &d : b.devices)
+      devices.push_back(inventoryDeviceResult(b, d));
+    std::vector<const DeviceResult *> refs;
+    for (const DeviceResult &d : devices)
+      refs.push_back(&d);
+    const std::vector<std::string> lines = xpupeak::deviceLines(refs);
+    for (size_t i = 0; i < devices.size(); i++)
     {
-      os << "   " << padded(inventoryDeviceToken(b.id, d.index), tokenWidth)
+      const DeviceResult &d = devices[i];
+      os << "   " << padded(inventoryDeviceToken(b.id, d.deviceIndex), tokenWidth)
          << padded(d.name, nameWidth);
       std::vector<std::string> details;
       if (!d.processor.empty())
         details.push_back("on " + d.processor);
+      if (!lines[i].empty())
+        details.push_back(lines[i]);
       if (!d.software.driver.empty())
         details.push_back("driver " + d.software.driver);
       if (!details.empty())
         os << "  " << joined(details);
       os << "\n";
     }
-    if (b.devices.empty())
+    if (devices.empty())
       os << "   no usable devices\n";
 
     if (xpupeak::verboseEnabled())

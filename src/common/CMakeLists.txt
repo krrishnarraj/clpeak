@@ -2,6 +2,7 @@ add_library(peak_common STATIC
     peak.cpp
     common.cpp
     console_mute.cpp
+    device_text.cpp
     dynlib.cpp
     hardware_link.cpp
     path_scrub.cpp
