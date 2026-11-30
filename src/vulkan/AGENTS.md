@@ -22,7 +22,7 @@ and GLSL compute shaders (in `shaders/`).  Built as `peak_vulkan` static library
 
 | File | Purpose |
 |------|---------|
-| `vk_peak.cpp` | `vkPeak` class: ctor, `initInstance()`, `cleanup()`, `runKernel()`, `runAll()`, `enumerate()`; `vulkanIdentify()`, who each device is (*Identity*) |
+| `vk_peak.cpp` | `vkPeak` class: ctor, `initInstance()`, `cleanup()`, `runKernel()`, `runAll()`, `enumerate()`; `vulkanDescribe()`, each device's description (*Identity and description*) |
 | `vulkan_device.cpp` | `VulkanDevice` class: `init()` (4-step: basic info → CU count → optional features → logical device), `cleanup()`, `createBuffer()`, `createComputePipeline()`, `submitAndWait()`, `zeroBuffer()` |
 | `compute_kernel.cpp` | `vkPeak::runComputeKernel()` — shared compute-peak driver: buffer/descriptor/pipeline scaffolding used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
@@ -39,23 +39,36 @@ and GLSL compute shaders (in `shaders/`).  Built as `peak_vulkan` static library
 | `shaders/dp4a_chain.glsl` | The dot-product chains every `compute_int8_dp_v*` shader runs (`DP_DECL_X`, `DP_CHAIN_DECL`, `DP_CHAIN_16`, `DP_CHAIN_SUM`): an accumulator pair or a four-accumulator cycle — and the rules both keep |
 | `cmake/CompileShaders.cmake` | `compile_shaders()` — glslc → SPIR-V → embedded C++ arrays |
 
-## Identity
+## Identity and description
 
-Each device reports who it is with its `beginDevice()` (`vulkanIdentify()` in
-`vk_peak.cpp`, read by `include/common/hardware_link.h`): `deviceUUID` and,
-on Windows, `deviceLUID` (`VkPhysicalDeviceIDProperties`), its PCI address
-where `VK_EXT_pci_bus_info` gives it, and as facts its vendor and device ids,
-integrated or discrete, the compute units the vendor's own extension counts
-(SM, CU, core) and a discrete part's device-local heap.  A CPU device
-(llvmpipe, lavapipe) is the host CPU.  NVIDIA's UUID is CUDA's; MoltenVK's
-matches nothing, so on Apple silicon the device joins Metal's GPU by the
-sole rule.  The helper takes only the `VkPhysicalDevice`, so `enumerate()`
-can call it too.
+Each device is described once, by `vulkanDescribe()` in `vk_peak.cpp`, from
+the `VkPhysicalDevice` alone: `runAll()` hands the description to
+`beginDevice()` and `enumerate()` to the listing, so `--list-devices`, the
+app's catalog and the saved run show and link a device alike
+(`include/common/AGENTS.md` § What a backend describes at `beginDevice()`).
 
-The helper is called from `enumerate()` too, with what it already holds, so
-a listing's device has the type, facts and evidence a run's has
-(`InventoryDevice`, `include/common/inventory.h`) and `--list-devices`
-links it as a run would.
+- **Identity**, read by `include/common/hardware_link.h`: `deviceUUID` and,
+  on Windows, `deviceLUID` (`VkPhysicalDeviceIDProperties`), and its PCI
+  address where `VK_EXT_pci_bus_info` gives it.  A CPU device (llvmpipe,
+  lavapipe) is the host CPU.  NVIDIA's UUID is CUDA's; KosmicKrisp's and
+  MoltenVK's match nothing, so on Apple silicon the device joins Metal's GPU
+  by the sole rule.
+- **Facts**: vendor and device ids, integrated or discrete, the compute units
+  the vendor's own extension counts (SM, CU, core) and a discrete part's
+  device-local heap.
+- **Software**: `api_version` is the device's `apiVersion`.  From
+  `VkPhysicalDeviceDriverProperties` (1.2, or `VK_KHR_driver_properties`
+  before it): `implementation` is the `driverName` (`KosmicKrisp`,
+  `llvmpipe`, `NVIDIA`), and `native_api` the API under a driver that is
+  itself a translation, by its `driverID` (`vulkanNativeApi()`: KosmicKrisp
+  and MoltenVK on `metal`, Dozen on `d3d12`, Venus and gfxstream on the
+  host's `vulkan`).  `driver` is the `driverVersion` decoded the vendor's way
+  (`driverVersionString()`: NVIDIA and Intel's Windows driver pack their own).
+- **Properties**: none.  The heaps and compute units are the processor's.
+
+The run's `vk_device_info_t` still asks for the `driverID` itself
+(`queryDriverInfo()`), which the crash gates key on; what a device shows is
+only ever its description.
 
 ## Test documentation
 

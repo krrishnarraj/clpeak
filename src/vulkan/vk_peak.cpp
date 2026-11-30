@@ -5,10 +5,11 @@
 #include <common/inventory.h>
 #include <common/common.h>
 #include <common/hardware_link.h>
+#include <common/vocabulary.h>
 #include <algorithm>
 #include <tuple>
+#include <cstdio>
 #include <cstring>
-#include <sstream>
 #include <utility>
 #include <chrono>
 #include <cfloat>
@@ -131,16 +132,90 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugMessage(
 
 } // namespace
 
+// The driver's version as its vendor writes it.  VK_VERSION_* reads only the
+// drivers that pack it the standard way, which Mesa's do: NVIDIA's packs
+// 10.8.8.6 bits, so 616.92 read back as "616.368.0", and Intel's Windows
+// driver 18.14, so 101.8993 read back as "0.406.801".  Without a driverID (a
+// pre-1.2 driver with no VK_KHR_driver_properties) NVIDIA is told by its PCI
+// vendor ID: Mesa's NVK reports a driverID, so a driver without one there is
+// NVIDIA's own.
+static std::string driverVersionString(uint32_t v, uint32_t vendorID, VkDriverId driverID)
+{
+  char buf[32];
+  const bool nvidia = driverID ? driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY
+                               : vendorID == 0x10DE;
+  if (nvidia)
+  {
+    const unsigned secondary = (v >> 6) & 0xff;
+    if (secondary)
+      snprintf(buf, sizeof(buf), "%u.%02u.%02u", v >> 22, (v >> 14) & 0xff, secondary);
+    else
+      snprintf(buf, sizeof(buf), "%u.%02u", v >> 22, (v >> 14) & 0xff);
+  }
+  else if (driverID == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS)
+    snprintf(buf, sizeof(buf), "%u.%u", v >> 14, v & 0x3fff);
+  else
+    snprintf(buf, sizeof(buf), "%u.%u.%u", VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v),
+             VK_VERSION_PATCH(v));
+  return buf;
+}
+
+// The API a driver that is itself a translation runs on: KosmicKrisp and
+// MoltenVK on Metal, Dozen on Direct3D 12, and the two that hand a guest's
+// calls to the host's Vulkan (Venus over virtio-gpu, gfxstream in the Android
+// emulator).  Every other driver runs on its hardware, or on the CPU
+// (llvmpipe), and names none.  The newer ids by value: the headers some
+// builds take predate them.
+static const char *vulkanNativeApi(VkDriverId driverID)
+{
+  switch (static_cast<uint32_t>(driverID))
+  {
+  case VK_DRIVER_ID_MOLTENVK:
+  case 28:   // VK_DRIVER_ID_MESA_KOSMICKRISP
+    return xpupeak::toString(xpupeak::NativeApi::Metal);
+  case 23:   // VK_DRIVER_ID_MESA_DOZEN
+    return xpupeak::toString(xpupeak::NativeApi::D3d12);
+  case 22:   // VK_DRIVER_ID_MESA_VENUS
+  case 29:   // VK_DRIVER_ID_MESA_GFXSTREAM
+    return xpupeak::toString(xpupeak::NativeApi::Vulkan);
+  default:
+    return "";
+  }
+}
+
+// One device, as both the listing and the run describe it (include/common/
+// AGENTS.md § What a backend describes at beginDevice()).  It takes only the
+// VkPhysicalDevice, so enumerate() calls it with what it holds.
+//
 // Who the device is, as its driver says -- deviceUUID, the adapter LUID on
 // Windows, the PCI address where VK_EXT_pci_bus_info gives it -- and what it
 // says of the hardware (include/common/hardware_link.h).  NVIDIA's UUID is
 // CUDA's; other vendors' are their own, and the PCI address is what links
-// those across APIs.  A CPU device (llvmpipe, lavapipe) is the host CPU.  A
-// listing can ask it too.
-static void vulkanIdentify(VkPhysicalDevice pd, logger::Identity &id, HardwareFacts &facts)
+// those across APIs.  A CPU device (llvmpipe, lavapipe) is the host CPU.
+//
+// The software path: the API version the device is used at, and the driver
+// by VkPhysicalDeviceDriverProperties -- its name as the implementation, the
+// API under it where it is a translation, its version decoded the vendor's
+// way.  The memory heaps and compute units are the processor's facts, so
+// nothing is left for properties.
+static DeviceDescription vulkanDescribe(VkPhysicalDevice pd, int index)
 {
+  DeviceDescription desc;
+  logger::Identity &id = desc.identity;
+  HardwareFacts &facts = desc.facts;
+
   VkPhysicalDeviceProperties props;
   vkGetPhysicalDeviceProperties(pd, &props);
+  desc.name  = props.deviceName;
+  desc.index = index;
+  switch (props.deviceType)
+  {
+  case VK_PHYSICAL_DEVICE_TYPE_CPU:            desc.type = DeviceType::Cpu; break;
+  case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+  case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+  case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    desc.type = DeviceType::Gpu; break;
+  default:                                     break;   // _OTHER: the driver won't say
+  }
   facts.vendorId = xpupeak::pciIdText(props.vendorID);
   facts.deviceId = xpupeak::pciIdText(props.deviceID);
   switch (props.deviceType)
@@ -161,6 +236,27 @@ static void vulkanIdentify(VkPhysicalDevice pd, logger::Identity &id, HardwareFa
       if (strcmp(e.extensionName, name) == 0) return true;
     return false;
   };
+
+  desc.software.apiVersion = std::to_string(VK_VERSION_MAJOR(props.apiVersion)) + "." +
+                             std::to_string(VK_VERSION_MINOR(props.apiVersion)) + "." +
+                             std::to_string(VK_VERSION_PATCH(props.apiVersion));
+
+  // Which driver: core from 1.2 and an extension before it, as
+  // queryDriverInfo (vulkan_device.cpp) asks for the run's crash gates.
+  VkDriverId driverID = (VkDriverId)0;
+  if (props.apiVersion >= VK_API_VERSION_1_2 || hasExt(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))
+  {
+    VkPhysicalDeviceDriverProperties drv = {};
+    drv.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2 = {};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &drv;
+    vkGetPhysicalDeviceProperties2(pd, &p2);
+    driverID = drv.driverID;
+    desc.software.implementation = drv.driverName;
+    desc.software.nativeApi      = vulkanNativeApi(driverID);
+  }
+  desc.software.driver = driverVersionString(props.driverVersion, props.vendorID, driverID);
 
   if (props.apiVersion >= VK_API_VERSION_1_1)
   {
@@ -224,6 +320,7 @@ static void vulkanIdentify(VkPhysicalDevice pd, logger::Identity &id, HardwareFa
       if (mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
         facts.memoryBytes = std::max<std::uint64_t>(facts.memoryBytes, mem.memoryHeaps[i].size);
   }
+  return desc;
 }
 
 bool vkPeak::initInstance()
@@ -243,7 +340,7 @@ bool vkPeak::initInstance()
   // coopmat enables, and the driver properties of a 1.2 driver that does not
   // list VK_KHR_driver_properties -- while a later version's still takes its
   // extension, as maintenance4 takes VK_KHR_maintenance4.  A device-version
-  // check above 1.2 would have to take the lower of the two; vulkanIdentify's
+  // check above 1.2 would have to take the lower of the two; vulkanDescribe's
   // and queryDriverInfo's stop at 1.2.
   //
   // No vkEnumerateInstanceVersion first: it only tells a 1.0 loader apart,
@@ -645,24 +742,7 @@ int vkPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    std::vector<logger::Prop> deviceProps;
-    deviceProps.push_back({"API version", dev.info.apiVersion});
-    deviceProps.push_back({"VRAM", std::to_string(dev.info.heapSize / (1024*1024)) + " MB"});
-    if (dev.info.numCUs > 0)
-      deviceProps.push_back({"Compute units", std::to_string(dev.info.numCUs)});
-
-    logger::Identity identity;
-    HardwareFacts facts;
-    vulkanIdentify(physicalDevices[d], identity, facts);
-    DeviceDescription desc;
-    desc.name                = dev.info.deviceName;
-    desc.index               = static_cast<int>(d);
-    desc.type                = dev.info.deviceType;
-    desc.software.apiVersion = dev.info.apiVersion;
-    desc.software.driver     = dev.info.driverVersion;
-    desc.properties          = deviceProps;
-    desc.identity            = identity;
-    desc.facts               = facts;
+    const DeviceDescription desc = vulkanDescribe(physicalDevices[d], static_cast<int>(d));
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -736,28 +816,11 @@ BackendInventory vkPeak::enumerate()
 
   for (size_t i = 0; i < vk.physicalDevices.size(); i++)
   {
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(vk.physicalDevices[i], &props);
-
+    // The description a run's beginDevice() gets (vulkanDescribe), so a
+    // listing shows and links its devices as a run would.
     InventoryDevice dev;
-    dev.index   = static_cast<int>(i);
-    dev.name    = props.deviceName;
-    // Who it is and its type, as a run's beginDevice() says them
-    // (vulkanIdentify; the type as vulkan_device.cpp reads it), so a
-    // listing links like a run.
-    dev.type = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) ? DeviceType::Cpu
-             : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
-                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU) ? DeviceType::Gpu
-                                                                          : DeviceType::Unknown;
-    vulkanIdentify(vk.physicalDevices[i], dev.identity, dev.facts);
-    {
-      std::ostringstream api;
-      api << VK_VERSION_MAJOR(props.apiVersion) << "."
-          << VK_VERSION_MINOR(props.apiVersion) << "."
-          << VK_VERSION_PATCH(props.apiVersion);
-      dev.software.apiVersion = api.str();
-    }
+    static_cast<DeviceDescription &>(dev) =
+        vulkanDescribe(vk.physicalDevices[i], static_cast<int>(i));
     inv.devices.push_back(std::move(dev));
   }
 
