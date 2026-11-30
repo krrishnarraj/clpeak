@@ -12,9 +12,8 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include <algorithm>
-#include <ostream>
-#include <sstream>
+#include <string>
+#include <vector>
 
 // ---------------------------------------------------------------------------
 // Devices
@@ -23,21 +22,6 @@
 // compute plan -- the per-operation placement this backend's honesty rests on
 // -- since 14.4 / 17.4.  Below that the backend declines to run rather than
 // publish Neural Engine rows it cannot verify.
-
-std::string coremlOsVersionString()
-{
-  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
-  std::ostringstream ss;
-#if TARGET_OS_IPHONE
-  ss << "iOS ";
-#else
-  ss << "macOS ";
-#endif
-  ss << v.majorVersion << "." << v.minorVersion;
-  if (v.patchVersion)
-    ss << "." << v.patchVersion;
-  return ss.str();
-}
 
 int coremlOsMajorVersion()
 {
@@ -112,38 +96,54 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why)
   return out;
 }
 
-// Who a compute device is (include/common/hardware_link.h): the Neural
-// Engine is the SoC's NPU, the GPU the Metal device Core ML names -- by its
-// registry ID, which the Metal backend reports for the same GPU -- and the
-// CPU the host.  What Core ML says of the hardware, and where the work runs.
-// A listing can ask it too.
-static void coremlIdentify(const coreml_device_info_t &dev, logger::Identity &ident,
-                           HardwareFacts &facts, SoftwareInfo &runtime)
+// A compute device as the listing and a run both describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+//
+// Who it is (include/common/hardware_link.h): the Neural Engine is the SoC's
+// NPU, the GPU the Metal device Core ML names -- by its registry ID, which
+// the Metal backend reports for the same GPU -- and the CPU the host.  What
+// Core ML says of the hardware: the Neural Engine's cores, whether the GPU's
+// memory is unified.
+//
+// How it is reached: the compute device is `software.accelerator`, and
+// there is no driver -- the OS is Core ML's, and `system.os` holds its
+// release.  The one property is the newest model specification this OS
+// accepts, which decides which operations, and so which data types, a model
+// may use: what explains a row that is not there.
+static DeviceDescription coremlDescribe(const coreml_device_info_t &dev, int index)
 {
+  DeviceDescription d;
+  d.name  = dev.displayName;
+  d.index = index;
+  d.type  = dev.deviceType;
   switch (dev.kind)
   {
   case CoremlDeviceKind::NeuralEngine:
-    ident.socNpu = true;
-    facts.vendorId = xpupeak::pciIdText(0x106b);   // Apple's, as for its GPU
+    d.identity.socNpu = true;
+    d.facts.vendorId  = xpupeak::pciIdText(0x106b);   // Apple's, as for its GPU
     if (dev.coreCount > 0)
     {
-      facts.computeUnits = (unsigned)dev.coreCount;
-      facts.computeUnit  = "core";
+      d.facts.computeUnits = (unsigned)dev.coreCount;
+      d.facts.computeUnit  = "core";
     }
-    runtime.accelerator = "neural_engine";
+    d.software.accelerator = "neural_engine";
     break;
   case CoremlDeviceKind::Gpu:
-    ident.registryId = xpupeak::registryText(dev.gpuRegistryId);
-    ident.defaultGpu = ident.registryId.empty();
-    facts.vendorId   = xpupeak::pciIdText(0x106b);
-    facts.integrated = dev.gpuUnifiedMemory ? 1 : 0;
-    runtime.accelerator = "gpu";
+    d.identity.registryId = xpupeak::registryText(dev.gpuRegistryId);
+    d.identity.defaultGpu = d.identity.registryId.empty();
+    d.facts.vendorId      = xpupeak::pciIdText(0x106b);
+    d.facts.integrated    = dev.gpuUnifiedMemory ? 1 : 0;
+    d.software.accelerator = "gpu";
     break;
   case CoremlDeviceKind::Cpu:
-    ident.host = true;
-    runtime.accelerator = "cpu";
+    d.identity.host = true;
+    d.software.accelerator = "cpu";
     break;
   }
+  const int spec = coremlSpecVersion();
+  d.properties.push_back(
+      {"Newest model spec", "version " + std::to_string(spec) + " (" + coremlOpsetName(spec) + ")"});
+  return d;
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +177,6 @@ int CoreMLPeak::runAll()
   xpupeak::purgeCoreMLCompileCache();
 
   auto backendScope = log->beginBackend("CoreML");
-  const int spec = coremlSpecVersion();
 
   for (int idx = 0; idx < (int)devs.size(); idx++)
   {
@@ -191,24 +190,7 @@ int CoreMLPeak::runAll()
     benchmark_config_t cfg = benchmark_config_t::forDevice(dev.deviceType);
     cfg.targetTimeUs = targetTimeUs;
 
-    const char *units = dev.kind == CoremlDeviceKind::NeuralEngine ? "cpuAndNeuralEngine"
-                        : dev.kind == CoremlDeviceKind::Gpu        ? "cpuAndGPU"
-                                                                   : "cpuOnly";
-    std::vector<DeviceProp> details = {
-        {"Compute units", units},
-        {"Type", dev.typeStr},
-        {"Newest model spec", "version " + std::to_string(spec) + " (" + coremlOpsetName(spec) + ")"},
-    };
-    if (dev.coreCount > 0)
-      details.push_back({"Neural Engine cores", std::to_string(dev.coreCount)});
-
-    // No driver: the OS is Core ML's, and `system.os` holds its release.
-    DeviceDescription desc;
-    desc.name       = dev.displayName;
-    desc.index      = idx;
-    desc.type       = dev.deviceType;
-    desc.properties = details;
-    coremlIdentify(dev, desc.identity, desc.facts, desc.software);
+    const DeviceDescription desc = coremlDescribe(dev, idx);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
@@ -260,13 +242,10 @@ BackendInventory CoreMLPeak::enumerate()
 
   for (int i = 0; i < (int)devs.size(); i++)
   {
+    // The run's description of the same device, so a listing links like a
+    // run and reads like one.
     InventoryDevice d;
-    d.index = i;
-    d.name = devs[i].displayName;
-    // Who it is, as a run's beginDevice() says it (coremlIdentify), so a
-    // listing links like a run.
-    d.type = devs[i].deviceType;
-    coremlIdentify(devs[i], d.identity, d.facts, d.software);
+    static_cast<DeviceDescription &>(d) = coremlDescribe(devs[i], i);
     inv.devices.push_back(std::move(d));
   }
   return inv;
