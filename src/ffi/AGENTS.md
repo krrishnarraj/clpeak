@@ -106,13 +106,18 @@ shared library / Apple framework.
   decodes after the native call returns.
 - One launch at a time (`XPUPEAK_RUN_BUSY`); the final `done` event is the
   consumer's drain barrier.
-- The catalog JSON keys are snake_case (`compute_units`, `global_mem_bytes`)
-  — the same serializer writes the run document's `inventory`, so the two
-  cannot drift.  Beside `backends` the catalog holds the listing's hardware,
-  `packages` and `processors` in the result document's shapes, and each
-  device its `processor` (`linkInventory()`, `include/common/inventory.h`):
-  never the evidence, whose tokens are made under a key of the process's
-  own.  Decoded by `app/lib/src/model/catalog.dart`.
+- The catalog's devices are the result document's devices without their
+  tests, written by its one device writer (`writeDeviceJson()`), each
+  backend's listed flat -- the same serializer writes the run document's
+  `inventory`, so the two cannot drift.  Beside `backends` the catalog holds
+  the listing's hardware, `system`, `packages` and `processors` in the
+  result document's shapes, and each device its `processor` and `link`
+  (`linkInventory()`, `include/common/inventory.h`): never the evidence,
+  whose tokens are made under a key of the process's own.  Decoded by
+  `app/lib/src/model/catalog.dart`.
+- The `device` event carries the device's `software` and `facts` in the
+  result's shapes, so a live device card is the saved one; no event carries
+  a `driver` of its own (it is `software.driver`).
 - argv follows the CLI grammar; parsing uses `parseCliOptionsNoExit` so a bad
   flag can never kill the host process.
 - The engine process takes the runtime setup as `--set-*` options applied

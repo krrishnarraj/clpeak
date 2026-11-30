@@ -15,9 +15,36 @@ No backend-specific includes live here.
 - Emitting a diagnostic? → `XPUPEAK_LOG(Error|Warning|Info|Debug, fmt, …)` and `XPUPEAK_VLOG(…)` (= Debug, gated) in `common.h`; a backend with its logger in hand can call `log->note()` / `log->log()` instead. The run-level store and sidecar are `run_log.h`
 - Looking for device inventory structs? → `inventory.h` (and the listing's hardware: `linkInventory()`, `resolveProcessorSelectors()` for `--devices gpu0`)
 - A processor's peaks, headlines, measure keys -- or two runs side by side? → `measures.h` (the measure engine and the headline catalog, embedded from `app/assets/measures.json`) and `run_compare.h` (pairing, verdicts, method changed, reading by reading); the app's Dart engine and compare (`app/lib/src/model/measures.dart`, `compare.dart`) answer alike, rule for rule
-- Linking devices to processors, or asking which processor a device is a view of? → `hardware_link.h`: what a backend fills at `beginDevice()` is `logger::Identity` (in the one form `uuidText()` / `luidText()` / `pciBusText()` / `registryText()` write) and `HardwareFacts`
+- Linking devices to processors, or asking which processor a device is a view of? → `hardware_link.h`: what a backend fills at `beginDevice()` is its `DeviceDescription`'s `identity` (in the one form `uuidText()` / `luidText()` / `pciBusText()` / `registryText()` write) and `facts`
+- Describing a device, or showing one? → see *What a backend describes at beginDevice()* below; `device_info.h` (the description), `device_text.h` (the presenter)
 - Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
 - Classifying or documenting a test? → see *What a backend authors at beginTest()* below
+
+## What a backend describes at `beginDevice()`
+
+One `DeviceDescription` per device (`device_info.h`), built by one function
+per backend (its `*Describe()`) and handed whole to both its `enumerate()`
+(as an `InventoryDevice`, which adds what linking answers) and its run
+(`beginDevice()`: `logger::DeviceSpec` is the same type). So the listing, the
+app's catalog, the live device card and the saved device cannot disagree.
+One writer writes every device (`writeDeviceJson()`, `run_document.h`): a
+result's, a checkpoint's and the listing's.
+
+| field | says |
+|---|---|
+| `name`, `index` | identity: the API's name for it, and the backend's own numbering (what `--devices` takes) |
+| `platform`, `platformIndex` | identity, for a backend with platforms (OpenCL) only; empty for every other, which the file writes as no `platform` |
+| `type` | `DeviceType`: what the device is |
+| `facts` | `HardwareFacts`: what the API reports of the hardware -- the processor's facts are merged from these |
+| `software` | `SoftwareInfo`: how the backend reaches it -- `apiVersion`, `implementation`, `version`, `nativeApi` (a `NativeApi` word), `provider`, `accelerator`, `driver` (the vendor software's version; empty where the OS is the driver) |
+| `properties` | the backend's own extras: what only it has and what explains one of its numbers. Never a key a typed field holds, a path or an identifier; sentence-case key, the unit in the value |
+| `identity` | `DeviceIdentity` (`logger::Identity`): who it is, which becomes `evidence` as tokens and is never written as it is |
+
+The hardware belongs to the processor and is shown once, by the presenter
+(`device_text.h`, and its Dart twin `app/lib/src/model/device_text.dart`,
+which give the same words): a device's line is its software path, never its
+hardware. docs/format-v4.md § Device says what each field means, § Showing a
+device how it is shown.
 
 ## What a backend authors at `beginTest()`
 
@@ -237,12 +264,14 @@ See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
 | `benchmark_enums.h` | `Benchmark`, `Category`, `DeviceType` enums, `categoryOf()` |
 | `common.h` | OS macros, tuning constants, `benchmark_config_t`, `pickIters()` calibration, the diagnostics route (`LogLevel`, `logMessage()`, `XPUPEAK_LOG` / `XPUPEAK_VLOG`, `LogSink`) |
 | `options.h` | `CliOptions` struct + `parseCliOptions()` / `parseCliOptionsNoExit()` declarations -- `--devices` processor ids kept apart in `deviceProcessors` until a host resolves them, `--summary`, `--annotate`'s `annotations`; `setProgramName()` / `programName()`, the name messages give the program (the one the CLI was started as, `xpupeak` when embedded) |
-| `run_document.h` | `RunDocument`/`DeviceResult`/`TestResult`/`MetricResult` + `TestShape` + JSON save/load. The one dump format: the run's `system`, `conditions` and `annotations`, its `packages` and `processors` (with `HardwareFacts`), and per device its `processor`, `link`, `facts`, `evidence` and `runtime`; per test `benchmark`, `dims` and `revision`, per reading `dims` and a `benchmark` override; `ext` kept whole on the contract objects |
+| `run_document.h` | `RunDocument`/`DeviceResult`/`TestResult`/`MetricResult` + `TestShape` + JSON save/load. The one dump format: the run's `system`, `conditions` and `annotations`, its `packages` and `processors` (with `HardwareFacts`), and per device its `processor`, `link`, `software`, `facts`, `evidence` and `properties`, written by the one device writer (`writeDeviceJson()`, `deviceFromDescription()`) a listing shares; per test `benchmark`, `dims` and `revision`, per reading `dims` and a `benchmark` override; `ext` kept whole on the contract objects |
+| `device_info.h` | `DeviceDescription` -- one device as its backend describes it, for its listing and its run alike -- with `SoftwareInfo`, `DeviceProp` and `DeviceIdentity` |
+| `device_text.h` | The presenter of docs/format-v4.md § Showing a device: `processorLabel()`, `processorLine()`, `deviceLine()` / `deviceLines()` (twins get `#<index>`), `deviceRows()`, `backendTitle()`. Its Dart twin is `app/lib/src/model/device_text.dart`, word for word |
 | `hardware_facts.h` | The hardware structs a device and a listing share: `HardwareFacts` (with `CpuFacts`, `CpuCluster`, `CacheInfo`, `CpuEngine`), `DeviceEvidence`, `PackageInfo`, `ProcessorInfo`. Included by `run_document.h`, and by `inventory.h` without it |
 | `measures.h` | The measure engine of docs/format-v4.md § Comparing runs: `MeasureKey` / `identityDims()` / `measureReading()`, `readingOrder()` / `isBetter()`, `RunMeasures::of(doc)` (per processor, the best of every key overall and per backend), `HeadlineCatalog` (`bundled()` is `app/assets/measures.json`, embedded at build time) and `ProcessorMeasures::headline()`, `describeReading()`; `asSaved()`, a run's document as its file holds it, which is what a host keys its own run through |
 | `run_compare.h` | Two runs side by side: `CompareRun`, `pairProcessors()` / `processorModel()`, `RunCompare::of()` (`PairCompare`: headlines, keys both have, one side's alone, devices reading by reading), `Verdict` / `judge()`, `measureKeyOrder()`; `ReadingBaseline` and `loadCompareBaseline()`, the `--compare` baseline every backend's logger shares |
 | `hardware_link.h` | The linker: `linkHardware()` (both hosts, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `packageOf()`, `processorsIn()`, `parseProcessorId()` |
-| `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: method, data type, accumulator rule), processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`. In `namespace xpupeak` |
+| `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: method, data type, accumulator rule), processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
 | `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix, `formatReading()` the same as one string for a reading quoted in a description |
 | `json.h` | Minimal JSON DOM parser (the writers stream text), and `jsonSerialize()`, which writes a parsed value back: what keeps an `ext` whole |
 | `path_scrub.h` | `scrubPaths()` / `scrubArgv()`: a path without the user's or the install's name in it, for every log entry and a shared file's argv (docs/format-v4.md § Never recorded) |
@@ -253,7 +282,7 @@ See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
 | `run_resume.h` | `--resume`: `loadResumePlan` / `resumeOptions` / `seedResume`, which both hosts call in that order to continue a run from its checkpoint (named by its own path or the result's) into the same document, then `RunCheckpoint::partRecord` for the part's `resumed` record |
 | `json_writer.h` | `JsonWriter` — the one streaming JSON emitter (pretty / one-line records / compact) behind the document, the inventory and the sidecar |
 | `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream` + the `--compare` note beside each row (CLI); `printRunSummary()` (`--summary`) and `printRunCompare()` (`--compare`'s report), the run's text reports once it is saved |
-| `inventory.h` | `InventoryDevice` (with the type, facts and evidence a run's device has, and once linked its `processor`), `BackendInventory`, `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, the hardware view first) |
+| `inventory.h` | `InventoryDevice` (a `DeviceDescription`, and once linked its `processor` and `link`), `BackendInventory` (its devices flat, `warnings`, `notes`), `inventoryDeviceResult()` (a listed device as a run's), `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, the hardware view first) |
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
 | `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp` |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver. No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it) |

@@ -140,9 +140,15 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   without the host: in-process (`InProcessEngine`).  `BenchmarkService`
   takes one; tests pass none and get the in-process engine over their stub
   bindings
+- Showing a processor or a device -- a label, a facts line, a device's line
+  or card rows? → `lib/src/model/device_text.dart`, the twin of
+  `include/common/device_text.h` (the same words, docs/format-v4.md
+  § Showing a device)
 - The device catalog, and the processors its devices are views of? →
   `BackendCatalog` (`lib/src/model/catalog.dart`): `backends` as each
-  enumerated, and beside them `packages` and `processors` (the result
+  enumerated, each one's devices flat in the result's device shape
+  (`CatalogDevice` is a `DeviceDescription`), and beside them `system`,
+  `packages` and `processors` (the result
   document's `PackageInfo` / `ProcessorInfo`, `hardware.dart`), linked by the
   native side as a run links its devices; each `CatalogDevice.processor`
   names its processor and `devicesOf(id)` lists a processor's devices with
@@ -221,7 +227,10 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   (the `system.name` annotation, else the OS's name, the model id, …), its
   OS line `osName` / `osVersion` / `arch`.  The hardware is
   `RunDocument.packages` / `.processors` and each `DeviceRun`'s `processor`,
-  `link`, `facts`, `evidence`, `runtime` (`lib/src/model/hardware.dart`);
+  `link`, `facts`, `evidence`, `software` (`lib/src/model/hardware.dart`),
+  and as the presenters read it `DeviceRun.description` (a
+  `DeviceDescription`, `lib/src/model/device_info.dart`, the shape a
+  catalog's device has too);
   each test's `benchmark` (family), `revision` and `dims`, and each
   reading's `dims` and family override, are on `TestHeader` /
   `MetricResult`.  The vocabulary's mirror is `lib/src/model/vocabulary.dart`
