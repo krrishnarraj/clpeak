@@ -292,6 +292,9 @@ const char *const kFormEvidence[]   = {"model", "os", "characteristics", "batter
                                        "platform_role", "chassis", "device_tree", "default"};
 const char *const kPowerSources[]   = {"ac", "battery"};
 const char *const kBackendKinds[]   = {"gpu", "cpu", "ai"};
+const char *const kNativeApis[]     = {"vulkan", "metal", "d3d12", "d3d11", "opengl", "opengles",
+                                       "opencl", "level_zero", "cuda", "hip", "webgpu",
+                                       "native_cpu"};
 XPUPEAK_VOCAB_LIST(ProcessorKind, kProcessorKinds);
 XPUPEAK_VOCAB_LIST(PackageKind, kPackageKinds);
 XPUPEAK_VOCAB_LIST(LinkEvidence, kLinks);
@@ -307,6 +310,7 @@ XPUPEAK_VOCAB_LIST(FormFactorDetail, kFormDetails);
 XPUPEAK_VOCAB_LIST(FormFactorEvidence, kFormEvidence);
 XPUPEAK_VOCAB_LIST(PowerSource, kPowerSources);
 XPUPEAK_VOCAB_LIST(BackendKind, kBackendKinds);
+XPUPEAK_VOCAB_LIST(NativeApi, kNativeApis);
 
 // PCI vendor ids, and the ids Khronos assigns (VkVendorId, above 0xFFFF) to
 // vendors that have none.  Several ids can name one vendor.
@@ -513,6 +517,8 @@ const char *toString(PowerSource p) { return nameIn(kPowerSources, p); }
 bool fromString(const std::string &s, PowerSource &out) { return parseIn(kPowerSources, s, out); }
 const char *toString(BackendKind k) { return nameIn(kBackendKinds, k); }
 bool fromString(const std::string &s, BackendKind &out) { return parseIn(kBackendKinds, s, out); }
+const char *toString(NativeApi a) { return nameIn(kNativeApis, a); }
+bool fromString(const std::string &s, NativeApi &out) { return parseIn(kNativeApis, s, out); }
 
 bool vendorFromPciId(std::uint32_t id, Vendor &out)
 {

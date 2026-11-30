@@ -432,3 +432,13 @@ const powerSources = <String>['ac', 'battery'];
 /// What a backend reaches: the GPU compute APIs, the native CPU backend, the
 /// ML runtimes.  `portable` marks Vulkan, OpenCL, ONNX Runtime and WebGPU.
 const backendKinds = <String>['gpu', 'cpu', 'ai'];
+
+// ── Devices ────────────────────────────────────────────────────────────────
+
+/// The API a layered implementation runs on (`software.native_api`):
+/// KosmicKrisp's `metal`, wgpu-native's `vulkan`, a SYCL device's
+/// `level_zero`.
+const nativeApis = <String>[
+  'vulkan', 'metal', 'd3d12', 'd3d11', 'opengl', 'opengles', 'opencl',
+  'level_zero', 'cuda', 'hip', 'webgpu', 'native_cpu',
+];

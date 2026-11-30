@@ -359,6 +359,19 @@ bool        fromString(const std::string &s, BackendKind &out);
 BackendKind backendKind(Backend b);
 bool        backendPortable(Backend b);
 
+// ── Devices ────────────────────────────────────────────────────────────────
+//
+// The API a layered implementation runs on (`software.native_api`): Vulkan
+// on the Mac is KosmicKrisp or MoltenVK on `metal`, wgpu-native runs on
+// `vulkan`, `metal`, `d3d12` or `opengles`, a SYCL device on `level_zero`,
+// `opencl`, `cuda`, `hip` or `native_cpu`.
+enum class NativeApi : unsigned char {
+    Vulkan, Metal, D3d12, D3d11, Opengl, Opengles, Opencl, LevelZero, Cuda, Hip,
+    Webgpu, NativeCpu, COUNT
+};
+const char *toString(NativeApi a);
+bool        fromString(const std::string &s, NativeApi &out);
+
 } // namespace xpupeak
 
 #endif  // XPUPEAK_VOCABULARY_H
