@@ -138,7 +138,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0 # full history for git-describe versioning
 
@@ -354,7 +354,7 @@ jobs:
         run: cmake --build build --target xpupeak-gui-dmg
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: build/xpupeak-*.zip
@@ -366,7 +366,7 @@ jobs:
       # assets are unaffected -- the release job attaches the raw files.)
       - name: Upload DMG artifact
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}-dmg
           path: build/xpupeak-*.dmg
