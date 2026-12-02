@@ -228,9 +228,12 @@ class _PinnedService extends BenchmarkService {
   _PinnedService(RunHistoryStore history,
       {this.live = false,
       this.offer,
+      this.failure,
       RunDocument? doc})
       : _doc = doc ?? RunDocument(),
-        _pinnedCatalog = BackendCatalog.fromJson(_catalogJson),
+        _pinnedCatalog = failure != null
+            ? BackendCatalog(const [])
+            : BackendCatalog.fromJson(_catalogJson),
         super(_StubBindings(), history) {
     _pinnedConfig = RunConfig.allDevices(_pinnedCatalog);
   }
@@ -238,6 +241,7 @@ class _PinnedService extends BenchmarkService {
   bool live;
   bool cancellingRun = false;
   final ResumeOffer? offer;
+  final String? failure;
   final RunDocument _doc;
   final BackendCatalog _pinnedCatalog;
   late RunConfig _pinnedConfig;
@@ -251,6 +255,8 @@ class _PinnedService extends BenchmarkService {
   RunConfig get config => _pinnedConfig;
   @override
   bool get catalogReady => true;
+  @override
+  String? get catalogError => failure;
   @override
   bool get isLoadingCatalog => false;
   @override
@@ -525,6 +531,24 @@ void main() {
     await tester.pump();
     expect(service.starts, [RunPreset.full]);
     await _unmount(tester);
+  });
+
+  testWidgets('a failed device scan says why, not that nothing was found',
+      (tester) async {
+    for (final size in [_desktop, _phone]) {
+      final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
+          failure: 'The device scan crashed (signal 11, SIGSEGV)');
+      await _pump(tester, service, size: size);
+      expect(find.text("Couldn't detect devices"), findsOneWidget);
+      expect(
+          find.text('The device scan crashed (signal 11, SIGSEGV). '
+              'History still works.'),
+          findsOneWidget);
+      expect(find.text('No compute devices found'), findsNothing);
+      expect(find.text('Run benchmark'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    }
   });
 
   group('the live run', () {

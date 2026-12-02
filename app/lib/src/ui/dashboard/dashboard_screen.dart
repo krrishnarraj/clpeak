@@ -38,6 +38,14 @@ class DashboardScreen extends StatelessWidget {
           title: 'Detecting devices…',
           detail: 'Probing backends. The app is usable meanwhile.',
         )
+      else if (service.catalogError case final error?)
+        // The scan itself failed (the engine crashed, the library would not
+        // load): say why, since "no devices" would blame the hardware.
+        _Waiting(
+          title: "Couldn't detect devices",
+          detail: '${error.endsWith('.') ? error : '$error.'} '
+              'History still works.',
+        )
       else if (usable.isEmpty)
         const _Waiting(
           title: 'No compute devices found',
