@@ -233,6 +233,13 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
     desc.type = wgpuDeviceType(ai.adapterType);
     desc.software.nativeApi = webgpuNativeApi(ai.backendType);
     desc.software.driver = trimmed(wgpuToStdString(ai.description));
+    // wgpu-native has one GL backend and reports it as OpenGL whether the
+    // context is desktop GL or ES (Android's EGL is always ES).  Its
+    // description is the context's GL_VERSION, which on an ES context must
+    // begin "OpenGL ES" (the ES spec's glGetString), so that says which.
+    if (ai.backendType == WGPUBackendType_OpenGL &&
+        desc.software.driver.rfind("OpenGL ES", 0) == 0)
+      desc.software.nativeApi = xpupeak::toString(xpupeak::NativeApi::Opengles);
     const std::string arch = trimmed(wgpuToStdString(ai.architecture));
     if (!arch.empty())
       desc.properties.push_back({"Architecture", arch});
