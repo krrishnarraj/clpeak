@@ -44,10 +44,14 @@ bool MetalDevice::init(int devIndex)
     info.maxThreadsPerThreadgroup     = (uint32_t)impl->device.maxThreadsPerThreadgroup.width;
 
     // Probe Apple GPU family.  Apple7 = M1/A15 baseline for simdgroup_matrix;
-    // Apple9 = M3/A17 generation where the bf16 path lights up.
+    // Apple9 = M3/A17 generation where the bf16 path lights up.  The probe
+    // runs well past the newest family any SDK names (Apple10 = 1010) so a
+    // future GPU reports its own family: supportsFamily: answers NO for a
+    // value the OS doesn't know, and the Apple families stay below the Mac
+    // ones at 2001.
     info.appleFamily = 0;
     info.isAppleSilicon = false;
-    for (int f = 1; f <= 10; f++)
+    for (int f = 1; f <= 99; f++)
     {
         if ([impl->device supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + f - 1)])
         {

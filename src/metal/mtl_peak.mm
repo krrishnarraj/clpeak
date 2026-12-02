@@ -5,19 +5,20 @@
 #include <common/hardware_link.h>
 
 // The newest Metal the device supports, by its MTLGPUFamilyMetal<N> family:
-// "4", "3", or "" on an OS (or an SDK) that knows neither.
+// "4", "3", or "" on an OS that knows neither.  The families go by their
+// raw values (MTLGPUFamilyMetal3 = 5001, MTLGPUFamilyMetal4 = 5002) rather
+// than their names, so the build needs no SDK that declares them: no SDK
+// version macro says it does (iOS 26.x SDKs define __IPHONE_26_0 yet leave
+// MTLGPUFamilyMetal4 out), and the @available check is what keeps an older OS
+// from being asked.
 static std::string metalApiVersion(id<MTLDevice> device)
 {
-#if defined(__MAC_26_0) || defined(__IPHONE_26_0)
     if (@available(macOS 26.0, iOS 26.0, *))
-        if ([device supportsFamily:MTLGPUFamilyMetal4])
+        if ([device supportsFamily:(MTLGPUFamily)5002])
             return "4";
-#endif
-#if defined(__MAC_13_0) || defined(__IPHONE_16_0)
     if (@available(macOS 13.0, iOS 16.0, *))
-        if ([device supportsFamily:MTLGPUFamilyMetal3])
+        if ([device supportsFamily:(MTLGPUFamily)5001])
             return "3";
-#endif
     return "";
 }
 
