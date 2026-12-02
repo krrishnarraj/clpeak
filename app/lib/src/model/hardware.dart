@@ -57,7 +57,7 @@ class SystemInfo {
   });
 
   /// `mobile`, `laptop`, `desktop`, `server` -- or empty where the file
-  /// does not say; [effectiveFormFactor] is what a reader takes then.
+  /// does not say, which a reader takes as `desktop`.
   final String formFactor;
 
   /// `phone`, `tablet` or `embedded`, when known.
@@ -103,10 +103,6 @@ class SystemInfo {
   /// The binary's architecture: `arm64`, `x86_64`.
   final String arch;
   final int memoryBytes;
-
-  /// The form factor a reader takes: absent means desktop.
-  String get effectiveFormFactor =>
-      formFactor.isEmpty ? 'desktop' : formFactor;
 
   factory SystemInfo.fromJson(Object? json) {
     final m = _map(json);

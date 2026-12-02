@@ -579,11 +579,6 @@ class RunHistoryStore {
     return File(p.join(dir.path, summary.fileName));
   }
 
-  Future<bool> fileExists(String fileName) async {
-    final dir = await runsDirectory();
-    return File(p.join(dir.path, p.basename(fileName))).exists();
-  }
-
   Future<String> nextAvailableFileName(String desiredName) async {
     final dir = await runsDirectory();
     var base = p.basename(desiredName);
@@ -601,26 +596,15 @@ class RunHistoryStore {
     return candidate;
   }
 
-  /// Import a run document from outside the runs directory.
+  /// Import a run document from outside the runs directory, as text (an
+  /// `XFile` picked via `file_selector`, whose path may not be a normal
+  /// file).
   ///
   /// Validates the JSON, refuses a file clpeak 3.x wrote (its schema says
-  /// so) and any other `format_version`, copies the file into the
-  /// store and updates the index.  When [overwrite] is false and a file with
-  /// the same name already exists a [FileSystemException] is thrown so the
+  /// so) and any other `format_version`, writes it into the store as
+  /// [fileName] and updates the index.  When [overwrite] is false and a file
+  /// with that name already exists a [FileSystemException] is thrown so the
   /// caller can prompt the user (overwrite vs. rename).
-  Future<RunSummary> importExternalFile(
-    File sourceFile, {
-    String? targetFileName,
-    bool overwrite = false,
-  }) async {
-    final raw = await sourceFile.readAsString();
-    return importContent(raw,
-        fileName: targetFileName ?? p.basename(sourceFile.path),
-        overwrite: overwrite);
-  }
-
-  /// Import from an in-memory JSON string (e.g. an `XFile` picked via
-  /// `file_selector` where the path may not be a normal file).
   Future<RunSummary> importContent(
     String raw, {
     required String fileName,

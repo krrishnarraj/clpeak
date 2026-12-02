@@ -1,8 +1,8 @@
 /// Bringing saved runs into a compare (lib/src/model/compare.dart).  Every
 /// run a compare reads is one History holds: one this app ran, or a file
-/// from another machine that Import copied in (`importContent` /
-/// `importExternalFile`, which refuse what is not a format 4 result), so a
-/// run from anywhere is read the one way History reads its own.
+/// from another machine that Import copied in (`importContent`, which
+/// refuses what is not a format 4 result), so a run from anywhere is read
+/// the one way History reads its own.
 library;
 
 import '../model/compare.dart';

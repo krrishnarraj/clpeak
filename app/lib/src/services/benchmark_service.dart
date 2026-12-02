@@ -362,11 +362,6 @@ class BenchmarkService extends ChangeNotifier {
     unawaited(refreshResumeOffer());
   }
 
-  void applyPreset(RunPreset preset) {
-    _config = RunConfig.preset(preset, _catalog);
-    notifyListeners();
-  }
-
   /// Launch a run.  [verbose] passes `--verbose`, so the document written
   /// for history carries the debug-level diagnostics as well (see
   /// SettingsService.verbose) — a per-launch argument rather than run
