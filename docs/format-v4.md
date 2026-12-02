@@ -1296,12 +1296,22 @@ the measure keys both have.
   processor with no partner through it, is listed.
 - **Reading by reading.** Where a pair's processors are one model, the
   devices both runs saw on them compare reading by reading as well: one
-  machine before and after a driver update, say. A device is named by its
-  backend, its `name` and the occurrence of that name — its place among its
-  run's devices of that backend and name, from 0 in file order — and never
-  by its index, which a second card shifts; a reading by its test key
-  (`id@variant`) and its id. Nothing in a file says two runs are of one
-  machine (*One run, one record*), so one model is what a reader goes by.
+  machine before and after a driver update, a rebuild or another operating
+  system. Of the devices on the pair's processors, two are one device when
+  they are **described alike** — one `backend`, `platform` and `name`, and in
+  `software` one `implementation`, `native_api`, `provider` and
+  `accelerator`, whatever their versions — each of the first run's, in its
+  order, taking the first of the second's still free. Of those left, two are
+  one device when each is **the only one left** on its side of its
+  `backend`, `provider` and `accelerator`, whatever its driver calls it:
+  Mesa's `Intel(R) UHD Graphics 630 (CFL GT2)` is the Vulkan device Intel's
+  driver calls `Intel(R) UHD Graphics 630`. The rest are listed. Never by
+  index or place, which another card or platform shifts — under oneAPI's
+  environment, Intel's OpenCL runtime is listed ahead of PoCL on the same
+  CPU — and order decides only between two described alike. A reading is
+  named by its test key (`id@variant`) and its id. Nothing in a
+  file says two runs are of one machine (*One run, one record*), so one
+  model is what a reader goes by.
 
 ### Revisions
 

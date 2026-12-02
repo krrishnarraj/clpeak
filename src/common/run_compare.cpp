@@ -73,10 +73,76 @@ const TestResult *findTest(const DeviceResult &d, const std::string &key)
     return nullptr;
 }
 
-// A device's name across two runs: backend, name, occurrence.
-std::string deviceName(const CompareRun &run, const DeviceResult &d)
+// _describedAs: what two devices of two runs share when they are described
+// alike -- backend, platform, name, and the software path but its versions
+// and driver.
+std::string describedAs(const DeviceResult &d)
 {
-    return d.backend + '\0' + d.name + '\0' + std::to_string(run.occurrenceOf(d));
+    const SoftwareInfo &s = d.software;
+    return d.backend + '\0' + d.platform + '\0' + d.name + '\0' + s.implementation + '\0' +
+           s.nativeApi + '\0' + s.provider + '\0' + s.accelerator;
+}
+
+// _pathOf: what a device is a view through, whatever its driver -- its
+// backend and the path an ML runtime chose.
+std::string pathOf(const DeviceResult &d)
+{
+    return d.backend + '\0' + d.software.provider + '\0' + d.software.accelerator;
+}
+
+// _sameDevices: a's devices against b's, two processors' of one model.
+// Each of A's, in its order, with the first of B's still free described
+// alike; then, of those left, each that is the only one left of its path on
+// each side.  Never by place, which another card or platform shifts.
+struct SameDevices {
+    std::vector<std::pair<const DeviceResult *, const DeviceResult *>> both;   // A's order
+    std::vector<const DeviceResult *> onlyA, onlyB;                            // each its order
+};
+
+SameDevices sameDevices(const std::vector<const DeviceResult *> &a,
+                        const std::vector<const DeviceResult *> &b)
+{
+    std::map<const DeviceResult *, const DeviceResult *> partner;
+    std::vector<const DeviceResult *> freeB = b;
+    for (const DeviceResult *d : a)
+    {
+        const std::string described = describedAs(*d);
+        const auto it = std::find_if(freeB.begin(), freeB.end(), [&](const DeviceResult *x) {
+            return describedAs(*x) == described;
+        });
+        if (it == freeB.end()) continue;
+        partner[d] = *it;
+        freeB.erase(it);
+    }
+
+    std::vector<const DeviceResult *> leftA;
+    for (const DeviceResult *d : a)
+        if (!partner.count(d)) leftA.push_back(d);
+    const std::vector<const DeviceResult *> leftB = freeB;
+    const auto left = [](const std::vector<const DeviceResult *> &of, const std::string &path) {
+        std::vector<const DeviceResult *> out;
+        for (const DeviceResult *x : of)
+            if (pathOf(*x) == path) out.push_back(x);
+        return out;
+    };
+    for (const DeviceResult *d : leftA)
+    {
+        const std::string path = pathOf(*d);
+        const std::vector<const DeviceResult *> theirs = left(leftB, path);
+        if (left(leftA, path).size() != 1 || theirs.size() != 1) continue;
+        partner[d] = theirs.front();
+        freeB.erase(std::find(freeB.begin(), freeB.end(), theirs.front()));
+    }
+
+    SameDevices out;
+    for (const DeviceResult *d : a)
+    {
+        const auto it = partner.find(d);
+        if (it == partner.end()) out.onlyA.push_back(d);
+        else out.both.emplace_back(d, it->second);
+    }
+    out.onlyB = std::move(freeB);
+    return out;
 }
 
 int rowOrder(Category ca, const MeasureKey &ka, Category cb, const MeasureKey &kb)
@@ -553,27 +619,16 @@ PairCompare PairCompare::of(const CompareRun &runA, const ProcessorMeasures &a,
         });
 
     // One model on both sides: the devices both runs saw on it compare
-    // reading by reading too, named by backend, device name and occurrence.
+    // reading by reading too (sameDevices).
     out.modelA = processorModel(runA, a);
     out.modelB = processorModel(runB, b);
     if (out.modelA == out.modelB)
     {
-        std::vector<std::pair<std::string, const DeviceResult *>> rest;
-        for (const DeviceResult *d : b.devices) rest.emplace_back(deviceName(runB, *d), d);
-        for (const DeviceResult *d : a.devices)
-        {
-            const std::string name = deviceName(runA, *d);
-            const auto it = std::find_if(rest.begin(), rest.end(),
-                                         [&](const auto &r) { return r.first == name; });
-            if (it == rest.end())
-            {
-                out.devicesOnlyA.push_back(d);
-                continue;
-            }
-            out.devices.push_back(compareDevices(runA, *d, runB, *it->second));
-            rest.erase(it);
-        }
-        for (const auto &r : rest) out.devicesOnlyB.push_back(r.second);
+        SameDevices same = sameDevices(a.devices, b.devices);
+        for (const auto &[da, db] : same.both)
+            out.devices.push_back(compareDevices(runA, *da, runB, *db));
+        out.devicesOnlyA = std::move(same.onlyA);
+        out.devicesOnlyB = std::move(same.onlyB);
     }
     return out;
 }

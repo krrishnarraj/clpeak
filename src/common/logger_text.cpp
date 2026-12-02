@@ -842,6 +842,10 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
             if (onlyA || onlyB)
                 out << "   Readings only in this run: " << onlyA << "; only in the baseline: " << onlyB
                     << ".\n";
+            for (const xpupeak::DeviceCompare &d : p.devices)
+                if (d.renamed())
+                    out << "   " << d.a->backend << " " << d.a->name << " is the baseline's "
+                        << d.b->name << ".\n";
             for (const DeviceResult *d : p.devicesOnlyA)
                 out << "   Only this run saw " << d->backend << " " << d->name << ".\n";
             for (const DeviceResult *d : p.devicesOnlyB)

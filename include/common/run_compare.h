@@ -17,8 +17,8 @@
 // side's best with the backend that reached it, the ratio turned by
 // direction, and "method changed" where the two values are one backend's test
 // at two revisions; where the pair is one model, the devices both runs saw on
-// it reading by reading, named by backend, device name and that name's
-// occurrence, never by index.
+// it reading by reading -- described alike, or the only one left of its
+// backend and path on each side -- never by index or place.
 //
 // The app's compare (app/lib/src/model/compare.dart) is the other half of a
 // pair: the same pairs, the same verdicts, the same order.  Both stand on
@@ -51,9 +51,9 @@ struct CompareRun {
     RunMeasures        measures;
 
     // `device`'s place among this run's devices of its backend and name,
-    // from 0 in file order.  With the backend and the name, it names a
-    // device across two runs, where an index would not: a second card shifts
-    // every index after it, and MoltenVK lists one GPU twice.
+    // from 0 in file order: what tells two devices of one name apart in a
+    // report (MoltenVK lists one GPU twice).  It names no device across two
+    // runs, whose order need not agree (PairCompare::devices).
     int occurrenceOf(const DeviceResult &device) const;
 
 private:
@@ -150,12 +150,15 @@ struct ReadingCompare {
     Verdict      verdict;
 };
 
-// One device both runs saw on a processor of one model: one backend, one
-// device name, the same occurrence of it.  Reading by reading.
+// One device both runs saw on a processor of one model -- described alike,
+// or the only one left of its backend and path on each side, whatever its
+// driver calls it (docs/format-v4.md, Reading by reading).  Reading by
+// reading.
 struct DeviceCompare {
     const DeviceResult *a = nullptr;
     const DeviceResult *b = nullptr;
-    int occurrence = 0;
+    int occurrence = 0;                        // A's of its backend and name
+    bool renamed() const { return a->name != b->name; }
     std::vector<ReadingCompare> readings;      // A's order
     std::vector<CompareValue> onlyA, onlyB;
 };
@@ -177,7 +180,8 @@ struct PairCompare {
     std::vector<KeyCompare>      both;          // by category, then measureKeyOrder
     std::vector<MeasureRow>      onlyA, onlyB;  // the same order
     // Where the two are one model: each device both runs saw on it, in A's
-    // order, reading by reading, and the devices one side alone saw.
+    // order, reading by reading, and the devices of one side that are none
+    // of the other's.
     std::vector<DeviceCompare>       devices;
     std::vector<const DeviceResult *> devicesOnlyA, devicesOnlyB;
 

@@ -113,18 +113,23 @@ extension _Same on _CompareScreenState {
         top: 16,
         inset: wide));
 
-    // What one run alone has: a backend, or a device of one.
+    // What one run alone has: a backend, named whole, or a device of one --
+    // under its backend's tab, or under every tab where that backend, which
+    // both runs have, has none, so no device is ever out of sight.
+    bool shown(DeviceRun d) =>
+        d.backend == be ||
+        (!byBackend.containsKey(d.backend) && c.backends.contains(d.backend));
     final onlyA = [
       ...c.backendsOnlyA.map(backendName),
       for (final p in c.pairs)
         for (final d in p.devicesOnlyA)
-          if (d.backend == be) '${d.device} (${backendName(be)})',
+          if (shown(d)) '${d.device} (${backendName(d.backend)})',
     ];
     final onlyB = [
       ...c.backendsOnlyB.map(backendName),
       for (final p in c.pairs)
         for (final d in p.devicesOnlyB)
-          if (d.backend == be) '${d.device} (${backendName(be)})',
+          if (shown(d)) '${d.device} (${backendName(d.backend)})',
     ];
     if (onlyA.isNotEmpty || onlyB.isNotEmpty) {
       items.add(_Item(
@@ -168,6 +173,7 @@ extension _Same on _CompareScreenState {
               note: [
                 kindLabel(pair.a.kind),
                 if (platform.isNotEmpty && platform != be) platform,
+                if (device.renamed) '${device.b.device} in the $whenB run',
                 '${plural(device.readings.length, 'reading')} in both runs',
               ].join(' · '),
               level: 3,

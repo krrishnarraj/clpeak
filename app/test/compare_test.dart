@@ -487,7 +487,206 @@ void main() {
       });
     }
 
-    test('a device is named by backend, name and occurrence, not index', () {
+    /// One machine -- an i5-8500T (cpu0) and a UHD 630 (gpu0), identical in
+    /// every run -- and [devices] on it, in that order, each with one
+    /// reading.
+    String machine(List<Map<String, Object>> devices) => jsonEncode({
+          'schema': 'xpupeak/run',
+          'format_version': 4,
+          'processors': [
+            {
+              'id': 'cpu0',
+              'kind': 'cpu',
+              'vendor': 'intel',
+              'name': 'Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz',
+              'cores': 6,
+            },
+            {
+              'id': 'gpu0',
+              'kind': 'gpu',
+              'name': 'Intel(R) UHD Graphics 630',
+              'vendor_id': '8086',
+              'device_id': '3e92',
+              'integrated': false,
+            },
+          ],
+          'devices': [
+            for (final (i, d) in devices.indexed)
+              {
+                ...d,
+                'device_index': i,
+                'type': d['processor'] == 'cpu0' ? 'cpu' : 'gpu',
+                'tests': [
+                  {
+                    'id': 'single_precision_compute',
+                    'benchmark': 'single-precision-compute',
+                    'category': 'compute',
+                    'direction': 'higher_is_better',
+                    'quantity': 'flops',
+                    'unit': 'FLOPS',
+                    'metrics': [
+                      {'id': 'float', 'value': 1e11 * (i + 1)},
+                    ],
+                  },
+                ],
+              },
+          ],
+        });
+
+    /// A device of [machine]: [backend]'s view of [processor], named
+    /// [name], with its platform and software path.
+    Map<String, Object> view(String processor, String backend, String name,
+            {String? platform, Map<String, String> software = const {}}) =>
+        {
+          'backend': backend,
+          'name': name,
+          'processor': processor,
+          'platform': ?platform,
+          if (software.isNotEmpty) 'software': software,
+        };
+
+    /// A device both runs saw, as `backend: A's name = B's name` -- each
+    /// name with its platform and API where it has one.
+    String same(DeviceCompare d) {
+      String side(DeviceRun r) => [
+            r.device,
+            if (r.platform != r.backend) r.platform,
+            if (r.software.nativeApi.isNotEmpty) r.software.nativeApi,
+          ].join(' / ');
+      return '${d.backend}: ${side(d.a)} = ${side(d.b)}';
+    }
+
+    /// Every device both runs saw, and those of one alone, over every pair.
+    List<String> devices(RunCompare c) => [
+          for (final p in c.pairs) ...[
+            for (final d in p.devices) same(d),
+            for (final d in p.devicesOnlyA) 'only A: ${d.backend} ${d.device}',
+            for (final d in p.devicesOnlyB) 'only B: ${d.backend} ${d.device}',
+          ],
+        ];
+
+    test('another OS: the only view of a backend is one, whatever its name',
+        () {
+      // The OptiPlex 7060 under Windows, then Linux: Mesa calls the GPU
+      // what Intel's driver does not, WebGPU sits on D3D12 and then Vulkan,
+      // OpenVINO drops a word -- and Linux has llvmpipe besides.
+      const intel = 'Intel(R) UHD Graphics 630';
+      const mesa = 'Intel(R) UHD Graphics 630 (CFL GT2)';
+      const openvino = {'provider': 'OpenVINOExecutionProvider'};
+      final windows = machine([
+        view('gpu0', 'Vulkan', intel,
+            software: {'implementation': 'Intel Corporation'}),
+        view('gpu0', 'OpenCL', intel, platform: 'Intel(R) OpenCL HD Graphics'),
+        view('gpu0', 'WebGPU', intel, software: {'native_api': 'd3d12'}),
+        view('gpu0', 'ONNX', 'OpenVINO (Intel Corporation GPU)',
+            software: openvino),
+        view('cpu0', 'ONNX', 'OpenVINO (Intel CPU)', software: openvino),
+        view('cpu0', 'ONNX', 'ONNX Runtime CPU',
+            software: {'provider': 'CPUExecutionProvider'}),
+      ]);
+      final linux = machine([
+        view('gpu0', 'Vulkan', mesa,
+            software: {'implementation': 'Intel open-source Mesa driver'}),
+        view('cpu0', 'Vulkan', 'llvmpipe (LLVM 21.1.8, 256 bits)',
+            software: {'implementation': 'llvmpipe'}),
+        view('cpu0', 'OpenCL', 'Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz',
+            platform: 'Intel(R) OpenCL'),
+        view('gpu0', 'OpenCL', intel, platform: 'Intel(R) OpenCL Graphics'),
+        view('gpu0', 'WebGPU', mesa, software: {'native_api': 'vulkan'}),
+        view('gpu0', 'ONNX', 'OpenVINO (Intel GPU)', software: openvino),
+        view('cpu0', 'ONNX', 'OpenVINO (Intel CPU)', software: openvino),
+        view('cpu0', 'ONNX', 'ONNX Runtime CPU',
+            software: {'provider': 'CPUExecutionProvider'}),
+      ]);
+      final c = _compare(windows, linux);
+      expect(devices(c), [
+        'ONNX: OpenVINO (Intel CPU) = OpenVINO (Intel CPU)',
+        'ONNX: ONNX Runtime CPU = ONNX Runtime CPU',
+        'only B: Vulkan llvmpipe (LLVM 21.1.8, 256 bits)',
+        'only B: OpenCL Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz',
+        'Vulkan: $intel = $mesa',
+        'OpenCL: $intel / Intel(R) OpenCL HD Graphics = '
+            '$intel / Intel(R) OpenCL Graphics',
+        'WebGPU: $intel / d3d12 = $mesa / vulkan',
+        'ONNX: OpenVINO (Intel Corporation GPU) = OpenVINO (Intel GPU)',
+      ]);
+      final gpu = _pair(c, 'gpu0');
+      expect([for (final d in gpu.devices) d.renamed],
+          [true, false, true, true]);
+      // Each reading is set beside its own: Vulkan's against Vulkan's.
+      expect(gpu.devices.first.readings.single.a.value, 1e11);
+      expect(gpu.devices.first.readings.single.b.value, 1e11);
+    });
+
+    test('a platform listed ahead of another is no reason to cross them', () {
+      // sf1's CPU without oneAPI's environment and then with it, which
+      // lists Intel's OpenCL runtime ahead of PoCL; then the two swapped.
+      const cpu = 'AMD Ryzen Threadripper PRO 3955WX 16-Cores';
+      final intel = view('cpu0', 'OpenCL', cpu, platform: 'Intel(R) OpenCL');
+      final pocl = view('cpu0', 'OpenCL', 'cpu-haswell-$cpu',
+          platform: 'Portable Computing Language');
+      const poclSide = 'cpu-haswell-$cpu / Portable Computing Language';
+      const intelSide = '$cpu / Intel(R) OpenCL';
+      expect(devices(_compare(machine([pocl]), machine([intel, pocl]))), [
+        'OpenCL: $poclSide = $poclSide',
+        'only B: OpenCL $cpu',
+      ]);
+      final swapped = _compare(machine([intel, pocl]), machine([pocl, intel]));
+      expect(devices(swapped), [
+        'OpenCL: $intelSide = $intelSide',
+        'OpenCL: $poclSide = $poclSide',
+      ]);
+      // B against A pairs the same devices, turned round.
+      expect(devices(swapped.swapped()), [
+        'OpenCL: $poclSide = $poclSide',
+        'OpenCL: $intelSide = $intelSide',
+      ]);
+    });
+
+    test('two of one name are told apart by their software path', () {
+      // oneAPI reaches one GPU through Level Zero and through OpenCL, by one
+      // name, in either order.
+      const gpu = 'Intel(R) UHD Graphics 630';
+      Map<String, Object> sycl(String api) =>
+          view('gpu0', 'oneAPI', gpu, software: {'native_api': api});
+      final c = _compare(machine([sycl('level_zero'), sycl('opencl')]),
+          machine([sycl('opencl'), sycl('level_zero')]));
+      expect(devices(c), [
+        'oneAPI: $gpu / level_zero = $gpu / level_zero',
+        'oneAPI: $gpu / opencl = $gpu / opencl',
+      ]);
+    });
+
+    test('what nothing tells apart is listed, never guessed', () {
+      // One OpenCL platform on the GPU under Windows, two under Linux, each
+      // named otherwise: no device is described alike, and Linux has two
+      // left of one path -- so all three are listed.  And two execution
+      // providers are two paths, never one device.
+      final c = _compare(
+          machine([
+            view('gpu0', 'OpenCL', 'Intel(R) UHD Graphics 630',
+                platform: 'Intel(R) OpenCL HD Graphics'),
+            view('cpu0', 'ONNX', 'OpenVINO (Intel CPU)',
+                software: {'provider': 'OpenVINOExecutionProvider'}),
+          ]),
+          machine([
+            view('gpu0', 'OpenCL', 'Mesa Intel(R) UHD Graphics 630 (CFL GT2)',
+                platform: 'rusticl'),
+            view('gpu0', 'OpenCL', 'Intel(R) UHD Graphics 630',
+                platform: 'Intel(R) OpenCL Graphics'),
+            view('cpu0', 'ONNX', 'ONNX Runtime CPU',
+                software: {'provider': 'CPUExecutionProvider'}),
+          ]));
+      expect(devices(c), [
+        'only A: ONNX OpenVINO (Intel CPU)',
+        'only B: ONNX ONNX Runtime CPU',
+        'only A: OpenCL Intel(R) UHD Graphics 630',
+        'only B: OpenCL Mesa Intel(R) UHD Graphics 630 (CFL GT2)',
+        'only B: OpenCL Intel(R) UHD Graphics 630',
+      ]);
+    });
+
+    test('a device is not named by its index', () {
       // The RTX alone, then with an A380 enumerated before it: its index
       // moves from 0 to 1, and it is still the same device.
       const rtx = ('NVIDIA GeForce RTX 5060', '10de:2d05');
@@ -503,7 +702,8 @@ void main() {
       expect([d.a.index, d.b.index], [0, 1]);
       expect(d.readings.single.readingId, 'float4');
 
-      // One GPU listed twice by one backend: two occurrences of one name.
+      // One GPU listed twice by one backend, described alike: the two pair
+      // in order, and a screen numbers them by the occurrence of the name.
       final twice = gpus([rtx], twice: true);
       final p = _compare(twice, twice).pairs.single;
       expect([for (final x in p.devices) '${x.name} #${x.occurrence} ${x.b.index}'],

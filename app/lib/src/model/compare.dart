@@ -4,9 +4,10 @@
 /// What a compare says follows from what its two sides share:
 ///
 /// - **One processor model, seen by the same backends** -- one machine
-///   before and after a driver update: reading by reading, each device both
-///   runs saw on it named by backend, device name and that name's
-///   occurrence, then test key and reading id ([PairCompare.devices]).
+///   before and after a driver update, a rebuild or another OS: reading by
+///   reading, each device both runs saw on it -- described alike, or the
+///   only one left of its backend and path on each side -- then test key and
+///   reading id ([PairCompare.devices]).
 /// - **One processor, its backends against each other** -- one run:
 ///   [BackendCompare].
 /// - **Two processors** -- two runs, or two in one run: the measure keys
@@ -90,9 +91,9 @@ class CompareRun {
   Map<String, String> get declaredDims => document.meta?.dimKeys ?? const {};
 
   /// [device]'s place among this run's devices of its backend and name,
-  /// from 0 in file order.  With the backend and the name, it names a
-  /// device across two runs, where an index would not: a second card shifts
-  /// every index after it, and MoltenVK lists one GPU twice.
+  /// from 0 in file order: what tells a screen's two devices of one name
+  /// apart (MoltenVK lists one GPU twice).  It names no device across two
+  /// runs, whose order need not agree ([PairCompare.devices]).
   int occurrenceOf(DeviceRun device) => _occurrence[device] ?? 0;
 
   static Map<DeviceRun, int> _occurrencesOf(RunDocument doc) {
@@ -575,8 +576,9 @@ class ReadingCompare {
   String get readingId => a.metric.id;
 }
 
-/// One device both runs saw on a processor of one model: one backend, one
-/// device name, the same occurrence of it.  Reading by reading.
+/// One device both runs saw on a processor of one model -- described alike,
+/// or the only one left of its backend and path on each side, whatever its
+/// driver calls it ([PairCompare.devices]).  Reading by reading.
 class DeviceCompare {
   DeviceCompare._(this.a, this.b, this.occurrence, this.readings, this.onlyA,
       this.onlyB);
@@ -617,7 +619,8 @@ class DeviceCompare {
   final DeviceRun a;
   final DeviceRun b;
 
-  /// Which of its run's devices of this backend and name it is, from 0.
+  /// Which of A's devices of this backend and name it is, from 0: what a
+  /// screen numbers two of one name by.
   final int occurrence;
 
   /// The readings both measured, in A's order.
@@ -629,7 +632,12 @@ class DeviceCompare {
   final List<CompareValue> onlyB;
 
   String get backend => a.backend;
+
+  /// A's name for it.
   String get name => a.device;
+
+  /// The two runs name it differently: another driver, another OS.
+  bool get renamed => a.device != b.device;
 
   static bool _measured(MetricResult m) => m.isOk && m.value.isFinite;
 
@@ -646,6 +654,62 @@ class DeviceCompare {
 /// The backends of [devices], in their order.
 List<String> _backendsOf(Iterable<DeviceRun> devices) =>
     [...{for (final d in devices) d.backend}];
+
+/// What two devices of two runs share when they are described alike
+/// (docs/format-v4.md, Reading by reading): backend, platform, name, and
+/// the software path but its versions and driver.
+String _describedAs(DeviceRun d) => [
+      d.backend,
+      d.platform,
+      d.device,
+      d.software.implementation,
+      d.software.nativeApi,
+      d.software.provider,
+      d.software.accelerator,
+    ].join('\u0000');
+
+/// What a device is a view through, whatever its driver: its backend and
+/// the path an ML runtime chose -- every part of it the same under any OS.
+String _pathOf(DeviceRun d) => [
+      d.backend,
+      d.software.provider,
+      d.software.accelerator,
+    ].join('\u0000');
+
+/// [a]'s devices against [b]'s, two processors' of one model: each of A's,
+/// in its order, with the first of B's still free described alike; then,
+/// of those left, each that is the only one left of its path on each side.
+/// Never by place: another card or platform shifts it, and the two runs'
+/// orders need not agree.
+({
+  List<(DeviceRun, DeviceRun)> both,
+  List<DeviceRun> onlyA,
+  List<DeviceRun> onlyB,
+}) _sameDevices(List<DeviceRun> a, List<DeviceRun> b) {
+  final partner = <DeviceRun, DeviceRun>{};
+  final freeB = [...b];
+  for (final d in a) {
+    final i = freeB.indexWhere((x) => _describedAs(x) == _describedAs(d));
+    if (i >= 0) partner[d] = freeB.removeAt(i);
+  }
+  final leftA = [for (final d in a) if (!partner.containsKey(d)) d];
+  List<DeviceRun> left(List<DeviceRun> of, String path) =>
+      [for (final x in of) if (_pathOf(x) == path) x];
+  final leftB = [...freeB];
+  for (final d in leftA) {
+    final path = _pathOf(d);
+    final theirs = left(leftB, path);
+    if (left(leftA, path).length == 1 && theirs.length == 1) {
+      partner[d] = theirs.single;
+      freeB.remove(theirs.single);
+    }
+  }
+  return (
+    both: [for (final d in a) if (partner[d] case final p?) (d, p)],
+    onlyA: [for (final d in a) if (!partner.containsKey(d)) d],
+    onlyB: freeB,
+  );
+}
 
 /// [catalog]'s headlines either processor has -- over every backend, or
 /// through [backend] alone -- in the catalog's order.
@@ -735,25 +799,19 @@ class PairCompare {
     final backendsB = _backendsOf(b.devices);
 
     // One model on both sides: the devices both runs saw on it compare
-    // reading by reading too, named by backend, device name and occurrence.
+    // reading by reading too ([_sameDevices]).
     final modelA = processorModel(runA, a);
     final modelB = processorModel(runB, b);
     final devices = <DeviceCompare>[];
     final devicesOnlyA = <DeviceRun>[];
     final devicesOnlyB = <DeviceRun>[];
     if (modelA == modelB) {
-      String name(CompareRun run, DeviceRun d) =>
-          '${d.backend}\u0000${d.device}\u0000${run.occurrenceOf(d)}';
-      final rest = {for (final d in b.devices) name(runB, d): d};
-      for (final d in a.devices) {
-        final other = rest.remove(name(runA, d));
-        if (other == null) {
-          devicesOnlyA.add(d);
-        } else {
-          devices.add(DeviceCompare._of(runA, d, runB, other));
-        }
+      final same = _sameDevices(a.devices, b.devices);
+      for (final (da, db) in same.both) {
+        devices.add(DeviceCompare._of(runA, da, runB, db));
       }
-      devicesOnlyB.addAll(rest.values);
+      devicesOnlyA.addAll(same.onlyA);
+      devicesOnlyB.addAll(same.onlyB);
     }
 
     return PairCompare._(
@@ -818,8 +876,10 @@ class PairCompare {
   /// order, reading by reading.  Empty for two models.
   final List<DeviceCompare> devices;
 
-  /// Where the two are one model: the devices of one side the other did not
-  /// see (a backend only one run had).  Empty for two models.
+  /// Where the two are one model: the devices of one side that are none of
+  /// the other's -- a backend or a platform only one run had, or two left of
+  /// one path on a side with nothing to tell them apart.  Empty for two
+  /// models.
   final List<DeviceRun> devicesOnlyA;
   final List<DeviceRun> devicesOnlyB;
 
