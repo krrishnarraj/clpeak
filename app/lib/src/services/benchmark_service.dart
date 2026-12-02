@@ -9,10 +9,10 @@ import '../ffi/xpupeak_engine.dart';
 import '../ffi/xpupeak_events.dart';
 import '../ffi/xpupeak_runner.dart';
 import '../model/catalog.dart';
+import '../model/device_text.dart' show backendTitle;
 import '../model/run_config.dart';
 import '../model/run_document.dart';
 import '../model/run_summary.dart';
-import '../ui/common/format.dart' show backendName;
 import 'host_facts.dart';
 import 'process_exit.dart';
 import 'resume_offer.dart';
@@ -619,7 +619,7 @@ class BenchmarkService extends ChangeNotifier {
   String _pausedText() {
     final devices = _document.runs.length;
     final parts = [
-      if (currentBackend.isNotEmpty) backendName(currentBackend),
+      if (currentBackend.isNotEmpty) backendTitle(currentBackend),
       if (devices > 0 && _plannedDevices >= devices)
         'device $devices of $_plannedDevices',
       '$completedTests ${completedTests == 1 ? 'test' : 'tests'} done',

@@ -8,6 +8,7 @@ library;
 import 'dart:io' show Platform;
 
 import '../../model/compare.dart';
+import '../../model/device_text.dart';
 import '../../model/measures.dart';
 import '../../model/run_document.dart';
 import '../../model/run_summary.dart';
@@ -145,7 +146,7 @@ const _familyTitles = <String, String>{
 String headCaption(CompareValue v) {
   final dtype = v.measured?.dtype ?? '';
   final what = dtype.isNotEmpty ? dataTypeLabel(dtype) : wordsOf(v);
-  return [what, backendName(v.backend)].where((s) => s.isNotEmpty).join(' · ');
+  return [what, backendTitle(v.backend)].where((s) => s.isNotEmpty).join(' · ');
 }
 
 /// Two runs of one machine: whether a headline's two values are readings of
@@ -199,7 +200,7 @@ String wordsOf(CompareValue v) => v.label.join(' · ');
 /// Where a value came from: `CUDA · NVIDIA GeForce RTX 5060 · Tensor
 /// cores (WMMA / mma.sync) · nvfp4 2:4`.
 String sourceOf(CompareValue v) => [
-      backendName(v.backend),
+      backendTitle(v.backend),
       v.device.device,
       v.test.header.title.isNotEmpty ? v.test.header.title : v.test.key,
       v.metric.id,

@@ -1,7 +1,7 @@
 import '../model/catalog.dart';
+import '../model/device_text.dart' show backendTitle;
 import '../model/run_document.dart';
 import '../model/run_summary.dart';
-import '../ui/common/format.dart' show backendName;
 import 'run_history_store.dart';
 
 /// Whether a run that stopped before it finished can be continued -- `xpupeak
@@ -206,7 +206,7 @@ class ResumeOffer {
     if (log.lastTestTitle.isEmpty) return '';
     final backend = log.lastTestBackend.isEmpty
         ? ''
-        : '${backendName(log.lastTestBackend)} · ';
+        : '${backendTitle(log.lastTestBackend)} · ';
     return ' during $backend${log.lastTestTitle}';
   }
 

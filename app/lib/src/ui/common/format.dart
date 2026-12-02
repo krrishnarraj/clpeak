@@ -1,16 +1,10 @@
 /// Small shared formatting helpers, and the words every screen names a
-/// backend and a headline by.  The model keeps each word as the file
-/// spells it; these change only what people read.
+/// headline by.  The model keeps each word as the file spells it; these
+/// change only what people read.  A backend's name is the presenter's
+/// `backendTitle` (`model/device_text.dart`), which the CLI shares.
 library;
 
-import '../../model/device_text.dart';
 import '../../model/headlines.dart';
-
-/// A backend as people read it: `Core ML`, `ONNX Runtime` (the CLI's
-/// `--help` names), and every other as the file spells it -- the
-/// presenter's [backendTitle], which the CLI shares.  A key, a route or a
-/// `--devices` token keeps the file's word.
-String backendName(String backend) => backendTitle(backend);
 
 /// A card's capitals line from the presenter's words: `CPU · 10 cores` is
 /// `CPU · 10 CORES`.  An abbreviation's plural keeps its small `s` --

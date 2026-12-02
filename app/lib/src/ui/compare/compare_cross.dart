@@ -244,7 +244,7 @@ extension _Cross on _CompareScreenState {
           g,
           'measure',
           (r) => _keyRow(r, '$scope:${r.key.id}', rowsWide,
-              (v) => backendName(v.backend)),
+              (v) => backendTitle(v.backend)),
           (r) => '$scope:${r.key.id}',
         ));
       }
@@ -259,11 +259,11 @@ extension _Cross on _CompareScreenState {
       hasB: pair.onlyB.isNotEmpty,
       rowsA: () => [
         for (final r in pair.onlyA)
-          _onlyRow(r, rowsWide, backendName(r.best.backend)),
+          _onlyRow(r, rowsWide, backendTitle(r.best.backend)),
       ],
       rowsB: () => [
         for (final r in pair.onlyB)
-          _onlyRow(r, rowsWide, backendName(r.best.backend)),
+          _onlyRow(r, rowsWide, backendTitle(r.best.backend)),
       ],
     ));
     return items;
@@ -277,9 +277,9 @@ extension _Cross on _CompareScreenState {
 
     Widget onlyNotes() => _Notes(wide: wide, notes: [
           if (c.backendsOnlyA.isNotEmpty)
-            ('A', 'Only on $nameA: ${c.backendsOnlyA.map(backendName).join(', ')}'),
+            ('A', 'Only on $nameA: ${c.backendsOnlyA.map(backendTitle).join(', ')}'),
           if (c.backendsOnlyB.isNotEmpty)
-            ('B', 'Only on $nameB: ${c.backendsOnlyB.map(backendName).join(', ')}'),
+            ('B', 'Only on $nameB: ${c.backendsOnlyB.map(backendTitle).join(', ')}'),
         ]);
     final hasOnly = c.backendsOnlyA.isNotEmpty || c.backendsOnlyB.isNotEmpty;
 
@@ -313,7 +313,7 @@ extension _Cross on _CompareScreenState {
               }),
               tabs: [
                 for (final n in names)
-                  CTab(backendName(n),
+                  CTab(backendTitle(n),
                       count: '${countOf(n)}',
                       key: ValueKey('compare-backend:$n')),
               ],
@@ -350,7 +350,7 @@ extension _Cross on _CompareScreenState {
     if (shared.isEmpty) {
       items.add(_Item(
           (ctx) => CEmptyBox(
-              text: 'Nothing measured through ${backendName(be)} on a '
+              text: 'Nothing measured through ${backendTitle(be)} on a '
                   'processor of both runs.'),
           top: 14));
     } else {
@@ -369,7 +369,7 @@ extension _Cross on _CompareScreenState {
       if (x.both.isEmpty) {
         items.add(_Item(
             (ctx) => CEmptyBox(
-                text: 'Nothing both measured through ${backendName(be)}.'),
+                text: 'Nothing both measured through ${backendTitle(be)}.'),
             top: 16));
       } else {
         items.add(_columns('MEASURE', nameA, nameB,
@@ -386,7 +386,7 @@ extension _Cross on _CompareScreenState {
       }
       // A shared backend's devices no pair sets side by side through it.
       String alone(String name, CompareRun run, List<DeviceRun> devices) =>
-          '$name alone, through ${backendName(be)}: '
+          '$name alone, through ${backendTitle(be)}: '
           '${devices.map((d) => '${d.device} (${kindLabel(deviceKind(run, d))})').join(', ')}';
       final da = [for (final d in c.unpairedDevicesA) if (d.backend == be) d];
       final db = [for (final d in c.unpairedDevicesB) if (d.backend == be) d];
@@ -398,7 +398,7 @@ extension _Cross on _CompareScreenState {
                 ]),
             top: 14));
       }
-      final through = ', through ${backendName(be)}';
+      final through = ', through ${backendTitle(be)}';
       items.addAll(_folds(
         scope: scope,
         labelA: 'Only on $nameA$through',
@@ -760,7 +760,7 @@ class _BackendPeaks extends StatelessWidget {
     final t = CP.of(context);
     final name = t.body.copyWith(
         fontSize: wide ? 13.5 : 12.5, fontWeight: FontWeight.w700);
-    final title = Text('Peaks through ${backendName(backend)}',
+    final title = Text('Peaks through ${backendTitle(backend)}',
         style: t.h3.copyWith(fontSize: wide ? 16 : 15));
     final head = wide
         ? Wrap(
@@ -839,7 +839,7 @@ class _BackendPeaks extends StatelessWidget {
           head,
           const SizedBox(height: 12),
           if (headlines.isEmpty)
-            Text('No headline measured through ${backendName(backend)}.',
+            Text('No headline measured through ${backendTitle(backend)}.',
                 style: t.caption)
           else if (wide)
             _Grid(

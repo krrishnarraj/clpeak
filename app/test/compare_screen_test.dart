@@ -13,10 +13,10 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xpupeak/src/model/compare.dart';
+import 'package:xpupeak/src/model/device_text.dart';
 import 'package:xpupeak/src/model/headlines.dart';
 import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
-import 'package:xpupeak/src/ui/common/format.dart';
 import 'package:xpupeak/src/ui/common/kit.dart';
 import 'package:xpupeak/src/ui/compare/compare_screen.dart';
 import 'package:xpupeak/src/ui/compare/compare_words.dart';
@@ -99,13 +99,13 @@ void main() {
     final nameA = sideName(c.a), nameB = sideName(c.b);
     expect(
         find.text('Only on $nameA: '
-            '${c.backendsOnlyA.map(backendName).join(', ')}'),
+            '${c.backendsOnlyA.map(backendTitle).join(', ')}'),
         findsOneWidget);
     expect(
         find.text('Only on $nameB: '
-            '${c.backendsOnlyB.map(backendName).join(', ')}'),
+            '${c.backendsOnlyB.map(backendTitle).join(', ')}'),
         findsOneWidget);
-    expect(find.text('Peaks through ${backendName(c.backends.first)}'),
+    expect(find.text('Peaks through ${backendTitle(c.backends.first)}'),
         findsOneWidget);
     // The Threadripper's llvmpipe has no Vulkan partner on the M1 Pro.
     expect(find.textContaining('$nameB alone, through Vulkan: llvmpipe'),

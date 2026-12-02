@@ -198,7 +198,8 @@ String _runtimeTitle(String backend) => switch (backend) {
 }
 
 /// A backend's name as a person reads it: `Core ML`, `ONNX Runtime`; the
-/// document's own name for the rest.
+/// document's own name for the rest.  A key, a route or a `--devices` token
+/// keeps the document's word.
 String backendTitle(String backend) => switch (backend) {
       'CoreML' => 'Core ML',
       'ONNX' => 'ONNX Runtime',

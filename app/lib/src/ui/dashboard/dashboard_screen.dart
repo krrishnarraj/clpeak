@@ -1,13 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../model/device_text.dart';
 import '../../model/run_config.dart';
 import '../../services/benchmark_service.dart';
 import '../../services/resume_offer.dart';
 import '../../services/settings_service.dart';
 import '../../theme/xpupeak_theme.dart';
 import '../app.dart';
-import '../common/format.dart';
 import '../common/kit.dart';
 import '../results/results_screen.dart';
 import '../run_config/run_config_screen.dart';
@@ -360,7 +360,7 @@ class _DeviceLine extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(backendName(device.backend.name),
+          Text(backendTitle(device.backend.name),
               style: t.title.copyWith(fontSize: 14.5, color: h.tintInk)),
           // Wraps rather than ellipsizes: an implementation's version and
           // the API under it are the tail of the line, and what tells two

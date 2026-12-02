@@ -79,25 +79,6 @@ class TestResult {
   /// `unitsOf(peakMetric)`, not the test's: a FLOPS test whose one measured
   /// row counts OPS collapses to TOPS.
   double get peakValue => peakMetric?.value ?? 0;
-
-  /// How full to draw one reading's meter: its size relative to the largest
-  /// reading in the test, whichever direction is better.
-  ///
-  /// The meter is a picture of the number printed beside it and nothing more.
-  /// Scaling it by which reading is *best* instead was tried and is worse: on
-  /// a latency test it drew the shortest time as the longest bar, and a bar
-  /// next to a number is read as that number's size, so it looked simply
-  /// wrong.  Direction still decides what it should — which reading a
-  /// homogeneous test collapses to, and whether a `--compare` delta is
-  /// better or worse.
-  double barFraction(MetricResult m) {
-    if (!m.isOk) return 0;
-    final ok = okMetrics.map((x) => x.value).where((v) => v > 0).toList();
-    if (ok.isEmpty) return 0;
-    final largest = ok.reduce((a, b) => a > b ? a : b);
-    if (largest <= 0) return 0;
-    return (m.value / largest).clamp(0.0, 1.0);
-  }
 }
 
 class CategoryGroup {

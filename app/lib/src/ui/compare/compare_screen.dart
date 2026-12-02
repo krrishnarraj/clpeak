@@ -21,6 +21,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../model/compare.dart';
+import '../../model/device_text.dart';
 import '../../model/headlines.dart';
 import '../../model/measures.dart';
 import '../../model/run_document.dart';

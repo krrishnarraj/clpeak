@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../model/compare.dart';
+import '../../model/device_text.dart';
 import '../../model/headlines.dart';
 import '../../model/run_summary.dart';
 import '../../services/benchmark_service.dart';
@@ -613,7 +614,7 @@ class _Entry {
         ...r.devices,
       ].join('\n');
     }
-    return [log!.id, ...log!.backends.map(backendName), log!.lastTestTitle]
+    return [log!.id, ...log!.backends.map(backendTitle), log!.lastTestTitle]
         .join('\n');
   }
 }
@@ -1320,7 +1321,7 @@ class _CrashRow extends StatelessWidget {
                         runSpacing: 5,
                         children: [
                           for (final backend in log.backends)
-                            CTag(text: backendName(backend), upper: false),
+                            CTag(text: backendTitle(backend), upper: false),
                           if (log.verbose) const CTag(text: 'verbose'),
                         ],
                       ),

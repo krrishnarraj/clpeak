@@ -227,7 +227,7 @@ String flagshipLabel(ProcessorMeasures group) {
     final backend = group.devices.isEmpty ? '' : group.devices.first.backend;
     return backend.isEmpty
         ? kind
-        : '$kind · ${backendName(backend).toUpperCase()}';
+        : '$kind · ${backendTitle(backend).toUpperCase()}';
   }
   final label = processorLabel(p);
   return label.isEmpty ? kind : capitals(label);
@@ -298,7 +298,7 @@ class _Stat extends StatelessWidget {
     final via = v == null
         ? null
         : _ViaLink(
-            label: 'via ${backendName(v.best.backend)}',
+            label: 'via ${backendTitle(v.best.backend)}',
             hue: h,
             size: compact ? 12 : 13.5,
             onTap: onDevice == null ? null : () => onDevice!(v.best.device),
@@ -542,7 +542,7 @@ class BackendTiles extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(backendName(tiles[i].name),
+                            Text(backendTitle(tiles[i].name),
                                 style: t.title.copyWith(
                                     fontSize: 16, letterSpacing: -0.16)),
                             Text(tiles[i].line,
@@ -652,7 +652,7 @@ class _BackendTile extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(backendName(name),
+                      child: Text(backendTitle(name),
                           style: t.title
                               .copyWith(fontSize: 17, letterSpacing: -0.34)),
                     ),
@@ -865,7 +865,7 @@ class _HeadlineDialog extends StatelessWidget {
               Text(_words(best), style: t.body.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 10),
               Text(
-                'Measured through ${backendName(best.backend)} on '
+                'Measured through ${backendTitle(best.backend)} on '
                 '${best.device.device}: '
                 '${best.test.displayTitle}, reading '
                 '"${best.metric.displayLabel}"'
@@ -895,7 +895,7 @@ class _HeadlineDialog extends StatelessWidget {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(backendName(r.backend),
+                                    Text(backendTitle(r.backend),
                                         style: t.label.copyWith(fontSize: 13.5)),
                                     Text(_words(r),
                                         style: t.small.copyWith(color: t.muted)),

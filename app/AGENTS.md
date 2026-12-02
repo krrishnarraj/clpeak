@@ -328,8 +328,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   shows `BenchmarkService.savedDocument`, the file read back, since only it
   holds the hardware.  A file whose devices nothing linked is summarised
   device by device, and says so
-- A backend or a headline in words people read? → `backendName` (`Core
-  ML`, `ONNX Runtime`, the CLI's `--help` names) and `headlineLabel` in
+- A backend or a headline in words people read? → `backendTitle` (`Core
+  ML`, `ONNX Runtime`, the CLI's `--help` names) in
+  `lib/src/model/device_text.dart` and `headlineLabel` in
   `lib/src/ui/common/format.dart`, used wherever one is shown: results tabs,
   Summary, dashboard, custom run, live run, History, compare, the resume
   offer and the paused notification.  Keys, routes, `--devices` tokens and
@@ -370,10 +371,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   inferred — see `docs/format-v4.md`.
 - Meters beside readings? → none: the results screen prints each reading's
   number and marks a homogeneous test's best ("Best", `_BestBadge` in
-  `results_body.dart`).  `TestResult.barFraction` is still in the model,
-  read by no screen: a reading's size against the largest in its test,
-  whichever direction is better.  A meter that comes back draws that, with
-  the kit's `CMeter` -- a picture of the number beside it.  Scaling it by
+  `results_body.dart`).  A meter that comes back draws a reading's size
+  against the largest in its test, whichever direction is better, with the
+  kit's `CMeter` -- a picture of the number beside it.  Scaling it by
   which reading is *best* was tried and reverted: on a latency test it drew
   the shortest time as the longest bar.  `direction` decides which reading a homogeneous test
   collapses to and marks, and whether a `--compare` delta reads better or

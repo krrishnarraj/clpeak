@@ -105,7 +105,7 @@ extension _Same on _CompareScreenState {
               onSelected: (i) => _set(() => _backend = names[i]),
               tabs: [
                 for (final n in names)
-                  CTab(backendName(n),
+                  CTab(backendTitle(n),
                       count: '${countOf(n)}',
                       key: ValueKey('compare-backend:$n')),
               ],
@@ -120,16 +120,16 @@ extension _Same on _CompareScreenState {
         d.backend == be ||
         (!byBackend.containsKey(d.backend) && c.backends.contains(d.backend));
     final onlyA = [
-      ...c.backendsOnlyA.map(backendName),
+      ...c.backendsOnlyA.map(backendTitle),
       for (final p in c.pairs)
         for (final d in p.devicesOnlyA)
-          if (shown(d)) '${d.device} (${backendName(d.backend)})',
+          if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
     ];
     final onlyB = [
-      ...c.backendsOnlyB.map(backendName),
+      ...c.backendsOnlyB.map(backendTitle),
       for (final p in c.pairs)
         for (final d in p.devicesOnlyB)
-          if (shown(d)) '${d.device} (${backendName(d.backend)})',
+          if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
     ];
     if (onlyA.isNotEmpty || onlyB.isNotEmpty) {
       items.add(_Item(
