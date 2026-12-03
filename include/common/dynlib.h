@@ -5,7 +5,8 @@
 // libraries (cuBLASLt / hipBLASLt / rocBLAS, ONNX Runtime, LiteRT, WebGPU) load-on-
 // demand: the benchmark resolves their symbols at run time and skips
 // gracefully when the library is absent, so the shipped binary runs with only
-// the GPU driver present.
+// the GPU driver present.  The runtimes a person can choose keep that choice
+// in a RuntimeLibrary (common/runtime_library.h), built on this.
 //
 // There is deliberately no dynClose().  A library that loaded has run its
 // static constructors, and nothing portable says whether they can be undone.
@@ -47,6 +48,18 @@ bool sameModulePath(const std::string &a, const std::string &b);
 
 // Resolve a symbol; nullptr if missing.
 void *dynSym(void *lib, const char *name);
+
+// Resolve `name` into the function pointer `fn`, null if missing.  A missing
+// name is added to `missing`, when given, as a comma-separated list: how a
+// loader whose X-macro lists required and optional entry points (LiteRT's,
+// WebGPU's) reports every required one it lacks.
+template <typename Fn>
+void dynBind(void *lib, const char *name, Fn &fn, std::string *missing = nullptr)
+{
+  fn = reinterpret_cast<Fn>(dynSym(lib, name));
+  if (!fn && missing)
+    *missing += missing->empty() ? std::string(name) : std::string(", ") + name;
+}
 
 // Best-effort filesystem path a loaded handle came from (empty if unknown).
 // Uses GetModuleFileNameA on Windows and dladdr(anySymbol) on POSIX.

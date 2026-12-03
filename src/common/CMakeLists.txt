@@ -20,6 +20,7 @@ add_library(peak_common STATIC
     run_log.cpp
     run_host.cpp
     run_resume.cpp
+    runtime_library.cpp
     screen_hold.cpp
     thermal.cpp
     units.cpp

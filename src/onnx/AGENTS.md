@@ -41,7 +41,7 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | File | Purpose |
 |------|---------|
 | `onnx_peak.cpp` | `OnnxPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `kEpTable` -- the EP → display-name/type map -- and `onnxAvailableEps()`; `onnxDescribe()`, each device's description |
-| `onnx_runtime.{h,cpp}` | `ortRuntime()` -- dlopens the runtime and resolves the `OrtApi` table; the runtime setup, fixed for the process by the first runtime that loads: `onnxSetLibraryOverride()` (`--onnx-lib` / the FFI setter), `onnxSetWinml()`, `onnxPendingSetup()` (a choice waiting for the next start); `onnxLoadDiagnostic()`; `XPUPEAK_ONNX_STATIC` swaps the dlopen for a direct `OrtGetApiBase()` call on iOS |
+| `onnx_runtime.{h,cpp}` | `ortRuntime()` -- dlopens the runtime and resolves the `OrtApi` table; the runtime setup, fixed for the process by the first runtime that loads: `onnxSetLibraryOverride()` (`--onnx-lib` / the FFI setter, kept in an `xpupeak::RuntimeLibrary`), `onnxSetWinml()`, `onnxPendingSetup()` (a choice waiting for the next start); `onnxLoadDiagnostic()`; the Windows search (the runtime beside the Windows ML catalog, then the system's by absolute path); `XPUPEAK_ONNX_STATIC` swaps the dlopen for a direct `OrtGetApiBase()` call on iOS |
 | `onnx_session.{h,cpp}` | `onnxEnv()`, `onnxCreateSession()` (its flags are documented in the header), `onnxStatusText()`; per-EP options (`appendProvider()`, `genericEpOptions()`), the CPU-fallback guard and the placement guard; `onnxDeviceLost()` / `onnxFailureStatus()`; `onnxProviderFenceReason()`; `onnxNonFiniteReason()`; `onnxHeldBytes()`; `onnxCollectExecutedOps()` and the fusion judgement (`onnxOpsRanQuantizedMatMul()`); `onnxDtypeUnsupportedReason()` |
 | `onnx_threads.{h,cpp}` | `OnnxCallerPin` -- on a CPU provider, the thread that calls `Run()` pinned to the CPUs ONNX Runtime's intra-op pool leaves free |
 | `onnx_coreml_plan.{h,cpp}` | The CoreML provider's compute plan, parsed from the lines it logs under `ProfileComputePlan=1`, and the 5%-of-cost judgement; pure string handling, no Apple headers |
@@ -100,8 +100,10 @@ than `kMinApiVersion`.
 the C ABI (the GUI's settings screen), then the platform's conventional
 names.  A named library is authoritative: if it will not load, the backend
 reports itself unavailable rather than falling through to whatever else is
-installed.  `onnxLoadDiagnostic()` carries the reason and
-`onnxRuntimeStatus()` packages it for a UI.
+installed.  The LiteRT and WebGPU backends choose theirs the same way,
+through the same `xpupeak::RuntimeLibrary` (`include/common/runtime_library.h`).
+`onnxLoadDiagnostic()` carries the reason and `onnxRuntimeStatus()` packages
+it for a UI.
 
 **One runtime setup per process.**  The library, the Windows ML switch and
 the Windows ML folder are one setup: the catalog's folder can choose the

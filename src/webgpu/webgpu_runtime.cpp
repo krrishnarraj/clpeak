@@ -6,38 +6,34 @@
 #include <common/dynlib.h>
 #include <common/json_writer.h>
 #include <common/options.h>
+#include <common/runtime_library.h>
 
 #include <atomic>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
 
 static std::mutex g_mutex;
+// The runtime webgpuRuntime() hands out: written by the first successful
+// load and never again.
 static WebgpuRuntime g_rt;
-static bool g_loaded = false;
-static bool g_attempted = false;
-static std::string g_loadError;
-// --webgpu-lib / xpupeak_set_webgpu_library: what was last asked for, and
-// what is in effect -- the same until a runtime has loaded, fixed after.
-static std::string g_requested;
-static std::string g_override;
+// --webgpu-lib / xpupeak_set_webgpu_library, fixed by the first library
+// that loads (common/runtime_library.h).
+static xpupeak::RuntimeLibrary g_lib;
 
 static bool resolveApi(void *lib, WebgpuRuntime &rt, const char *what)
 {
   WebgpuApi &api = rt.api;
   std::string missing;
-#define XPUPEAK_WEBGPU_RESOLVE_REQ(name)                                      \
-  api.name = reinterpret_cast<decltype(&::name)>(xpupeak::dynSym(lib, #name)); \
-  if (!api.name)                                                              \
-    missing += missing.empty() ? #name : std::string(", ") + #name;
+#define XPUPEAK_WEBGPU_RESOLVE_REQ(name) xpupeak::dynBind(lib, #name, api.name, &missing);
   XPUPEAK_WEBGPU_REQUIRED(XPUPEAK_WEBGPU_RESOLVE_REQ)
 #undef XPUPEAK_WEBGPU_RESOLVE_REQ
-#define XPUPEAK_WEBGPU_RESOLVE_OPT(name) \
-  api.name = reinterpret_cast<decltype(&::name)>(xpupeak::dynSym(lib, #name));
+#define XPUPEAK_WEBGPU_RESOLVE_OPT(name) xpupeak::dynBind(lib, #name, api.name);
   XPUPEAK_WEBGPU_OPTIONAL(XPUPEAK_WEBGPU_RESOLVE_OPT)
 #undef XPUPEAK_WEBGPU_RESOLVE_OPT
   // wgpu-native (known by its own wgpuGetVersion) aborts the process on parts
@@ -59,98 +55,59 @@ static bool resolveApi(void *lib, WebgpuRuntime &rt, const char *what)
   }
   if (!missing.empty())
   {
-    g_loadError = std::string(what) + " lacks " + missing +
-                  " -- not a compatible WebGPU (webgpu.h) runtime";
+    g_lib.fail(std::string(what) + " lacks " + missing +
+               " -- not a compatible WebGPU (webgpu.h) runtime");
     return false;
   }
   return true;
 }
 
+// The default search: a generic libwebgpu first, then known webgpu.h
+// implementations (wgpu-native, Dawn).  Any other implementation can be
+// chosen with --webgpu-lib.
+static std::vector<std::string> defaultSearch()
+{
+#if defined(_WIN32)
+  return {"webgpu.dll", "libwebgpu.dll", "wgpu_native.dll", "webgpu_dawn.dll",
+          "libwebgpu_dawn.dll"};
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+  // iOS: the app's Frameworks directory, where the Runner's embed phase puts
+  // wgpu-native (tools/build_ios_native.sh stages it).  Nothing outside the
+  // signed bundle would load, so this is the whole list.
+  return {"@executable_path/Frameworks/libwgpu_native.dylib"};
+#elif defined(__APPLE__)
+  return xpupeak::macLibrarySearch(
+      {"libwebgpu.dylib", "libwgpu_native.dylib", "libwebgpu_dawn.dylib"});
+#else
+  // Android: the bare soname resolves out of the APK's lib dir, where
+  // wgpu-native is when tools/fetch_android_libs.sh staged it.
+  return {"libwebgpu.so", "libwgpu_native.so", "libwebgpu_dawn.so"};
+#endif
+}
+
 static void loadRuntime()
 {
-  const char *named = g_override.empty() ? nullptr : g_override.c_str();
-  const std::string absNamed =
-      named ? xpupeak::absoluteModulePath(named) : std::string();
-
-  void *lib = nullptr;
-  if (named)
-  {
-    lib = xpupeak::dynOpen({absNamed.c_str()});
-    if (!lib)
-      g_loadError = std::string("could not load WebGPU library from '") + absNamed + "'";
-  }
-  else
-  {
-    // Check a generic libwebgpu soname first, then known webgpu.h
-    // implementations (e.g., wgpu-native, Dawn).  Any other implementation can
-    // be selected explicitly via --webgpu-lib.
-    lib = xpupeak::dynOpen({
-#if defined(_WIN32)
-        "webgpu.dll",
-        "libwebgpu.dll",
-        "wgpu_native.dll",
-        "webgpu_dawn.dll",
-        "libwebgpu_dawn.dll",
-#elif defined(__APPLE__) && TARGET_OS_IPHONE
-        // iOS: the app's Frameworks directory, where the Runner's embed phase
-        // puts wgpu-native (tools/build_ios_native.sh stages it).  Nothing
-        // outside the signed bundle would load, so this is the whole list.
-        "@executable_path/Frameworks/libwgpu_native.dylib",
-#elif defined(__APPLE__)
-        "libwebgpu.dylib",
-        "@executable_path/libwebgpu.dylib",
-        "@loader_path/libwebgpu.dylib",
-        "/opt/homebrew/lib/libwebgpu.dylib",
-        "/usr/local/lib/libwebgpu.dylib",
-        "libwgpu_native.dylib",
-        "@executable_path/libwgpu_native.dylib",
-        "@loader_path/libwgpu_native.dylib",
-        "/opt/homebrew/lib/libwgpu_native.dylib",
-        "/usr/local/lib/libwgpu_native.dylib",
-        "libwebgpu_dawn.dylib",
-        "@executable_path/libwebgpu_dawn.dylib",
-        "@loader_path/libwebgpu_dawn.dylib",
-        "/opt/homebrew/lib/libwebgpu_dawn.dylib",
-        "/usr/local/lib/libwebgpu_dawn.dylib",
-#else
-        // Android: the bare soname resolves out of the APK's lib dir, where
-        // wgpu-native is when tools/fetch_android_libs.sh staged it.
-        "libwebgpu.so",
-        "libwgpu_native.so",
-        "libwebgpu_dawn.so",
-#endif
-    });
-    if (!lib)
-      g_loadError = "WebGPU library not found";
-  }
+  void *lib = g_lib.open("WebGPU library", defaultSearch(), "WebGPU library not found");
   if (!lib)
     return;
 
   WebgpuRuntime cur;
-  if (!resolveApi(lib, cur, named ? named : "WebGPU library"))
+  const std::string &named = g_lib.active();
+  if (!resolveApi(lib, cur, named.empty() ? "WebGPU library" : named.c_str()))
     return;
 
   cur.lib = lib;
-  cur.path = named ? absNamed
-                   : xpupeak::dynPath(lib, reinterpret_cast<void *>(cur.api.wgpuCreateInstance));
+  cur.path = g_lib.pathOf(lib, reinterpret_cast<void *>(cur.api.wgpuCreateInstance));
 
   // Deliberately never dlclosed: see include/common/dynlib.h.
   g_rt = cur;
-  g_loaded = true;
+  g_lib.adopt(cur.path);
 }
 
 void webgpuSetLibraryOverride(const std::string &path)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_requested = path;
-  // Once a runtime has loaded, the choice waits for the next start
-  // (webgpuRuntimeStatus().pending); until then it applies at the next
-  // webgpuRuntime().
-  if (g_loaded || path == g_override)
-    return;
-  g_override = path;
-  g_attempted = false;
-  g_loadError.clear();
+  g_lib.choose(path);
 }
 
 WebgpuRuntimeStatus webgpuRuntimeStatus()
@@ -170,13 +127,10 @@ WebgpuRuntimeStatus webgpuRuntimeStatus()
       st.error = "WebGPU library not found";
   }
   std::lock_guard<std::mutex> lock(g_mutex);
-  // The loaded file named by another spelling -- or named now, where the
-  // default search found it -- is no change.
-  if (g_loaded && g_requested != g_override &&
-      !(!g_requested.empty() && xpupeak::sameModulePath(g_requested, g_rt.path)))
+  if (g_lib.pending())
   {
     st.pending = true;
-    st.pendingPath = g_requested;
+    st.pendingPath = g_lib.requested();
   }
   return st;
 }
@@ -206,18 +160,13 @@ void WebgpuPeak::writeRuntimeStatus(JsonWriter &w)
 std::string webgpuLoadDiagnostic()
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  return g_loadError;
+  return g_lib.error();
 }
 
 const WebgpuRuntime *webgpuRuntime()
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  if (!g_attempted)
-  {
-    g_attempted = true;
-    loadRuntime();
-  }
-  return g_loaded ? &g_rt : nullptr;
+  return g_lib.load(loadRuntime) ? &g_rt : nullptr;
 }
 
 bool wgpuWaitOne(const WebgpuRuntime &rt, WGPUInstance inst, bool timedWaitAny,

@@ -4,11 +4,13 @@
 
 #include <common/common.h>
 #include <common/dynlib.h>
+#include <common/runtime_library.h>
 
 #include <filesystem>
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #include "litert/c/internal/litert_runtime_c_api.h"   // LITERT_RUNTIME_ABI_VERSION
 
@@ -21,13 +23,9 @@ static std::mutex g_mutex;
 // load and never again, since the library is fixed for the process from
 // then on (litert_runtime.h).
 static LitertRuntime g_rt;
-static bool g_loaded = false;
-static bool g_attempted = false;
-static std::string g_loadError;
-// --litert-lib / xpupeak_set_litert_library: what was last asked for, and
-// what is in effect -- the same until a runtime has loaded, fixed after.
-static std::string g_requested;
-static std::string g_override;
+// --litert-lib / xpupeak_set_litert_library, fixed by the first library
+// that loads (common/runtime_library.h).
+static xpupeak::RuntimeLibrary g_lib;
 static std::string g_npuDir;     // --litert-npu-dir
 static std::string g_npuStage;   // xpupeak_set_litert_npu_stage_dir (Android)
 static std::string g_npuResolved; // the vendor directory staged there, if any
@@ -43,72 +41,46 @@ static std::string dirOf(const std::string &path)
 static bool resolveApi(void *lib, LitertApi &api, const char *what)
 {
   std::string missing;
-#define XPUPEAK_LITERT_RESOLVE_REQ(name)                                       \
-  api.name = reinterpret_cast<decltype(&::name)>(xpupeak::dynSym(lib, #name));  \
-  if (!api.name)                                                              \
-    missing += missing.empty() ? #name : std::string(", ") + #name;
+#define XPUPEAK_LITERT_RESOLVE_REQ(name) xpupeak::dynBind(lib, #name, api.name, &missing);
   XPUPEAK_LITERT_REQUIRED(XPUPEAK_LITERT_RESOLVE_REQ)
 #undef XPUPEAK_LITERT_RESOLVE_REQ
-#define XPUPEAK_LITERT_RESOLVE_OPT(name)                                       \
-  api.name = reinterpret_cast<decltype(&::name)>(xpupeak::dynSym(lib, #name));
+#define XPUPEAK_LITERT_RESOLVE_OPT(name) xpupeak::dynBind(lib, #name, api.name);
   XPUPEAK_LITERT_OPTIONAL(XPUPEAK_LITERT_RESOLVE_OPT)
 #undef XPUPEAK_LITERT_RESOLVE_OPT
   if (!missing.empty())
   {
-    g_loadError = std::string(what) + " lacks " + missing +
-                  " -- not a LiteRT runtime this build can drive (compiled "
-                  "against ABI " LITERT_RUNTIME_ABI_VERSION ")";
+    g_lib.fail(std::string(what) + " lacks " + missing +
+               " -- not a LiteRT runtime this build can drive (compiled "
+               "against ABI " LITERT_RUNTIME_ABI_VERSION ")");
     return false;
   }
   return true;
 }
 
+// The default search: the platform's conventional names.
+static std::vector<std::string> defaultSearch()
+{
+#if defined(_WIN32)
+  return {"libLiteRt.dll", "LiteRt.dll"};
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+  // iOS: the app's Frameworks directory, where the Runner's embed phase puts
+  // Google's libLiteRt.dylib next to its Metal accelerator
+  // (tools/build_ios_native.sh stages both).  dyld expands @executable_path
+  // in a dlopen path, and dladdr in loadRuntime() turns it into the real
+  // directory the accelerator is then searched in.  Nothing outside the
+  // signed bundle would load, so this is the whole list.
+  return {"@executable_path/Frameworks/libLiteRt.dylib"};
+#elif defined(__APPLE__)
+  return xpupeak::macLibrarySearch({"libLiteRt.dylib"});
+#else
+  // Android: the bare soname resolves out of the APK's lib dir.
+  return {"libLiteRt.so"};
+#endif
+}
+
 static void loadRuntime()
 {
-  // A library the user named is the library to measure, and nothing else
-  // will do: falling through to whatever else is installed would report one
-  // runtime's numbers under another's name.  Absolute before the loader
-  // sees it: a relative module path finds the file itself but not the
-  // sibling libraries beside it (see xpupeak::absoluteModulePath).
-  const char *named = g_override.empty() ? nullptr : g_override.c_str();
-  const std::string absNamed =
-      named ? xpupeak::absoluteModulePath(named) : std::string();
-
-  void *lib = nullptr;
-  if (named)
-  {
-    lib = xpupeak::dynOpen({absNamed.c_str()});
-    if (!lib)
-      g_loadError = std::string("could not load LiteRT from '") + absNamed + "'";
-  }
-  else
-  {
-    lib = xpupeak::dynOpen({
-#if defined(_WIN32)
-        "libLiteRt.dll",
-        "LiteRt.dll",
-#elif defined(__APPLE__) && TARGET_OS_IPHONE
-        // iOS: the app's Frameworks directory, where the Runner's embed phase
-        // puts Google's libLiteRt.dylib next to its Metal accelerator
-        // (tools/build_ios_native.sh stages both).  dyld expands
-        // @executable_path in a dlopen path, and dladdr below turns it into
-        // the real directory the accelerator is then searched in.  Nothing
-        // outside the signed bundle would load, so this is the whole list.
-        "@executable_path/Frameworks/libLiteRt.dylib",
-#elif defined(__APPLE__)
-        "libLiteRt.dylib",
-        "@executable_path/libLiteRt.dylib",
-        "@loader_path/libLiteRt.dylib",
-        "/opt/homebrew/lib/libLiteRt.dylib",
-        "/usr/local/lib/libLiteRt.dylib",
-#else
-        // Android: the bare soname resolves out of the APK's lib dir.
-        "libLiteRt.so",
-#endif
-    });
-    if (!lib)
-      g_loadError = "LiteRT library (libLiteRt) not found";
-  }
+  void *lib = g_lib.open("LiteRT", defaultSearch(), "LiteRT library (libLiteRt) not found");
   if (!lib)
     return;
 
@@ -118,11 +90,12 @@ static void loadRuntime()
   // and took the process down at exit through the static destructors it had
   // registered and could not retire.
   LitertRuntime cur;
-  if (!resolveApi(lib, cur.api, named ? named : "libLiteRt"))
+  const std::string &named = g_lib.active();
+  if (!resolveApi(lib, cur.api, named.empty() ? "libLiteRt" : named.c_str()))
     return;
 
   cur.lib = lib;
-  cur.path = named ? absNamed : xpupeak::dynPath(lib, reinterpret_cast<void *>(cur.api.LiteRtCreateEnvironment));
+  cur.path = g_lib.pathOf(lib, reinterpret_cast<void *>(cur.api.LiteRtCreateEnvironment));
   cur.libraryDir = dirOf(cur.path);
   cur.abi11 = cur.api.LiteRtCompiledModelIsNonCpuFullyAccelerated != nullptr;
   cur.abiVersion = cur.abi11 ? "1.1.0" : "1.0.0";
@@ -130,33 +103,21 @@ static void loadRuntime()
   // Deliberately never dlclosed: see the header.  The library is fixed from
   // here on.
   g_rt = cur;
-  g_loaded = true;
+  g_lib.adopt(cur.path);
 }
 
 void litertSetLibraryOverride(const std::string &path)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_requested = path;
-  // Once a runtime has loaded, the choice waits for the next start
-  // (litertPendingLibrary); until then it applies at the next
-  // litertRuntime(), however many attempts that takes.
-  if (g_loaded || path == g_override)
-    return;
-  g_override = path;
-  g_attempted = false;
-  g_loadError.clear();
+  g_lib.choose(path);
 }
 
 bool litertPendingLibrary(std::string &path)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  if (!g_loaded || g_requested == g_override)
+  if (!g_lib.pending())
     return false;
-  // The loaded file named by another spelling -- or named now, where the
-  // default search found it -- is no change.
-  if (!g_requested.empty() && xpupeak::sameModulePath(g_requested, g_rt.path))
-    return false;
-  path = g_requested;
+  path = g_lib.requested();
   return true;
 }
 
@@ -208,24 +169,19 @@ std::string litertNpuDir()
     return g_npuDir;
   if (!g_npuResolved.empty())
     return g_npuResolved;
-  return g_loaded ? g_rt.libraryDir : std::string();
+  return g_lib.loaded() ? g_rt.libraryDir : std::string();
 }
 
 const LitertRuntime *litertRuntime()
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  if (!g_attempted)
-  {
-    g_attempted = true;
-    loadRuntime();
-  }
-  return g_loaded ? &g_rt : nullptr;
+  return g_lib.load(loadRuntime) ? &g_rt : nullptr;
 }
 
 std::string litertLoadDiagnostic()
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  return g_loadError;
+  return g_lib.error();
 }
 
 std::string litertStatusText(const LitertRuntime &rt, LiteRtStatus st)

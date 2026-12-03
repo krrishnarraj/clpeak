@@ -4,6 +4,7 @@
 
 #include <common/common.h>
 #include <common/dynlib.h>
+#include <common/runtime_library.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -22,22 +23,21 @@
 static const uint32_t kMinApiVersion = 17;  // ONNX Runtime 1.17 (2024)
 
 static std::mutex g_mutex;
-static bool       g_attempted = false;  // a failed search is not retried
-static std::string g_loadError;         // why the last attempt failed
 
 // The runtime ortRuntime() hands out, once one has loaded.  Written by the
 // first successful load and never again: from then on the setup is fixed
 // (onnx_runtime.h), so a pointer to it stays valid and unchanged for the
 // life of the process.
-static OrtRuntime g_loaded;
-static const OrtRuntime *g_rt = nullptr;
+static OrtRuntime g_rt;
 
-// The runtime setup (onnx_runtime.h): what was last asked for, and what is
-// in effect -- the same until a runtime has loaded (g_rt), `active` frozen
-// after.  The library is ignored on a statically linked build.
+// The runtime setup (onnx_runtime.h).  The library: --onnx-lib or the FFI
+// setter, fixed by the first runtime that loads (common/runtime_library.h),
+// and never chosen on a statically linked build.
+static xpupeak::RuntimeLibrary g_lib;
+// The Windows ML catalog: what was last asked for, and what is in effect --
+// the same until a runtime has loaded, `active` frozen after.
 struct Setup
 {
-  std::string library;
   bool winml = false;
   std::string winmlPath;
 };
@@ -50,15 +50,14 @@ void onnxSetWinml(bool enabled, const std::string &path)
   std::lock_guard<std::mutex> lock(g_mutex);
   g_requested.winml     = enabled;
   g_requested.winmlPath = path;
-  if (g_rt || (g_active.winml == enabled && g_active.winmlPath == path))
+  if (g_lib.loaded() || (g_active.winml == enabled && g_active.winmlPath == path))
     return;
   g_active.winml     = enabled;
   g_active.winmlPath = path;
   g_winmlGeneration++;
   // The catalog's directory steers the default search (winmlDefaultRuntime),
   // so a runtime that did not load may load now: look again.
-  g_attempted = false;
-  g_loadError.clear();
+  g_lib.retry();
 }
 
 bool onnxWinmlEnabled()
@@ -165,9 +164,9 @@ static bool adoptApiBase(const OrtApiBase *base, OrtRuntime &out)
   }
   if (!api)
   {
-    g_loadError = "onnxruntime " + std::string(base->GetVersionString()) +
-                  " exposes no OrtApi in [" + std::to_string(kMinApiVersion) +
-                  ", " + std::to_string((unsigned)ORT_API_VERSION) + "]";
+    g_lib.fail("onnxruntime " + std::string(base->GetVersionString()) +
+               " exposes no OrtApi in [" + std::to_string(kMinApiVersion) + ", " +
+               std::to_string((unsigned)ORT_API_VERSION) + "]");
     return false;
   }
 
@@ -184,10 +183,10 @@ static bool adoptApiBase(const OrtApiBase *base, OrtRuntime &out)
 // is no library to name.
 static void loadRuntime()
 {
-  if (adoptApiBase(OrtGetApiBase(), g_loaded))
-    g_rt = &g_loaded;
+  if (adoptApiBase(OrtGetApiBase(), g_rt))
+    g_lib.adopt(g_rt.path);
   else
-    g_loadError = "the linked-in ONNX Runtime exposes no usable OrtApi";
+    g_lib.fail("the linked-in ONNX Runtime exposes no usable OrtApi");
 }
 
 void onnxSetLibraryOverride(const std::string &) {}
@@ -243,42 +242,23 @@ static bool opened(void *lib)
 
 static void loadRuntime()
 {
-  // A library the user named -- by --onnx-lib or by the FFI setter -- is the
-  // library to measure, and nothing else will do.  The conventional names are
-  // searched only when nobody named one: quietly falling back would report a
-  // different runtime's version and a different runtime's numbers under the
-  // name of the one that was asked for, which is the one mistake this setting
-  // exists to prevent.
-  const char *named = g_active.library.empty() ? nullptr : g_active.library.c_str();
-  // Absolute before the loader sees it: a relative module path finds the
-  // file itself but not the sibling libraries beside it, so the same file
-  // fails by relative path and loads by absolute one (see
-  // xpupeak::absoluteModulePath).
-  const std::string absNamed =
-      named ? xpupeak::absoluteModulePath(named) : std::string();
+  const char *named = g_lib.active().empty() ? nullptr : g_lib.active().c_str();
   // The default search names no file, except when the Windows ML catalog
   // steered it to the runtime beside itself: that one is recorded, so the
   // status can say which runtime a catalog-driven run measured.
   std::string steered;
 
   void *lib = nullptr;
+#ifdef _WIN32
   if (named)
   {
-#ifdef _WIN32
-    searchBesideRuntime(absNamed);
-#endif
-    lib = xpupeak::dynOpen({absNamed.c_str()});
-    if (!lib)
-      g_loadError = std::string("could not load onnxruntime from '") +
-                    absNamed + "'";
+    // The chosen runtime alone (common/runtime_library.h), its directory
+    // searched for the DLLs it delay-loads.
+    searchBesideRuntime(g_lib.named());
+    lib = g_lib.openFile(g_lib.named(), "onnxruntime");
   }
   else
   {
-    // The absolute Homebrew/local paths matter on macOS: /opt/homebrew/lib is
-    // not on the default dlopen search path.  On Android the bare soname is
-    // what resolves -- a packaged runtime lands in the APK's read-only lib
-    // dir, which is on the linker path.
-#ifdef _WIN32
     // The runtime beside the Windows ML catalog first (see
     // winmlDefaultRuntime), then the system's.
     std::string absDefault = winmlDefaultRuntime(g_active);
@@ -292,17 +272,14 @@ static void loadRuntime()
       // Absolute path: loads the file it names even when a DLL of the same
       // basename is already mapped.  A bare "onnxruntime.dll" here would
       // hand back that DLL instead.
-      lib = xpupeak::dynOpen({absDefault.c_str()});
-      if (!lib)
-        g_loadError = std::string("could not load onnxruntime from '") +
-                      absDefault + "'";
+      lib = g_lib.openFile(absDefault, "onnxruntime");
     }
     else
     {
       lib = xpupeak::dynOpen({"onnxruntime.dll"});
       if (!lib)
       {
-        g_loadError = "onnxruntime library not found";
+        g_lib.fail("onnxruntime library not found");
       }
       else if (opened(lib))
       {
@@ -311,25 +288,29 @@ static void loadRuntime()
         // through (see resolveWindowsDefaultAbsolute), not a default.  This
         // call's extra reference on it is simply kept: the module stays
         // mapped for the life of the process anyway.
-        g_loadError = "onnxruntime library not found";
+        g_lib.fail("onnxruntime library not found");
         lib = nullptr;
       }
     }
-#else
-    lib = xpupeak::dynOpen({
-#if defined(__APPLE__)
-        "libonnxruntime.dylib",
-        "/opt/homebrew/lib/libonnxruntime.dylib",
-        "/usr/local/lib/libonnxruntime.dylib",
-#else
-        "libonnxruntime.so",
-        "libonnxruntime.so.1",
-#endif
-    });
-    if (!lib)
-      g_loadError = "onnxruntime library not found";
-#endif
   }
+#else
+  // The absolute Homebrew/local paths matter on macOS: /opt/homebrew/lib is
+  // not on the default dlopen search path.  On Android the bare soname is
+  // what resolves -- a packaged runtime lands in the APK's read-only lib
+  // dir, which is on the linker path.
+  lib = g_lib.open("onnxruntime",
+                   {
+#if defined(__APPLE__)
+                       "libonnxruntime.dylib",
+                       "/opt/homebrew/lib/libonnxruntime.dylib",
+                       "/usr/local/lib/libonnxruntime.dylib",
+#else
+                       "libonnxruntime.so",
+                       "libonnxruntime.so.1",
+#endif
+                   },
+                   "onnxruntime library not found");
+#endif
   if (!lib)
     return;
   if (!opened(lib))
@@ -342,8 +323,8 @@ static void loadRuntime()
   auto getBase = reinterpret_cast<const OrtApiBase *(ORT_API_CALL *)()>(sym);
   if (!getBase)
   {
-    g_loadError = std::string(named ? named : "onnxruntime") +
-                  " exports no OrtGetApiBase -- not an ONNX Runtime library";
+    g_lib.fail(std::string(named ? named : "onnxruntime") +
+               " exports no OrtGetApiBase -- not an ONNX Runtime library");
     return;
   }
 
@@ -354,35 +335,20 @@ static void loadRuntime()
   // Deliberately not dlclosed for the rest of the process: see the note on
   // onnxSetLibraryOverride() in the header.
   cur.lib = lib;
-  if (named)
-  {
-    cur.path = absNamed;
-  }
-  else
-  {
-    // Found by name: resolve where it came from so a settings screen can
-    // show the file, the way the LiteRT backend does.  The Windows ML
-    // steered path is the fallback when the platform cannot say.
-    cur.path = xpupeak::dynPath(lib, sym);
-    if (cur.path.empty())
-      cur.path = steered;
-  }
+  // The chosen file, or where the search found it, so a settings screen can
+  // show the file; the Windows ML steered path when the platform cannot say.
+  cur.path = g_lib.pathOf(lib, sym);
+  if (cur.path.empty())
+    cur.path = steered;
   // The setup is fixed from here on (onnx_runtime.h).
-  g_loaded = std::move(cur);
-  g_rt = &g_loaded;
+  g_rt = std::move(cur);
+  g_lib.adopt(g_rt.path);
 }
 
 void onnxSetLibraryOverride(const std::string &path)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_requested.library = path;
-  // Once a runtime has loaded, the choice waits for the next start
-  // (onnxPendingSetup); until then it applies at the next ortRuntime().
-  if (g_rt || g_active.library == path)
-    return;
-  g_active.library = path;
-  g_attempted = false;
-  g_loadError.clear();
+  g_lib.choose(path);
 }
 
 #endif // XPUPEAK_ONNX_STATIC
@@ -390,21 +356,16 @@ void onnxSetLibraryOverride(const std::string &path)
 bool onnxPendingSetup(OnnxPendingSetup &out)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  if (!g_rt)
+  if (!g_lib.loaded())
     return false;   // nothing loaded: a choice applies as soon as it is made
-  // The loaded file named by another spelling -- or named now, where the
-  // default search found it -- is no change.
-  bool library = g_requested.library != g_active.library;
-  if (library && !g_requested.library.empty() &&
-      xpupeak::sameModulePath(g_requested.library, g_loaded.path))
-    library = false;
+  const bool library = g_lib.pending();
   // A catalog that is off has no folder that matters.
   const bool winml =
       g_requested.winml != g_active.winml ||
       (g_requested.winml && !xpupeak::sameModulePath(g_requested.winmlPath, g_active.winmlPath));
   if (!library && !winml)
     return false;
-  out.library   = g_requested.library;
+  out.library   = g_lib.requested();
   out.winml     = g_requested.winml;
   out.winmlPath = g_requested.winmlPath;
   return true;
@@ -413,18 +374,13 @@ bool onnxPendingSetup(OnnxPendingSetup &out)
 const OrtRuntime *ortRuntime()
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  if (!g_attempted)
-  {
-    g_attempted = true;
-    loadRuntime();
-  }
-  return g_rt;
+  return g_lib.load(loadRuntime) ? &g_rt : nullptr;
 }
 
 std::string onnxLoadDiagnostic()
 {
   std::lock_guard<std::mutex> lock(g_mutex);
-  return g_loadError;
+  return g_lib.error();
 }
 
 #endif // ENABLE_ONNX

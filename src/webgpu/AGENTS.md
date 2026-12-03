@@ -10,7 +10,7 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 
 | File | Purpose |
 |------|---------|
-| `webgpu_runtime.h` / `webgpu_runtime.cpp` | `dlopen` loader for a `webgpu.h` implementation (or `--webgpu-lib` / `xpupeak_set_webgpu_library`, fixed per process by the first load), `webgpuRuntimeStatus()` for the GUI's settings card, X-macro symbol resolution, and `wgpuWaitOne()` future waiter |
+| `webgpu_runtime.h` / `webgpu_runtime.cpp` | `dlopen` loader for a `webgpu.h` implementation (or `--webgpu-lib` / `xpupeak_set_webgpu_library`, fixed per process by the first load: an `xpupeak::RuntimeLibrary`, `include/common/runtime_library.h`), `webgpuRuntimeStatus()` for the GUI's settings card, X-macro symbol resolution, and `wgpuWaitOne()` future waiter |
 | `webgpu_device.cpp` | `WebgpuDevice`: adapter info/limits/feature probing, device creation requesting full adapter limits and optional `ShaderF16` feature, error scopes, buffer/texture/pipeline helpers |
 | `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration, `runKernel()` calibrated timing, `runAll()`, `enumerate()`; `webgpuDescribe()`, each adapter's description (*Identity and description*) |
 | `wgsl_shaders.h` | WGSL compute shader generators matching the exact MAD-chain, DP4a, bandwidth, and latency op/byte budgets in `include/common/common.h` |

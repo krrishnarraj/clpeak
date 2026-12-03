@@ -89,7 +89,8 @@ and the device detail, an NPU's `SoC model` where Android gives one.
 - **One LiteRT per process**, the ONNX backend's rule for the same reasons
   (`src/onnx/AGENTS.md` § The runtime is dlopen'd): the first library that
   loads is kept, and a later choice waits for the next start
-  (`litertSetLibraryOverride()`, `litertPendingLibrary()`).  The device-list
+  (`litertSetLibraryOverride()`, `litertPendingLibrary()`, through the
+  `xpupeak::RuntimeLibrary` the three chosen runtimes share).  The device-list
   memo (`litert_peak.cpp`) and the environments (`litert_session.cpp`) are
   keyed by the library handle, `LitertRuntime::lib`, and the NPU directory,
   which may change between runs.
