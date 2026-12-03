@@ -49,8 +49,8 @@ run from.
 | `run_log.cpp` | `RunLog` — the run's `xpupeak::LogSink`: records entries on `doc.log` with the open logger's scope, streams them to the `<output>.log` sidecar as they happen (the record a native crash leaves), caps Debug alone (64 MiB in the document, 128 MiB in the sidecar), and renders through the attached logger or the host's fallback.  A resumed run continues the sidecar and the log's clock |
 | `run_checkpoint.cpp` | `RunCheckpoint` — the run's progress (backends, devices and Benchmarks finished) and the `<output>.partial.json` checkpoint, rewritten through a rename at each of those boundaries (`Peak::admit`'s guard, the logger's scope ends) and before the run waits at a boundary between readings (`held`: the Benchmark in flight's tests, whose readings a resumed run keeps), carrying a resumed part's own `resumed` record, and removed once the document is saved unless the run was cancelled |
 | `run_resume.cpp` | `--resume`: reads the checkpoint (by its path or the result's) and the sidecar -- or a cancelled run's saved document, whose sidecar went -- refuses another build, or another OS release, build or kernel, re-parses the run's own argv with the skip sets, and seeds the document, log, checkpoint and the part's `resumed` record |
-| `units.cpp` | The unit table: token → symbol, quantity, default direction (+ `formatScaledValue()` — SI prefix for display). Keyed by the tokens backends already pass, so adding these fields cost no backend churn |
-| `json.cpp` | Recursive-descent JSON parser, classic-locale numbers. Hand-rolled: it is the only parser XpuPeak needs, and it is smaller than the XML/CSV line scanners it replaced |
+| `units.cpp` | The unit table: token → symbol, quantity, default direction (+ `formatScaledValue()` — SI prefix for display). Keyed by the token a backend passes, so a backend names its unit and nothing more |
+| `json.cpp` | Recursive-descent JSON parser, classic-locale numbers. Hand-rolled: it is the only parser XpuPeak needs |
 | `host_info.cpp`, `host_info_apple.mm` | `probeHost()`; `probeSystem()`, the document's `system` — maker, model, OS-given marketing name, SoC, form factor and its evidence, `virtual`, `translated`, the OS in detail — read per OS as docs/format-v4.md's *System* tabulates; `probeConditions()` / `finishConditions()`, the run's `conditions` at its start and end, which both hosts call; `setHostFacts()`, the app's readings (`xpupeak_set_host_facts`). The `.mm` holds what only IOKit and Foundation answer (the device tree's product names, the power sources, Low Power Mode, the thermal state). Never reads a serial, a UUID, a hostname or a name the user gave the device — result files get shared |
 | `logger.cpp` | Base `logger` class: result-scope API (`emit()`/`skip()`/`skipAll()`) dispatching `LogEvent`s to the single `onEvent()` hook; `log()` / `note()` stamp a diagnostic with the open scope, hand it to the `RunLog`, and dispatch it as a `Log` event; `TestEnd` stamps the test's `duration_s`. A test is stamped with the Benchmark `Peak::admit()` has open (`openBenchmark()`), and a reading recorded under another names its own; a device's identity reaches the document only as evidence that identifies nothing -- its identifiers as tokens under the run's key (`RunCheckpoint::evidenceKey()`), made as the device opens. Also whitespace-collapses the documentation strings to one line |
 | `logger_text.cpp` | `LoggerText` — renders the event stream as indented/aligned text, each device's header the device card's rows (`deviceRows()`, extras under `--verbose`), with per-row units + the `--compare` note (`logger::baselineNote()`: the baseline's reading of the same device -- backend, name, occurrence -- test and id), and under `--describe` the wrapped test/reading documentation (desktop CLI). Its own warnings/errors print inline; debug and library-sourced lines go to stderr under `--verbose` only, through `xpupeak::stderrWrite()` so a console capture never re-captures them. Also `printRunSummary()` and `printRunCompare()`, the CLI's reports once a run is saved, laid out around the measure engine's and the compare model's answers, each processor by `processorLabel()` / `processorLine()` |
@@ -93,6 +93,7 @@ A backend passes what its API knows, and nothing more:
 | ROCm | cache size **and** board memory — HIP's `l2CacheSize` excludes the MALL / Infinity Cache |
 | Vulkan | device-local heap only, and only for a discrete GPU — Vulkan has no cache query at all |
 | Metal, ONNX, Core ML | neither — unified memory, so the memory proxy would be system RAM |
+| WebGPU, LiteRT | neither — their APIs report no cache or memory size |
 
 Never pass memory that is not the device's own (an iGPU heap, a unified-memory
 part): the proxy assumes the last level is a fixed fraction of board memory, and
@@ -125,16 +126,9 @@ is the pattern), because a process that dies mid-session cleans nothing.
 
 ## When You Change This Directory
 
-- If you change the `Peak` interface → update `include/common/peak.h` + all backend `AGENTS.md` files.
+- If you change the `Peak` interface or the result format → `include/common/AGENTS.md`
+  § When You Change This Directory says what else changes.
 - If you add a utility function → update this file's Key Files table.
-- If you change the result format → update `docs/format-v4.md` and
-  `include/common/run_document.h`, and follow the spec's *Compatibility*
-  rules: from the 4.0.0 release an addition raises `RESULT_FORMAT_MINOR`,
-  and `RESULT_FORMAT_VERSION` changes only for a break, which they exist to
-  prevent. The loader skips keys it doesn't recognise and absent-means-default
-  is the format's own convention, so an optional field round-trips without a
-  bump — and a major bump makes every file a user has already saved
-  unreadable, the GUI's whole run history included.
 - If you add a word to the vocabulary → append it to its enum in
   `include/common/vocabulary.h` and its table in `vocabulary.cpp` (the
   static_asserts hold them in step), and to the spec's *Vocabulary* tables.

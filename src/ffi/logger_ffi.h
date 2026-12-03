@@ -1,5 +1,5 @@
-#ifndef LOGGER_FFI_H
-#define LOGGER_FFI_H
+#ifndef XPUPEAK_LOGGER_FFI_H
+#define XPUPEAK_LOGGER_FFI_H
 
 #include <common/logger.h>
 #include "xpupeak_ffi.h"
@@ -32,4 +32,4 @@ std::string ffiEventToJson(const LogEvent &e);
 // malloc-copy a string and hand it to the callback (no-op when cb is null).
 void ffiEmitJson(XpuPeakEventCallback cb, void *userData, const std::string &json);
 
-#endif // LOGGER_FFI_H
+#endif // XPUPEAK_LOGGER_FFI_H

@@ -787,17 +787,9 @@ int vkPeak::runAll()
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Benchmark methods live in separate files:
-//   vulkan_device.cpp     compute_kernel.cpp
-//   compute_float.cpp     compute_int.cpp       coopmat.cpp
-//   global_bandwidth.cpp  local_bandwidth.cpp   image_bandwidth.cpp
-//   transfer_bandwidth.cpp kernel_latency.cpp
-// ---------------------------------------------------------------------------
-
-// Free-function enumeration used by --list-devices (desktop) and the Android
-// JNI surface. Spins up a throwaway VkInstance just long enough to read
-// physical-device properties, then tears it down.
+// The listing: --list-devices and the app's catalog.  Spins up a throwaway
+// VkInstance just long enough to read physical-device properties, then
+// tears it down.
 BackendInventory vkPeak::enumerate()
 {
   BackendInventory inv;

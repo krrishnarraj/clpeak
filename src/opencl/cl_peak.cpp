@@ -9,11 +9,6 @@
 #include <thread>
 
 // Kernel strings live in cl_kernels.cpp — see clGetTestKernels().
-// Benchmark methods live in separate files:
-//   cl_kernels.cpp        compute_test.cpp
-//   global_bandwidth.cpp  local_bandwidth.cpp  image_bandwidth.cpp
-//   transfer_bandwidth.cpp kernel_latency.cpp
-//   cl_common.cpp         cl_utils.cpp
 
 clPeak::clPeak()
 {

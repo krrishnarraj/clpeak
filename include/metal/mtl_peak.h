@@ -1,5 +1,5 @@
-#ifndef MTL_PEAK_H
-#define MTL_PEAK_H
+#ifndef XPUPEAK_MTL_PEAK_H
+#define XPUPEAK_MTL_PEAK_H
 
 #ifdef ENABLE_METAL
 
@@ -191,4 +191,4 @@ namespace mtl_kernels {
 }
 
 #endif // ENABLE_METAL
-#endif // MTL_PEAK_H
+#endif // XPUPEAK_MTL_PEAK_H

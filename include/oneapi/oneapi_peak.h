@@ -1,5 +1,5 @@
-#ifndef ONEAPI_PEAK_H
-#define ONEAPI_PEAK_H
+#ifndef XPUPEAK_ONEAPI_PEAK_H
+#define XPUPEAK_ONEAPI_PEAK_H
 
 #ifdef ENABLE_ONEAPI
 
@@ -127,4 +127,4 @@ private:
 };
 
 #endif // ENABLE_ONEAPI
-#endif // ONEAPI_PEAK_H
+#endif // XPUPEAK_ONEAPI_PEAK_H

@@ -1,5 +1,5 @@
-#ifndef VK_PEAK_H
-#define VK_PEAK_H
+#ifndef XPUPEAK_VK_PEAK_H
+#define XPUPEAK_VK_PEAK_H
 
 #ifdef ENABLE_VULKAN
 
@@ -302,10 +302,6 @@ public:
   // out-of-spec drivers (e.g. Adreno/Turnip silently losing the device on
   // shaders that use advertised-but-unsupported features).
   VkResult submitAndWait(VkCommandBuffer cmdBuf);
-
-  // Clear a transfer-dst buffer to zero and make the writes visible to
-  // following compute shader dispatches.
-  bool zeroBuffer(VkBuffer buffer);
 
 private:
   uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
@@ -953,4 +949,4 @@ namespace vk_shaders {
 }
 
 #endif // ENABLE_VULKAN
-#endif // VK_PEAK_H
+#endif // XPUPEAK_VK_PEAK_H

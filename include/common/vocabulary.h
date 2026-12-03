@@ -58,7 +58,6 @@ enum class DType : unsigned char {
 
 const char *toString(DType t);
 bool        fromString(const std::string &s, DType &out);
-bool        isFloat(DType t);         // element and block-scaled floats
 bool        isInteger(DType t);
 
 // The accumulator a matrix, dot-product or library operation on `t` uses

@@ -1,5 +1,5 @@
-#ifndef CUDA_PEAK_H
-#define CUDA_PEAK_H
+#ifndef XPUPEAK_CUDA_PEAK_H
+#define XPUPEAK_CUDA_PEAK_H
 
 #ifdef ENABLE_CUDA
 
@@ -311,4 +311,4 @@ namespace cuda_kernels {
 }
 
 #endif // ENABLE_CUDA
-#endif // CUDA_PEAK_H
+#endif // XPUPEAK_CUDA_PEAK_H

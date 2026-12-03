@@ -23,7 +23,6 @@
 // favoured.  Only a race with a margin between the two is run again at the
 // next size.
 
-#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -54,15 +53,6 @@ public:
     if (rate[faster] <= rate[!faster] * kFormRaceTie)
       return buildUs[0] >= buildUs[1] * kFormRaceBuildGap;
     return faster;
-  }
-
-  // Whether two readings tie, and the build times decided which went on.
-  static bool tieOnBuild(const double rate[2], const double buildUs[2])
-  {
-    const bool faster = rate[1] > rate[0];
-    return rate[faster] <= rate[!faster] * kFormRaceTie &&
-           (buildUs[0] >= buildUs[1] * kFormRaceBuildGap ||
-            buildUs[1] >= buildUs[0] * kFormRaceBuildGap);
   }
 
   // Close the race if this point, at which both ran, settles it.
@@ -164,18 +154,6 @@ public:
     for (size_t i = 0; i < open_.size(); i++)
       if (open_[i] && rate[i] > 0.0 && i != keep && rate[lead] <= rate[i] * kFormRaceTie)
         open_[i] = false;
-  }
-
-  // Whether `form` won a tie on its build time: it read within kFormRaceTie
-  // of a form listed before it that took kFormRaceBuildGap times as long to
-  // build.  What a row says so its form is not read as kept by mistake.
-  static bool tieOnBuild(const std::vector<double> &rate, const std::vector<double> &buildUs, size_t form)
-  {
-    for (size_t i = 0; i < form; i++)
-      if (rate[i] > 0.0 && std::max(rate[i], rate[form]) <= std::min(rate[i], rate[form]) * kFormRaceTie &&
-          buildUs[i] >= buildUs[form] * kFormRaceBuildGap)
-        return true;
-    return false;
   }
 
 private:

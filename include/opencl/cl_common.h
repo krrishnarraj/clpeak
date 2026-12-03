@@ -1,5 +1,5 @@
-#ifndef CL_COMMON_H
-#define CL_COMMON_H
+#ifndef XPUPEAK_CL_COMMON_H
+#define XPUPEAK_CL_COMMON_H
 
 #define CL_HPP_ENABLE_EXCEPTIONS
 #define CL_HPP_MINIMUM_OPENCL_VERSION 120
@@ -55,4 +55,4 @@ struct device_info_t
 
 device_info_t getDeviceInfo(cl::Device &d);
 
-#endif // CL_COMMON_H
+#endif // XPUPEAK_CL_COMMON_H

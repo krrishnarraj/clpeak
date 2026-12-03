@@ -1,13 +1,13 @@
-#ifndef PEAK_H
-#define PEAK_H
+#ifndef XPUPEAK_PEAK_H
+#define XPUPEAK_PEAK_H
 
 #include <memory>
 #include <string>
 #include <bitset>
 #include <map>
 #include <vector>
-#include "common.h"
-#include "logger.h"
+#include <common/common.h>
+#include <common/logger.h>
 
 struct CliOptions;
 
@@ -146,4 +146,4 @@ private:
     void recordCrashed(Benchmark b);
 };
 
-#endif // PEAK_H
+#endif // XPUPEAK_PEAK_H

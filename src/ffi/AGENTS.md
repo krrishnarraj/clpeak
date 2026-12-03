@@ -135,5 +135,7 @@ shared library / Apple framework.
 - If you change the C ABI or event schema → update `xpupeak_ffi.h` docs,
   `app/lib/src/ffi/xpupeak_bindings.dart` + `xpupeak_events.dart`, and this file.
 - If the run loop changes in `src/cli/main.cpp` → mirror it in
-  `xpupeak_ffi.cpp`.  A new backend needs nothing here: the registry and
-  `src/common/cmake/backends.cmake` bring it into both binaries.
+  `xpupeak_ffi.cpp`.  A new backend needs nothing here -- the registry and
+  `src/common/cmake/backends.cmake` bring it into both binaries -- unless
+  it dlopens a runtime with options of its own, which take an
+  `#ifdef ENABLE_*` setup block and a status function here.

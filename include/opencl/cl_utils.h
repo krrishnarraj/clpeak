@@ -1,5 +1,5 @@
-#ifndef CL_UTILS_H
-#define CL_UTILS_H
+#ifndef XPUPEAK_CL_UTILS_H
+#define XPUPEAK_CL_UTILS_H
 
 #include <string>
 #include <cstdint>
@@ -14,4 +14,4 @@ uint64_t roundToMultipleOf(uint64_t number, uint64_t base, uint64_t maxValue = U
 // Remove trailing null characters (from OpenCL info strings).
 void trimString(std::string &str);
 
-#endif // CL_UTILS_H
+#endif // XPUPEAK_CL_UTILS_H

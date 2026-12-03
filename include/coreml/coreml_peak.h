@@ -1,5 +1,5 @@
-#ifndef COREML_PEAK_H
-#define COREML_PEAK_H
+#ifndef XPUPEAK_COREML_PEAK_H
+#define XPUPEAK_COREML_PEAK_H
 
 #ifdef ENABLE_COREML
 
@@ -157,4 +157,4 @@ int coremlSpecVersion();
 int coremlOsMajorVersion();
 
 #endif // ENABLE_COREML
-#endif // COREML_PEAK_H
+#endif // XPUPEAK_COREML_PEAK_H

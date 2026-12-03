@@ -1,6 +1,5 @@
-/// The words a result document uses for what was measured and what it ran
-/// on, mirrored from include/common/vocabulary.h and listed in
-/// docs/format-v4.md (Vocabulary).
+/// The words a result document uses for what was measured, mirrored from
+/// include/common/vocabulary.h and listed in docs/format-v4.md (Vocabulary).
 ///
 /// The file carries strings, and the model keeps them as strings: a newer
 /// build's words reach this one as values it does not know, and are shown as
@@ -8,7 +7,9 @@
 /// are for reasoning about the words this build knows -- a dim key's class
 /// and default, a family's data type and accumulator -- and every list is
 /// append-only, as on the native side: a value's string never changes and is
-/// never reused, and a dim key's class and default never change.
+/// never reused, and a dim key's class and default never change.  Only the
+/// lists the app reasons with are mirrored: the hardware, system and backend
+/// words it shows as the file spells them.
 library;
 
 // ── Data types ─────────────────────────────────────────────────────────────
@@ -40,7 +41,6 @@ final Set<String> _knownTypes = dataTypes.toSet();
 
 bool isKnownDataType(String t) => _knownTypes.contains(t);
 bool isIntegerType(String t) => _integerTypes.contains(t);
-bool isFloatType(String t) => isKnownDataType(t) && !isIntegerType(t);
 
 /// The accumulator a matrix, dot-product or library operation on [t] uses
 /// unless it says otherwise: fp64 for fp64, fp32 for every other float,
@@ -387,58 +387,3 @@ String? dimDefaultFor(String key, String family, String dtype) {
       return usualAccumulator(type);
   }
 }
-
-// ── Hardware ───────────────────────────────────────────────────────────────
-
-/// A processor's kind, and a device's `type` (which adds `unknown`).
-const processorKinds = <String>['cpu', 'gpu', 'npu', 'accelerator'];
-
-/// A package: an SoC, a host CPU with nothing joined to it, or a card.
-const packageKinds = <String>['soc', 'cpu', 'discrete'];
-
-/// What linked a device to its processor (docs/format-v4.md, Linking).
-const linkEvidence = <String>[
-  'uuid', 'luid', 'pci_bus', 'registry', 'host', 'soc', 'sole', 'own',
-];
-
-const clusterKinds = <String>['prime', 'performance', 'efficiency', 'low_power'];
-
-/// A cache in a processor's facts -- not the `level` dim, whose `l1` is
-/// `l1d` here.
-const cacheLevels = <String>['l1d', 'l1i', 'l2', 'l3', 'slc'];
-
-const engineKinds = <String>['matrix'];
-const engineScopes = <String>['core', 'cluster'];
-const engineReaches = <String>['instructions', 'library'];
-
-const vendors = <String>[
-  'amd', 'apple', 'arm', 'google', 'imagination', 'intel', 'mediatek',
-  'nvidia', 'qualcomm', 'samsung', 'microsoft', 'broadcom', 'huawei', 'mesa',
-  'pocl', 'ampere', 'hygon', 'zhaoxin', 'fujitsu', 'marvell',
-];
-
-// ── System ─────────────────────────────────────────────────────────────────
-
-const formFactors = <String>['mobile', 'laptop', 'desktop', 'server'];
-const formFactorDetails = <String>['phone', 'tablet', 'embedded'];
-const formFactorEvidence = <String>[
-  'model', 'os', 'characteristics', 'battery', 'platform_role', 'chassis',
-  'device_tree', 'default',
-];
-const powerSources = <String>['ac', 'battery'];
-
-// ── Backends ───────────────────────────────────────────────────────────────
-
-/// What a backend reaches: the GPU compute APIs, the native CPU backend, the
-/// ML runtimes.  `portable` marks Vulkan, OpenCL, ONNX Runtime and WebGPU.
-const backendKinds = <String>['gpu', 'cpu', 'ai'];
-
-// ── Devices ────────────────────────────────────────────────────────────────
-
-/// The API a layered implementation runs on (`software.native_api`):
-/// KosmicKrisp's `metal`, wgpu-native's `vulkan`, a SYCL device's
-/// `level_zero`.
-const nativeApis = <String>[
-  'vulkan', 'metal', 'd3d12', 'd3d11', 'opengl', 'opengles', 'opencl',
-  'level_zero', 'cuda', 'hip', 'webgpu', 'native_cpu',
-];

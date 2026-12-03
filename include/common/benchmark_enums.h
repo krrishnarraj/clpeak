@@ -1,5 +1,5 @@
-#ifndef BENCHMARK_ENUMS_H
-#define BENCHMARK_ENUMS_H
+#ifndef XPUPEAK_BENCHMARK_ENUMS_H
+#define XPUPEAK_BENCHMARK_ENUMS_H
 
 // --------------------------------------------------------------------------
 // Neutral enums shared by every backend.  No backend-specific includes.
@@ -29,9 +29,10 @@ enum class DeviceType : unsigned int {
 // them.
 //
 // A backend's flag is its name in lower case (--opencl, --coreml); the
-// table in options.cpp holds both.  Adding one is a value here, a row in
-// that table, and an entry in src/registry/backend_registry.cpp; the
-// parser, the help, the listing, the run loops and the GUI need nothing.
+// table in options.cpp holds both.  Adding one starts with a value here, a
+// row in that table, and an entry in src/registry/backend_registry.cpp,
+// from which the parser, the help and the listing follow; the build files
+// it also touches are listed in the root AGENTS.md (Adding a new backend).
 enum class Backend : unsigned int {
     Cuda = 0,
     Rocm,
@@ -182,4 +183,4 @@ inline Category categoryOf(Benchmark b)
     return Category::Unknown;
 }
 
-#endif // BENCHMARK_ENUMS_H
+#endif // XPUPEAK_BENCHMARK_ENUMS_H

@@ -26,7 +26,6 @@ include(${CMAKE_CURRENT_LIST_DIR}/../common/cmake/backends.cmake)
 xpupeak_link_backends(xpupeak)
 
 target_include_directories(xpupeak PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../include)
-include(${CMAKE_CURRENT_LIST_DIR}/../common/cmake/version.cmake)
 xpupeak_setup_version(xpupeak)
 # The configuration goes into every run document's `build` block: a debug
 # build's host-side work (model generation, reference arithmetic) runs

@@ -303,15 +303,6 @@ std::string CudaPeak::buildSdk()
   return "CUDA " + cudaVersionText(CUDA_VERSION);
 }
 
-// ---------------------------------------------------------------------------
-// Benchmark methods live in separate files:
-//   cuda_device.cpp       compute_kernel.cpp
-//   compute_float.cpp     compute_int.cpp       wmma.cpp
-//   cuda_blas.cpp         global_bandwidth.cpp  local_bandwidth.cpp
-//   image_bandwidth.cpp   transfer_bandwidth.cpp
-//   kernel_latency.cpp
-// ---------------------------------------------------------------------------
-
 // The listing: --list-devices and the app's catalog.  Uses the driver API
 // directly -- no CudaPeak instance, no context.
 BackendInventory CudaPeak::enumerate()

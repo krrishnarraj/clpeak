@@ -60,7 +60,6 @@ if(ANDROID)
 endif()
 
 target_include_directories(xpupeak_ffi PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../include)
-include(${CMAKE_CURRENT_LIST_DIR}/../common/cmake/version.cmake)
 xpupeak_setup_version(xpupeak_ffi)
 
 # ---- xpupeak-gui: the Flutter desktop app -----------------------------------

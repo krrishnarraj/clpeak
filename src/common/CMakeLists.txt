@@ -80,24 +80,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set_source_files_properties(thermal_ios.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 # logger.cpp (base) + logger_text.cpp (shared text formatter, writes to an
-# injectable std::ostream) live here.  Consumers that need a non-text channel
-# (Android JNI, iOS callbacks) subclass these in their own tree.
+# injectable std::ostream) live here.  A host that needs a non-text channel
+# subclasses the base in its own tree, as the GUI bridge's LoggerFfi does
+# (src/ffi/logger_ffi.cpp).
 target_include_directories(peak_common PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
-    ${CMAKE_CURRENT_LIST_DIR}/../../include/common
 )
 if(MSVC)
-    # Covers clang-cl too: -fPIC is meaningless on Windows (warns), and
-    # clang-cl aliases -Wall to MSVC /Wall (≈ -Weverything spam), so route the
-    # GNU-style warnings through the /clang: passthrough instead.
+    # Covers clang-cl too: clang-cl aliases -Wall to MSVC /Wall
+    # (≈ -Weverything spam), so route the GNU-style warnings through the
+    # /clang: passthrough instead.
     if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
         target_compile_options(peak_common PRIVATE
             /clang:-Wall /clang:-Wextra /clang:-Wno-unused-parameter)
     endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU|AppleClang")
-    target_compile_options(peak_common PRIVATE -fPIC -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(peak_common PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
-# version.h is generated once, at configure time
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/version.cmake)
+# version.h is generated once, at configure time, by the top-level project's
+# include of cmake/version.cmake (the root CMakeLists.txt and the Android and
+# iOS superprojects each include it before adding this directory)
 xpupeak_setup_version(peak_common)

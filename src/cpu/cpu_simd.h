@@ -1,5 +1,5 @@
-#ifndef CPU_SIMD_H
-#define CPU_SIMD_H
+#ifndef XPUPEAK_CPU_SIMD_H
+#define XPUPEAK_CPU_SIMD_H
 
 // Backend-internal SIMD abstraction for the CPU compute kernels.  Each feature
 // TU is compiled with its own -m/-arch flags (see src/cpu/CMakeLists.txt), so
@@ -360,4 +360,4 @@ CPU_SIMD_ALWAYS_INLINE f64v f64_sqrt(f64v a)            { return sqrt(a); }
 
 } // namespace cpu_simd
 
-#endif // CPU_SIMD_H
+#endif // XPUPEAK_CPU_SIMD_H

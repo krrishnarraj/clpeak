@@ -1,5 +1,5 @@
-#ifndef CPU_KERN_BASE_COMPUTE_H
-#define CPU_KERN_BASE_COMPUTE_H
+#ifndef XPUPEAK_CPU_KERN_BASE_COMPUTE_H
+#define XPUPEAK_CPU_KERN_BASE_COMPUTE_H
 
 #ifdef ENABLE_CPU
 
@@ -616,4 +616,4 @@ static void copyBufferVec(float *dst, const float *src, size_t M, uint64_t iters
 } // namespace xpupeak_cpu
 
 #endif // ENABLE_CPU
-#endif // CPU_KERN_BASE_COMPUTE_H
+#endif // XPUPEAK_CPU_KERN_BASE_COMPUTE_H

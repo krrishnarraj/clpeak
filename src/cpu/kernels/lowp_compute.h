@@ -1,5 +1,5 @@
-#ifndef CPU_KERN_LOWP_COMPUTE_H
-#define CPU_KERN_LOWP_COMPUTE_H
+#ifndef XPUPEAK_CPU_KERN_LOWP_COMPUTE_H
+#define XPUPEAK_CPU_KERN_LOWP_COMPUTE_H
 
 #ifdef ENABLE_CPU
 
@@ -494,4 +494,4 @@ static double runBf16FmaChain(uint64_t outer)
 #endif // XPUPEAK_CORE_ONLY
 
 #endif // ENABLE_CPU
-#endif // CPU_KERN_LOWP_COMPUTE_H
+#endif // XPUPEAK_CPU_KERN_LOWP_COMPUTE_H

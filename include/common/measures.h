@@ -128,7 +128,6 @@ struct MeasureBest {
 
     explicit MeasureBest(const MeasuredReading &first);
     void add(const MeasuredReading &r);
-    const MeasuredReading *ofBackend(const std::string &backend) const;
     // The backends' bests, best first.
     std::vector<MeasuredReading> ranked() const;
 };

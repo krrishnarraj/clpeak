@@ -1,5 +1,5 @@
-#ifndef WEBGPU_PEAK_H
-#define WEBGPU_PEAK_H
+#ifndef XPUPEAK_WEBGPU_PEAK_H
+#define XPUPEAK_WEBGPU_PEAK_H
 
 #ifdef ENABLE_WEBGPU
 
@@ -252,4 +252,4 @@ struct WebgpuRuntimeStatus
 WebgpuRuntimeStatus webgpuRuntimeStatus();
 
 #endif // ENABLE_WEBGPU
-#endif // WEBGPU_PEAK_H
+#endif // XPUPEAK_WEBGPU_PEAK_H

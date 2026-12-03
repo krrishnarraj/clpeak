@@ -391,8 +391,6 @@ bool isInteger(DType t)
     }
 }
 
-bool isFloat(DType t) { return t != DType::COUNT && !isInteger(t); }
-
 DType usualAccumulator(DType t)
 {
     if (t == DType::Fp64) return DType::Fp64;

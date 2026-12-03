@@ -1,5 +1,5 @@
-#ifndef CPU_PEAK_H
-#define CPU_PEAK_H
+#ifndef XPUPEAK_CPU_PEAK_H
+#define XPUPEAK_CPU_PEAK_H
 
 #ifdef ENABLE_CPU
 
@@ -275,4 +275,4 @@ private:
 };
 
 #endif // ENABLE_CPU
-#endif // CPU_PEAK_H
+#endif // XPUPEAK_CPU_PEAK_H

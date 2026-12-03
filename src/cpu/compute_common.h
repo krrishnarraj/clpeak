@@ -1,5 +1,5 @@
-#ifndef CPU_COMPUTE_COMMON_H
-#define CPU_COMPUTE_COMMON_H
+#ifndef XPUPEAK_CPU_COMPUTE_COMMON_H
+#define XPUPEAK_CPU_COMPUTE_COMMON_H
 
 #ifdef ENABLE_CPU
 
@@ -362,4 +362,4 @@ struct FamilyRow {
 }
 
 #endif // ENABLE_CPU
-#endif // CPU_COMPUTE_COMMON_H
+#endif // XPUPEAK_CPU_COMPUTE_COMMON_H

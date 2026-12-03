@@ -169,7 +169,7 @@ scope; a line emitted during the *setup* that precedes `beginTest()` therefore
 prints under the previous test's readings and is filed under that test in the
 document, where it reads as belonging to it. Open the scope first — it needs
 nothing from the setup — and let the diagnostic land under its own header. The
-global-bandwidth working-set line is the worked example, in all five GPU
+global-bandwidth working-set line is the worked example, in all seven GPU
 backends. Device-scope diagnostics (a failed program build, an enumeration
 dump) are the exception and correctly precede every test.
 
@@ -273,9 +273,9 @@ See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
 | `hardware_facts.h` | The hardware structs a device and a listing share: `HardwareFacts` (with `CpuFacts`, `CpuCluster`, `CacheInfo`, `CpuEngine`), `DeviceEvidence`, `PackageInfo`, `ProcessorInfo`. Included by `run_document.h`, and by `inventory.h` without it |
 | `measures.h` | The measure engine of docs/format-v4.md § Comparing runs: `MeasureKey` / `identityDims()` / `measureReading()`, `readingOrder()` / `isBetter()`, `RunMeasures::of(doc)` (per processor, the best of every key overall and per backend), `HeadlineCatalog` (`bundled()` is `app/assets/measures.json`, embedded at build time) and `ProcessorMeasures::headline()`, `describeReading()`; `asSaved()`, a run's document as its file holds it, which is what a host keys its own run through |
 | `run_compare.h` | Two runs side by side: `CompareRun`, `pairProcessors()` / `processorModel()`, `RunCompare::of()` (`PairCompare`: headlines, keys both have, one side's alone, devices reading by reading), `Verdict` / `judge()`, `measureKeyOrder()`; `ReadingBaseline` and `loadCompareBaseline()`, the `--compare` baseline every backend's logger shares |
-| `hardware_link.h` | The linker: `linkHardware()` (both hosts, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `packageOf()`, `processorsIn()`, `parseProcessorId()` |
+| `hardware_link.h` | The linker: `linkHardware()` (both hosts, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `parseProcessorId()` |
 | `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: method, data type, accumulator rule), processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
-| `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix, `formatReading()` the same as one string for a reading quoted in a description |
+| `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix |
 | `json.h` | Minimal JSON DOM parser (the writers stream text), and `jsonSerialize()`, which writes a parsed value back: what keeps an `ext` whole |
 | `path_scrub.h` | `scrubPaths()` / `scrubArgv()`: a path without the user's or the install's name in it, for every log entry and a shared file's argv (docs/format-v4.md § Never recorded) |
 | `host_info.h` | `probeHost()` — the machine a run happened on, never its owner — and the document's `SystemInfo` (`probeSystem()`) and `RunConditions` (`probeConditions()` as a run starts, `finishConditions()` as it ends, `setHostFacts()` for what only the app reads) |
@@ -289,6 +289,12 @@ See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
 | `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp` |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver. No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it) |
+| `backend_registry.h` | `BackendEntry` and `backendRegistry()`: every backend in this build, sorted by `Backend` -- the one list both hosts iterate |
+| `console_mute.h` | `xpupeak::ScopedConsoleMute` -- a vendor runtime's console output silenced for a scope, or captured onto the run's log under `--verbose` |
+| `coreml_cache.h` | `xpupeak::purgeCoreMLCompileCache()` -- this process's Core ML compile cache, which never evicts, removed by the backends that fill it |
+| `keep_awake.h` | `xpupeak::KeepAwake` -- the machine held out of idle sleep for one run, per platform |
+| `screen_hold.h` | `setHostOnScreen()` / `setRunPaused()` / `holdGate()` -- a run waits at its boundaries while the app is off screen or paused |
+| `thermal.h` | `xpupeak::ThermalWatch` and `thermalGate()` -- a run waits while the OS says a phone is too hot |
 
 ## When You Change This Directory
 

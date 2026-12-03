@@ -1,5 +1,5 @@
-#ifndef ONNX_PEAK_H
-#define ONNX_PEAK_H
+#ifndef XPUPEAK_ONNX_PEAK_H
+#define XPUPEAK_ONNX_PEAK_H
 
 #ifdef ENABLE_ONNX
 
@@ -344,4 +344,4 @@ struct OnnxRuntimeStatus
 OnnxRuntimeStatus onnxRuntimeStatus();
 
 #endif // ENABLE_ONNX
-#endif // ONNX_PEAK_H
+#endif // XPUPEAK_ONNX_PEAK_H

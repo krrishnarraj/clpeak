@@ -1,5 +1,5 @@
-#ifndef CPU_KERNELS_IMPL_H
-#define CPU_KERNELS_IMPL_H
+#ifndef XPUPEAK_CPU_KERNELS_IMPL_H
+#define XPUPEAK_CPU_KERNELS_IMPL_H
 
 // ===========================================================================
 // Per-TU kernel aggregation.  This header is compiled once per feature TU
@@ -197,4 +197,4 @@ static const CpuKernelTable *tuTable()
 } // anonymous namespace
 } // namespace xpupeak_cpu
 
-#endif // CPU_KERNELS_IMPL_H
+#endif // XPUPEAK_CPU_KERNELS_IMPL_H

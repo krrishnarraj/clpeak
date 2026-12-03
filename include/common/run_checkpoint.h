@@ -114,7 +114,6 @@ public:
 
     // Where the skipped Benchmark's row was recorded, for `resumed[].skipped`.
     void noteCrashRecorded(const RunPlace &where) { crashPlace = where; }
-    const RunPlace &crashRecorded() const { return crashPlace; }
 
 private:
     void write(const RunDocument &live);

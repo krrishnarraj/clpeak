@@ -1,5 +1,5 @@
-#ifndef CL_PEAK_H
-#define CL_PEAK_H
+#ifndef XPUPEAK_CL_PEAK_H
+#define XPUPEAK_CL_PEAK_H
 
 #include <common/peak.h>
 #include <opencl/cl_common.h>
@@ -124,4 +124,4 @@ public:
                          device_info_t &devInfo, benchmark_config_t &cfg);
 };
 
-#endif // CL_PEAK_H
+#endif // XPUPEAK_CL_PEAK_H

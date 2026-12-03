@@ -1,5 +1,5 @@
-#ifndef LOGGER_TEXT_HPP
-#define LOGGER_TEXT_HPP
+#ifndef XPUPEAK_LOGGER_TEXT_H
+#define XPUPEAK_LOGGER_TEXT_H
 
 #include <common/logger.h>
 #include <iostream>
@@ -162,4 +162,4 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
 void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &baseline,
                      const xpupeak::HeadlineCatalog &catalog, bool verbose, std::ostream &out);
 
-#endif  // LOGGER_TEXT_HPP
+#endif  // XPUPEAK_LOGGER_TEXT_H

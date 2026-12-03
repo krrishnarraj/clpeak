@@ -1,5 +1,5 @@
-#ifndef CPU_KERN_SVE_COMPUTE_H
-#define CPU_KERN_SVE_COMPUTE_H
+#ifndef XPUPEAK_CPU_KERN_SVE_COMPUTE_H
+#define XPUPEAK_CPU_KERN_SVE_COMPUTE_H
 
 #ifdef ENABLE_CPU
 
@@ -413,4 +413,4 @@ static double runSveStrScanChain(uint64_t outer)
 #endif // __ARM_FEATURE_SVE && !XPUPEAK_CORE_ONLY
 
 #endif // ENABLE_CPU
-#endif // CPU_KERN_SVE_COMPUTE_H
+#endif // XPUPEAK_CPU_KERN_SVE_COMPUTE_H

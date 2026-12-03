@@ -363,13 +363,6 @@ void MeasureBest::add(const MeasuredReading &r)
     byBackend.push_back(r);
 }
 
-const MeasuredReading *MeasureBest::ofBackend(const std::string &backend) const
-{
-    for (const MeasuredReading &r : byBackend)
-        if (r.backend() == backend) return &r;
-    return nullptr;
-}
-
 namespace {
 
 std::vector<MeasuredReading> bestFirst(std::vector<MeasuredReading> v)

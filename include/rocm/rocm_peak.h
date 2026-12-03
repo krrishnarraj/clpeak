@@ -1,5 +1,5 @@
-#ifndef ROCM_PEAK_H
-#define ROCM_PEAK_H
+#ifndef XPUPEAK_ROCM_PEAK_H
+#define XPUPEAK_ROCM_PEAK_H
 
 #ifdef ENABLE_ROCM
 
@@ -281,4 +281,4 @@ namespace rocm_kernels {
 }
 
 #endif // ENABLE_ROCM
-#endif // ROCM_PEAK_H
+#endif // XPUPEAK_ROCM_PEAK_H

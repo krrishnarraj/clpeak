@@ -1578,9 +1578,10 @@ provider the probe misses.
 ## Nothing about a device may be hardcoded by its name
 
 The provider tables that map a registration name to its options
-(`epOptionsFor`) and to a display name (`kEpTable`) are the one legitimate
-place a provider is named: registration genuinely differs per provider and
-there is no way to discover it. **Everything that affects a number has to be
+(`genericEpOptions()` and the typed paths of `appendProvider()`) and to a
+display name (`kEpTable`) are the one legitimate place a provider is named:
+registration genuinely differs per provider and there is no way to discover
+it. **Everything that affects a number has to be
 measured**, because the providers this backend exists to reach are the ones
 nobody has run yet, and a table of known vendors is exactly what such a
 device falls off the end of.
@@ -2456,8 +2457,9 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   another backend (`include/common/benchmark_enums.h`); a new one needs a
   flag row in `src/common/options.cpp` -- named for what it measures, never
   for ONNX.
-- Adding EP support → `kEpTable` (`onnx_peak.cpp`) **and** `epOptionsFor()`
-  (`onnx_session.cpp`). Both, or the EP enumerates but refuses to run.
+- Adding EP support → `kEpTable` (`onnx_peak.cpp`) **and** its registration in
+  `appendProvider()` (`onnx_session.cpp`; `genericEpOptions()` for a
+  string-keyed provider). Both, or the EP enumerates but refuses to run.
 - Bumping the vendored header → `tools/update_onnx_headers.sh <tag>` (never by
   hand: it refetches all three files from one release tag and rewrites the
   recorded pin). Then check `kMinApiVersion` still names the oldest runtime

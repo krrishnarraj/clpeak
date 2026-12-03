@@ -525,8 +525,8 @@ class SoftwareInfo {
   /// runtime is the implementation (ONNX Runtime's `1.31.0`).
   final String version;
 
-  /// The API a layered implementation runs on, a word of [nativeApis]:
-  /// `metal`, `vulkan`, `level_zero`.
+  /// The API a layered implementation runs on, a `NativeApi` word of
+  /// include/common/vocabulary.h: `metal`, `vulkan`, `level_zero`.
   final String nativeApi;
 
   /// ONNX Runtime's execution provider: `CoreMLExecutionProvider`.

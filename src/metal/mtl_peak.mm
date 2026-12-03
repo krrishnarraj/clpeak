@@ -85,14 +85,6 @@ MetalPeak::MetalPeak()
 
 MetalPeak::~MetalPeak() { delete impl; impl = nullptr; }
 
-// ---------------------------------------------------------------------------
-// Benchmark methods live in separate files:
-//   mtl_device.mm          compute_kernel.mm     mtl_utils.mm
-//   compute_float.mm       compute_int.mm        simdgroup.mm
-//   mtl_blas.mm            global_bandwidth.mm   local_bandwidth.mm
-//   image_bandwidth.mm     kernel_latency.mm
-// ---------------------------------------------------------------------------
-
 int MetalPeak::runAll()
 {
     impl = new MetalPeakImpl();

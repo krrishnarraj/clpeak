@@ -1,5 +1,5 @@
-#ifndef LOGGER_HPP
-#define LOGGER_HPP
+#ifndef XPUPEAK_LOGGER_H
+#define XPUPEAK_LOGGER_H
 
 #include <chrono>
 #include <cstddef>
@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 #include <common/run_document.h>
-#include "common.h"
+#include <common/common.h>
 
 namespace xpupeak { struct CompareBaseline; }   // run_compare.h
 
@@ -32,9 +32,8 @@ namespace xpupeak { struct CompareBaseline; }   // run_compare.h
 //   test.emit("float2", 456.78f);
 //
 // Handles auto-close on destruction.  The logger builds a RunDocument
-// (run_document.h) as it goes — backends never touch TAB / NEWLINE or call
-// print() for structured data, and no consumer has to regroup a flat table
-// back into tests.
+// (run_document.h) as it goes — backends never format text for structured
+// data, and no consumer has to regroup a flat table back into tests.
 //
 // Diagnostics take the same road.  A backend's note() and every XPUPEAK_LOG /
 // XPUPEAK_VLOG line in the process reaches the open logger (through the run's
@@ -499,4 +498,4 @@ private:
   unsigned long long  seq    = 0;   // matches logger::curTestSeq while open
 };
 
-#endif  // LOGGER_HPP
+#endif  // XPUPEAK_LOGGER_H

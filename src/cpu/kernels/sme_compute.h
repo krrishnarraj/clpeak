@@ -1,5 +1,5 @@
-#ifndef CPU_KERN_SME_COMPUTE_H
-#define CPU_KERN_SME_COMPUTE_H
+#ifndef XPUPEAK_CPU_KERN_SME_COMPUTE_H
+#define XPUPEAK_CPU_KERN_SME_COMPUTE_H
 
 #ifdef ENABLE_CPU
 
@@ -240,4 +240,4 @@ static double runSsveFp64Chain(uint64_t outer)
 #endif // __ARM_FEATURE_SME && !XPUPEAK_CORE_ONLY
 
 #endif // ENABLE_CPU
-#endif // CPU_KERN_SME_COMPUTE_H
+#endif // XPUPEAK_CPU_KERN_SME_COMPUTE_H

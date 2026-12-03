@@ -1,5 +1,5 @@
-#ifndef LITERT_PEAK_H
-#define LITERT_PEAK_H
+#ifndef XPUPEAK_LITERT_PEAK_H
+#define XPUPEAK_LITERT_PEAK_H
 
 #ifdef ENABLE_LITERT
 
@@ -206,4 +206,4 @@ struct LitertRuntimeStatus
 LitertRuntimeStatus litertRuntimeStatus();
 
 #endif // ENABLE_LITERT
-#endif // LITERT_PEAK_H
+#endif // XPUPEAK_LITERT_PEAK_H

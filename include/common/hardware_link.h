@@ -180,9 +180,6 @@ bool        parseProcessorId(const std::string &id, ProcessorKind &kind, unsigne
 const ProcessorInfo *processorOf(const RunDocument &doc, const DeviceResult &device);
 // The devices that are views of a processor, in document order.
 std::vector<const DeviceResult *> devicesOf(const RunDocument &doc, const std::string &processorId);
-// A processor's package, and a package's processors.
-const PackageInfo *packageOf(const RunDocument &doc, const ProcessorInfo &processor);
-std::vector<const ProcessorInfo *> processorsIn(const RunDocument &doc, const std::string &packageId);
 
 } // namespace xpupeak
 

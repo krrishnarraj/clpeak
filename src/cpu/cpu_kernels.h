@@ -1,5 +1,5 @@
-#ifndef CPU_KERNELS_H
-#define CPU_KERNELS_H
+#ifndef XPUPEAK_CPU_KERNELS_H
+#define XPUPEAK_CPU_KERNELS_H
 
 #ifdef ENABLE_CPU
 
@@ -191,4 +191,4 @@ const CpuKernelMenu &kernelMenu();
 } // namespace xpupeak_cpu
 
 #endif // ENABLE_CPU
-#endif // CPU_KERNELS_H
+#endif // XPUPEAK_CPU_KERNELS_H

@@ -1,5 +1,5 @@
-#ifndef MTL_INTERNAL_H
-#define MTL_INTERNAL_H
+#ifndef XPUPEAK_MTL_INTERNAL_H
+#define XPUPEAK_MTL_INTERNAL_H
 
 // ---------------------------------------------------------------------------
 // Internal header for Metal backend .mm files.
@@ -95,4 +95,4 @@ static inline uint64_t mtlTargetGlobalThreads(const mtl_device_info_t &info)
 }
 
 #endif // ENABLE_METAL
-#endif // MTL_INTERNAL_H
+#endif // XPUPEAK_MTL_INTERNAL_H

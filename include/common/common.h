@@ -1,5 +1,5 @@
-#ifndef COMMON_H
-#define COMMON_H
+#ifndef XPUPEAK_COMMON_H
+#define XPUPEAK_COMMON_H
 
 #if defined(__APPLE__) || defined(__MACOSX) || defined(__FreeBSD__)
 #include <sys/types.h>
@@ -12,37 +12,6 @@
 #include <cstdint>
 #include <algorithm>
 #include <common/benchmark_enums.h>
-
-#define TAB             "  "
-#define NEWLINE         "\n"
-
-#if defined(__APPLE__) || defined(__MACOSX)
-#define OS_NAME         "Macintosh"
-#elif defined(__ANDROID__)
-#define OS_NAME         "Android"
-#elif defined(_WIN32)
-  #if defined(_WIN64)
-  #define OS_NAME     "Win64"
-  #else
-  #define OS_NAME     "Win32"
-  #endif
-#elif defined(__linux__)
-  #if defined(__x86_64__)
-  #define OS_NAME     "Linux x64"
-  #elif defined(__i386__)
-  #define OS_NAME     "Linux x86"
-  #elif defined(__arm__)
-  #define OS_NAME     "Linux ARM"
-  #elif defined(__aarch64__)
-  #define OS_NAME     "Linux ARM64"
-  #else
-  #define OS_NAME     "Linux unknown"
-  #endif
-#elif defined(__FreeBSD__)
-#define OS_NAME     "FreeBSD"
-#else
-#define OS_NAME     "Unknown"
-#endif
 
 // ---------------------------------------------------------------------------
 // Benchmark tuning constants
@@ -385,9 +354,8 @@ static const unsigned int DEFAULT_CPU_TARGET_TIME_US = 2000000;  // 2000 ms
 // under-measurement on fast paths).
 //
 //   per_iter_us  measured time per dispatch from a calibration run
-//   target_us    per-test budget (cfg.targetTimeUs); 0 => fall back to
-//                a 5 s budget (matches the legacy BLAS pickIters
-//                behaviour)
+//   target_us    per-test budget (cfg.targetTimeUs); 0 => a 5 s budget,
+//                the one the vendor GEMM tests pass
 //   forced       if non-zero, short-circuit and return this value (the
 //                user passed --iters)
 //
@@ -647,4 +615,4 @@ void resetCancel();
     do { if (::xpupeak::verboseEnabled()) \
              ::xpupeak::logf(::xpupeak::LogLevel::Debug, __VA_ARGS__); } while (0)
 
-#endif  // COMMON_H
+#endif  // XPUPEAK_COMMON_H

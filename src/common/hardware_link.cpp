@@ -712,10 +712,6 @@ private:
     std::map<size_t, Group> groups();
     static bool distinct(const Group &a, const Group &b, std::string &why);
     void markUnlinked(const Group &g, const char *link);
-    std::string vendorWord(const Group &g) const
-    {
-        return g.vendorKnown ? toString(g.vendor) : "unknown-vendor";
-    }
     std::string tokens(const Group &g) const
     {
         std::string s;
@@ -1339,21 +1335,6 @@ std::vector<const DeviceResult *> devicesOf(const RunDocument &doc, const std::s
     std::vector<const DeviceResult *> out;
     for (const DeviceResult &d : doc.devices)
         if (d.processor == processorId) out.push_back(&d);
-    return out;
-}
-
-const PackageInfo *packageOf(const RunDocument &doc, const ProcessorInfo &processor)
-{
-    for (const PackageInfo &p : doc.packages)
-        if (p.id == processor.package) return &p;
-    return nullptr;
-}
-
-std::vector<const ProcessorInfo *> processorsIn(const RunDocument &doc, const std::string &packageId)
-{
-    std::vector<const ProcessorInfo *> out;
-    for (const ProcessorInfo &p : doc.processors)
-        if (p.package == packageId) out.push_back(&p);
     return out;
 }
 

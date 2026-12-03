@@ -11,17 +11,17 @@ runtime — from a single binary.
 
 ```
 Peak (src/common/peak.cpp, include/common/peak.h)   ← abstract base
-├── CpuPeak    → src/cpu/                            ← native CPU backend (plain C++ / std::thread; runs first)
-├── clPeak     → src/opencl/                         ← OpenCL backend
-├── vkPeak     → src/vulkan/                         ← Vulkan backend
-├── WebgpuPeak → src/webgpu/                         ← WebGPU backend
 ├── CudaPeak   → src/cuda/                           ← CUDA backend
 ├── RocmPeak   → src/rocm/                           ← ROCm/HIP backend
 ├── MetalPeak  → src/metal/                          ← Metal backend
 ├── OneapiPeak → src/oneapi/                         ← oneAPI/SYCL backend (Intel GPUs)
-├── OnnxPeak   → src/onnx/                           ← ONNX Runtime backend (NPU / GPU / CPU via execution providers)
+├── vkPeak     → src/vulkan/                         ← Vulkan backend
+├── clPeak     → src/opencl/                         ← OpenCL backend
+├── WebgpuPeak → src/webgpu/                         ← WebGPU backend
+├── CpuPeak    → src/cpu/                            ← native CPU backend (plain C++ / std::thread)
 ├── CoreMLPeak → src/coreml/                         ← Core ML backend (Apple Neural Engine / GPU / CPU; Apple only)
-└── LitertPeak → src/litert/                         ← LiteRT backend (NPU / GPU / CPU accelerators; Android's native AI runtime)
+├── LitertPeak → src/litert/                         ← LiteRT backend (NPU / GPU / CPU accelerators; Android's native AI runtime)
+└── OnnxPeak   → src/onnx/                           ← ONNX Runtime backend (NPU / GPU / CPU via execution providers)
 ```
 
 Shared code lives in `src/common/` and `include/common/`. Each backend has its
@@ -67,8 +67,8 @@ run and the result document all share.
 | `src/ffi/` | `xpupeak_ffi` C-ABI bridge for the GUI (event-stream logger, launch/cancel, catalog); the desktop engine process (`xpupeak-engine`); `xpupeak-gui` CMake target; Android/iOS build superprojects |
 | `app/` | Flutter GUI — one codebase for Android, iOS, macOS, Linux, Windows (Dart FFI over `src/ffi`) |
 | `third_party/` | Vendored submodules: `libopencl-stub`, `Vulkan-Headers` (Android build); vendored headers: `onnxruntime/`, `litert/` and `webgpu/` (C APIs — no library needed to build) |
-| `tools/` | Helper scripts (`build_ios_native.sh` — stages the iOS xcframework and the runtimes the app embeds; `make_dmg.sh` — macOS GUI disk image; `update_onnx_headers.sh` / `update_litert_headers.sh` / `update_webgpu_headers.sh` — refresh the vendored runtime headers; `fetch_android_libs.sh` — stage the libraries the Android app packages beyond its AARs: wgpu-native for WebGPU, and the NPU libraries -- LiteRT's vendor shims and, for Qualcomm, the QNN runtime and ONNX Runtime's QNN plugin; `screenshots.sh` — regenerate the README/site screenshots from `results/`, via `app/integration_test/screenshots_test.dart` and `screenshots/frame.py`; `rename_xpupeak.py` — the 4.0 rename sweep, idempotent, re-run after merging a 3.x fix into `4.0.x`, and deleted once 4.0.0 ships) |
-| `src/common/cmake/` | Version handling (`version.cmake`, `version.h.in`) — git-describe once at configure time; `embed_catalog.cmake`, which embeds the headline catalog at build time |
+| `tools/` | Helper scripts (`build_ios_native.sh` — stages the iOS xcframework and the runtimes the app embeds; `make_dmg.sh` — macOS GUI disk image; `update_onnx_headers.sh` / `update_litert_headers.sh` / `update_webgpu_headers.sh` — refresh the vendored runtime headers; `fetch_android_libs.sh` — stage the libraries the Android app packages beyond its AARs: wgpu-native for WebGPU, and the NPU libraries -- LiteRT's vendor shims and, for Qualcomm, the QNN runtime and ONNX Runtime's QNN plugin; `fetch_winml.ps1` — stage the Windows ML runtime for `--onnx-winml`; `icons/generate_icons.py` — regenerate every platform's app icon from `icons/xpupeak_master_1024.png`; `screenshots.sh` — regenerate the README/site screenshots from `results/`, via `app/integration_test/screenshots_test.dart` and `screenshots/frame.py`; `rename_xpupeak.py` — the 4.0 rename sweep, idempotent, re-run after merging a 3.x fix into `4.0.x`, and deleted once 4.0.0 ships) |
+| `src/common/cmake/` | Version handling (`version.cmake`, `version.h.in`) — git-describe once at configure time; `embed_catalog.cmake`, which embeds the headline catalog at build time; `backends.cmake`, which wires the backend registry and every built backend into `xpupeak` and `xpupeak_ffi` |
 | `results/` | Saved reference runs (`-o` output) per vendor — the baselines a suspicious number gets checked against.  Still format 3, which `--compare` refuses, until they are run again in format 4 |
 | `NOTES.md` | Every gate that exists because a runtime crashes rather than declines — the fault, where the gate lives, and the command that proves it can go.  Nothing else belongs there, and each entry is deleted when that release is fixed |
 | `snap/` | Snap packaging (`snapcraft.yaml`, classic confinement): the `xpupeak` snap, titled XpuPeak, with apps `xpupeak`, `xpupeak-gui` and `clpeak` (run as `xpupeak.clpeak` unless the store grants the alias); `snap/gui/` holds the launcher entry and its icon |
@@ -100,7 +100,7 @@ run and the result document all share.
 ## Quick Lookups
 
 - **Adding a new benchmark?** → the backend's `AGENTS.md` + `include/common/benchmark_enums.h` (a `Benchmark` names what is measured, never which backend; reuse one when the measurement exists elsewhere), its flag in `src/common/options.cpp` and its family row in `src/common/vocabulary.cpp`; its tests open under its `admit()`, which is what names their family in the file
-- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), an `entry<YourPeak>()` in `src/registry/backend_registry.cpp`, its name in the `foreach` of `src/common/cmake/backends.cmake`, and its kind in `backendKind()` / `backendPortable()` (`src/common/vocabulary.cpp`) -- the CLI, the GUI bridge, the help, the listing and `--devices` need nothing else
+- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), an `entry<YourPeak>()` in `src/registry/backend_registry.cpp`, its name in the `foreach` of `src/common/cmake/backends.cmake`, and its kind in `backendKind()` / `backendPortable()` (`src/common/vocabulary.cpp`); in the root `CMakeLists.txt` its `XPUPEAK_ENABLE_*` option, `add_subdirectory()` and configure-summary lines; in its own CMakeLists, `ENABLE_*` on `peak_common` too, which `options.cpp`'s `XPUPEAK_BUILT_*` block reads for the table's built-in column. A dlopen'd runtime with options of its own (`--webgpu-lib`) also needs its `#ifdef ENABLE_*` setup in both hosts (`src/cli/main.cpp`, `src/ffi/xpupeak_ffi.cpp`) and an FFI status function. The help, the listing, `--devices` and both run loops need nothing else
 - **Classifying or explaining a test?** → `include/common/AGENTS.md`
   § What a backend authors at `beginTest()` (shape, axis, variant, prose)
 - **Result output format?** → `docs/format-v4.md` (the schema, and the *Compatibility* rules every change to it follows) + `include/common/run_document.h`; its words — data types, dim keys, vendors, kinds, families — are `include/common/vocabulary.h`, and the headline catalog is `app/assets/measures.json`

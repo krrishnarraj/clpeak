@@ -1,5 +1,5 @@
-#ifndef CPU_TU_REGISTRY_H
-#define CPU_TU_REGISTRY_H
+#ifndef XPUPEAK_CPU_TU_REGISTRY_H
+#define XPUPEAK_CPU_TU_REGISTRY_H
 
 // ===========================================================================
 // Single source of truth for the set of per-ISA feature TUs.  Each XPUPEAK_TU(tag)
@@ -61,4 +61,4 @@
   XPUPEAK_TU(sme)          /* FMOPA/BFMOPA/SMOPA + streaming-SVE vectors */ \
   XPUPEAK_TU(smef64)       /* FMOPA fp64 (FEAT_SME_F64F64) */
 
-#endif // CPU_TU_REGISTRY_H
+#endif // XPUPEAK_CPU_TU_REGISTRY_H
