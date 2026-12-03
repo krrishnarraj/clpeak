@@ -591,11 +591,11 @@ static float runJmInt(OneapiPeak &peak, OneapiDevice &dev,
 int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
 {
   // One test for all data types -- integer readings carry their own unit.
-  logger::TestSpec spec{"joint_matrix", "joint_matrix peak",
-                        "flops", Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak rate of the device's matrix engine through SYCL joint_matrix.  One "
                         "row per input-type pair and tile shape the device advertises.",
                         TestShape::Heterogeneous, "data type"};
+  spec.variant = "joint_matrix";
   // 2: it runs the tiles the device advertises since 2.1.4, and races its
   // chain against spread tiles and sixteen-product blocks since 3.0.2.
   spec.revision = 2;

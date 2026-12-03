@@ -13,8 +13,7 @@ int MetalPeak::runKernelLatency(MetalDevice &dev, benchmark_config_t &cfg)
                                     : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
     auto test = currentDeviceScope->beginTest(
-        {"kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
-         "Time to launch an empty kernel, the fixed cost every dispatch pays.",
+        {"s", "Time to launch an empty kernel, the fixed cost every dispatch pays.",
          // Two different waits, not one measured two ways: the one-way cost
          // and the full round trip answer different questions.
          TestShape::Heterogeneous});

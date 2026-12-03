@@ -118,8 +118,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
   // (gpuRunCapUs); elsewhere 0, unbounded.
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
 
-  logger::TestSpec testSpec{
-      "litert_conv", "LiteRT convolution peak", "flops", Category::Compute,
+  logger::TestSpec testSpec{"flops",
       "2-D convolution rate on this accelerator at 256 channels -- a stride-2 "
       "3x3, a 1x1 and a depthwise 3x3 -- each swept over feature-map size and "
       "reported at its best.  Set against the matmul rows, it shows how well "
@@ -208,7 +207,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         const uint64_t budget = maxRungBytes();
         if (bytes > budget)
         {
-          XPUPEAK_VLOG("litert-conv[%s/%s]: %lld needs %llu MB of a %llu MB budget, stopping\n",
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld needs %llu MB of a %llu MB budget, stopping\n",
                        dev.displayName.c_str(), row.c_str(), (long long)sp, (unsigned long long)(bytes >> 20),
                        (unsigned long long)(budget >> 20));
           break;
@@ -225,7 +224,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           const std::string form = what(f);
           if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kMaxIterUs)
           {
-            XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s would take too long, stopping\n", dev.displayName.c_str(),
+            XPUPEAK_VLOG("convolution[%s/%s]: %lld%s would take too long, stopping\n", dev.displayName.c_str(),
                          row.c_str(), (long long)sp, form.c_str());
             race.drop(f);
             continue;
@@ -234,7 +233,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           // busy (gpuRunCapUs): a driver resets a GPU held too long.
           if (ln.lastRate > 0.0 && runCapUs > 0.0 && convFlops(v, sp) / ln.lastRate > runCapUs)
           {
-            XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s would keep the GPU busy ~%.2f s a pass, past "
+            XPUPEAK_VLOG("convolution[%s/%s]: %lld%s would keep the GPU busy ~%.2f s a pass, past "
                          "--max-time-ml-gpu (%.2f s), stopping\n",
                          dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(),
                          convFlops(v, sp) / ln.lastRate / 1.0e6, runCapUs / 1.0e6);
@@ -251,7 +250,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
             const double predictedUs = floorUs + (ln.prevCreateUs - floorUs) * 4.0;
             if (predictedUs > xpupeak::kMlMaxCreateUs)
             {
-              XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s predicted create %.1f s > %.1f s, stopping\n",
+              XPUPEAK_VLOG("convolution[%s/%s]: %lld%s predicted create %.1f s > %.1f s, stopping\n",
                            dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), predictedUs / 1.0e6,
                            xpupeak::kMlMaxCreateUs / 1.0e6);
               race.drop(f);
@@ -269,7 +268,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
                                          litertConfigFor(fp, forms[f]), err);
           if (!s)
           {
-            XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s create failed: %s\n", dev.displayName.c_str(), row.c_str(),
+            XPUPEAK_VLOG("convolution[%s/%s]: %lld%s create failed: %s\n", dev.displayName.c_str(), row.c_str(),
                          (long long)sp, form.c_str(), err.c_str());
             ln.fail(err);
             race.drop(f);
@@ -301,7 +300,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
             // Logged whatever the row says: above a measured size it
             // publishes the sizes below, and this failure would leave no
             // trace.
-            XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s run failed: %s\n", dev.displayName.c_str(), row.c_str(),
+            XPUPEAK_VLOG("convolution[%s/%s]: %lld%s run failed: %s\n", dev.displayName.c_str(), row.c_str(),
                          (long long)sp, form.c_str(), m.error.c_str());
             ln.fail(m.error, m.status);
             race.drop(f);
@@ -310,7 +309,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           // A wrong answer withholds the whole row, as in gemm.cpp.
           if (!nonFinite.empty())
           {
-            XPUPEAK_VLOG("litert-conv[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), nonFinite.c_str());
+            XPUPEAK_VLOG("convolution[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), nonFinite.c_str());
             for (ConvLane &l : lanes)
             {
               l.best = 0.0;
@@ -328,7 +327,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           const double flops = convFlops(v, sp);
           const double r = flops * 1.0e6 / m.meanUs;
           ln.lastRate = flops / m.meanUs;
-          XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s -> %.3f (%.1f us)\n", dev.displayName.c_str(), row.c_str(),
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld%s -> %.3f (%.1f us)\n", dev.displayName.c_str(), row.c_str(),
                        (long long)sp, form.c_str(), r, m.meanUs);
           rate[f] = r;
           createUsAt[f] = readyUs;
@@ -348,7 +347,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
             }
             if (ladderDropEnds(r, ln.best, 4.0 * m.meanUs))
             {
-              XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s fell to %.0f%% of the best, and the next size would "
+              XPUPEAK_VLOG("convolution[%s/%s]: %lld%s fell to %.0f%% of the best, and the next size would "
                            "take ~%.0f s a pass, stopping\n",
                            dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), 100.0 * r / ln.best,
                            4.0 * m.meanUs / 1.0e6);
@@ -361,7 +360,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
             race.drop(f);
           else if (race.runs(f) && runCapUs > 0.0 && m.probeUs > runCapUs)
           {
-            XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s measured %.2f s a pass, past --max-time-ml-gpu (%.2f s), "
+            XPUPEAK_VLOG("convolution[%s/%s]: %lld%s measured %.2f s a pass, past --max-time-ml-gpu (%.2f s), "
                          "stopping\n",
                          dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), m.probeUs / 1.0e6,
                          runCapUs / 1.0e6);

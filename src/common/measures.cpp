@@ -1,7 +1,6 @@
 #include <common/measures.h>
 
 #include <common/json.h>
-#include <common/options.h>      // benchmarkFromFlag
 #include <common/vocabulary.h>
 
 #include <algorithm>

@@ -8,8 +8,7 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 int CudaPeak::runImageBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"image_memory_bandwidth", "Image memory bandwidth", "bps",
-                        Category::Unknown,
+  logger::TestSpec spec{"bps",
                         "Read bandwidth through the texture units, reading each pixel of an "
                         "image once.",
                         TestShape::Homogeneous};
@@ -107,7 +106,7 @@ int CudaPeak::runImageBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   float colUs = timeWalk(1);
   float rowBps = rowUs > 0.0f ? (float)bytes / rowUs * 1e6f : 0.0f;
   float colBps = colUs > 0.0f ? (float)bytes / colUs * 1e6f : 0.0f;
-  XPUPEAK_VLOG("image_memory_bandwidth: row-major %.1f, column-major %.1f B/s\n",
+  XPUPEAK_VLOG("image-memory-bandwidth: row-major %.1f, column-major %.1f B/s\n",
                rowBps, colBps);
 
   if (rowBps <= 0.0f && colBps <= 0.0f)

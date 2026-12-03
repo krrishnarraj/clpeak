@@ -374,8 +374,7 @@ static void runFpSweep(OneapiPeak &peak, OneapiDevice &dev,
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"single_precision_compute", "Single-precision compute", "flops",
-                        Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.",
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp32}};
@@ -409,8 +408,7 @@ int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"half_precision_compute", "Half-precision compute", "flops",
-                        Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp16}};
@@ -452,8 +450,7 @@ int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"double_precision_compute", "Double-precision compute", "flops",
-                        Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak fp64 arithmetic rate.",
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp64}};
@@ -535,8 +532,7 @@ class compute_mp_alt16_kernel;
 int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
   logger::TestSpec spec =
-    {"mixed_precision_compute", "Mixed-precision compute fp16xfp16+fp32", "flops",
-     Category::Unknown,
+    {"flops",
      "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.",
      TestShape::Homogeneous, "vector width"};
   // The family's own accumulator is fp32, so the data type says it all.
@@ -673,8 +669,7 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
   using bfloat16 = sycl::ext::oneapi::bfloat16;
 
   logger::TestSpec spec =
-    {"bfloat16_compute", "BF16 compute bf16xbf16+fp32", "flops",
-     Category::Unknown,
+    {"flops",
      "Peak rate of bf16 multiplies accumulated in fp32, without the matrix engine.  "
      "Devices without bf16 hardware emulate it, at a lower rate.",
      TestShape::Homogeneous, "vector width"};
@@ -796,8 +791,7 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
 int OneapiPeak::runComputeBF16(OneapiDevice &, benchmark_config_t &)
 {
   logger::TestSpec spec =
-    {"bfloat16_compute", "BF16 compute bf16xbf16+fp32", "flops",
-     Category::Unknown,
+    {"flops",
      "Peak rate of bf16 multiplies accumulated in fp32, without the matrix engine.  "
      "Devices without bf16 hardware emulate it, at a lower rate.",
      TestShape::Homogeneous, "vector width"};

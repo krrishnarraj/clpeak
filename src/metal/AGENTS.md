@@ -85,13 +85,13 @@ See `include/common/AGENTS.md` § `dims`.  Metal specifics:
   descriptions; `runComputeKernel()` forwards them on every path, skips
   included.
 - Vector tests carry their data type on the test and `width` per reading.
-- `simdgroup_matrix` carries its 8x8x8 `tile` on the test and each row's
+- `matrix-compute@simdgroup_matrix` carries its 8x8x8 `tile` on the test and each row's
   `dtype`.
-- `mps_gemm` is `impl` mps, its bf16 row mpsgraph; `mps_attention` is
+- `gemm@MPS` is `impl` mps, its bf16 row mpsgraph; `attention@MPSGraph` is
   `{dtype: fp16, impl: mpsgraph}` on the test.
-- `global_memory_bandwidth` is `{op: read}` on the test and `width` per
-  reading; `image_memory_bandwidth` and `texture_sample_rate` take
-  `pixel_format` from their `V` tables; `kernel_launch_latency` is `op`
+- `global-memory-bandwidth` is `{op: read}` on the test and `width` per
+  reading; `image-memory-bandwidth` and `texture-sample` take
+  `pixel_format` from their `V` tables; `kernel-launch-latency` is `op`
   dispatch or roundtrip.
 - `skipAll()` records no dims, so it stays only where its readings differ in
   a variant dim alone (a width sweep); readings that differ in an identity

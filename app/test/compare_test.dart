@@ -140,7 +140,7 @@ String _oneLatency(double value,
           'processor': 'gpu0',
           'tests': [
             {
-              'id': 'kernel_launch_latency',
+              'id': 'kernel-launch-latency',
               'benchmark': 'kernel-launch-latency',
               if (revision > 1) 'revision': revision,
               'category': 'latency',
@@ -207,8 +207,8 @@ void main() {
       // The Neural Engine's fp16 GEMM through Core ML against the RTX's
       // through cuBLASLt.
       final gemm = _row(r.pairOf(npu)!, 'gemm|flops|dtype=fp16');
-      expect(_from(gemm.a.best), 'CoreML:0 coreml_gemm "fp16" r1');
-      expect(_from(gemm.b.best), 'CUDA:0 cublas_gemm "fp16" r1');
+      expect(_from(gemm.a.best), 'CoreML:0 gemm "fp16" r1');
+      expect(_from(gemm.b.best), 'CUDA:0 gemm@cuBLASLt "fp16" r1');
       expect(gemm.verdict.winner, CompareSide.b);
       expect(gemm.verdict.factor, closeTo(4.41e13 / 1.1e13, 1e-9));
 
@@ -271,8 +271,8 @@ void main() {
       // Each side's float peak, whatever key reached it: Metal's fp16 ALUs
       // against the RTX's sparse NVFP4 tensor cores.
       final float = gpu.headlines.first;
-      expect(_from(float.a!), 'Metal:0 half_precision_compute "half4" r1');
-      expect(_from(float.b!), 'CUDA:0 wmma "nvfp4 2:4" r1');
+      expect(_from(float.a!), 'Metal:0 half-precision-compute "half4" r1');
+      expect(_from(float.b!), 'CUDA:0 matrix-compute@WMMA / mma.sync "nvfp4 2:4" r1');
       expect(float.b!.label, ['NVFP4', '2:4 structured sparsity']);
       expect(float.verdict!.winner, CompareSide.b);
       expect(float.verdict!.factor, closeTo(6.33e14 / 5.3e12, 1e-9));
@@ -317,8 +317,8 @@ void main() {
       expect(identical(fp16.a.best.run, c.a), isTrue);
       expect(identical(fp16.b.best.run, c.b), isTrue);
       expect(fp16.a.best.device.device, 'Apple M1 Pro');
-      expect(_from(fp16.a.best), 'Metal:0 simdgroup_matrix "fp16" r2');
-      expect(_from(fp16.b.best), 'CUDA:0 wmma "fp16" r1');
+      expect(_from(fp16.a.best), 'Metal:0 matrix-compute@simdgroup_matrix "fp16" r2');
+      expect(_from(fp16.b.best), 'CUDA:0 matrix-compute@WMMA / mma.sync "fp16" r1');
       // Two backends' tests at two revisions still compare: only one
       // backend's test at two revisions is a changed method.
       expect(fp16.verdict.methodChanged, isFalse);
@@ -337,9 +337,9 @@ void main() {
       // Higher is better: the Threadripper's AVX2 all-core fp32 against the
       // M1 Pro's NEON.
       final sp = _row(cpu, 'single-precision-compute|flops');
-      expect(_from(sp.a.best), 'CPU:0 single_precision_compute@NEON "float MT" r1');
+      expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "float MT" r1');
       expect(_from(sp.b.best),
-          'CPU:0 single_precision_compute@AVX2+FMA "float MT" r1');
+          'CPU:0 single-precision-compute@AVX2+FMA "float MT" r1');
       expect(sp.verdict.winner, CompareSide.b);
       expect(sp.verdict.ratio, closeTo(8.6e11 / 2.05e12, 1e-12));
       expect(sp.verdict.factor, closeTo(2.05e12 / 8.6e11, 1e-12));
@@ -431,8 +431,8 @@ void main() {
           catalog: _catalog);
       expect(p.mode, CompareMode.processors);
       final sp = _row(p, 'single-precision-compute|flops');
-      expect(_from(sp.a.best), 'CPU:0 single_precision_compute@NEON "float MT" r1');
-      expect(_from(sp.b.best), 'Metal:0 single_precision_compute "float4" r1');
+      expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "float MT" r1');
+      expect(_from(sp.b.best), 'Metal:0 single-precision-compute "float4" r1');
       expect(sp.verdict.winner, CompareSide.b);
       expect(sp.verdict.factor, closeTo(5.21e12 / 8.6e11, 1e-12));
     });
@@ -453,7 +453,7 @@ void main() {
             'processor': gpu,
             'tests': [
               {
-                'id': 'single_precision_compute',
+                'id': 'single-precision-compute',
                 'benchmark': 'single-precision-compute',
                 'category': 'compute',
                 'direction': 'higher_is_better',
@@ -518,7 +518,7 @@ void main() {
                 'type': d['processor'] == 'cpu0' ? 'cpu' : 'gpu',
                 'tests': [
                   {
-                    'id': 'single_precision_compute',
+                    'id': 'single-precision-compute',
                     'benchmark': 'single-precision-compute',
                     'category': 'compute',
                     'direction': 'higher_is_better',
@@ -723,7 +723,7 @@ void main() {
       expect(b.backends, ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT', 'ONNX']);
       final float = b.headlines.first;
       expect(float.headline.id, 'peak-float');
-      expect(_from(float.best), 'CUDA:0 wmma "nvfp4 2:4" r1');
+      expect(_from(float.best), 'CUDA:0 matrix-compute@WMMA / mma.sync "nvfp4 2:4" r1');
       expect({for (final e in float.byBackend.entries) e.key: e.value.value}, {
         'CUDA': 6.33e14,
         'Vulkan': 9.38e13,
@@ -782,18 +782,18 @@ void main() {
       expect([for (final h in vulkan.headlines) h.headline.id],
           ['peak-float', 'peak-integer', 'peak-memory-bandwidth']);
       final float = vulkan.headlines.first;
-      expect(_from(float.a!), 'Vulkan:0 single_precision_compute "float4" r1');
-      expect(_from(float.b!), 'Vulkan:0 coopmat "fp16 f16acc" r1');
+      expect(_from(float.a!), 'Vulkan:0 single-precision-compute "float4" r1');
+      expect(_from(float.b!), 'Vulkan:0 matrix-compute@cooperative matrix "fp16 f16acc" r1');
       expect([for (final v in [...float.aBackends, ...float.bBackends]) v.backend],
           ['Vulkan', 'Vulkan']);
       expect(float.verdict!.winner, CompareSide.b);
       expect(float.verdict!.factor, closeTo(9.38e13 / 5.05e12, 1e-9));
       expect(_from(gpu.headlines.first.a!),
-          'Metal:0 half_precision_compute "half4" r1');
+          'Metal:0 half-precision-compute "half4" r1');
       // No integer rate on the M1 Pro through Vulkan: B's alone, no verdict.
       final integer = vulkan.headlines[1];
       expect(integer.a, isNull);
-      expect(_from(integer.b!), 'Vulkan:0 coopmat "int8" r1');
+      expect(_from(integer.b!), 'Vulkan:0 matrix-compute@cooperative matrix "int8" r1');
       expect(integer.verdict, isNull);
       expect(vulkan.headlines[2].verdict!.factor,
           closeTo(4.13e11 / 1.97e11, 1e-12));
@@ -809,8 +809,8 @@ void main() {
         'bandwidth: global-memory-bandwidth|bytes_per_second',
       ]);
       final fp16 = vulkan.both[1];
-      expect(_from(fp16.a.best), 'Vulkan:0 coopmat "fp16" r1');
-      expect(_from(fp16.b.best), 'Vulkan:0 coopmat "fp16" r1');
+      expect(_from(fp16.a.best), 'Vulkan:0 matrix-compute@cooperative matrix "fp16" r1');
+      expect(_from(fp16.b.best), 'Vulkan:0 matrix-compute@cooperative matrix "fp16" r1');
       expect([for (final v in [...fp16.a.backends, ...fp16.b.backends]) v.backend],
           ['Vulkan', 'Vulkan']);
       expect(fp16.verdict.winner, CompareSide.b);
@@ -818,8 +818,8 @@ void main() {
       expect(fp16.category, BenchCategory.compute);
       // By processor the same key is Metal's against CUDA's.
       final whole = _row(gpu, 'matrix-compute|flops|dtype=fp16');
-      expect(_from(whole.a.best), 'Metal:0 simdgroup_matrix "fp16" r2');
-      expect(_from(whole.b.best), 'CUDA:0 wmma "fp16" r1');
+      expect(_from(whole.a.best), 'Metal:0 matrix-compute@simdgroup_matrix "fp16" r2');
+      expect(_from(whole.b.best), 'CUDA:0 matrix-compute@WMMA / mma.sync "fp16" r1');
       expect(vulkan.onlyA, isEmpty);
       expect([for (final r in vulkan.onlyB) r.key.id],
           ['matrix-compute|ops|dtype=int8']);
@@ -835,9 +835,9 @@ void main() {
       expect([for (final r in opencl.onlyB) r.key.id],
           ['int8-dot-product-compute|ops']);
       final openclInteger = opencl.headlines[1];
-      expect(_from(openclInteger.a!), 'OpenCL:0 integer_compute "int4" r1');
+      expect(_from(openclInteger.a!), 'OpenCL:0 integer-compute "int4" r1');
       expect(_from(openclInteger.b!),
-          'OpenCL:0 integer_compute_int8_dp "int8_dp4" r1');
+          'OpenCL:0 int8-dot-product-compute "int8_dp4" r1');
       expect(openclInteger.verdict!.factor, closeTo(7.4e13 / 1.31e12, 1e-9));
 
       // A headline neither side reached through a backend is left out:
@@ -879,7 +879,7 @@ void main() {
         'memory-latency|seconds|in_flight=8|level=dram',
       ]);
       expect(_from(_row(cpu, 'gemm|flops|dtype=fp32').b.best),
-          'ONNX:1 onnx_gemm "fp32" r1');
+          'ONNX:1 gemm "fp32" r1');
       expect([for (final r in native.onlyB) r.key.id], [
         'int16-dot-product-compute|ops',
         'sha256|bytes_per_second',
@@ -893,9 +893,9 @@ void main() {
       ]);
       // Accelerate's fp32 GEMM against the Threadripper's AVX2 all-core rate.
       final float = native.headlines.first;
-      expect(_from(float.a!), 'CPU:0 accelerate_gemm "fp32" r1');
+      expect(_from(float.a!), 'CPU:0 gemm@Accelerate "fp32" r1');
       expect(_from(float.b!),
-          'CPU:0 single_precision_compute@AVX2+FMA "float MT" r1');
+          'CPU:0 single-precision-compute@AVX2+FMA "float MT" r1');
       expect(float.verdict!.winner, CompareSide.a);
       expect(float.verdict!.factor, closeTo(2.3e12 / 2.05e12, 1e-12));
       // Lower is better through one backend too: DRAM to the Threadripper.
@@ -943,8 +943,8 @@ void main() {
     test('one backend\'s test at two revisions reads "method changed"', () {
       // The RTX's cooperative-matrix test, re-measured another way.
       final revised = _desktop.replaceFirst(
-          '"title": "Cooperative-matrix peak",',
-          '"title": "Cooperative-matrix peak",\n          "revision": 2,');
+          '"variant": "cooperative matrix",',
+          '"variant": "cooperative matrix",\n          "revision": 2,');
       expect(revised, isNot(_desktop));
       final gpu = _pair(_compare(_laptop, revised), 'gpu0');
       final vulkan = _through(gpu, 'Vulkan');
@@ -958,7 +958,7 @@ void main() {
         'matrix-compute|flops|acc=fp16|dtype=fp16',
       ]);
       final fp16 = vulkan.both[1];
-      expect(_from(fp16.b.best), 'Vulkan:0 coopmat "fp16" r2');
+      expect(_from(fp16.b.best), 'Vulkan:0 matrix-compute@cooperative matrix "fp16" r2');
       expect(fp16.verdict.ratio, isNull);
       expect(fp16.verdict.winner, isNull);
       expect(fp16.verdict.factor, isNull);
@@ -966,7 +966,7 @@ void main() {
       // Two tests of one backend still compare: the float headline is the
       // M1 Pro's shader peak against the RTX's coopmat.
       final float = vulkan.headlines.first;
-      expect(_from(float.b!), 'Vulkan:0 coopmat "fp16 f16acc" r2');
+      expect(_from(float.b!), 'Vulkan:0 matrix-compute@cooperative matrix "fp16 f16acc" r2');
       expect(float.verdict!.methodChanged, isFalse);
       expect(float.verdict!.winner, CompareSide.b);
       // By processor the key is Metal's against CUDA's, which compare.
@@ -1113,8 +1113,8 @@ void main() {
     test('a test at another revision reads "method changed"', () {
       // The RTX's tensor-core test, re-measured another way.
       final revised = _desktop.replaceFirst(
-          '"title": "Tensor cores (WMMA / mma.sync)",',
-          '"title": "Tensor cores (WMMA / mma.sync)",\n          "revision": 2,');
+          '"variant": "WMMA / mma.sync",',
+          '"variant": "WMMA / mma.sync",\n          "revision": 2,');
       expect(revised, isNot(_desktop));
       final c = _compare(_desktop, revised);
       final gpu = _pair(c, 'gpu0');
@@ -1126,7 +1126,7 @@ void main() {
       ];
       expect(changed, [
         for (final r in gpu.both)
-          if (r.a.best.test.id == 'wmma') r.key.id,
+          if (r.a.best.test.key == 'matrix-compute@WMMA / mma.sync') r.key.id,
       ]);
       expect(changed, hasLength(10));
       final nvfp4 = _row(gpu, 'matrix-compute|flops|dtype=nvfp4|sparsity=2:4');
@@ -1227,12 +1227,12 @@ void main() {
       expect([for (final r in i.onlyB) r.key.id],
           ['matrix-compute|flops|dtype=fp16|lanes=32']);
       final fp16 = _row(i, 'matrix-compute|flops|dtype=fp16');
-      expect(_from(fp16.b.best), 'Vulkan:0 coopmat "fp16" r1');
+      expect(_from(fp16.b.best), 'Vulkan:0 matrix-compute@cooperative matrix "fp16" r1');
       expect(fp16.verdict.winner, CompareSide.a);
       expect(fp16.verdict.factor, closeTo(4.1e12 / 3.6e12, 1e-12));
       // Reading by reading, it is still Metal's fp16 reading.
       final metal = i.devices.firstWhere((d) => d.backend == 'Metal');
-      expect(metal.readings.firstWhere((r) => r.testKey == 'simdgroup_matrix' && r.readingId == 'fp16').verdict.isTie,
+      expect(metal.readings.firstWhere((r) => r.testKey == 'matrix-compute@simdgroup_matrix' && r.readingId == 'fp16').verdict.isTie,
           isTrue);
     });
 

@@ -34,12 +34,6 @@ struct DeviceSelector {
   int     index   = 0;
 };
 
-// The flag a Benchmark is selected by ("single-precision-compute" for
-// --single-precision-compute), and back: the name a run's checkpoint records
-// a finished Benchmark under.
-const char *benchmarkFlag(Benchmark b);
-bool        benchmarkFromFlag(const std::string &flag, Benchmark &out);
-
 // A backend by the name the document records it under ("OpenCL").
 bool backendFromName(const std::string &name, Backend &out);
 

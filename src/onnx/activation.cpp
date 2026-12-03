@@ -187,7 +187,7 @@ namespace
         createUs = std::chrono::duration<double, std::micro>(
                        std::chrono::steady_clock::now() - createStart)
                        .count();
-        XPUPEAK_VLOG("onnx-activation[%s]: %lld rows create %.1f s%s\n",
+        XPUPEAK_VLOG("activation[%s]: %lld rows create %.1f s%s\n",
                      ep.providerKey.c_str(), (long long)rows, createUs / 1.0e6,
                      view == OnnxReduceView::Rank4 ? " (rank-4 reduction)" : "");
         return ses;
@@ -209,7 +209,7 @@ namespace
           onnxFailureStatus(ses.error) == ResultStatus::Unsupported &&
           !onnxReasonIsOutOfMemory(ses.error) && !xpupeak::cancelRequested())
       {
-        XPUPEAK_VLOG("onnx-activation[%s]: refused (%s); retrying the reduction "
+        XPUPEAK_VLOG("activation[%s]: refused (%s); retrying the reduction "
                      "through a rank-4 view\n",
                      ep.providerKey.c_str(), ses.error.c_str());
         auto r4 = create(OnnxReduceView::Rank4, createUs);
@@ -230,7 +230,7 @@ namespace
       r.createUs = createUs;
       if (createUs > kOnnxMaxCreateUs)
       {
-        XPUPEAK_VLOG("onnx-activation[%s]: %lld rows create %.1f s > %.1f s, skipping\n",
+        XPUPEAK_VLOG("activation[%s]: %lld rows create %.1f s > %.1f s, skipping\n",
                      ep.providerKey.c_str(), (long long)rows,
                      createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
         r.error = "session creation took " +
@@ -376,8 +376,7 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   (void)cfg;
 
   auto test = currentDeviceScope->beginTest(
-      {"onnx_activation", "ONNX activation throughput", "bps",
-       Category::Bandwidth,
+      {"bps",
        "Bandwidth of the operations between the matmuls -- SiLU gate, "
        "softmax, layer norm -- over a transformer-shaped tensor.  Each is net "
        "of a reference graph that reads the same tensor and applies nothing.",
@@ -408,7 +407,7 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   const Run dispatch = measure(rt, ep, dtype, OnnxActivation::None, 1,
                                warmupCount, forceIters, specifiedIters);
   const double dispatchUs = (dispatch.us > 0.0) ? dispatch.us : 0.0;
-  XPUPEAK_VLOG("onnx-activation[%s]: submission floor %.0f us\n",
+  XPUPEAK_VLOG("activation[%s]: submission floor %.0f us\n",
                ep.providerKey.c_str(), dispatchUs);
 
   // The reference: same tensor, same read and reduction, no operation.  It
@@ -460,7 +459,7 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const std::string error =
         ref.run.error.empty() ? std::string("run failed") : ref.run.error;
     ref.reason = "reference graph failed: " + error;
-    XPUPEAK_VLOG("onnx-activation[%s]: %s reference failed (%s)%s\n",
+    XPUPEAK_VLOG("activation[%s]: %s reference failed (%s)%s\n",
                  ep.providerKey.c_str(), kSizes[si].label, error.c_str(),
                  ref.run.endsLadder ? "; no larger size is attempted" : "");
     if (ref.run.endsLadder)
@@ -510,7 +509,7 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const std::string pastCap = ladder.pastCompileCap(si);
       if (!pastCap.empty())
       {
-        XPUPEAK_VLOG("onnx-activation[%s/%s]: %s not built: %s\n",
+        XPUPEAK_VLOG("activation[%s/%s]: %s not built: %s\n",
                      ep.providerKey.c_str(), v.label, sz.label,
                      pastCap.c_str());
         test.skip(metric, ResultStatus::Unsupported, pastCap, note, dims);
@@ -556,7 +555,7 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const double workUs = full.us - dispatchUs;
       if (netUs <= 0.0 || workUs <= 0.0 || netUs <= kMinOpShare * workUs)
       {
-        XPUPEAK_VLOG("onnx-activation[%s/%s]: %s lost in the noise "
+        XPUPEAK_VLOG("activation[%s/%s]: %s lost in the noise "
                      "(%.0f us against a %.0f us reference, %.0f us of "
                      "submission)\n",
                      ep.providerKey.c_str(), v.label, sz.label,
@@ -570,7 +569,7 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // One pass in, one pass out.
       const double bps = 2.0 * (double)bytes / (netUs * 1.0e-6);
 
-      XPUPEAK_VLOG("onnx-activation[%s/%s]: %s -> %.1f GB/s (%.0f us, "
+      XPUPEAK_VLOG("activation[%s/%s]: %s -> %.1f GB/s (%.0f us, "
                    "floor %.0f us)\n",
                    ep.providerKey.c_str(), v.label,
                    sz.label, bps / 1.0e9, full.us, floorUs);

@@ -108,7 +108,7 @@ Abbreviated; the values are illustrative.
       "properties": [ { "key": "Working set", "value": "21.3 GB" } ],
       "tests": [
         {
-          "id": "simdgroup_matrix", "title": "simdgroup_matrix peak",
+          "id": "matrix-compute", "title": "Matrix compute", "variant": "simdgroup_matrix",
           "benchmark": "matrix-compute", "revision": 2,
           "category": "compute", "shape": "heterogeneous", "axis": "data type",
           "direction": "higher_is_better", "quantity": "flops", "unit": "FLOPS",
@@ -127,8 +127,8 @@ Abbreviated; the values are illustrative.
       "device_index": 0, "processor": "cpu0", "link": "host", "evidence": {"host": true},
       "tests": [
         {
-          "id": "single_precision_compute", "variant": "NEON",
-          "benchmark": "single-precision-compute",
+          "id": "single-precision-compute", "title": "Single-precision compute",
+          "variant": "NEON", "benchmark": "single-precision-compute",
           "dims": {"isa": "neon", "simd_bits": 128},
           "…": "…",
           "metrics": [
@@ -148,7 +148,7 @@ Abbreviated; the values are illustrative.
 
   "log": [
     {"elapsed_s": 0.31, "level": "warning", "backend": "ONNX", "message": "ONNX: onnxruntime library not found"},
-    {"elapsed_s": 4.2, "level": "debug", "backend": "Metal", "device": "Apple M1 Pro", "device_index": 0, "test": "global_memory_bandwidth", "message": "global_memory_bandwidth: working set 1024 MB"}
+    {"elapsed_s": 4.2, "level": "debug", "backend": "Metal", "device": "Apple M1 Pro", "device_index": 0, "test": "global-memory-bandwidth", "message": "global-memory-bandwidth: working set 1024 MB"}
   ]
 }
 ```
@@ -490,13 +490,13 @@ what a library relays has its identifiers replaced by their tokens (*Log*).
 
 | key | class | meaning |
 |---|---|---|
-| `id` | C | canonical tag, stable across machines and runs; never reused for another measurement |
-| `title` | I | human-readable name |
-| `variant` | C | runtime qualifier that is *not* part of the measurement's identity — a CPU ISA (`AVX2+FMA`), a GPU arch, a library version. Two variants of one test are two tests; their key is `id@variant` |
+| `id` | C | the family's name, as its flag spells it (`gemm`, `half-precision-compute`), and a facet after a dot where one device has two tests of one family that measure different quantities (`transformer-block.decode`, *Families*). The same on every backend and machine |
+| `title` | I | the family's title (*Families*), and a facet's word after a comma ("Transformer block, decode") |
+| `variant` | C | how the family was reached, where it is reached through a mechanism: the CPU's ISA (`AVX2+FMA`), a matrix interface (`MFMA`, `cooperative matrix`), a library (`cuBLASLt`, `MPS`). A GPU's vector families and the ML runtimes have none. Two variants of one test are two tests; their key is `id@variant` |
 | `benchmark` | C | the family the test measures, by its flag name (below) |
 | `revision` | C | the test's methodology version; absent means `1` (below) |
 | `dims` | C | the coordinates every reading of the test shares (below) |
-| `category` | C | `compute` \| `crypto` \| `string` \| `bandwidth` \| `latency` \| `ai` \| `unknown` |
+| `category` | C | the family's (*Families*): `compute` \| `crypto` \| `string` \| `bandwidth` \| `latency` \| `ai` \| `unknown` |
 | `shape` | C | `homogeneous` \| `heterogeneous` — see below |
 | `axis` | I | what varies across the readings (see below). Optional |
 | `direction` | C | `higher_is_better` \| `lower_is_better` |
@@ -508,19 +508,20 @@ what a library relays has its identifiers replaced by their tokens (*Log*).
 
 ### `benchmark` — the family
 
-Test ids name an implementation: the vendor matmul is `cublas_gemm`,
-`hipblaslt_gemm`, `mps_gemm`, `onnx_gemm`, `coreml_gemm`. `benchmark` names
-what is measured, the same for all of them: the `--<test>` flag that selects
-it, `gemm`. Every test has one. It is stamped where the backend admits the
-Benchmark, with no call site saying so (`Peak::admit`,
-`include/common/peak.h`), and the family table under *Vocabulary* gives each
-one's method and data type.
+A test is named by what it measures, the same way on every backend: its
+family. `benchmark` is the `--<test>` flag that selects it, and the test's
+`id`, `title` and `category` are the family's (*Families*). The vendor
+matmul is `gemm` on every backend — `gemm@cuBLASLt`, `gemm@hipBLASLt`,
+`gemm@MPS` through a library, `gemm` through an ML runtime, whose runtime is
+the device's `backend` — and the backend and the mechanism are the device's
+and the `variant`, never the id. Every test has a family. It is stamped where
+the backend admits the Benchmark, with no call site saying so
+(`Peak::admit`, `include/common/peak.h`), and the family table under
+*Vocabulary* gives each one's title, category, method and data type.
 
-A test can hold the readings of two families: the CPU's
-`integer_dot_product` holds its int8 rows, measured under
-`int8-dot-product-compute`, and its int16 rows, measured under
-`int16-dot-product-compute`. The test names the family it was opened under,
-and a reading of the other carries its own `benchmark`.
+`benchmark` stays beside the `id`, though they are one string for most
+tests: a measure key reads `benchmark`, and an id may carry a facet. A test
+holds the readings of one family.
 
 ### `dims` — what a reading measured
 
@@ -581,14 +582,14 @@ ranking takes the newest.
   that number.
 
 - **`heterogeneous`** — each reading is its own measurement: cuBLASLt's nine
-  datatypes, `memory_latency`'s L1/L2/L3/DRAM, transfer's h2d vs d2h,
-  `smt_scaling`'s two thread counts (where the *comparison* is the result).
+  datatypes, `memory-latency`'s L1/L2/L3/DRAM, transfer's h2d vs d2h,
+  `smt-scaling`'s two thread counts (where the *comparison* is the result).
   There is no single answer, and picking the largest reading invents one.
 
-Nothing else in the document determines it. `mps_attention` has one reading and
-is homogeneous; `mps_gemm` has three and is not; both are TFLOPS. The same tag
-even differs by backend — a GPU's `global_memory_bandwidth` is a vector-width
-sweep, the CPU's is read/copy/triad. So it is authored in the backend, at the
+Nothing else in the document determines it. `attention@MPSGraph` has one
+reading and is homogeneous; `gemm@MPS` has three and is not; both are TFLOPS.
+The same id even differs by backend — a GPU's `global-memory-bandwidth` is a
+vector-width sweep, the CPU's is read/copy/triad. So it is authored in the backend, at the
 `beginTest()` call site, next to the description.
 
 `heterogeneous` is the default, which means an unclassified test is verbose
@@ -616,8 +617,8 @@ invented word for that pair would read worse than none.
 | key | class | meaning |
 |---|---|---|
 | `id` | C | stable slug within the test (`fp8_e4m3`, `DRAM x8`); never reused for another measurement |
-| `label` | I | display form; **omitted when it equals `id`**, which is the usual case |
 | `benchmark` | C | the reading's family, present only when it is not its test's |
+| `label` | I | display form; **omitted when it equals `id`**, which is the usual case |
 | `dims` | C | the reading's coordinates, over its test's |
 | `value` | C | the reading, in the test's `unit`: always a finite number. Present exactly when the reading succeeded; a measurement that came out NaN or infinite is an `error` reading instead. A reader takes a reading without one as not measured, whatever its `status` says: one it does not know, or none, reads as `error` |
 | `status` | C | `unsupported` \| `skipped` \| `error`. **Omitted for a successful reading** — every row of a healthy file is `ok`, so spelling it out on each would be noise |
@@ -727,36 +728,60 @@ family's rule: a vector family computes in its own type (an fp16 FMA
 accumulates in fp16), and every other family accumulates in the type's usual
 accumulator — except where the table says otherwise.
 
-| family | method | dtype | acc |
-|---|---|---|---|
-| `single-precision-compute` | vector | fp32 | its own type |
-| `half-precision-compute` | vector | fp16 | its own type |
-| `double-precision-compute` | vector | fp64 | its own type |
-| `mixed-precision-compute` | vector | fp16 | fp32 |
-| `bfloat16-compute` | vector | bf16 | its own type |
-| `integer-compute` | vector | int32 | its own type |
-| `integer-compute-fast` | vector | int24 | its own type |
-| `integer-compute-char` | vector | int8 | its own type |
-| `integer-compute-short` | vector | int16 | its own type |
-| `int8-dot-product-compute` | vector | int8 | usual |
-| `int16-dot-product-compute` | vector | int16 | usual |
-| `fp8-dot-product-compute` | vector | — | usual |
-| `divide-sqrt-compute` | vector | — | its own type |
-| `integer-divide-compute` | vector | uint64 | its own type |
-| `matrix-compute` | matrix | — | usual |
-| `gemm` | library | — | usual |
-| `attention` | library | — | usual |
-| `convolution` | graph | — | usual |
-| `numeric-error` | graph | — | usual |
-| `smt-scaling` | vector | fp32 | its own type |
-| `aes`, `sha256`, `sha512`, `crc32c` | crypto | — | — |
-| `string-scan`, `utf8-validate` | string | — | — |
-| `global-memory-bandwidth`, `local-memory-bandwidth`, `image-memory-bandwidth`, `transfer-bandwidth`, `cache-bandwidth`, `texture-sample` | memory | — | — |
-| `tensor-bandwidth`, `activation`, `transformer-block` | graph | — | usual |
-| `kernel-launch-latency`, `memory-latency`, `atomics`, `branch-penalty`, `store-forward` | latency | — | — |
+| family — the test id | title | category | method | dtype | acc |
+|---|---|---|---|---|---|
+| `single-precision-compute` | Single-precision compute | compute | vector | fp32 | its own type |
+| `half-precision-compute` | Half-precision compute | compute | vector | fp16 | its own type |
+| `double-precision-compute` | Double-precision compute | compute | vector | fp64 | its own type |
+| `mixed-precision-compute` | Mixed-precision compute | compute | vector | fp16 | fp32 |
+| `bfloat16-compute` | BF16 compute | compute | vector | bf16 | its own type |
+| `integer-compute` | Integer compute | compute | vector | int32 | its own type |
+| `integer-compute-fast` | 24-bit integer compute | compute | vector | int24 | its own type |
+| `integer-compute-char` | 8-bit integer compute | compute | vector | int8 | its own type |
+| `integer-compute-short` | 16-bit integer compute | compute | vector | int16 | its own type |
+| `int8-dot-product-compute` | INT8 dot-product compute | compute | vector | int8 | usual |
+| `int16-dot-product-compute` | INT16 dot-product compute | compute | vector | int16 | usual |
+| `fp8-dot-product-compute` | FP8 dot-product compute | compute | vector | — | usual |
+| `divide-sqrt-compute` | Divide and square-root compute | compute | vector | — | its own type |
+| `integer-divide-compute` | Integer divide compute | compute | vector | uint64 | its own type |
+| `matrix-compute` | Matrix compute | compute | matrix | — | usual |
+| `gemm` | GEMM | compute | library | — | usual |
+| `attention` | Attention | compute | library | — | usual |
+| `convolution` | Convolution | compute | graph | — | usual |
+| `numeric-error` | Numeric error | compute | graph | — | usual |
+| `smt-scaling` | SMT scaling | compute | vector | fp32 | its own type |
+| `aes` | AES-128 encrypt | crypto | crypto | — | — |
+| `sha256` | SHA-256 hash | crypto | crypto | — | — |
+| `sha512` | SHA-512 hash | crypto | crypto | — | — |
+| `crc32c` | CRC32-C checksum | crypto | crypto | — | — |
+| `string-scan` | String scan | string | string | — | — |
+| `utf8-validate` | UTF-8 validation | string | string | — | — |
+| `global-memory-bandwidth` | Global memory bandwidth | bandwidth | memory | — | — |
+| `local-memory-bandwidth` | Local memory bandwidth | bandwidth | memory | — | — |
+| `image-memory-bandwidth` | Image memory bandwidth | bandwidth | memory | — | — |
+| `transfer-bandwidth` | Transfer bandwidth | bandwidth | memory | — | — |
+| `tensor-bandwidth` | Tensor bandwidth | bandwidth | graph | — | usual |
+| `activation` | Activation throughput | bandwidth | graph | — | usual |
+| `cache-bandwidth` | Cache bandwidth | bandwidth | memory | — | — |
+| `texture-sample` | Texture sample rate | bandwidth | memory | — | — |
+| `kernel-launch-latency` | Kernel launch latency | latency | latency | — | — |
+| `memory-latency` | Memory latency | latency | latency | — | — |
+| `atomics` | Atomic latency | latency | latency | — | — |
+| `branch-penalty` | Branch mispredict penalty | latency | latency | — | — |
+| `store-forward` | Store-to-load forwarding | latency | latency | — | — |
+| `transformer-block` | Transformer block | ai | graph | — | usual |
 
 Each family's category is the category its flag is listed under in
-`xpupeak --help`.
+`xpupeak --help`. A title may be reworded; a family's name never changes
+once 4.0.0 ships.
+
+**Facets.** Where one device has two tests of one family that measure
+different quantities, a facet sets them apart, after a dot in the id and
+after a comma in the title. The transformer block is the one family with
+facets: `transformer-block.prefill` (FLOPS and OPS), `.decode` (B/s) and
+`.latency` (s) — "Transformer block, prefill", "…, decode", "…, latency".
+Two tests of one family that measure the same quantity through two
+mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 
 ### Hardware and system
 
@@ -919,7 +944,7 @@ match the part before's, and which no result holds:
 {"schema": "xpupeak/run-partial", "format_version": 4, …, "progress": {
   "backends_done": ["Vulkan", "OpenCL"],
   "devices": [{"backend": "CPU", "device_index": 0, "benchmarks_done": ["single-precision-compute", …],
-               "held_tests": ["integer_compute@NEON"]}]},
+               "held_tests": ["integer-compute@NEON"]}]},
  "evidence_key": "…", "devices": [ … ]}
 ```
 
@@ -1216,21 +1241,21 @@ the file, meeting a family or a key added since — reaches the same key from
 the family, the quantity and every effective dim that `dim_keys` calls
 identity. The defaults matter only for a file edited by hand.
 
-- Metal's `simdgroup_matrix` → `fp16` `{dtype: fp16}`:
+- Metal's `matrix-compute@simdgroup_matrix` → `fp16` `{dtype: fp16}`:
   `matrix-compute|flops|dtype=fp16`.
 - `fp16 f16acc` `{dtype: fp16, acc: fp16}`:
   `matrix-compute|flops|acc=fp16|dtype=fp16`. With `acc: fp32`, the usual
   accumulator, the same reading is `matrix-compute|flops|dtype=fp16`.
 - `fp8_e4m3 2:4` `{dtype: fp8_e4m3, sparsity: "2:4"}`:
   `matrix-compute|flops|dtype=fp8_e4m3|sparsity=2:4`.
-- The CPU's `single_precision_compute@NEON`, whose test has `{isa: neon,
+- The CPU's `single-precision-compute@NEON`, whose test has `{isa: neon,
   simd_bits: 128}` (fp32 is its family's): `float ST` `{scope: core}` is
   `single-precision-compute|flops|scope=core`, and `float MT` is
   `single-precision-compute|flops`. The ISA is variant, so a CPU's NEON and
   SVE variants reach the same keys, and the better is the CPU's.
 - `mp` with no dims: `mixed-precision-compute|flops` (its fp16 data type and
   fp32 accumulator are the family's).
-- The CPU's `memory_latency`, a pointer chase on one core whose test has
+- The CPU's `memory-latency`, a pointer chase on one core whose test has
   `{scope: core}`: `DRAM x8` `{level: dram, in_flight: 8}` is
   `memory-latency|seconds|in_flight=8|level=dram|scope=core`.
 - `int8_qdq`, in OPS, `{dtype: int8, quant: qdq}`:
@@ -1593,5 +1618,6 @@ XpuPeak.
 | `inventory`: each backend's devices under platforms, with the listing's own fields (`arch`, `api`, `compute_units`, `fp16`, …) and a backend `info` line | each backend's devices flat, as a run's device without its tests; `warnings` |
 | device `type`: `gpu`, `cpu`, `accelerator`, `unknown` | `npu` too |
 | — | on tests `benchmark`, `dims`, `revision`; on readings `dims` and a `benchmark` of their own |
+| a test's `id` and `title` typed by each backend: 80 ids for 40 families, an implementation's (`cublas_gemm`, `coopmat`) or the backend's (`onnx_gemm`) in many, and up to ten titles for one family | the family's name and title, with the mechanism in `variant` (`gemm@cuBLASLt`, `matrix-compute@cooperative matrix`) and the transformer block's three tests told apart by a facet (`transformer-block.decode`); a test's `category` is its family's |
 | — | `ext` on the contract objects |
 | — | the checkpoint's `evidence_key` |

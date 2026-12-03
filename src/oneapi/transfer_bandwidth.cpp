@@ -16,7 +16,7 @@ int OneapiPeak::runTransferBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   const uint64_t bytes = cfg.transferBWMaxSize ? cfg.transferBWMaxSize : (1ull << 27);
   unsigned int forced = forceIters ? specifiedIters : 0;
 
-  logger::TestSpec spec{"transfer_bandwidth", "Transfer bandwidth", "bps", Category::Unknown,
+  logger::TestSpec spec{"bps",
                         "Copy bandwidth between host and device memory.  Both rows use pinned "
                         "host memory.",
                         TestShape::Heterogeneous, "direction"};

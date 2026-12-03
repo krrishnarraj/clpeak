@@ -40,8 +40,6 @@ using xpupeak::Dim;
 int vkPeak::runLocalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   logger::TestSpec testSpec;
-  testSpec.tag = "local_memory_bandwidth";
-  testSpec.display = "Local memory bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Bandwidth of shared memory, the scratchpad a workgroup shares.";

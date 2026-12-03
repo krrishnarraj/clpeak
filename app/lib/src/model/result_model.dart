@@ -325,9 +325,9 @@ class TestHeader {
   /// type, a CPU test's ISA.
   final Map<String, Object> dims;
 
-  /// Runtime qualifier that is not part of the test's identity — the CPU
-  /// backend's detected ISA, a GPU arch.  Two variants of one test are two
-  /// rows, distinguished by this.
+  /// The mechanism the test ran through — an ISA, a matrix interface, a
+  /// library — never part of the id.  Two variants of one test are two rows,
+  /// distinguished by this.
   final String variant;
 
   /// What varies from one reading to the next ("data type", "cache level").

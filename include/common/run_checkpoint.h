@@ -102,9 +102,8 @@ public:
     struct Crash {
         std::string backend;           // where the part before was last, by its log
         int         deviceIndex = -1;
-        std::string testId;
+        std::string testId;            // its family, and a facet after a dot
         std::string variant;
-        std::string title;
         std::string reason;            // the row's: why the test is not run again
     };
     void armCrashSkip(Crash crash);

@@ -38,7 +38,7 @@
 // compiler takes as it is: 2048-wide layers compile in about a second there
 // instead of fifteen.
 //
-// One test, `coreml_gemm`: the same chain in every format Core ML can store a
+// One test, `gemm`: the same chain in every format Core ML can store a
 // weight in.  Core ML's arithmetic is fp16 or fp32 and nothing else, so most
 // narrow rows report flops -- the weights are unpacked into a float multiply
 // -- and only the quantized-activation row (int8_qdq) reports ops, because on
@@ -158,8 +158,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
   const int spec = coremlSpecVersion();
 
-  logger::TestSpec testSpec{
-      "coreml_gemm", "Core ML matmul peak", "flops", Category::Unknown,
+  logger::TestSpec testSpec{"flops",
       "Matrix-multiply rate on this compute unit, one weight format per row: "
       "sixteen chained square matmuls in one prediction, swept over layer width "
       "and reported at its best in the faster of the two weight layouts.  A row "
@@ -208,7 +207,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     if (!wrongWhy[0].empty() && !wrongWhy[1].empty())
     {
       const int read = answerCheck(dev, v.w).read;
-      XPUPEAK_VLOG("coreml-gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[read == 1].c_str());
+      XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[read == 1].c_str());
       test.skip(label, ResultStatus::Error, wrongWhy[read == 1], o);
       continue;
     }
@@ -229,7 +228,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     for (int t = 0; t < 2; t++)
       if (!wrongWhy[t].empty())
       {
-        XPUPEAK_VLOG("coreml-gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[t].c_str());
+        XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[t].c_str());
         race.drop(t);
       }
     struct Lane
@@ -263,13 +262,13 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                                lanes[t].lastRate;
         if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / kChainLayers > kMaxIterUs)
           lanes[t].startDim = kScoutDim;
-        XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide x%d %s scout %.1f ms%s\n", dev.displayName.c_str(), label,
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s scout %.1f ms%s\n", dev.displayName.c_str(), label,
                      (long long)kScoutDim, kChainLayers, coremlLayoutName(t), us / 1.0e3,
                      lanes[t].startDim == kScoutDim ? ", too slow for the first size: climbing from the scout's"
                                                     : "");
       }
       else
-        XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide %s scout failed, first rung unpredicted: %s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s scout failed, first rung unpredicted: %s\n",
                      dev.displayName.c_str(), label, (long long)kScoutDim, coremlLayoutName(t),
                      err.empty() ? "no reason given" : err.c_str());
     }
@@ -283,7 +282,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       const uint64_t bytes = rungBytes(v.w, D), budget = maxRungBytes();
       if (bytes > budget)
       {
-        XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers need %llu MB of a %llu MB budget, stopping\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers need %llu MB of a %llu MB budget, stopping\n",
                      dev.displayName.c_str(), label, (long long)D, (unsigned long long)(bytes >> 20),
                      (unsigned long long)(budget >> 20));
         break;
@@ -302,12 +301,12 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         if (runTooLong || runUs / kChainLayers > kMaxIterUs)
         {
           if (runTooLong)
-            XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s would keep the GPU busy ~%.2f s a "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s would keep the GPU busy ~%.2f s a "
                          "prediction, past --max-time-ml-gpu (%.2f s), stopping\n",
                          dev.displayName.c_str(), label, (long long)D, layout, runUs / 1.0e6,
                          runCapUs / 1.0e6);
           else
-            XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s would take ~%.1f s per multiply, "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s would take ~%.1f s per multiply, "
                          "stopping\n",
                          dev.displayName.c_str(), label, (long long)D, layout,
                          runUs / kChainLayers / 1.0e6);
@@ -339,7 +338,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
               xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0);
           if (predictedUs > xpupeak::kMlMaxChainCreateUs)
           {
-            XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s predicted create %.1f s (prev "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s predicted create %.1f s (prev "
                          "%.1f s%s) > %.1f s, stopping\n",
                          dev.displayName.c_str(), label, (long long)D, layout, predictedUs / 1.0e6,
                          ln.prevCreateUs / 1.0e6, strikes > 0 ? ", after a size that did not gain" : "",
@@ -354,7 +353,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
             dev, coremlMatMulChainModel(spec, D, kChainLayers, kSeedWidth, v.w, t), err);
         if (!s)
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide %s create failed: %s\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s create failed: %s\n",
                        dev.displayName.c_str(), label, (long long)D, layout, err.c_str());
           if (firstErr.empty())
             firstErr = err;
@@ -363,7 +362,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           continue;
         }
         const double cu = coremlCreateUs(*s);
-        XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide x%d %s create %.2f s (compile %.2f, load %.2f, "
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s create %.2f s (compile %.2f, load %.2f, "
                      "plan %.2f)\n",
                      dev.displayName.c_str(), label, (long long)D, kChainLayers, layout, cu / 1.0e6,
                      s->compileUs / 1.0e6, s->loadUs / 1.0e6, s->planUs / 1.0e6);
@@ -371,7 +370,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         if (!s->onDevice())
         {
           const std::string why = coremlOffDeviceReason(dev, *s);
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide %s %s\n", dev.displayName.c_str(), label,
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s %s\n", dev.displayName.c_str(), label,
                        (long long)D, layout, why.c_str());
           if (ln.rungs == 0)
           {
@@ -418,7 +417,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         {
           // Logged whatever the row says: above a measured width it
           // publishes the widths below, and this failure would leave no trace.
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide %s run failed: %s\n", dev.displayName.c_str(), label,
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s run failed: %s\n", dev.displayName.c_str(), label,
                        (long long)D, layout, m.error.c_str());
           if (firstErr.empty())
           {
@@ -433,7 +432,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // alibi for the unit.
         if (!bad.empty())
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, bad.c_str());
+          XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, bad.c_str());
           firstErr = bad;
           errStatus = ResultStatus::Error;
           wrong = true;
@@ -444,7 +443,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         rate[t] = layerOps * kChainLayers * 1.0e6 / m.meanUs;
         createUs[t] = cu;
         ln.lastRate = layerOps * kChainLayers / m.meanUs;
-        XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide x%d %s -> %.3f (%.1f us, %u iters)\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s -> %.3f (%.1f us, %u iters)\n",
                      dev.displayName.c_str(), label, (long long)D, kChainLayers, layout, rate[t],
                      m.meanUs, m.iters);
 
@@ -452,7 +451,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // the next size is eight times the work.
         if (m.probeUs / kChainLayers > kMaxIterUs)
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s measured %.1f s per multiply, "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s measured %.1f s per multiply, "
                        "stopping\n",
                        dev.displayName.c_str(), label, (long long)D, layout,
                        m.probeUs / kChainLayers / 1.0e6);
@@ -463,7 +462,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // would hold it eight times as long.
         else if (runCapUs > 0.0 && m.probeUs > runCapUs)
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s measured %.2f s a prediction, past "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s measured %.2f s a prediction, past "
                        "--max-time-ml-gpu (%.2f s), stopping\n",
                        dev.displayName.c_str(), label, (long long)D, layout, m.probeUs / 1.0e6,
                        runCapUs / 1.0e6);
@@ -474,7 +473,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // prediction.
         else if (D != ln.startDim && cu > xpupeak::kMlMaxChainCreateUs)
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s create %.1f s > %.1f s, stopping\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s create %.1f s > %.1f s, stopping\n",
                        dev.displayName.c_str(), label, (long long)D, layout, cu / 1.0e6,
                        xpupeak::kMlMaxChainCreateUs / 1.0e6);
           race.drop(t);
@@ -492,7 +491,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       {
         race.settle(rate, createUs);
         if (!race.runs(0) || !race.runs(1))
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: layouts settled at %lld-wide layers: %s goes on\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: layouts settled at %lld-wide layers: %s goes on\n",
                        dev.displayName.c_str(), label, (long long)D,
                        race.runs(1) ? coremlLayoutName(true) : coremlLayoutName(false));
       }
@@ -518,14 +517,14 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         const double nextUs = 8.0 * layerOps * kChainLayers * 1.0e6 / rate[t];
         if (ladderDropEnds(rate[t], best, nextUs))
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers fell to %.0f%% of the best, and the next size "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers fell to %.0f%% of the best, and the next size "
                        "would take ~%.0f s a prediction, stopping\n",
                        dev.displayName.c_str(), label, (long long)D, 100.0 * rate[t] / best, nextUs / 1.0e6);
           break;
         }
         if (++strikes >= kMaxStrikes)
         {
-          XPUPEAK_VLOG("coreml-gemm[%s/%s]: no further gain past %lld-wide layers\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: no further gain past %lld-wide layers\n",
                        dev.displayName.c_str(), label, (long long)bestDim);
           break;
         }

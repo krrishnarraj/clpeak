@@ -110,7 +110,7 @@ void main() {
         title: _shortTest,
         description: 'How fast the device does plain int32 math.');
     _add(doc,
-        test: 'compute_int_dp4a',
+        test: 'int8-dot-product-compute',
         title: 'Integer compute int32 dot-product',
         description: 'How fast the device does int32 dot-product math.');
 

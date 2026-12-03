@@ -1,6 +1,5 @@
 #include <common/run_compare.h>
 
-#include <common/options.h>      // benchmarkFromFlag
 #include <common/vocabulary.h>
 
 #include <algorithm>

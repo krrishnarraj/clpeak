@@ -66,7 +66,7 @@ struct AnswerCheck
 struct AnswerWords
 {
   const char *who;     // the answering unit, possessive: "this provider's"
-  const char *test;    // the test that measures the answer: "onnx_numeric_error"
+  const char *test;    // the test that measures the answer: "numeric-error"
   const char *ref;     // its reference, in a rate row's reason: "the host's reference"
   const char *refFull; // and in the accuracy row's: "the host's double-precision reference"
 };

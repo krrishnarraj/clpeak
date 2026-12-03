@@ -49,8 +49,8 @@ void main() {
     final run = doc.runFor('CPU', 'CPU', 'M1 Pro');
     run
         .openTest(_header(
-          id: 'memory_latency',
-          title: 'Memory latency (pointer-chase)',
+          id: 'memory-latency',
+          title: 'Memory latency',
           description: 'What the wait for one memory read costs.',
         ))
         .metrics
@@ -59,7 +59,7 @@ void main() {
             value: 16.15,
             description: 'Eight independent chases at once.'));
     run
-        .openTest(_header(id: 'atomics', title: 'Atomic fetch-add latency'))
+        .openTest(_header(id: 'atomics', title: 'Atomic latency'))
         .metrics
         .add(const MetricResult(id: 'uncontended ST', value: 2.2));
 
@@ -69,9 +69,9 @@ void main() {
     // Two tests on screen, one glyph — collapsed, so no reading glyphs yet.
     // A documented name carries its glyph as an inline WidgetSpan, so its
     // plain text is the name plus a placeholder rune: match by containment.
-    expect(find.textContaining('Memory latency (pointer-chase)'),
+    expect(find.textContaining('Memory latency'),
         findsOneWidget);
-    expect(find.text('Atomic fetch-add latency'), findsOneWidget);
+    expect(find.text('Atomic latency'), findsOneWidget);
     expect(_info, findsOneWidget);
 
     await tester.tap(_info);
@@ -90,8 +90,8 @@ void main() {
   testWidgets('each documented reading carries its own info', (tester) async {
     final doc = RunDocument();
     doc.runFor('CPU', 'CPU', 'M1 Pro').openTest(_header(
-          id: 'memory_latency',
-          title: 'Memory latency (pointer-chase)',
+          id: 'memory-latency',
+          title: 'Memory latency',
           description: 'What the wait for one memory read costs.',
         ))
       ..metrics.add(const MetricResult(
@@ -106,7 +106,7 @@ void main() {
 
     // Open the readings: the test's glyph, plus one for the documented
     // reading and none for the other.
-    await tester.tap(find.textContaining('Memory latency (pointer-chase)'));
+    await tester.tap(find.textContaining('Memory latency'));
     await tester.pump();
     expect(_info, findsNWidgets(2));
 
@@ -123,8 +123,8 @@ void main() {
       (tester) async {
     final doc = RunDocument();
     doc.runFor('CUDA', 'CUDA', 'RTX 5060').openTest(const TestHeader(
-          id: 'cublas_gemm',
-          title: 'cuBLASLt GEMM peak',
+          id: 'gemm',
+          title: 'GEMM',
           category: BenchCategory.compute,
           shape: TestShape.heterogeneous,
           axis: 'data type',
@@ -155,7 +155,7 @@ void main() {
     // one the row collapses to.
     final doc = RunDocument();
     doc.runFor('Metal', 'Metal', 'M1 Pro').openTest(_header(
-          id: 'kernel_launch_latency',
+          id: 'kernel-launch-latency',
           title: 'Kernel launch latency',
         ))
       ..metrics.add(const MetricResult(id: 'dispatch', value: 5.24e-6))
@@ -218,8 +218,8 @@ void main() {
     doc
         .runFor('CPU', 'CPU', 'M1 Pro')
         .openTest(const TestHeader(
-          id: 'cpu_matrix_fp',
-          title: 'Matrix engine (AMX)',
+          id: 'matrix-compute',
+          title: 'Matrix compute',
           category: BenchCategory.compute,
           description: 'Throughput of the dedicated matrix-multiply unit.',
           units: Units(
@@ -253,8 +253,8 @@ void main() {
       (tester) async {
     final doc = RunDocument();
     doc.runFor('Metal', 'Metal', 'M1 Pro').openTest(const TestHeader(
-          id: 'mps_gemm',
-          title: 'MPS GEMM peak',
+          id: 'gemm',
+          title: 'GEMM',
           category: BenchCategory.compute,
           shape: TestShape.heterogeneous,
           axis: 'data type',
@@ -282,7 +282,7 @@ void main() {
     expect(find.text('1 reading'), findsOneWidget);
     await tester.tap(find.text('Not available on this device'));
     await tester.pump();
-    expect(find.textContaining('MPS GEMM peak › bf16'), findsOneWidget);
+    expect(find.textContaining('GEMM › bf16'), findsOneWidget);
     expect(find.text('requires M3+'), findsOneWidget);
 
     // And closes again.

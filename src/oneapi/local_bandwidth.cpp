@@ -61,8 +61,7 @@ static float runLocalVariant(OneapiPeak &peak, OneapiDevice &dev,
 
 int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"local_memory_bandwidth", "Local memory bandwidth", "bps",
-                        Category::Unknown,
+  logger::TestSpec spec{"bps",
                         "Bandwidth of local memory, the scratchpad a work-group shares.",
                         TestShape::Homogeneous, "vector width"};
   // 2: a device with no local memory of its own skips it since 2.1.4, instead

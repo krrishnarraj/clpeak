@@ -196,13 +196,19 @@ const char *toString(E v) { return dimWord(WordOf<E>::key, static_cast<unsigned>
 
 // ── Families ───────────────────────────────────────────────────────────────
 //
-// A family is a Benchmark, named in a file by its flag (benchmarkFlag(),
-// options.h): what is measured, never which backend measures it.  Each has
-// its category (categoryOf()), its method, and for a family of one data type
-// that type, which its readings' `dtype` defaults to.  `acc` is how its
-// accumulator defaults: a vector family computes in its own type, so an fp16
-// FMA accumulates in fp16; a matrix, dot-product, library or graph family
-// accumulates as usualAccumulator() says.
+// A family is a Benchmark, named in a file by its flag: what is measured,
+// never which backend measures it.  The one table of them (kFamilies,
+// vocabulary.cpp) holds, per Benchmark, its flag -- the family's name, and
+// the id of every test of it (benchmarkFlag()) --, its title as a person says
+// it, its category (categoryOf(), its --help heading), its method, and for a
+// family of one data type that type, which its readings' `dtype` defaults
+// to.  `acc` is how its accumulator defaults: a vector family computes in its
+// own type, so an fp16 FMA accumulates in fp16; a matrix, dot-product,
+// library or graph family accumulates as usualAccumulator() says.
+//
+// A test's id, title and category are its family's, never authored
+// (logger::TestSpec): a backend says only how it measured (`variant`) and
+// what (`dims`).
 
 enum class FamilyMethod : unsigned char {
     Vector, Matrix, Library, Graph, Memory, Latency, Crypto, String, COUNT
@@ -218,6 +224,9 @@ enum class AccRule : unsigned char {
 
 struct FamilyInfo {
     Benchmark    benchmark;
+    const char  *flag;          // "half-precision-compute": --<flag>, `benchmark`, the test id
+    const char  *title;         // "Half-precision compute": every test's title
+    Category     category;      // its --help heading, and every test's category
     FamilyMethod method;
     bool         hasDtype;      // a family of one data type
     DType        dtype;         // that type, when hasDtype
@@ -228,6 +237,15 @@ struct FamilyInfo {
 const FamilyInfo &familyInfo(Benchmark b);
 // A family by its flag name; false for one this build does not know.
 bool familyFromString(const std::string &flag, Benchmark &out);
+
+// What sets two tests of one family on one device apart when they measure
+// different quantities: the transformer block's prefill (FLOPS), decode (B/s)
+// and latency (s).  It follows the family in the test's id after a dot
+// (`transformer-block.decode`) and in its title after a comma ("Transformer
+// block, decode").  None, the rule, adds nothing.
+enum class TestFacet : unsigned char { None, Prefill, Decode, Latency, COUNT };
+const char *toString(TestFacet f);      // "" for None
+bool        fromString(const std::string &s, TestFacet &out);
 
 // ── Hardware ───────────────────────────────────────────────────────────────
 

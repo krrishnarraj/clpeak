@@ -318,11 +318,13 @@ int clPeak::runAll()
           std::string error;   // what failed, and the compiler's log; empty: built
         };
         std::vector<ProgramBuild> builds;
-        auto want = [&](Benchmark which, const char *label, bool wanted,
-                        const std::string &options, bool quiet = false)
+        // A build's failure names its test by the family's title.
+        auto want = [&](Benchmark which, bool wanted, const std::string &options,
+                        bool quiet = false)
         {
           if (wanted)
-            builds.push_back({which, label, options, quiet, cl::Program(), std::string()});
+            builds.push_back({which, xpupeak::familyInfo(which).title, options, quiet,
+                              cl::Program(), std::string()});
         };
         // On a device that offers sub-group 16, the float families' affine
         // chain a second time pinned to it (kernels/mad_chain.cl).
@@ -338,34 +340,26 @@ int clPeak::runAll()
             (devInfo.int8DotProductPackedSupported ? " -DUSE_PACKED_DOT " : "") +
             (devInfo.openclC30 ? " -cl-std=CL3.0 " : "") +
             (offersSubGroup16(devices[d]) ? " -DXPUPEAK_ALT_SG16 " : "");
-        want(Benchmark::ComputeSP, "Single-precision compute",
-             isAllowed(Benchmark::ComputeSP), floatOptions);
-        want(Benchmark::ComputeHP, "Half-precision compute",
+        want(Benchmark::ComputeSP, isAllowed(Benchmark::ComputeSP), floatOptions);
+        want(Benchmark::ComputeHP,
              devInfo.halfSupported && isAllowed(Benchmark::ComputeHP), floatOptions);
-        want(Benchmark::ComputeDP, "Double-precision compute",
+        want(Benchmark::ComputeDP,
              devInfo.doubleSupported && isAllowed(Benchmark::ComputeDP), floatOptions);
-        want(Benchmark::ComputeMP, "Mixed-precision compute",
+        want(Benchmark::ComputeMP,
              devInfo.halfSupported && isAllowed(Benchmark::ComputeMP), floatOptions);
-        want(Benchmark::ComputeInt, "Integer compute",
-             isAllowed(Benchmark::ComputeInt), BUILD_OPTIONS);
-        want(Benchmark::ComputeIntFast, "Integer compute Fast 24bit",
-             isAllowed(Benchmark::ComputeIntFast), BUILD_OPTIONS);
-        want(Benchmark::ComputeChar, "Integer char (8bit) compute",
-             isAllowed(Benchmark::ComputeChar), BUILD_OPTIONS);
-        want(Benchmark::ComputeShort, "Integer short (16bit) compute",
-             isAllowed(Benchmark::ComputeShort), BUILD_OPTIONS);
-        want(Benchmark::ComputeInt8DP, "INT8 dot-product compute",
+        want(Benchmark::ComputeInt, isAllowed(Benchmark::ComputeInt), BUILD_OPTIONS);
+        want(Benchmark::ComputeIntFast, isAllowed(Benchmark::ComputeIntFast), BUILD_OPTIONS);
+        want(Benchmark::ComputeChar, isAllowed(Benchmark::ComputeChar), BUILD_OPTIONS);
+        want(Benchmark::ComputeShort, isAllowed(Benchmark::ComputeShort), BUILD_OPTIONS);
+        want(Benchmark::ComputeInt8DP,
              (devInfo.int8DotProductSupported || devInfo.int8DotProductPackedSupported) &&
                  isAllowed(Benchmark::ComputeInt8DP),
              int8Options, true);
-        want(Benchmark::GlobalBW, "Global memory bandwidth",
-             isAllowed(Benchmark::GlobalBW), BUILD_OPTIONS);
-        want(Benchmark::LocalBW, "Local memory bandwidth",
-             isAllowed(Benchmark::LocalBW), BUILD_OPTIONS, true);
-        want(Benchmark::ImageBW, "Image memory bandwidth",
+        want(Benchmark::GlobalBW, isAllowed(Benchmark::GlobalBW), BUILD_OPTIONS);
+        want(Benchmark::LocalBW, isAllowed(Benchmark::LocalBW), BUILD_OPTIONS, true);
+        want(Benchmark::ImageBW,
              devInfo.imageSupported && isAllowed(Benchmark::ImageBW), BUILD_OPTIONS, true);
-        want(Benchmark::KernelLatency, "Kernel launch latency",
-             isAllowed(Benchmark::KernelLatency), BUILD_OPTIONS);
+        want(Benchmark::KernelLatency, isAllowed(Benchmark::KernelLatency), BUILD_OPTIONS);
 
         {
           std::atomic<size_t> next(0);
@@ -463,7 +457,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeSP),
                        buildError(Benchmark::ComputeSP),
                        devInfo, cfg, Benchmark::ComputeSP,
-                       "Single-precision compute", "single_precision_compute",
                        "compute_sp", "float", "flops",
                        "Peak fp32 arithmetic rate of the device's ALUs, with no memory "
                        "traffic.", {{Dim::Dtype, DType::Fp32}},
@@ -472,7 +465,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeHP),
                        buildError(Benchmark::ComputeHP),
                        devInfo, cfg, Benchmark::ComputeHP,
-                       "Half-precision compute", "half_precision_compute",
                        "compute_hp", "half", "flops",
                        "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
                        {{Dim::Dtype, DType::Fp16}},
@@ -481,7 +473,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeDP),
                        buildError(Benchmark::ComputeDP),
                        devInfo, cfg, Benchmark::ComputeDP,
-                       "Double-precision compute", "double_precision_compute",
                        "compute_dp", "double", "flops",
                        "Peak fp64 arithmetic rate.", {{Dim::Dtype, DType::Fp64}},
                        COMPUTE_FP_WORK_PER_WI, cfg.computeDPWgsPerCU, sizeof(cl_double));
@@ -490,7 +481,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeMP),
                        buildError(Benchmark::ComputeMP),
                        devInfo, cfg, Benchmark::ComputeMP,
-                       "Mixed-precision compute fp16xfp16+fp32", "mixed_precision_compute",
                        "compute_mp", "mp", "flops",
                        "Peak rate of fp16 multiplies accumulated in fp32, "
                        "without the matrix engine.", {{Dim::Dtype, DType::Fp16}},
@@ -499,7 +489,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeInt),
                        buildError(Benchmark::ComputeInt),
                        devInfo, cfg, Benchmark::ComputeInt,
-                       "Integer compute", "integer_compute",
                        "compute_integer", "int", "ops",
                        "Peak 32-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int32}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_int));
@@ -508,7 +497,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeIntFast),
                        buildError(Benchmark::ComputeIntFast),
                        devInfo, cfg, Benchmark::ComputeIntFast,
-                       "Integer compute Fast 24bit", "integer_compute_fast",
                        "compute_intfast", "int", "ops",
                        "Peak rate of mad24, the integer multiply-add on 24-bit "
                        "operands.", {{Dim::Dtype, DType::Int24}},
@@ -517,7 +505,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeChar),
                        buildError(Benchmark::ComputeChar),
                        devInfo, cfg, Benchmark::ComputeChar,
-                       "Integer char (8bit) compute", "integer_compute_char",
                        "compute_char", "char", "ops",
                        "Peak 8-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int8}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_char));
@@ -525,7 +512,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeShort),
                        buildError(Benchmark::ComputeShort),
                        devInfo, cfg, Benchmark::ComputeShort,
-                       "Integer short (16bit) compute", "integer_compute_short",
                        "compute_short", "short", "ops",
                        "Peak 16-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int16}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_short));
@@ -534,7 +520,6 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeInt8DP),
                        buildError(Benchmark::ComputeInt8DP),
                        devInfo, cfg, Benchmark::ComputeInt8DP,
-                       "INT8 dot-product compute", "integer_compute_int8_dp",
                        "compute_int8_dp", "int8_dp", "ops",
                        "Peak rate of the 4-way int8 dot-product instruction, "
                        "without the matrix engine.", {{Dim::Dtype, DType::Int8}},
@@ -552,8 +537,7 @@ int clPeak::runAll()
         else if (auto run = admit(Benchmark::KernelLatency))
         {
           logger::TestSpec spec = {
-            "kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
-            "Time to launch an empty kernel, the fixed cost every dispatch pays."};
+            "s", "Time to launch an empty kernel, the fixed cost every dispatch pays."};
           spec.revision = 2; // runKernelLatency's (kernel_latency.cpp says why)
           auto test = deviceScope.beginTest(spec);
           // One skip each, not skipAll: `op` is what tells the two apart,

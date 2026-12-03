@@ -14,7 +14,6 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
                            const std::string &buildError,
                            device_info_t &devInfo, benchmark_config_t &cfg,
                            Benchmark which,
-                           const std::string &displayName, const std::string &resultTag,
                            const std::string &kernelPrefix, const std::string &typeName,
                            const std::string &unit, const std::string &description,
                            const Dims &dims, unsigned int workPerWI,
@@ -49,8 +48,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
 
   // Every test routed through here is one kernel at five vector widths, or
   // int8_dp's five chain counts.
-  logger::TestSpec spec = {resultTag, displayName, unit, Category::Unknown, description,
-                           TestShape::Homogeneous,
+  logger::TestSpec spec = {unit, description, TestShape::Homogeneous,
                            chains ? "chains in flight" : "vector width"};
   spec.dims = dims;
   // Revision 2: every family routed here has moved since it first shipped,
@@ -282,7 +280,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
             multiples += "/" + std::to_string(simdHint(sg16Kernels[w]));
           XPUPEAK_VLOG("%s %s: squaring chain %.1f, alt chain %s %s; work-group "
                        "multiples %s\n",
-                       resultTag.c_str(), labels[w].c_str(), throughput, alts.c_str(),
+                       openFamily(), labels[w].c_str(), throughput, alts.c_str(),
                        unit.c_str(), multiples.c_str());
         }
         // The fold guard first, so a reading it rejects cannot decide the race.
@@ -293,7 +291,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
           if (twin[f] > squaring * MAX_ALT_CHAIN_RATIO)
           {
             XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
-                         "compiler fold\n", resultTag.c_str(), labels[w].c_str(),
+                         "compiler fold\n", openFamily(), labels[w].c_str(),
                          twin[f] / squaring);
             raced[f] = 0.0;
           }
@@ -310,7 +308,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
             if (!widthRace.runs(false) || !widthRace.runs(true))
               XPUPEAK_VLOG("%s %s: alt chain at the %s sub-group trails by %.1fx -- "
                            "dropped from here\n",
-                           resultTag.c_str(), labels[w].c_str(),
+                           openFamily(), labels[w].c_str(),
                            widthRace.runs(true) ? "compiler's" : "16",
                            widthRace.runs(true) ? twin[1] / twin[0] : twin[0] / twin[1]);
           }

@@ -517,7 +517,7 @@ namespace
         onnxFailureStatus(ses.error) == ResultStatus::Unsupported &&
         !onnxReasonIsOutOfMemory(ses.error) && !xpupeak::cancelRequested())
     {
-      XPUPEAK_VLOG("onnx-block[%s/%s]: refused (%s); retrying the reduction "
+      XPUPEAK_VLOG("transformer-block[%s/%s]: refused (%s); retrying the reduction "
                    "through a rank-4 view\n",
                    ep.providerKey.c_str(), v.label, ses.error.c_str());
       sh.reduceView = OnnxReduceView::Rank4;
@@ -528,7 +528,7 @@ namespace
         ses = r4;
       }
       else
-        XPUPEAK_VLOG("onnx-block[%s/%s]: refused with the rank-4 view too (%s)\n",
+        XPUPEAK_VLOG("transformer-block[%s/%s]: refused with the rank-4 view too (%s)\n",
                      ep.providerKey.c_str(), v.label, r4.error.c_str());
     }
     if (!ses.session)
@@ -651,14 +651,14 @@ namespace
     auto createEnd = std::chrono::steady_clock::now();
     double createUs = std::chrono::duration<double, std::micro>(
                           createEnd - createStart).count();
-    XPUPEAK_VLOG("onnx-block[%s/%s]: %s create %.1f s\n",
+    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create %.1f s\n",
                  ep.providerKey.c_str(), v.label,
                  decode ? ("decode_kv" + std::to_string(kvLen)).c_str()
                         : ("prefill_s" + std::to_string(prefillSeq)).c_str(),
                  createUs / 1.0e6);
     if (r.session && createUs > kOnnxMaxBlockCreateUs)
     {
-      XPUPEAK_VLOG("onnx-block[%s/%s]: create %.1f s > %.1f s, skipping\n",
+      XPUPEAK_VLOG("transformer-block[%s/%s]: create %.1f s > %.1f s, skipping\n",
                    ep.providerKey.c_str(), v.label,
                    createUs / 1.0e6, kOnnxMaxBlockCreateUs / 1.0e6);
       error = "session creation took " +
@@ -716,7 +716,7 @@ namespace
                  : "for a " + std::to_string(prefillSeq) + "-token prompt");
       if (!wrong.empty())
       {
-        XPUPEAK_VLOG("onnx-block[%s/%s]: %s\n", ep.providerKey.c_str(),
+        XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(),
                      v.label, wrong.c_str());
         error = wrong;
         status = ResultStatus::Error;
@@ -870,14 +870,14 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     destroyRun(rt, s);
     if (us <= 0.0)
     {
-      XPUPEAK_VLOG("onnx-block[%s/%s]: prefill_s%lld scout failed, the first "
+      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout failed, the first "
                    "prompt predicted from the last variant's rate: %s\n",
                    ep.providerKey.c_str(), v.label,
                    (long long)kPromptLadder[0], s.error.c_str());
       return refPrefillRate;
     }
     const double rate = blockFlops(kPromptLadder[0], kPromptLadder[0]) / us;
-    XPUPEAK_VLOG("onnx-block[%s/%s]: prefill_s%lld scout %.1f ms, predicting "
+    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout %.1f ms, predicting "
                  "%.2f s for prefill_s%lld\n",
                  ep.providerKey.c_str(), v.label, (long long)kPromptLadder[0],
                  us / 1.0e3, flops / rate / 1.0e6, (long long)prompts.front());
@@ -941,7 +941,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // because the fusion probe below is the session that dies.
     if (std::string why = variantFence(v, ep); !why.empty())
     {
-      XPUPEAK_VLOG("onnx-block[%s/%s]: not built: %s\n", ep.providerKey.c_str(),
+      XPUPEAK_VLOG("transformer-block[%s/%s]: not built: %s\n", ep.providerKey.c_str(),
                    v.label, why.c_str());
       vr.skipReason = why;
       return false;
@@ -991,7 +991,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const uint64_t budget = xpupeak::memoryBudget(~0ull, 8);
       if (budget && budget < needed)
       {
-        XPUPEAK_VLOG("onnx-block[%s/%s]: needs %llu MB, budget %llu MB\n",
+        XPUPEAK_VLOG("transformer-block[%s/%s]: needs %llu MB, budget %llu MB\n",
                      ep.providerKey.c_str(), v.label,
                      (unsigned long long)(needed >> 20),
                      (unsigned long long)(budget >> 20));
@@ -1009,7 +1009,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (const std::string wrong = wrongAnswer(rt, ep, v.kvDtype ? "fp16" : v.label);
         !wrong.empty())
     {
-      XPUPEAK_VLOG("onnx-block[%s/%s]: %s\n", ep.providerKey.c_str(), v.label,
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(), v.label,
                    wrong.c_str());
       vr.skipReason = wrong;
       vr.skipStatus = ResultStatus::Error;
@@ -1037,7 +1037,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         {
           if (firstErr.empty())
             firstErr = probe.error;
-          XPUPEAK_VLOG("onnx-block[%s/%s]: %s rejected: %s\n",
+          XPUPEAK_VLOG("transformer-block[%s/%s]: %s rejected: %s\n",
                        ep.providerKey.c_str(), v.label, what, probe.error.c_str());
           continue;
         }
@@ -1045,11 +1045,11 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         auto ops = onnxCollectExecutedOps(rt, probe.session);
         destroyRun(rt, probe);
         const std::string joined = onnxJoinOps(ops);
-        XPUPEAK_VLOG("onnx-block[%s/%s]: %s executed %s\n",
+        XPUPEAK_VLOG("transformer-block[%s/%s]: %s executed %s\n",
                      ep.providerKey.c_str(), v.label, what, joined.c_str());
         const size_t fused = quantizedMatmulsFused(ops, expected);
         if (fused < expected)
-          XPUPEAK_VLOG("onnx-block[%s/%s]: %s fused %zu of %zu quantized "
+          XPUPEAK_VLOG("transformer-block[%s/%s]: %s fused %zu of %zu quantized "
                        "matmuls\n", ep.providerKey.c_str(), v.label, what,
                        fused, expected);
         if (fused == expected)
@@ -1110,34 +1110,32 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // left to the scheduler, the fp32 512-token prompt went from 0.67-0.69 to
   // 1.22 TFLOPS (its pass from 78-81 to 44 ms) and the int8 decode from 34
   // to 38 GB/s.
-  logger::TestSpec prefillFlopsSpec = {
-      "onnx_block_prefill", "Transformer block, prefill", "flops",
-      Category::Ai, prefillDescription,
+  logger::TestSpec prefillFlopsSpec = {"flops",
+      prefillDescription,
       TestShape::Heterogeneous, "data type and prompt length"};
   prefillFlopsSpec.revision = 2;
-  logger::TestSpec prefillOpsSpec = {
-      "onnx_block_prefill", "Transformer block, prefill", "ops",
-      Category::Ai, prefillDescription,
+  prefillFlopsSpec.facet = xpupeak::TestFacet::Prefill;
+  logger::TestSpec prefillOpsSpec = {"ops",
+      prefillDescription,
       TestShape::Heterogeneous, "data type and prompt length"};
   prefillOpsSpec.revision = 2;
-  logger::TestSpec decodeSpec = {
-      "onnx_block_decode", "Transformer block, decode", "bps",
-      Category::Ai,
+  prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
+  logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 "
       "context, counting the bytes each format actually moves.  A "
       "narrow-weight row far below fp16 means this provider unpacks the "
       "weights to full width first.",
       TestShape::Heterogeneous, "data type"};
   decodeSpec.revision = 2;
+  decodeSpec.facet = xpupeak::TestFacet::Decode;
   // Revision 2 (3.0.1): its prompt rows time the seeded prompt above.
-  logger::TestSpec latencySpec = {
-      "onnx_block_latency", "Transformer block latency", "s",
-      Category::Ai,
+  logger::TestSpec latencySpec = {"s",
       "Time for one pass of the block at each precision; multiply by a "
       "model's layer count for a floor on time to first token and per-token "
       "time.  What the decode rows add as the context grows is attention.",
       TestShape::Heterogeneous, "data type, phase and context length"};
   latencySpec.revision = 2;
+  latencySpec.facet = xpupeak::TestFacet::Latency;
 
   // ---- Prefill: flops vs ops split, single header per unit, per-variant ----
   // Measures only the prompt ladder; decode/latency are measured in their
@@ -1167,7 +1165,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (std::string slow = tooSlow(flops, prefillRate, runCapUs, "one pass"); !slow.empty())
         {
           pt.status = ResultStatus::Error; pt.error = slow;
-          XPUPEAK_VLOG("onnx-block[%s/%s]: skipping prefill %lld, %s\n", ep.providerKey.c_str(), v.label, (long long)seq, pt.error.c_str());
+          XPUPEAK_VLOG("transformer-block[%s/%s]: skipping prefill %lld, %s\n", ep.providerKey.c_str(), v.label, (long long)seq, pt.error.c_str());
         }
         else
         {
@@ -1212,7 +1210,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (std::string slow = tooSlow(flops, prefillRate, runCapUs, "one pass"); !slow.empty())
         {
           pt.status = ResultStatus::Error; pt.error = slow;
-          XPUPEAK_VLOG("onnx-block[%s/%s]: skipping prefill %lld, %s\n", ep.providerKey.c_str(), v.label, (long long)seq, pt.error.c_str());
+          XPUPEAK_VLOG("transformer-block[%s/%s]: skipping prefill %lld, %s\n", ep.providerKey.c_str(), v.label, (long long)seq, pt.error.c_str());
         }
         else
         {
@@ -1245,7 +1243,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // measured is its prediction, and on a GPU it has to fit one run.
         if (it != vr.prefill.end() && it->second.us > 0.0 && runCapUs > 0.0 &&
             it->second.us > runCapUs)
-          XPUPEAK_VLOG("onnx-block[%s/%s]: fp32 float parts not measured: the "
+          XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: the "
                        "fp16 form held the GPU %.2f s a run, past --max-time-ml-gpu "
                        "(%.2f s)\n",
                        ep.providerKey.c_str(), v.label, it->second.us / 1.0e6,
@@ -1261,7 +1259,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             pt32.us = measure(rt, ep, v32, false, vr32.qActDtype, warmupCount,
                               forceIters, specifiedIters, pt32.error,
                               pt32.status, kDecodeKv, kPrefillSeq);
-            XPUPEAK_VLOG("onnx-block[%s/%s]: prefill_s%lld %.1f us with fp16 "
+            XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld %.1f us with fp16 "
                          "float parts, %.1f us with fp32\n",
                          ep.providerKey.c_str(), v.label,
                          (long long)kPrefillSeq, it->second.us, pt32.us);
@@ -1273,7 +1271,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             }
           }
           else
-            XPUPEAK_VLOG("onnx-block[%s/%s]: fp32 float parts not measured: "
+            XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: "
                          "%s\n",
                          ep.providerKey.c_str(), v.label,
                          vr32.skipReason.c_str());
@@ -1341,7 +1339,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (std::string slow = tooSlow(flops, decodeRate, runCapUs, "one token"); !slow.empty())
         {
           pt.status = ResultStatus::Error; pt.error = slow;
-          XPUPEAK_VLOG("onnx-block[%s/%s]: skipping decode kv%lld, %s\n", ep.providerKey.c_str(), v.label, (long long)kDecodeKv, pt.error.c_str());
+          XPUPEAK_VLOG("transformer-block[%s/%s]: skipping decode kv%lld, %s\n", ep.providerKey.c_str(), v.label, (long long)kDecodeKv, pt.error.c_str());
         }
         else
         {

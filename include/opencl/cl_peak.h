@@ -93,7 +93,7 @@ public:
     static uint64_t ndRangeTotal(const cl::NDRange &range);
 
     // Unified compute benchmark helper — replaces 7 nearly-identical runCompute* methods.
-    // `description` is the test's one- or two-sentence explanation
+    // The test's id and title are `which`'s (its family's).  `description` is the test's one- or two-sentence explanation
     // (logger::TestSpec::description), and `dims` what all its readings
     // share (logger::TestSpec::dims: the family's data type); the per-width
     // readings are documented by clWidthNote() (clChainNote() for int8_dp)
@@ -103,8 +103,7 @@ public:
     int runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
                        const std::string &buildError,
                        device_info_t &devInfo, benchmark_config_t &cfg,
-                       Benchmark which, const std::string &displayName,
-                       const std::string &resultTag,
+                       Benchmark which,
                        const std::string &kernelPrefix,
                        const std::string &typeName, const std::string &unit,
                        const std::string &description, const Dims &dims,

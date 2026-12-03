@@ -232,7 +232,7 @@
       ],
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -262,7 +262,7 @@
           ]
         },
         {
-          "id": "half_precision_compute",
+          "id": "half-precision-compute",
           "title": "Half-precision compute",
           "benchmark": "half-precision-compute",
           "dims": {"dtype": "fp16"},
@@ -287,8 +287,9 @@
           ]
         },
         {
-          "id": "simdgroup_matrix",
-          "title": "simdgroup_matrix peak",
+          "id": "matrix-compute",
+          "title": "Matrix compute",
+          "variant": "simdgroup_matrix",
           "benchmark": "matrix-compute",
           "revision": 2,
           "category": "compute",
@@ -318,8 +319,9 @@
           ]
         },
         {
-          "id": "mps_gemm",
-          "title": "MPS GEMM peak",
+          "id": "gemm",
+          "title": "GEMM",
+          "variant": "MPS",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -350,7 +352,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -374,7 +376,7 @@
           ]
         },
         {
-          "id": "kernel_launch_latency",
+          "id": "kernel-launch-latency",
           "title": "Kernel launch latency",
           "benchmark": "kernel-launch-latency",
           "category": "latency",
@@ -412,7 +414,7 @@
       },
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -432,8 +434,9 @@
           ]
         },
         {
-          "id": "coopmat",
-          "title": "Cooperative-matrix peak",
+          "id": "matrix-compute",
+          "title": "Matrix compute",
+          "variant": "cooperative matrix",
           "benchmark": "matrix-compute",
           "category": "compute",
           "shape": "heterogeneous",
@@ -456,7 +459,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -492,7 +495,7 @@
       },
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -512,7 +515,7 @@
           ]
         },
         {
-          "id": "integer_compute",
+          "id": "integer-compute",
           "title": "Integer compute",
           "benchmark": "integer-compute",
           "dims": {"dtype": "int32"},
@@ -537,7 +540,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -582,7 +585,7 @@
       ],
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "variant": "NEON",
           "benchmark": "single-precision-compute",
@@ -607,7 +610,7 @@
           ]
         },
         {
-          "id": "double_precision_compute",
+          "id": "double-precision-compute",
           "title": "Double-precision compute",
           "variant": "NEON",
           "benchmark": "double-precision-compute",
@@ -632,8 +635,8 @@
           ]
         },
         {
-          "id": "integer_dot_product",
-          "title": "Integer dot product",
+          "id": "int8-dot-product-compute",
+          "title": "INT8 dot-product compute",
           "variant": "NEON",
           "benchmark": "int8-dot-product-compute",
           "dims": {"isa": "neon", "simd_bits": 128},
@@ -658,8 +661,9 @@
           ]
         },
         {
-          "id": "accelerate_gemm",
-          "title": "Accelerate GEMM peak",
+          "id": "gemm",
+          "title": "GEMM",
+          "variant": "Accelerate",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -682,8 +686,8 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
-          "title": "Memory bandwidth (STREAM)",
+          "id": "global-memory-bandwidth",
+          "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
           "shape": "heterogeneous",
@@ -716,8 +720,8 @@
           ]
         },
         {
-          "id": "memory_latency",
-          "title": "Memory latency (pointer-chase)",
+          "id": "memory-latency",
+          "title": "Memory latency",
           "benchmark": "memory-latency",
           "category": "latency",
           "shape": "heterogeneous",
@@ -755,7 +759,7 @@
           ]
         },
         {
-          "id": "aes_encrypt",
+          "id": "aes",
           "title": "AES-128 encrypt",
           "variant": "ARMv8 AES",
           "benchmark": "aes",
@@ -791,10 +795,10 @@
       "evidence": {"soc": "npu"},
       "tests": [
         {
-          "id": "coreml_gemm",
-          "title": "Core ML matmul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -823,10 +827,10 @@
           ]
         },
         {
-          "id": "coreml_conv",
-          "title": "Core ML convolution peak",
+          "id": "convolution",
+          "title": "Convolution",
           "benchmark": "convolution",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "convolution shape",
           "direction": "higher_is_better",
@@ -847,7 +851,7 @@
           ]
         },
         {
-          "id": "coreml_block_prefill",
+          "id": "transformer-block.prefill",
           "title": "Transformer block, prefill",
           "benchmark": "transformer-block",
           "category": "ai",
@@ -866,10 +870,10 @@
           ]
         },
         {
-          "id": "coreml_dispatch_latency",
-          "title": "Core ML dispatch latency",
+          "id": "kernel-launch-latency",
+          "title": "Kernel launch latency",
           "benchmark": "kernel-launch-latency",
-          "category": "ai",
+          "category": "latency",
           "shape": "heterogeneous",
           "direction": "lower_is_better",
           "quantity": "seconds",
@@ -896,10 +900,10 @@
       "evidence": {"registry": "9f2c41d0a7e3b5c8"},
       "tests": [
         {
-          "id": "coreml_gemm",
-          "title": "Core ML matmul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -927,10 +931,10 @@
       "evidence": {"host": true},
       "tests": [
         {
-          "id": "coreml_gemm",
-          "title": "Core ML matmul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -958,10 +962,10 @@
       "evidence": {"default_gpu": true},
       "tests": [
         {
-          "id": "litert_gemm",
-          "title": "LiteRT matmul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -989,10 +993,10 @@
       "evidence": {"soc": "npu"},
       "tests": [
         {
-          "id": "onnx_gemm",
-          "title": "ONNX MatMul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -1027,10 +1031,10 @@
       "evidence": {"host": true},
       "tests": [
         {
-          "id": "onnx_gemm",
-          "title": "ONNX MatMul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -1058,6 +1062,6 @@
   "log": [
     {"elapsed_s": 0.31, "level": "info", "message": "Backend: Metal"},
     {"elapsed_s": 0.42, "level": "info", "backend": "Metal", "device": "Apple M1 Pro", "device_index": 0, "message": "Device 0: Apple M1 Pro"},
-    {"elapsed_s": 96.5, "level": "warning", "backend": "CoreML", "device": "Apple Neural Engine", "device_index": 0, "test": "coreml_gemm", "message": "coreml_gemm: int8 activations run faster only on A17 Pro, M4 and later"}
+    {"elapsed_s": 96.5, "level": "warning", "backend": "CoreML", "device": "Apple Neural Engine", "device_index": 0, "test": "gemm", "message": "gemm: int8 activations run faster only on A17 Pro, M4 and later"}
   ]
 }

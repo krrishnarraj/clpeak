@@ -141,10 +141,11 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   const Dims bf16Dims = {{Dim::Dtype, DType::Bf16}};
   const Dims int8Dims = {{Dim::Dtype, DType::Int8}};
 
-  logger::TestSpec spec{"rocblas_gemm", "rocBLAS GEMM peak", "flops", Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak GEMM rate through AMD's rocBLAS library, on a large square "
                         "problem.",
                         TestShape::Heterogeneous, "data type"};
+  spec.variant = "rocBLAS";
   spec.dims = {{Dim::Impl, dim::Impl::Rocblas}};
   auto test = currentDeviceScope->beginTest(spec);
 

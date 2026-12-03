@@ -91,8 +91,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
   const int spec = coremlSpecVersion();
 
-  logger::TestSpec testSpec{
-      "coreml_conv", "Core ML convolution peak", "flops", Category::Compute,
+  logger::TestSpec testSpec{"flops",
       "2-D convolution rate on this compute unit at 256 channels -- a stride-2 "
       "3x3, a 1x1 and a depthwise 3x3 -- each swept over feature-map size and "
       "reported at its best.  Set against the matmul rows, it shows how well "
@@ -124,7 +123,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
       o.dims = {{xpupeak::Dim::Dtype, dt.type}, {xpupeak::Dim::Layer, v.layer}};
       if (!wrongConv.empty())
       {
-        XPUPEAK_VLOG("coreml-conv[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), wrongConv.c_str());
+        XPUPEAK_VLOG("convolution[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), wrongConv.c_str());
         test.skip(row, ResultStatus::Error, wrongConv, o);
         continue;
       }
@@ -155,14 +154,14 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         const uint64_t budget = maxRungBytes();
         if (bytes > budget)
         {
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld needs %llu MB of a %llu MB budget, stopping\n",
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld needs %llu MB of a %llu MB budget, stopping\n",
                        dev.displayName.c_str(), row.c_str(), (long long)sp, (unsigned long long)(bytes >> 20),
                        (unsigned long long)(budget >> 20));
           break;
         }
         if (lastRate > 0.0 && convFlops(v, sp) / lastRate > kMaxIterUs)
         {
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld would take too long, stopping\n",
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld would take too long, stopping\n",
                        dev.displayName.c_str(), row.c_str(), (long long)sp);
           break;
         }
@@ -170,7 +169,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // device busy (gpuRunCapUs): a driver resets a GPU held too long.
         if (lastRate > 0.0 && runCapUs > 0.0 && convFlops(v, sp) / lastRate > runCapUs)
         {
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld would keep the GPU busy ~%.2f s a prediction, past "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld would keep the GPU busy ~%.2f s a prediction, past "
                        "--max-time-ml-gpu (%.2f s), stopping\n",
                        dev.displayName.c_str(), row.c_str(), (long long)sp, convFlops(v, sp) / lastRate / 1.0e6,
                        runCapUs / 1.0e6);
@@ -184,19 +183,19 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
             dev, coremlConvModel(spec, kChannels, sp, v.kernel, v.stride, group, dt.dtype), err);
         if (!s)
         {
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld create failed: %s\n", dev.displayName.c_str(),
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld create failed: %s\n", dev.displayName.c_str(),
                        row.c_str(), (long long)sp, err.c_str());
           if (firstErr.empty())
             firstErr = err;
           break;
         }
         const double createUs = coremlCreateUs(*s);
-        XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld create %.2f s\n", dev.displayName.c_str(), row.c_str(),
+        XPUPEAK_VLOG("convolution[%s/%s]: %lld create %.2f s\n", dev.displayName.c_str(), row.c_str(),
                      (long long)sp, createUs / 1.0e6);
         if (!s->onDevice())
         {
           const std::string why = coremlOffDeviceReason(dev, *s);
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld %s\n", dev.displayName.c_str(), row.c_str(),
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld %s\n", dev.displayName.c_str(), row.c_str(),
                        (long long)sp, why.c_str());
           if (rungs == 0)
           {
@@ -239,7 +238,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         {
           // Logged whatever the row says: above a measured size it publishes
           // the sizes below, and this failure would leave no trace.
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld run failed: %s\n", dev.displayName.c_str(), row.c_str(),
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld run failed: %s\n", dev.displayName.c_str(), row.c_str(),
                        (long long)sp, m.error.c_str());
           if (firstErr.empty())
           {
@@ -251,7 +250,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // A wrong answer withholds the whole row, as in gemm.cpp.
         if (!wrong.empty())
         {
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), wrong.c_str());
+          XPUPEAK_VLOG("convolution[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), wrong.c_str());
           best = 0.0;
           firstErr = wrong;
           errStatus = ResultStatus::Error;
@@ -261,7 +260,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         const double flops = convFlops(v, sp);
         const double rate = flops * 1.0e6 / m.meanUs;
         lastRate = flops / m.meanUs;
-        XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld -> %.3f (%.1f us)\n", dev.displayName.c_str(), row.c_str(),
+        XPUPEAK_VLOG("convolution[%s/%s]: %lld -> %.3f (%.1f us)\n", dev.displayName.c_str(), row.c_str(),
                      (long long)sp, rate, m.meanUs);
 
         if (rate > best * kImproveFactor)
@@ -279,7 +278,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           }
           if (ladderDropEnds(rate, best, 4.0 * m.meanUs))
           {
-            XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld fell to %.0f%% of the best, and the next size would take "
+            XPUPEAK_VLOG("convolution[%s/%s]: %lld fell to %.0f%% of the best, and the next size would take "
                          "~%.0f s a prediction, stopping\n",
                          dev.displayName.c_str(), row.c_str(), (long long)sp, 100.0 * rate / best,
                          4.0 * m.meanUs / 1.0e6);
@@ -292,7 +291,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           break;
         if (runCapUs > 0.0 && m.probeUs > runCapUs)
         {
-          XPUPEAK_VLOG("coreml-conv[%s/%s]: %lld measured %.2f s a prediction, past --max-time-ml-gpu (%.2f s), "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lld measured %.2f s a prediction, past --max-time-ml-gpu (%.2f s), "
                        "stopping\n",
                        dev.displayName.c_str(), row.c_str(), (long long)sp, m.probeUs / 1.0e6, runCapUs / 1.0e6);
           break;

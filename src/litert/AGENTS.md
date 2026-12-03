@@ -44,10 +44,10 @@ measured, sit in comments beside the code.
 | `tflite_model.{h,cpp}` | A minimal back-to-front FlatBuffer builder and `TfliteModel`, which serializes tensors, buffers, operators and their options tables to the `.tflite` wire format |
 | `litert_model.{h,cpp}` | `LitertFormat` / `LitertPlan` / `litertPlanFor()` (what a format is on each accelerator), `litertFormatDims()`, `litertScalarBytes()` (the formats themselves are `include/common/float_formats.h`), the operand generator and quantization scales, and every recipe: matmul, matmul chain, plain matmul, GEMV, activations, transfer, trivial, conv, transformer block |
 | `litert_bench.h` | `litertMeasure()` (warmup / probe / timed), `litertBindScalar()`, `litertConfigFor()`, `litertFailureStatus()`, `litertNonFiniteReason()`, `litertHeldBytes()`, `litertProfiledKernel()` / `litertKernelArithmetic()` / `litertKernelNote()`, `litertRateUnit()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) — `litert_gemm`: the sixteen-layer chain per format over a doubling width ladder, in flops or ops, naming the kernel that ran; the int8 layers raced as FULLY_CONNECTED and 1x1 CONV_2D, and on a GPU the 8-bit kernels and both graph pipelines (`xpupeak::MultiFormRace`) |
+| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per format over a doubling width ladder, in flops or ops, naming the kernel that ran; the int8 layers raced as FULLY_CONNECTED and 1x1 CONV_2D, and on a GPU the 8-bit kernels and both graph pipelines (`xpupeak::MultiFormRace`) |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error per format vs a double-precision host reference, in ppm; the answer checks behind every rate row (`LitertPeak::answerCheck` per form, with the never-written marker; `resolveIo`; `wrongAnswer`) |
 | `conv.cpp` | `runConv` (`--convolution`) — 3×3 at stride 2 / 1×1 / depthwise 3×3 at 256 channels in fp32, fp16 and full-integer int8, swept over feature-map size; a GPU's rows race as gemm's do |
-| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block: `litert_block_prefill`, `litert_block_decode`, `litert_block_latency`; a GPU's variants race as gemm's do, point by point; `decodeFence`, `variantFence` |
+| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block: `transformer-block.prefill`, `transformer-block.decode`, `transformer-block.latency`; a GPU's variants race as gemm's do, point by point; `decodeFence`, `variantFence` |
 | `activation.cpp` | `runActivation` (`--activation`) — SiLU / softmax / layer norm as GB/s at 8/32/128 MB, net of a reference graph |
 | `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) — GEMV against a resident fp16 weight, 8 MB to 2 GB, net of the dispatch floor |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / round trip / d2h through LiteRT's tensor buffers |
@@ -277,9 +277,9 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   transfer `direction`, dispatch `workload` (`matmul_256` is
   `small_matmul`, and `session_create` is `model_create`, as Core ML's
   creation row is).
-- **`revision` is 2** for `litert_gemm` (the sixteen-layer chain),
-  `litert_conv` (the 3x3 at stride 2), and `litert_block_prefill` and
-  `litert_block_latency` (the prompt through a seed), all since 3.0.1; 1
+- **`revision` is 2** for `gemm` (the sixteen-layer chain),
+  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` and
+  `transformer-block.latency` (the prompt through a seed), all since 3.0.1; 1
   elsewhere, with the reason beside each line.
 
 ## When You Change This Directory

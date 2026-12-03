@@ -25,9 +25,9 @@ class TestResult {
   TestShape get shape => header.shape;
   Units get units => header.units;
 
-  /// Title plus the runtime qualifier that distinguishes two variants of the
-  /// same test — a CPU test measured on SSE2 and on AVX2 is two rows, and
-  /// without this they read as duplicates.
+  /// Title plus the mechanism that distinguishes two variants of the same
+  /// test — a CPU test measured on SSE2 and on AVX2 is two rows, and without
+  /// this they read as duplicates.
   String get displayTitle =>
       variant.isEmpty ? title : '$title  ·  $variant';
 
@@ -319,7 +319,7 @@ class LogEntry {
 
   final String message;
 
-  /// "Vulkan · Apple M1 Pro · single_precision_compute", or as much of it
+  /// "Vulkan · Apple M1 Pro · single-precision-compute", or as much of it
   /// as the entry has.
   String get scope => [
         backend,

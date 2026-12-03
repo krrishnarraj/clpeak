@@ -54,7 +54,7 @@ constexpr int64_t kDim = 1024;
 constexpr unsigned int kRaceBudgetUs = 200000;
 
 // How this backend's answer checks name things (include/common/answer_check.h).
-const xpupeak::AnswerWords kWords = {"this compute unit's", "coreml_numeric_error", "the host's reference",
+const xpupeak::AnswerWords kWords = {"this compute unit's", "numeric-error", "the host's reference",
                                      "the host's double-precision reference"};
 
 struct Variant
@@ -230,7 +230,7 @@ void measureMatMul(const coreml_device_info_t &dev, CoremlWeight w, unsigned war
     l.status = ResultStatus::Ok;
     rate[t] = 1.0 / m.meanUs;
     createUs[t] = coremlCreateUs(*s);
-    XPUPEAK_VLOG("coreml-numeric-error[%s/%s]: %s %.1f us per multiply, create %.2f s\n",
+    XPUPEAK_VLOG("numeric-error[%s/%s]: %s %.1f us per multiply, create %.2f s\n",
                  dev.displayName.c_str(), label, coremlLayoutName(t), m.meanUs, createUs[t] / 1.0e6);
     sess[t] = std::move(s);
   }
@@ -263,7 +263,7 @@ void measureMatMul(const coreml_device_info_t &dev, CoremlWeight w, unsigned war
     }
     xpupeak::judgeAnswer(l, got.data(), ref.data(), got.size(), kWords);
     if (l.ppm >= 0.0)
-      XPUPEAK_VLOG("coreml-numeric-error[%s/%s]: %s %.2f ppm%s\n", dev.displayName.c_str(), label,
+      XPUPEAK_VLOG("numeric-error[%s/%s]: %s %.2f ppm%s\n", dev.displayName.c_str(), label,
                    coremlLayoutName(t), l.ppm, l.wrong() ? ", a wrong answer" : "");
   }
 
@@ -334,7 +334,7 @@ void measureConv1x1(const coreml_device_info_t &dev, CoremlWeight w, unsigned wa
   referenceGemm(b, a, kDim, kDim, kDim, ref);
   xpupeak::judgeAnswer(l, got.data(), ref.data(), got.size(), kWords);
   if (l.ppm >= 0.0)
-    XPUPEAK_VLOG("coreml-numeric-error[%s/%s as a 1x1 convolution]: %.2f ppm%s\n", dev.displayName.c_str(),
+    XPUPEAK_VLOG("numeric-error[%s/%s as a 1x1 convolution]: %.2f ppm%s\n", dev.displayName.c_str(),
                  coremlWeightLabel(w), l.ppm, l.wrong() ? ", a wrong answer" : "");
 }
 
@@ -369,8 +369,7 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
 {
   (void)cfg;
 
-  logger::TestSpec testSpec{
-      "coreml_numeric_error", "Core ML matmul numeric error", "ppm", Category::Compute,
+  logger::TestSpec testSpec{"ppm",
       "How far each weight format's answer on a 1024-cubed matmul drifts from a "
       "double-precision reference, in parts per million.  The reference "
       "multiplies the exact values this compute unit was given, so only the "

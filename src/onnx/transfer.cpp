@@ -62,7 +62,7 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const char *dirName = (dir == OnnxTransfer::ToDevice) ? "h2d"
                           : (dir == OnnxTransfer::RoundTrip) ? "roundtrip"
                                                              : "compute-only";
-    XPUPEAK_VLOG("onnx-transfer[%s/%s]: %lld elems create %.1f s\n",
+    XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: %lld elems create %.1f s\n",
                  ep.providerKey.c_str(), dirName,
                  (long long)elems, createUs / 1.0e6);
     model.clear(); model.shrink_to_fit();
@@ -74,7 +74,7 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
     if (createUs > kOnnxMaxCreateUs)
     {
-      XPUPEAK_VLOG("onnx-transfer[%s/%s]: create %.1f s > %.1f s, skipping\n",
+      XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: create %.1f s > %.1f s, skipping\n",
                    ep.providerKey.c_str(), dirName,
                    createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
       r.error = "session creation took " +
@@ -158,7 +158,7 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   if (r.us <= 0.0 && r.status == ResultStatus::Ok)
     r.status = ResultStatus::Error;
   if (r.us <= 0.0)
-    XPUPEAK_VLOG("onnx-transfer[%s/%s]: run failed: %s\n", ep.providerKey.c_str(),
+    XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: run failed: %s\n", ep.providerKey.c_str(),
                  (dir == OnnxTransfer::ToDevice) ? "h2d"
                  : (dir == OnnxTransfer::RoundTrip) ? "roundtrip" : "compute-only",
                  r.error.empty() ? "no error text" : r.error.c_str());
@@ -178,8 +178,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   (void)cfg;
 
   auto test = currentDeviceScope->beginTest(
-      {"onnx_transfer_bw", "ONNX host transfer bandwidth", "bps",
-       Category::Bandwidth,
+      {"bps",
        "How fast data reaches this provider and comes back -- the copy every "
        "other test avoids by keeping tensors resident.  A device that shares "
        "memory with the host makes no real transfer and says so.",
@@ -227,7 +226,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     lastUs = r.us; lastElems = elems;
 
     const double bps = (double)elems * 2.0 / (r.us * 1.0e-6);
-    XPUPEAK_VLOG("onnx-transfer[%s/h2d]: %lld MB -> %.1f GB/s\n",
+    XPUPEAK_VLOG("transfer-bandwidth[%s/h2d]: %lld MB -> %.1f GB/s\n",
                  ep.providerKey.c_str(), (long long)((elems * 2) >> 20), bps);
     lastBps = bps;
   }
@@ -249,7 +248,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   {
     transfers = (lastUs > firstUs * 2.0);
     if (!transfers)
-      XPUPEAK_VLOG("onnx-transfer[%s]: %.0f us at %lld MB and %.0f us at "
+      XPUPEAK_VLOG("transfer-bandwidth[%s]: %.0f us at %lld MB and %.0f us at "
                    "%lld MB -- time barely moved, nothing is copied\n",
                    ep.providerKey.c_str(), firstUs,
                    (long long)((firstElems * 2) >> 20), lastUs,
@@ -309,7 +308,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     {
       roundUs = r.us;
       const double bps = 2.0 * (double)rtElems * 2.0 / (r.us * 1.0e-6);
-      XPUPEAK_VLOG("onnx-transfer[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
+      XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
                    ep.providerKey.c_str(),
                    (long long)((rtElems * 2) >> 20), bps);
       test.emit("roundtrip", (float)bps, rtNote.c_str(), rtDims);
@@ -350,7 +349,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
                         warmupCount, forceIters, specifiedIters);
       if (compute.us > 0.0)
         computeUs = compute.us;
-      XPUPEAK_VLOG("onnx-transfer[%s/compute-only]: %.0f us vs round trip "
+      XPUPEAK_VLOG("transfer-bandwidth[%s/compute-only]: %.0f us vs round trip "
                    "%.0f us\n", ep.providerKey.c_str(), compute.us, roundUs);
     }
 

@@ -183,7 +183,7 @@ void main() {
 
   group('event decoding', () {
     Map<String, dynamic> testHeader({
-      String test = 'single_precision_compute',
+      String test = 'single-precision-compute',
       String title = 'Single-precision compute',
       String category = 'compute',
       String shape = 'homogeneous',
@@ -215,8 +215,8 @@ void main() {
         'device': 'M1',
         'driver': '',
         ...testHeader(
-          test: 'memory_latency',
-          title: 'Memory latency (pointer-chase)',
+          test: 'memory-latency',
+          title: 'Memory latency',
           category: 'latency',
           shape: 'heterogeneous',
           unit: 's',
@@ -228,8 +228,8 @@ void main() {
         'reopened': false,
       });
       final h = (e as TestBeginEvent).header;
-      expect(h.id, 'memory_latency');
-      expect(h.title, 'Memory latency (pointer-chase)');
+      expect(h.id, 'memory-latency');
+      expect(h.title, 'Memory latency');
       expect(h.shape, TestShape.heterogeneous);
       expect(h.direction, Direction.lowerIsBetter);
       expect(h.axis, 'cache level');
@@ -242,7 +242,7 @@ void main() {
         't': 'test_begin',
         'backend': 'CPU',
         'device': 'M1',
-        ...testHeader(test: 'atomics', title: 'Atomic fetch-add latency'),
+        ...testHeader(test: 'atomics', title: 'Atomic latency'),
       });
       expect((e as TestBeginEvent).header.description, isEmpty);
     });
@@ -254,7 +254,7 @@ void main() {
         'platform': 'CPU',
         'device': 'M1',
         'driver': '',
-        'test': 'memory_latency',
+        'test': 'memory-latency',
         'variant': '',
         'metric': 'DRAM x8',
         'label': '',
@@ -262,7 +262,7 @@ void main() {
         'minfo': 'Eight independent chases at once.',
       });
       final m = e as MetricEvent;
-      expect(m.testKey, 'memory_latency');
+      expect(m.testKey, 'memory-latency');
       expect(m.metric.value, 16.15);
       expect(m.metric.status, ResultStatus.ok);
       expect(m.metric.description, 'Eight independent chases at once.');
@@ -272,19 +272,19 @@ void main() {
       final e = XpuPeakEvent.fromJson({
         't': 'metric',
         'backend': 'CPU',
-        'test': 'single_precision_compute',
+        'test': 'single-precision-compute',
         'variant': 'AVX2+FMA',
         'metric': 'float MT',
         'value': 900.0,
       });
-      expect((e as MetricEvent).testKey, 'single_precision_compute@AVX2+FMA');
+      expect((e as MetricEvent).testKey, 'single-precision-compute@AVX2+FMA');
     });
 
     test('a reading that overrides its unit keeps its own', () {
       final e = XpuPeakEvent.fromJson({
         't': 'metric',
         'backend': 'CUDA',
-        'test': 'cublas_gemm',
+        'test': 'gemm',
         'metric': 'int8',
         'value': 74.2,
         'unit': 'TOPS',
@@ -300,7 +300,7 @@ void main() {
       final e = XpuPeakEvent.fromJson({
         't': 'metric',
         'backend': 'Metal',
-        'test': 'mps_gemm',
+        'test': 'gemm',
         'metric': 'bf16',
         'status': 'unsupported',
         'reason': 'requires M3+',
@@ -326,8 +326,8 @@ void main() {
         'device': 'M1',
         'driver': 'macOS',
         ...testHeader(
-            test: 'coopmat',
-            title: 'Cooperative matrix',
+            test: 'matrix-compute',
+            title: 'Matrix compute',
             unit: 'FLOPS'),
         'metrics': ['fp16', 'bf16'],
         'status': 'unsupported',
@@ -343,7 +343,7 @@ void main() {
 
   group('RunDocument', () {
     TestHeader header({
-      String id = 'single_precision_compute',
+      String id = 'single-precision-compute',
       String title = 'Single-precision compute',
       BenchCategory category = BenchCategory.compute,
       TestShape shape = TestShape.homogeneous,
@@ -377,7 +377,7 @@ void main() {
         ..metrics.add(const MetricResult(id: 'float2', value: 120));
       metal
           .openTest(header(
-              id: 'global_memory_bandwidth',
+              id: 'global-memory-bandwidth',
               title: 'Global memory bandwidth',
               category: BenchCategory.bandwidth,
               units: const Units(
@@ -404,12 +404,12 @@ void main() {
       final doc = RunDocument();
       final run = doc.runFor('CUDA', 'CUDA', 'RTX');
       run
-          .openTest(header(id: 'cublas_gemm', title: 'cuBLASLt GEMM peak'))
+          .openTest(header(id: 'gemm', title: 'GEMM'))
           .metrics
           .add(const MetricResult(id: 'fp32', value: 14.87));
       // The int phase reopens the same test with the same header.
       run
-          .openTest(header(id: 'cublas_gemm', title: 'cuBLASLt GEMM peak'))
+          .openTest(header(id: 'gemm', title: 'GEMM'))
           .metrics
           .add(const MetricResult(id: 'int8', value: 74.2));
 
@@ -424,8 +424,8 @@ void main() {
       run.openTest(header(variant: 'AVX2+FMA'));
       expect(run.categories.single.tests, hasLength(2));
       expect(run.categories.single.tests.map((t) => t.key), [
-        'single_precision_compute@SSE2',
-        'single_precision_compute@AVX2+FMA',
+        'single-precision-compute@SSE2',
+        'single-precision-compute@AVX2+FMA',
       ]);
       expect(run.categories.single.tests.first.displayTitle,
           contains('SSE2'));
@@ -434,8 +434,8 @@ void main() {
     test('a heterogeneous test never collapses', () {
       final doc = RunDocument();
       final t = doc.runFor('CUDA', 'CUDA', 'RTX').openTest(header(
-          id: 'cublas_gemm',
-          title: 'cuBLASLt GEMM peak',
+          id: 'gemm',
+          title: 'GEMM',
           shape: TestShape.heterogeneous,
           axis: 'data type'));
       t.metrics.addAll(const [
@@ -448,8 +448,8 @@ void main() {
     test('a single-reading test collapses whatever its shape', () {
       final doc = RunDocument();
       final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header(
-          id: 'mps-attention',
-          title: 'MPS attention',
+          id: 'attention',
+          title: 'Attention',
           shape: TestShape.heterogeneous));
       t.metrics.add(const MetricResult(id: 'fp16', value: 2.9));
       expect(t.collapsible, isTrue);
@@ -459,8 +459,8 @@ void main() {
     test('documentation rides the header and the readings', () {
       final doc = RunDocument();
       final t = doc.runFor('CPU', 'CPU', 'M1').openTest(header(
-            id: 'memory_latency',
-            title: 'Memory latency (pointer-chase)',
+            id: 'memory-latency',
+            title: 'Memory latency',
             category: BenchCategory.latency,
             shape: TestShape.heterogeneous,
             direction: Direction.lowerIsBetter,
@@ -497,7 +497,7 @@ void main() {
     test('lower-is-better picks the minimum', () {
       final doc = RunDocument();
       final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header(
-          id: 'kernel_launch_latency',
+          id: 'kernel-launch-latency',
           title: 'Kernel launch latency',
           category: BenchCategory.latency,
           shape: TestShape.homogeneous,
@@ -517,7 +517,7 @@ void main() {
       run.openTest(header()).metrics.add(const MetricResult(id: 'float', value: 100));
       run
           .openTest(header(
-              id: 'double_precision_compute', title: 'Double-precision compute'))
+              id: 'double-precision-compute', title: 'Double-precision compute'))
           .metrics
           .add(const MetricResult(
               id: 'double',
@@ -534,8 +534,8 @@ void main() {
       final run = doc.runFor('CUDA', 'CUDA', 'RTX');
       // A test that measured most of its readings, missing one.
       run.openTest(header(
-          id: 'cublas_gemm',
-          title: 'cuBLASLt GEMM peak',
+          id: 'gemm',
+          title: 'GEMM',
           shape: TestShape.heterogeneous))
         ..metrics.add(const MetricResult(id: 'fp32', value: 14.87))
         ..metrics.add(const MetricResult(
@@ -543,9 +543,9 @@ void main() {
             status: ResultStatus.unsupported,
             reason: 'requires Blackwell'));
       // A test that measured nothing at all.
-      run.openTest(header(id: 'wmma_fp64', title: 'WMMA fp64')).metrics.add(
+      run.openTest(header(id: 'matrix-compute', title: 'Matrix compute')).metrics.add(
           const MetricResult(
-              id: 'wmma_fp64',
+              id: 'fp64',
               status: ResultStatus.unsupported,
               reason: 'no fp64 tensor cores'));
 
@@ -553,7 +553,7 @@ void main() {
       expect(items, hasLength(2));
       // The whole-test one is named by the test alone.
       expect(items.map((i) => i.title),
-          ['cuBLASLt GEMM peak › mxf4_e2m1', 'WMMA fp64']);
+          ['GEMM › mxf4_e2m1', 'Matrix compute']);
       // The measured test still shows up top with only its measurement.
       final gemm = run.categories.single.tests.first;
       expect(gemm.okMetrics.map((m) => m.id), ['fp32']);
@@ -602,7 +602,7 @@ void main() {
             ],
             'tests': [
               {
-                'id': 'single_precision_compute',
+                'id': 'single-precision-compute',
                 'title': 'Single-precision compute',
                 'variant': 'NEON',
                 'category': 'compute',
@@ -620,8 +620,8 @@ void main() {
                 ],
               },
               {
-                'id': 'cpu_matrix_fp',
-                'title': 'CPU matrix engine',
+                'id': 'matrix-compute',
+                'title': 'Matrix compute',
                 'category': 'compute',
                 'shape': 'heterogeneous',
                 'direction': 'higher_is_better',
@@ -655,7 +655,7 @@ void main() {
       final sp = group.supported.single;
       // The variant is metadata now, not part of the name -- and shows beside
       // it rather than being un-slugged out of the tag.
-      expect(sp.id, 'single_precision_compute');
+      expect(sp.id, 'single-precision-compute');
       expect(sp.variant, 'NEON');
       expect(sp.displayTitle, contains('NEON'));
       expect(sp.description, 'Peak arithmetic speed.');

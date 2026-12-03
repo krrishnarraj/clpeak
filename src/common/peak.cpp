@@ -3,6 +3,7 @@
 #include <common/run_cancel.h>
 #include <common/options.h>
 #include <common/run_checkpoint.h>
+#include <common/vocabulary.h>
 
 #include <exception>
 
@@ -77,31 +78,36 @@ void Peak::recordCrashed(Benchmark b)
     const RunCheckpoint::Crash &crash = checkpoint->crash();
 
     // The test the part before was last in, by its log, when that is on this
-    // device -- it nearly always is: the first Benchmark not finished on the
-    // device it was on is the one it died in.  Otherwise the Benchmark's flag
-    // names the place.
+    // device and of this family -- it nearly always is: the first Benchmark
+    // not finished on the device it was on is the one it died in.  Its
+    // variant and facet then name the place; otherwise the family alone
+    // does.  The id and title are the family's either way (beginTest()).
     logger::TestSpec spec;
     const std::string name = backendInfo(backend()).name;
+    const std::string family = benchmarkFlag(b);
     if (crash.backend == name && crash.deviceIndex == log->openDeviceIndex() &&
         !crash.testId.empty())
     {
-        spec.tag     = crash.testId;
-        spec.variant = crash.variant;
-        spec.display = crash.title.empty() ? crash.testId : crash.title;
+        const std::size_t dot = crash.testId.find('.');
+        xpupeak::TestFacet facet = xpupeak::TestFacet::None;
+        if (crash.testId.substr(0, dot) == family &&
+            (dot == std::string::npos ||
+             xpupeak::fromString(crash.testId.substr(dot + 1), facet)))
+        {
+            spec.variant = crash.variant;
+            spec.facet   = facet;
+        }
     }
-    else
-    {
-        spec.tag     = benchmarkFlag(b);
-        spec.display = benchmarkFlag(b);
-    }
-    spec.category = categoryOf(b);
     if (!log->recordUnmeasured(spec, "crashed", ResultStatus::Error, crash.reason))
         return;
+    std::string id = family;
+    if (spec.facet != xpupeak::TestFacet::None)
+        id += std::string(".") + xpupeak::toString(spec.facet);
     RunPlace where;
     where.backend     = name;
     where.device      = log->openDeviceName();
     where.deviceIndex = log->openDeviceIndex();
-    where.test        = spec.variant.empty() ? spec.tag : spec.tag + "@" + spec.variant;
+    where.test        = spec.variant.empty() ? id : id + "@" + spec.variant;
     checkpoint->noteCrashRecorded(where);
 }
 

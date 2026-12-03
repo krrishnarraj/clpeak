@@ -77,7 +77,7 @@ Result measure(const coreml_device_info_t &dev, int spec, int64_t d, unsigned wa
     return r;
   }
   const double createUs = coremlCreateUs(*s);
-  XPUPEAK_VLOG("coreml-tensor-bw[%s]: %lld dim create %.2f s\n", dev.displayName.c_str(),
+  XPUPEAK_VLOG("tensor-bandwidth[%s]: %lld dim create %.2f s\n", dev.displayName.c_str(),
                (long long)d, createUs / 1.0e6);
   if (!s->onDevice())
   {
@@ -150,7 +150,7 @@ int CoreMLPeak::runTensorBandwidth(const coreml_device_info_t &dev, benchmark_co
   const int spec = coremlSpecVersion();
 
   auto test = currentDeviceScope->beginTest(
-      {"coreml_tensor_bw", "Core ML resident-weight bandwidth", "bps", Category::Bandwidth,
+      {"bps",
        "How fast this compute unit streams a resident weight matrix through a "
        "matrix-vector product -- the shape of generating a token -- at growing "
        "sizes, net of dispatch cost.  Where the rate drops, the weights no "
@@ -163,7 +163,7 @@ int CoreMLPeak::runTensorBandwidth(const coreml_device_info_t &dev, benchmark_co
   // bias of tens of microseconds against rungs that take milliseconds.
   Result floor = measureFloor(dev, spec, warmupCount, forceIters, specifiedIters);
   const double floorUs = floor.us > 0.0 ? floor.us : 0.0;
-  XPUPEAK_VLOG("coreml-tensor-bw[%s]: per-dispatch floor %.1f us\n", dev.displayName.c_str(), floorUs);
+  XPUPEAK_VLOG("tensor-bandwidth[%s]: per-dispatch floor %.1f us\n", dev.displayName.c_str(), floorUs);
 
   double prevBps = 0.0;
   bool stillFalling = true;
@@ -206,7 +206,7 @@ int CoreMLPeak::runTensorBandwidth(const coreml_device_info_t &dev, benchmark_co
       break;
     }
     const double bps = (double)bytes / (netUs * 1.0e-6);
-    XPUPEAK_VLOG("coreml-tensor-bw[%s]: %s -> %.2f GB/s (%.1f us net of %.1f)\n", dev.displayName.c_str(),
+    XPUPEAK_VLOG("tensor-bandwidth[%s]: %s -> %.2f GB/s (%.1f us net of %.1f)\n", dev.displayName.c_str(),
                  s.label, bps / 1.0e9, netUs, floorUs);
     stillFalling = (prevBps <= 0.0) || (bps < prevBps * kFallingRatio);
     prevBps = bps;

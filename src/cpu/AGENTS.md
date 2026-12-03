@@ -108,14 +108,14 @@ via `kernels()`, and the device-header `ISA:` property is the widest active ISA
 (`isaName()`).
 
 **Families share a test.** `emitFamily()` runs several related kernels as one
-test per ISA — the matrix engine's data types, the divider's four operations,
-the two integer dot-product widths. It groups by ISA because the ISA is what
+test per ISA — the matrix engine's data types, the divider's four
+operations. It groups by ISA because the ISA is what
 makes two readings incomparable (bf16 on AMX vs on SME is different hardware;
 bf16 vs fp16 on one AMX is not), and a row this host cannot run still appears
 as a skip, so the reader sees which formats the engine lacks. A row in another
-unit carries it (`FamilyRow::unit`), as `cpu_matrix`'s int8 row does. The
-integer dot product's int8 and int16 rows each open under their own `admit()`
-(`ComputeInt8DP`, `ComputeInt16DP`).
+unit carries it (`FamilyRow::unit`), as `matrix-compute`'s int8 row does. The
+int8 and int16 dot products are a test each, as each family's `admit()`
+(`ComputeInt8DP`, `ComputeInt16DP`) opens it.
 
 **Adding a TU — four edits, one per concern:**
 

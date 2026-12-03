@@ -1,6 +1,6 @@
 #include <common/run_checkpoint.h>
 #include <common/diagnostics.h>
-#include <common/options.h>   // benchmarkFlag
+#include <common/benchmark_enums.h>   // benchmarkFlag
 
 #include <algorithm>
 #include <filesystem>

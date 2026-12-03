@@ -18,8 +18,7 @@ using xpupeak_cpu::kernelMenu;
 
 int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
 {
-  const logger::TestSpec base = {
-      "cpu_matrix", "CPU matrix engine", "flops", Category::Unknown,
+  const logger::TestSpec base = {"flops",
       "Peak speed of the CPU's built-in matrix engine -- Intel AMX tiles or "
       "Arm SMMLA/BFMMLA/SME, a small tensor unit beside the ordinary vector "
       "units.  Each reading is a different input format; which of them the "

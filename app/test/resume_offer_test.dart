@@ -53,16 +53,16 @@ String _entry(double at, String message,
 List<String> _run({bool leftScreen = false}) => [
       _entry(0.1, 'Backend: CPU'),
       _entry(0.2, '  Device 0: Qualcomm CPU (part 0x002)'),
-      _entry(1.0, '    Integer divide compute u64',
-          test: 'integer_divide_compute'),
-      _entry(4.0, '      u64 ST : 899 MOPS', test: 'integer_divide_compute'),
+      _entry(1.0, '    Integer divide compute',
+          test: 'integer-divide-compute'),
+      _entry(4.0, '      u64 ST : 899 MOPS', test: 'integer-divide-compute'),
       if (leftScreen)
         _entry(5.0,
             'the app left the screen: the run holds at its next reading until '
             'the app is back, and the phone may end the app meanwhile',
             level: 'warning',
             source: 'app'),
-      _entry(6.0, '    Memory latency (pointer-chase)', test: 'memory_latency'),
+      _entry(6.0, '    Memory latency', test: 'memory-latency'),
     ];
 
 Map<String, dynamic> _checkpoint({String version = _version}) => {
@@ -96,8 +96,8 @@ Map<String, dynamic> _checkpoint({String version = _version}) => {
           'device_index': 0,
           'tests': [
             {
-              'id': 'integer_divide_compute',
-              'title': 'Integer divide compute u64',
+              'id': 'integer-divide-compute',
+              'title': 'Integer divide compute',
               'category': 'compute',
               'shape': 'homogeneous',
               'direction': 'higher_is_better',
@@ -173,7 +173,7 @@ void main() {
       expect(offer.skipCrashed, isFalse);
       expect(offer.testsSaved, 1);
       expect(offer.headline,
-          'Android closed XpuPeak during CPU · Memory latency (pointer-chase).');
+          'Android closed XpuPeak during CPU · Memory latency.');
     });
 
     test('a swipe from Recents is the user ending it, wherever the app was',
@@ -226,8 +226,8 @@ void main() {
         _entry(2400.0,
             'resumed the run started at 2026-10-17T16:13:06Z, which had '
             'measured 1 tests when it stopped'),
-        _entry(2401.0, '    Memory latency (pointer-chase)',
-            test: 'memory_latency'),
+        _entry(2401.0, '    Memory latency',
+            test: 'memory-latency'),
       ]);
       expect(log.diedOffScreen, isFalse);
       expect(log.processExit, isNull);

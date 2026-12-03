@@ -149,8 +149,8 @@ struct cuda_compute_variant_t
 
 struct cuda_compute_desc_t
 {
-  const char *title;             // header line
-  const char *resultTag;            // persisted test name
+  // The test's id and title are its family's (the Benchmark admitted around
+  // the runner), never the desc's.
   const char *unit;              // "flops" / "ops"
 
   // One or two sentences on what the test measures; travels to

@@ -31,8 +31,6 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   if (!d.scope)
   {
     logger::TestSpec testSpec;
-    testSpec.tag = d.resultTag;
-    testSpec.display = d.title;
     testSpec.unit = d.unit;
     if (d.description)
       testSpec.description = d.description;
@@ -309,7 +307,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
                                          pipeline, d.specInfo, 0, fullWg);
       XPUPEAK_VLOG("%s %s: the driver refused the pipeline pinned to subgroup "
                    "%u and %s\n",
-                   d.resultTag, label, width,
+                   openFamily(), label, width,
                    *built ? "built it unpinned" : "unpinned as well");
     }
     if (!*built)
@@ -405,7 +403,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
           alts += reading;
         }
         XPUPEAK_VLOG("%s %s: first shape %.1f, alt shape %s %s\n",
-                     d.resultTag, v.label, value, alts.c_str(), d.unit);
+                     openFamily(), v.label, value, alts.c_str(), d.unit);
       }
       // The fold guard first, so a reading it rejects cannot decide the race.
       const double first = value;
@@ -416,7 +414,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
         {
           XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
                        "compiler fold\n",
-                       d.resultTag, v.label, altValue[f] / first);
+                       openFamily(), v.label, altValue[f] / first);
           raced[f] = 0.0;
         }
         else if (altValue[f] > value)
@@ -427,7 +425,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
         widthRace.dropTrailing(raced);
         if (!widthRace.runs(false) || !widthRace.runs(true))
           XPUPEAK_VLOG("%s %s: alt shape at subgroup %u trails by %.1fx -- "
-                       "dropped from here\n", d.resultTag, v.label,
+                       "dropped from here\n", openFamily(), v.label,
                        widthRace.runs(true) ? subgroup : halfSubgroup,
                        widthRace.runs(true) ? altValue[1] / altValue[0]
                                             : altValue[0] / altValue[1]);

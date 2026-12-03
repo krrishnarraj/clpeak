@@ -223,13 +223,13 @@ struct MetricResult {
 // ---- Test -----------------------------------------------------------------
 
 struct TestResult {
-    std::string id;            // canonical tag, ISA-free: "single_precision_compute"
-    std::string title;         // human-readable: "Single-precision compute"
+    std::string id;            // the family's flag, plus ".facet": "single-precision-compute"
+    std::string title;         // the family's title, plus ", facet": "Single-precision compute"
 
-    // Runtime qualifier that is not part of the test's identity: the CPU
-    // backend's detected ISA ("AVX2+FMA", "NEON + SME2 (SVL=512b)"), a GPU
-    // arch, a library version.  Kept out of `id` on purpose -- baking it in is
-    // what made CPU tags lossy and un-comparable across machines.
+    // The mechanism the test ran through: an ISA ("AVX2+FMA", "NEON + SME2
+    // (SVL=512b)"), a matrix interface ("cooperative matrix"), a library
+    // ("cuBLASLt").  Kept out of `id` on purpose -- baking it in is what made
+    // tags lossy and un-comparable across machines and backends.
     std::string variant;
 
     // What varies from one metric to the next: "vector width", "data type",
@@ -243,7 +243,7 @@ struct TestResult {
     // beginTest() call site.
     std::string description;
 
-    Category  category  = Category::Unknown;
+    Category  category  = Category::Unknown;  // the family's (categoryOf)
     TestShape shape     = TestShape::Heterogeneous;
     Direction direction = Direction::HigherIsBetter;  // resolved, never FromUnit
 
@@ -253,8 +253,8 @@ struct TestResult {
     std::string quantityWord;                     // as MetricResult::quantityWord
 
     // The family -- a Benchmark's flag name, "matrix-compute" -- that the
-    // test measures: the one admit() had open when the test was opened.
-    // What makes `cublas_gemm` and `coreml_gemm` the same measurement.
+    // test measures: the one admit() had open when the test was opened.  It
+    // is the head of `id`, which may add a facet; a measure key reads this.
     std::string benchmark;
 
     // What every reading shares: a vector test's data type, a CPU test's

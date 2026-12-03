@@ -74,7 +74,7 @@ See `include/common/AGENTS.md` § Test documentation.  OpenCL specifics:
 - `clWidthNote()` (`cl_peak.h`) is the shared wording for the
   `float`/`float2`/…/`float16` readings, used by the compute helper and the
   global/local bandwidth tests.
-- `transfer_bandwidth` reports the same two readings as the CUDA/ROCm/oneAPI
+- `transfer-bandwidth` reports the same two readings as the CUDA/ROCm/oneAPI
   backends -- `h2d_pinned` / `d2h_pinned` -- so the four are directly
   comparable on one machine.
 
@@ -86,7 +86,7 @@ See `include/common/AGENTS.md` § `dims`.  OpenCL specifics:
   each call in `runAll()`, and gives each reading its `width`, or int8_dp's
   `chains`: its v2..v16 are independent chains (`clChainNote()`), as
   Vulkan's are.  The integer families are int32, int24 (mad24), int8 and
-  int16; integer_compute's `int8` is an 8-wide int32 vector.
+  int16; integer-compute's `int8` is an 8-wide int32 vector.
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `direction` and `memory`.  A driver that
   will not map the pinned buffer gets `h2d_pageable` / `d2h_pageable` rows,

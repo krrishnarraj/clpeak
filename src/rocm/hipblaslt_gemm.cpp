@@ -176,10 +176,11 @@ double timeHipblasLt(hipStream_t stream, hipblasLtHandle_t lt,
 
 int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
 {
-  logger::TestSpec spec{"hipblaslt-fp8", "hipBLASLt FP8 GEMM peak", "flops", Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak fp8 and fp4 GEMM rate through AMD's hipBLASLt library, on a large "
                         "square problem.",
                         TestShape::Heterogeneous, "data type"};
+  spec.variant = "hipBLASLt";
   spec.dims = {{Dim::Impl, dim::Impl::Hipblaslt}};
   auto test = currentDeviceScope->beginTest(spec);
 

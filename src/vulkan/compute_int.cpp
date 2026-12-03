@@ -28,8 +28,6 @@ int vkPeak::runComputeInt32(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   int32_t A = 4;
   vk_compute_desc_t d = {};
-  d.title       = "Integer compute int32";
-  d.resultTag   = "integer_compute";
   d.unit        = "ops";
   d.description = "Peak 32-bit integer arithmetic rate.";
   d.shape       = TestShape::Homogeneous;
@@ -68,8 +66,6 @@ int vkPeak::runComputeInt8DP(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   int32_t A = 4;
   vk_compute_desc_t d = {};
-  d.title       = "INT8 dot-product compute";
-  d.resultTag   = "integer_compute_int8_dp";
   d.unit        = "ops";
   d.description = "Peak rate of the 4-way int8 dot-product instruction, "
                   "without the matrix engine.";

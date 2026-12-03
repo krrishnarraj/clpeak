@@ -23,7 +23,7 @@
 // accelerator up to 8% more in fp32 and the same elsewhere, where a single
 // multiply already ran near the GPU's peak.
 //
-// One test, `litert_gemm`: the same chain in every format a LiteRT model
+// One test, `gemm`: the same chain in every format a LiteRT model
 // ships in.  Each accelerator runs a format as it can and the
 // row says which kernel that was: XNNPACK names its GEMM by the types it
 // packed ("Fully Connected (NC, QD8, F32, QB4W)" is 4-bit weights against
@@ -229,8 +229,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   // (gpuRunCapUs); elsewhere 0, unbounded.
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
 
-  logger::TestSpec testSpec{
-      "litert_gemm", "LiteRT matmul peak", "flops", Category::Unknown,
+  logger::TestSpec testSpec{"flops",
       "Matrix-multiply rate on this accelerator, one model format per row: "
       "sixteen chained square matmuls in one dispatch, swept over layer width "
       "and reported at its best.  Each row names the kernel that ran, and a "
@@ -255,7 +254,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       if (m.meanUs > 0.0)
         floorUs = m.meanUs;
     }
-    XPUPEAK_VLOG("litert-gemm[%s]: submission floor %.1f us\n", dev.displayName.c_str(), floorUs);
+    XPUPEAK_VLOG("gemm[%s]: submission floor %.1f us\n", dev.displayName.c_str(), floorUs);
   }
 
   for (const Variant &v : kVariants)
@@ -336,13 +335,13 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
                                lanes[f].lastRate;
         if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / kChainLayers > kMaxIterUs)
           lanes[f].startDim = kScoutDim;
-        XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide x%d %s scout %.1f ms%s\n", dev.displayName.c_str(), label,
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s scout %.1f ms%s\n", dev.displayName.c_str(), label,
                      (long long)kScoutDim, kChainLayers, what(f).c_str(), us / 1.0e3,
                      lanes[f].startDim == kScoutDim ? ", too slow for the first size: climbing from the scout's"
                                                     : "");
       }
       else
-        XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s scout failed, first rung unpredicted: %s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s scout failed, first rung unpredicted: %s\n",
                      dev.displayName.c_str(), label, (long long)kScoutDim, what(f).c_str(), err.c_str());
     }
 
@@ -357,7 +356,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       const uint64_t bytes = rungBytes(plan, D), budget = maxRungBytes();
       if (bytes > budget)
       {
-        XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide layers need %llu MB of a %llu MB budget, stopping\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers need %llu MB of a %llu MB budget, stopping\n",
                      dev.displayName.c_str(), label, (long long)D, (unsigned long long)(bytes >> 20),
                      (unsigned long long)(budget >> 20));
         break;
@@ -377,12 +376,12 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         if (runTooLong || runUs / kChainLayers > kMaxIterUs)
         {
           if (runTooLong)
-            XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s would keep the GPU busy ~%.2f s a run, past "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s would keep the GPU busy ~%.2f s a run, past "
                          "--max-time-ml-gpu (%.2f s), stopping\n",
                          dev.displayName.c_str(), label, (long long)D, form.c_str(), runUs / 1.0e6,
                          runCapUs / 1.0e6);
           else
-            XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s would take ~%.1f s per multiply, stopping\n",
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s would take ~%.1f s per multiply, stopping\n",
                          dev.displayName.c_str(), label, (long long)D, form.c_str(), runUs / kChainLayers / 1.0e6);
           // Before any rung the prediction is the scout's, and it is all the
           // row has to say.
@@ -411,7 +410,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
               xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, ln.strikes > 0);
           if (predictedUs > xpupeak::kMlMaxChainCreateUs)
           {
-            XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s predicted create %.1f s (prev %.1f s%s) > "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s predicted create %.1f s (prev %.1f s%s) > "
                          "%.1f s, stopping\n",
                          dev.displayName.c_str(), label, (long long)D, form.c_str(), predictedUs / 1.0e6,
                          ln.prevCreateUs / 1.0e6, ln.strikes > 0 ? ", after a size that did not gain" : "",
@@ -431,7 +430,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
               rt, dev, [&] { return litertMatMulChainModel(fp, D, kChainLayers, kSeedWidth, forms[f].conv1x1); },
               litertConfigFor(fp, forms[f], true), fp);
           if (!ln.kernel.empty())
-            XPUPEAK_VLOG("litert-gemm[%s/%s]: %s kernel '%s'\n", dev.displayName.c_str(), label, form.c_str(),
+            XPUPEAK_VLOG("gemm[%s/%s]: %s kernel '%s'\n", dev.displayName.c_str(), label, form.c_str(),
                          ln.kernel.c_str());
         }
 
@@ -441,19 +440,19 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
                                        litertConfigFor(fp, forms[f]), err);
         if (!s)
         {
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s create failed: %s\n", dev.displayName.c_str(), label,
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s create failed: %s\n", dev.displayName.c_str(), label,
                        (long long)D, form.c_str(), err.c_str());
           ln.fail(err);
           race.drop(f);   // larger sizes need strictly more of everything
           continue;
         }
         const double cu = s->createUs;
-        XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide x%d %s create %.3f s\n", dev.displayName.c_str(), label,
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s create %.3f s\n", dev.displayName.c_str(), label,
                      (long long)D, kChainLayers, form.c_str(), cu / 1.0e6);
         if (!s->onDevice())
         {
           const std::string why = s->offDevice();
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s %s\n", dev.displayName.c_str(), label, (long long)D,
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s %s\n", dev.displayName.c_str(), label, (long long)D,
                        form.c_str(), why.c_str());
           ln.fail(why);
           race.drop(f);
@@ -482,7 +481,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         {
           // Logged whatever the row says: above a measured rung it publishes
           // the rungs below, and this failure would leave no trace.
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s run failed: %s\n", dev.displayName.c_str(), label,
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s run failed: %s\n", dev.displayName.c_str(), label,
                        (long long)D, form.c_str(), m.error.c_str());
           ln.fail(m.error, m.status);
           race.drop(f);
@@ -493,7 +492,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         // alibi for the accelerator.
         if (!wrong.empty())
         {
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrong.c_str());
+          XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrong.c_str());
           wrongRow = wrong;
           break;
         }
@@ -508,7 +507,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         ln.lastDim = D;
         const double r = layerOps * kChainLayers * 1.0e6 / m.meanUs;
         ln.lastRate = layerOps * kChainLayers / m.meanUs;
-        XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide x%d %s -> %.3f (%.1f us, %u iters)\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s -> %.3f (%.1f us, %u iters)\n",
                      dev.displayName.c_str(), label, (long long)D, kChainLayers, form.c_str(), r, m.meanUs, m.iters);
 
         // Fold detector: work is time less the submission floor, and eight
@@ -524,7 +523,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         const bool workFlat = ln.prevUs > 0.0 && D == ln.prevD * 2 && prevWork > 0.0 && work < prevWork * 2.0;
         if (computedNothing || workFlat)
         {
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s took %.1f us against a %.1f us floor (previous "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s took %.1f us against a %.1f us floor (previous "
                        "%.1f us) -- the multiplies were folded away\n",
                        dev.displayName.c_str(), label, (long long)D, form.c_str(), m.meanUs, floorUs, ln.prevUs);
           ln.folded(foldReason(whose(f), "the timings do not scale with the problem size, so they "
@@ -553,7 +552,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           }
           if (ladderDropEnds(r, ln.best, 8.0 * m.meanUs))
           {
-            XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s fell to %.0f%% of the best, and the next size "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s fell to %.0f%% of the best, and the next size "
                          "would take ~%.0f s a run, stopping\n",
                          dev.displayName.c_str(), label, (long long)D, form.c_str(), 100.0 * r / ln.best,
                          8.0 * m.meanUs / 1.0e6);
@@ -561,7 +560,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           }
           else if (++ln.strikes >= kMaxStrikes)
           {
-            XPUPEAK_VLOG("litert-gemm[%s/%s]: %s: no further gain past %lld-wide layers\n",
+            XPUPEAK_VLOG("gemm[%s/%s]: %s: no further gain past %lld-wide layers\n",
                          dev.displayName.c_str(), label, form.c_str(), (long long)ln.bestDim);
             race.drop(f);
           }
@@ -571,14 +570,14 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         // the next size is eight times the work.
         if (race.runs(f) && m.probeUs / kChainLayers > kMaxIterUs)
         {
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s measured %.1f s per multiply, stopping\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s measured %.1f s per multiply, stopping\n",
                        dev.displayName.c_str(), label, (long long)D, form.c_str(),
                        m.probeUs / kChainLayers / 1.0e6);
           race.drop(f);
         }
         else if (race.runs(f) && runCapUs > 0.0 && m.probeUs > runCapUs)
         {
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s measured %.2f s a run, past --max-time-ml-gpu (%.2f s), "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s measured %.2f s a run, past --max-time-ml-gpu (%.2f s), "
                        "stopping\n",
                        dev.displayName.c_str(), label, (long long)D, form.c_str(), m.probeUs / 1.0e6,
                        runCapUs / 1.0e6);
@@ -589,7 +588,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         // prediction.
         else if (race.runs(f) && D != ln.startDim && cu > xpupeak::kMlMaxChainCreateUs)
         {
-          XPUPEAK_VLOG("litert-gemm[%s/%s]: %s create %.1f s > %.1f s at %lld-wide layers, stopping\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %s create %.1f s > %.1f s at %lld-wide layers, stopping\n",
                        dev.displayName.c_str(), label, form.c_str(), cu / 1.0e6,
                        xpupeak::kMlMaxChainCreateUs / 1.0e6, (long long)D);
           race.drop(f);
@@ -612,7 +611,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         if (after < before)
           for (size_t f = 0; f < nf; f++)
             if (race.runs(f) && after == 1)
-              XPUPEAK_VLOG("litert-gemm[%s/%s]: forms settled at %lld-wide layers: %s go on\n",
+              XPUPEAK_VLOG("gemm[%s/%s]: forms settled at %lld-wide layers: %s go on\n",
                            dev.displayName.c_str(), label, (long long)D, what(f).c_str());
       }
     }

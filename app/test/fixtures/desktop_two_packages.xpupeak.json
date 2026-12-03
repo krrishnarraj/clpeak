@@ -203,7 +203,7 @@
       ],
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -228,7 +228,7 @@
           ]
         },
         {
-          "id": "half_precision_compute",
+          "id": "half-precision-compute",
           "title": "Half-precision compute",
           "benchmark": "half-precision-compute",
           "dims": {"dtype": "fp16"},
@@ -248,8 +248,9 @@
           ]
         },
         {
-          "id": "wmma",
-          "title": "Tensor cores (WMMA / mma.sync)",
+          "id": "matrix-compute",
+          "title": "Matrix compute",
+          "variant": "WMMA / mma.sync",
           "benchmark": "matrix-compute",
           "category": "compute",
           "shape": "heterogeneous",
@@ -324,8 +325,9 @@
           ]
         },
         {
-          "id": "cublas_gemm",
-          "title": "cuBLASLt GEMM peak",
+          "id": "gemm",
+          "title": "GEMM",
+          "variant": "cuBLASLt",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -355,7 +357,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -379,7 +381,7 @@
           ]
         },
         {
-          "id": "transfer_bandwidth",
+          "id": "transfer-bandwidth",
           "title": "Transfer bandwidth",
           "benchmark": "transfer-bandwidth",
           "category": "bandwidth",
@@ -403,7 +405,7 @@
           ]
         },
         {
-          "id": "kernel_launch_latency",
+          "id": "kernel-launch-latency",
           "title": "Kernel launch latency",
           "benchmark": "kernel-launch-latency",
           "category": "latency",
@@ -443,7 +445,7 @@
       "evidence": {"pci_bus": "7e05b9d1c2a84f36", "uuid": "c3a91f0e5b7d2864"},
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -463,8 +465,9 @@
           ]
         },
         {
-          "id": "coopmat",
-          "title": "Cooperative-matrix peak",
+          "id": "matrix-compute",
+          "title": "Matrix compute",
+          "variant": "cooperative matrix",
           "benchmark": "matrix-compute",
           "category": "compute",
           "shape": "heterogeneous",
@@ -494,7 +497,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -525,7 +528,7 @@
       "evidence": {"host": true},
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -545,7 +548,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -578,7 +581,7 @@
       "evidence": {"uuid": "c3a91f0e5b7d2864"},
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -598,8 +601,8 @@
           ]
         },
         {
-          "id": "integer_compute_int8_dp",
-          "title": "int8 dot product",
+          "id": "int8-dot-product-compute",
+          "title": "INT8 dot-product compute",
           "benchmark": "int8-dot-product-compute",
           "dims": {"dtype": "int8"},
           "category": "compute",
@@ -618,7 +621,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -651,7 +654,7 @@
       "evidence": {"host": true},
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
           "dims": {"dtype": "fp32"},
@@ -671,7 +674,7 @@
           ]
         },
         {
-          "id": "global_memory_bandwidth",
+          "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
@@ -717,7 +720,7 @@
       ],
       "tests": [
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "variant": "AVX2+FMA",
           "benchmark": "single-precision-compute",
@@ -742,7 +745,7 @@
           ]
         },
         {
-          "id": "single_precision_compute",
+          "id": "single-precision-compute",
           "title": "Single-precision compute",
           "variant": "SSE2",
           "benchmark": "single-precision-compute",
@@ -767,7 +770,7 @@
           ]
         },
         {
-          "id": "double_precision_compute",
+          "id": "double-precision-compute",
           "title": "Double-precision compute",
           "variant": "AVX2+FMA",
           "benchmark": "double-precision-compute",
@@ -787,8 +790,8 @@
           ]
         },
         {
-          "id": "integer_dot_product",
-          "title": "Integer dot product",
+          "id": "int8-dot-product-compute",
+          "title": "INT8 dot-product compute",
           "variant": "AVX2",
           "benchmark": "int8-dot-product-compute",
           "dims": {"isa": "avx2", "simd_bits": 256},
@@ -798,7 +801,7 @@
           "direction": "higher_is_better",
           "quantity": "ops",
           "unit": "OPS",
-          "description": "Packed integer dot products (VPMADDUBSW / VPMADDWD).",
+          "description": "Packed 8-bit integer dot products (VPMADDUBSW).",
           "metrics": [
             {
               "id": "int8_dp ST",
@@ -809,18 +812,33 @@
               "id": "int8_dp MT",
               "dims": {"dtype": "int8"},
               "value": 3.9e+12
-            },
+            }
+          ]
+        },
+        {
+          "id": "int16-dot-product-compute",
+          "title": "INT16 dot-product compute",
+          "variant": "AVX2",
+          "benchmark": "int16-dot-product-compute",
+          "dims": {"isa": "avx2", "simd_bits": 256},
+          "category": "compute",
+          "shape": "homogeneous",
+          "axis": "threads",
+          "direction": "higher_is_better",
+          "quantity": "ops",
+          "unit": "OPS",
+          "description": "Packed 16-bit integer dot products (VPMADDWD).",
+          "metrics": [
             {
               "id": "int16_dp MT",
-              "benchmark": "int16-dot-product-compute",
               "dims": {"dtype": "int16"},
               "value": 1.95e+12
             }
           ]
         },
         {
-          "id": "global_memory_bandwidth",
-          "title": "Memory bandwidth (STREAM)",
+          "id": "global-memory-bandwidth",
+          "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
           "category": "bandwidth",
           "shape": "heterogeneous",
@@ -848,8 +866,8 @@
           ]
         },
         {
-          "id": "memory_latency",
-          "title": "Memory latency (pointer-chase)",
+          "id": "memory-latency",
+          "title": "Memory latency",
           "benchmark": "memory-latency",
           "category": "latency",
           "shape": "heterogeneous",
@@ -877,8 +895,8 @@
           ]
         },
         {
-          "id": "sha256_hash",
-          "title": "SHA-256",
+          "id": "sha256",
+          "title": "SHA-256 hash",
           "variant": "SHA-NI",
           "benchmark": "sha256",
           "category": "crypto",
@@ -908,10 +926,10 @@
       "evidence": {"default_gpu": true},
       "tests": [
         {
-          "id": "litert_gemm",
-          "title": "LiteRT matmul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -944,10 +962,10 @@
       "evidence": {"pci_bus": "7e05b9d1c2a84f36"},
       "tests": [
         {
-          "id": "onnx_gemm",
-          "title": "ONNX MatMul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
@@ -987,10 +1005,10 @@
       "evidence": {"host": true},
       "tests": [
         {
-          "id": "onnx_gemm",
-          "title": "ONNX MatMul peak",
+          "id": "gemm",
+          "title": "GEMM",
           "benchmark": "gemm",
-          "category": "ai",
+          "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",

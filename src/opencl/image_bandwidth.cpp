@@ -12,8 +12,7 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
   if (!run)
     return 0;
 
-  logger::TestSpec spec = {"image_memory_bandwidth", "Image memory bandwidth", "bps",
-                           Category::Unknown,
+  logger::TestSpec spec = {"bps",
                            "Image read bandwidth, reading each pixel once.",
                            TestShape::Homogeneous};
   // Revision 2: since it first shipped, the dispatch has been sized from the
@@ -127,7 +126,7 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
         timed = run_kernel(queue, kernel_v1, globalSize, localSize,
                            cfg.targetTimeUs, forced);
         float shapeBps = timed > 0.0f ? (float)bytesPerCall / timed * 1e6f : 0.0f;
-        XPUPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", s.label, shapeBps);
+        XPUPEAK_VLOG("image-memory-bandwidth: %-16s %.1f B/s\n", s.label, shapeBps);
         bps = std::max(bps, shapeBps);
       }
 

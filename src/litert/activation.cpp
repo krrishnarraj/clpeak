@@ -138,7 +138,7 @@ int LitertPeak::runActivation(const LitertRuntime &rt, const litert_device_info_
   const uint64_t elem = litertElemBytes(litertConstantType(plan), 1);   // the constant as stored
 
   auto test = currentDeviceScope->beginTest(
-      {"litert_activation", "LiteRT activation throughput", "bps", Category::Bandwidth,
+      {"bps",
        "Bandwidth of the operations between the matmuls -- SiLU gate, softmax, "
        "layer norm -- over a transformer-shaped tensor.  Each is net of a "
        "reference graph that reads the same tensor and applies nothing.",
@@ -180,7 +180,7 @@ int LitertPeak::runActivation(const LitertRuntime &rt, const litert_device_info_
       {
         ref.tried = true;
         ref.run = measure(rt, dev, plan, rows, LitertActivation::None, warmupCount, forceIters, specifiedIters);
-        XPUPEAK_VLOG("litert-activation[%s]: %s reference %.1f us (spread %.1f us)\n",
+        XPUPEAK_VLOG("activation[%s]: %s reference %.1f us (spread %.1f us)\n",
                      dev.displayName.c_str(), sz.label, ref.run.us, ref.run.spreadUs);
       }
       if (ref.run.us <= 0.0)
@@ -201,7 +201,7 @@ int LitertPeak::runActivation(const LitertRuntime &rt, const litert_device_info_
       const double noiseUs = std::max(full.spreadUs, ref.run.spreadUs);
       if (opUs < kMinOpShare * full.us || opUs < kNoiseFactor * noiseUs)
       {
-        XPUPEAK_VLOG("litert-activation[%s]: %s %s: %.1f us against a %.1f us reference "
+        XPUPEAK_VLOG("activation[%s]: %s %s: %.1f us against a %.1f us reference "
                      "(spread %.1f us), too close to measure\n",
                      dev.displayName.c_str(), v.label, sz.label, full.us, ref.run.us, noiseUs);
         test.skip(metric, ResultStatus::Error,
@@ -218,7 +218,7 @@ int LitertPeak::runActivation(const LitertRuntime &rt, const litert_device_info_
       }
       // Read once, written once.
       const double bps = 2.0 * (double)sz.bytes / (opUs * 1.0e-6);
-      XPUPEAK_VLOG("litert-activation[%s]: %s %s -> %.2f GB/s (%.1f us, ref %.1f us, spread %.1f us)\n",
+      XPUPEAK_VLOG("activation[%s]: %s %s -> %.2f GB/s (%.1f us, ref %.1f us, spread %.1f us)\n",
                    dev.displayName.c_str(), v.label, sz.label, bps / 1.0e9, full.us, ref.run.us, noiseUs);
       // The reference reads, writes and reads the tensor again in refUs; an
       // operation far above that rate was fused into the passes around it

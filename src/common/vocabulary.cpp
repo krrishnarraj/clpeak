@@ -1,5 +1,4 @@
 #include <common/vocabulary.h>
-#include <common/options.h>   // benchmarkFlag, benchmarkFromFlag
 
 #include <cstddef>
 
@@ -199,52 +198,137 @@ WordList wordsOf(Dim d)
 using FM = FamilyMethod;
 using AR = AccRule;
 
-// Indexed by Benchmark.
+// Indexed by Benchmark.  A flag is its family's name in every result file
+// (`benchmark`, and every test's id: docs/format-v4.md § Families), and a
+// family never changes its name once 4.0.0 ships: a reader groups and
+// compares by it.  A new spelling for the command line is an alias beside the
+// old one (options.cpp), never a rename.  A title may be reworded; nothing
+// keys on it.
 constexpr FamilyInfo kFamilies[] = {
-    {Benchmark::ComputeSP,        FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeHP,        FM::Vector,  true,  DType::Fp16,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeDP,        FM::Vector,  true,  DType::Fp64,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeSP,        "single-precision-compute",
+        "Single-precision compute", Category::Compute,
+        FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeHP,        "half-precision-compute",
+        "Half-precision compute", Category::Compute,
+        FM::Vector,  true,  DType::Fp16,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeDP,        "double-precision-compute",
+        "Double-precision compute", Category::Compute,
+        FM::Vector,  true,  DType::Fp64,   AR::SameAsDtype, DType::Fp32},
     // fp16 inputs, fp32 accumulate: what "mixed" means.
-    {Benchmark::ComputeMP,        FM::Vector,  true,  DType::Fp16,   AR::Fixed,       DType::Fp32},
-    {Benchmark::ComputeBF16,      FM::Vector,  true,  DType::Bf16,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeInt,       FM::Vector,  true,  DType::Int32,  AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeIntFast,   FM::Vector,  true,  DType::Int24,  AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeChar,      FM::Vector,  true,  DType::Int8,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeShort,     FM::Vector,  true,  DType::Int16,  AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeMP,        "mixed-precision-compute",
+        "Mixed-precision compute", Category::Compute,
+        FM::Vector,  true,  DType::Fp16,   AR::Fixed,       DType::Fp32},
+    {Benchmark::ComputeBF16,      "bfloat16-compute",
+        "BF16 compute", Category::Compute,
+        FM::Vector,  true,  DType::Bf16,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeInt,       "integer-compute",
+        "Integer compute", Category::Compute,
+        FM::Vector,  true,  DType::Int32,  AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeIntFast,   "integer-compute-fast",
+        "24-bit integer compute", Category::Compute,
+        FM::Vector,  true,  DType::Int24,  AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeChar,      "integer-compute-char",
+        "8-bit integer compute", Category::Compute,
+        FM::Vector,  true,  DType::Int8,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeShort,     "integer-compute-short",
+        "16-bit integer compute", Category::Compute,
+        FM::Vector,  true,  DType::Int16,  AR::SameAsDtype, DType::Fp32},
     // Dot products sum into a wider accumulator.
-    {Benchmark::ComputeInt8DP,    FM::Vector,  true,  DType::Int8,   AR::Usual,       DType::Fp32},
-    {Benchmark::ComputeInt16DP,   FM::Vector,  true,  DType::Int16,  AR::Usual,       DType::Fp32},
+    {Benchmark::ComputeInt8DP,    "int8-dot-product-compute",
+        "INT8 dot-product compute", Category::Compute,
+        FM::Vector,  true,  DType::Int8,   AR::Usual,       DType::Fp32},
+    {Benchmark::ComputeInt16DP,   "int16-dot-product-compute",
+        "INT16 dot-product compute", Category::Compute,
+        FM::Vector,  true,  DType::Int16,  AR::Usual,       DType::Fp32},
     // E4M3 and E5M2 both: no one data type.
-    {Benchmark::ComputeFP8DP,     FM::Vector,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::ComputeFP8DP,     "fp8-dot-product-compute",
+        "FP8 dot-product compute", Category::Compute,
+        FM::Vector,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
     // fp32 and fp64 rows.
-    {Benchmark::ComputeDivSqrt,   FM::Vector,  false, DType::Fp32,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::ComputeIntDiv,    FM::Vector,  true,  DType::Uint64, AR::SameAsDtype, DType::Fp32},
-    {Benchmark::MatrixCompute,    FM::Matrix,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Gemm,             FM::Library, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Attention,        FM::Library, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Conv,             FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::NumericError,     FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::SmtScaling,       FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::CryptoAes,        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CryptoSha256,     FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CryptoSha512,     FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CryptoCrc32c,     FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::StringScan,       FM::String,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Utf8Validate,     FM::String,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::GlobalBW,         FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::LocalBW,          FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::ImageBW,          FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::TransferBW,       FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::TensorBW,         FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Activation,       FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CacheBandwidth,   FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::TextureSample,    FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::KernelLatency,    FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::MemoryLatency,    FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Atomics,          FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::BranchPenalty,    FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::StoreForward,     FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::TransformerBlock, FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::ComputeDivSqrt,   "divide-sqrt-compute",
+        "Divide and square-root compute", Category::Compute,
+        FM::Vector,  false, DType::Fp32,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::ComputeIntDiv,    "integer-divide-compute",
+        "Integer divide compute", Category::Compute,
+        FM::Vector,  true,  DType::Uint64, AR::SameAsDtype, DType::Fp32},
+    {Benchmark::MatrixCompute,    "matrix-compute",
+        "Matrix compute", Category::Compute,
+        FM::Matrix,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::Gemm,             "gemm",
+        "GEMM", Category::Compute,
+        FM::Library, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::Attention,        "attention",
+        "Attention", Category::Compute,
+        FM::Library, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::Conv,             "convolution",
+        "Convolution", Category::Compute,
+        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::NumericError,     "numeric-error",
+        "Numeric error", Category::Compute,
+        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::SmtScaling,       "smt-scaling",
+        "SMT scaling", Category::Compute,
+        FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
+    {Benchmark::CryptoAes,        "aes",
+        "AES-128 encrypt", Category::Crypto,
+        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::CryptoSha256,     "sha256",
+        "SHA-256 hash", Category::Crypto,
+        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::CryptoSha512,     "sha512",
+        "SHA-512 hash", Category::Crypto,
+        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::CryptoCrc32c,     "crc32c",
+        "CRC32-C checksum", Category::Crypto,
+        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::StringScan,       "string-scan",
+        "String scan", Category::String,
+        FM::String,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::Utf8Validate,     "utf8-validate",
+        "UTF-8 validation", Category::String,
+        FM::String,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::GlobalBW,         "global-memory-bandwidth",
+        "Global memory bandwidth", Category::Bandwidth,
+        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::LocalBW,          "local-memory-bandwidth",
+        "Local memory bandwidth", Category::Bandwidth,
+        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::ImageBW,          "image-memory-bandwidth",
+        "Image memory bandwidth", Category::Bandwidth,
+        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::TransferBW,       "transfer-bandwidth",
+        "Transfer bandwidth", Category::Bandwidth,
+        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::TensorBW,         "tensor-bandwidth",
+        "Tensor bandwidth", Category::Bandwidth,
+        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::Activation,       "activation",
+        "Activation throughput", Category::Bandwidth,
+        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::CacheBandwidth,   "cache-bandwidth",
+        "Cache bandwidth", Category::Bandwidth,
+        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::TextureSample,    "texture-sample",
+        "Texture sample rate", Category::Bandwidth,
+        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::KernelLatency,    "kernel-launch-latency",
+        "Kernel launch latency", Category::Latency,
+        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::MemoryLatency,    "memory-latency",
+        "Memory latency", Category::Latency,
+        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::Atomics,          "atomics",
+        "Atomic latency", Category::Latency,
+        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::BranchPenalty,    "branch-penalty",
+        "Branch mispredict penalty", Category::Latency,
+        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::StoreForward,     "store-forward",
+        "Store-to-load forwarding", Category::Latency,
+        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::TransformerBlock, "transformer-block",
+        "Transformer block", Category::Ai,
+        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
 };
 static_assert(sizeof(kFamilies) / sizeof(kFamilies[0]) ==
                   static_cast<std::size_t>(Benchmark::COUNT),
@@ -261,6 +345,9 @@ static_assert(familiesInEnumOrder(), "family rows must be in Benchmark enum orde
 const char *const kMethods[] = {"vector", "matrix", "library", "graph", "memory", "latency",
                                 "crypto", "string"};
 XPUPEAK_VOCAB_LIST(FamilyMethod, kMethods);
+
+const char *const kFacets[] = {"", "prefill", "decode", "latency"};
+XPUPEAK_VOCAB_LIST(TestFacet, kFacets);
 
 // ── Hardware, system, backends ─────────────────────────────────────────────
 
@@ -480,7 +567,21 @@ const FamilyInfo &familyInfo(Benchmark b)
 
 bool familyFromString(const std::string &flag, Benchmark &out)
 {
-    return benchmarkFromFlag(flag, out);
+    for (const FamilyInfo &f : kFamilies)
+        if (flag == f.flag)
+        {
+            out = f.benchmark;
+            return true;
+        }
+    return false;
+}
+
+const char *toString(TestFacet f) { return nameIn(kFacets, f); }
+
+bool fromString(const std::string &s, TestFacet &out)
+{
+    // None has no word: an id without a facet is not parsed for one.
+    return !s.empty() && parseIn(kFacets, s, out);
 }
 
 // ── Hardware, system, backends ─────────────────────────────────────────────
@@ -570,3 +671,20 @@ bool backendPortable(Backend b)
 }
 
 } // namespace xpupeak
+
+// ── The family table, read by the rest ─────────────────────────────────────
+
+const char *benchmarkFlag(Benchmark b)
+{
+    return b < Benchmark::COUNT ? xpupeak::familyInfo(b).flag : "";
+}
+
+bool benchmarkFromFlag(const std::string &flag, Benchmark &out)
+{
+    return xpupeak::familyFromString(flag, out);
+}
+
+Category categoryOf(Benchmark b)
+{
+    return b < Benchmark::COUNT ? xpupeak::familyInfo(b).category : Category::Unknown;
+}

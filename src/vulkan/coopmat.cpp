@@ -181,9 +181,9 @@ namespace
     // multiple of the subgroup width for every advertised tile, and the MulAdd
     // count is the trip count the shader was handed times the trip size.
     d.workPerWI = (uint32_t)((volume * 2 * mmas) / wgSize);
-    XPUPEAK_VLOG("%s %s: %ux%ux%u at subgroup %u, %llu trips x %u MulAdds, "
+    XPUPEAK_VLOG("matrix-compute %s: %ux%ux%u at subgroup %u, %llu trips x %u MulAdds, "
                  "%u ops/WI\n",
-                 d.resultTag, d.metricLabel, t.M, t.N, t.K, wgSize,
+                 d.metricLabel, t.M, t.N, t.K, wgSize,
                  (unsigned long long)trips, COOPMAT_MMA_PER_TRIP, d.workPerWI);
   }
 
@@ -247,10 +247,11 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
   // One scope for the whole family -- all data types in one test.
   // The int8 row carries its own unit (ops) so it shares the test.  Each row
   // carries its data type (and fp16 f16acc its accumulator) on metricDims.
-  logger::TestSpec spec = {"coopmat", "Cooperative matrix", "flops", Category::Unknown,
+  logger::TestSpec spec = {"flops",
                            "Peak cooperative-matrix multiply-add rate, on the device's "
                            "matrix engine where it has one.",
                            TestShape::Heterogeneous, "data type"};
+  spec.variant = "cooperative matrix";
   // Revision 2: since this test first shipped (3.0.0, when the per-type tests
   // became its rows), llvmpipe stopped folding tiles built from one scalar --
   // it had read above its CPU's peak -- and each row came to race a
@@ -312,16 +313,16 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
           refused = true;
         else if (widthRefused)
           XPUPEAK_VLOG("%s %s: the driver refused %s pinned to subgroup %u\n",
-                       base.resultTag, base.metricLabel, coopmatTileName(t).c_str(),
+                       openFamily(), base.metricLabel, coopmatTileName(t).c_str(),
                        widths[i]);
         else if (failures[i])
-          XPUPEAK_VLOG("%s %s: %s at subgroup %u: %s\n", base.resultTag,
+          XPUPEAK_VLOG("%s %s: %s at subgroup %u: %s\n", openFamily(),
                        base.metricLabel, coopmatTileName(t).c_str(), widths[i],
                        failures[i]);
       }
       if (refused)
       {
-        XPUPEAK_VLOG("%s %s: the driver refused to build %s\n", base.resultTag,
+        XPUPEAK_VLOG("%s %s: the driver refused to build %s\n", openFamily(),
                      base.metricLabel, coopmatTileName(t).c_str());
         refusedTiles += (refusedTiles.empty() ? "" : ", ") + coopmatTileName(t);
         refusedCount++;
@@ -368,7 +369,7 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
                   failures[0] ? failures[0] : "vkQueueSubmit/WaitIdle failed", o);
         return;
       }
-      XPUPEAK_VLOG("%s %s: %s %s\n", base.resultTag, base.metricLabel, timed.c_str(),
+      XPUPEAK_VLOG("%s %s: %s %s\n", openFamily(), base.metricLabel, timed.c_str(),
                    base.unit);
       test.emit(base.metricLabel, readings[best], o);
       return;
@@ -394,7 +395,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
       d.metricLabel = "fp32";
       d.unit = "flops";
       d.metricDescription = "fp32 inputs and accumulator.";
@@ -421,7 +421,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
       d.metricLabel = "fp16";
       d.unit = "flops";
       d.metricDescription = "fp16 inputs, fp32 accumulator.";
@@ -448,7 +447,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
       d.metricLabel = "fp16 f16acc";
       d.unit = "flops";
       d.metricDescription = "fp16 inputs and accumulator.";
@@ -482,7 +480,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
       d.metricLabel = "bf16";
       d.unit = "flops";
       d.metricDescription = "bf16 inputs, fp32 accumulator.";
@@ -511,7 +508,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
       d.metricLabel = "fp8_e4m3";
       d.unit = "flops";
       d.metricDescription = "fp8 E4M3 inputs (more precision, less range), fp32 "
@@ -541,7 +537,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
       d.metricLabel = "fp8_e5m2";
       d.unit = "flops";
       d.metricDescription = "fp8 E5M2 inputs (more range, less precision), fp32 "
@@ -571,7 +566,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
     fill.A.i = 3;
     vk_compute_desc_t d = {};
     d.scope = &test;
-    d.resultTag = "coopmat";
     d.metricLabel = "int8";
     // Measured in ops, not flops.  The reading carries that itself, which is
     // what lets it join the floating-point family instead of needing a test of

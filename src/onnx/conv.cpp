@@ -279,8 +279,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // (gpuRunCapUs); elsewhere 0, unbounded.
   const double runCapUs = gpuRunCapUs(ep.deviceType, cfg);
 
-  logger::TestSpec spec{
-      "onnx_conv", "ONNX convolution peak", "flops", Category::Compute,
+  logger::TestSpec spec{"flops",
       "2-D convolution rate on this provider at 256 channels -- a stride-2 "
       "3x3, a 1x1 and a depthwise 3x3 -- each swept over feature-map size "
       "and reported at its best.  Set against the matmul rows, it shows how "
@@ -326,7 +325,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       if (const std::string wrong = wrongAnswer(rt, ep, std::string(dt.label) + "_conv1x1");
           !wrong.empty())
       {
-        XPUPEAK_VLOG("onnx-conv[%s/%s]: %s\n", ep.providerKey.c_str(), row.c_str(), wrong.c_str());
+        XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(), row.c_str(), wrong.c_str());
         test.skip(row, ResultStatus::Error, wrong, desc, dims);
         continue;
       }
@@ -348,7 +347,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // A failed size is logged whatever the row ends up saying: above a
       // measured one, the row publishes the sizes below it (as in gemm.cpp).
       auto logFailure = [&](int64_t sp, const char *what, const std::string &why) {
-        XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld %s: %s\n",
+        XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld %s: %s\n",
                      ep.providerKey.c_str(), row.c_str(), (long long)sp,
                      (long long)sp, what,
                      why.empty() ? "no reason given" : why.c_str());
@@ -372,7 +371,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         const uint64_t budget = maxRungBytes();
         if (bytes > budget)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld needs %llu MB of a %llu MB "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld needs %llu MB of a %llu MB "
                        "budget, stopping\n",
                        ep.providerKey.c_str(), row.c_str(),
                        (long long)sp, (long long)sp,
@@ -382,7 +381,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
         if (lastRate > 0.0 && convFlops(v, sp) / lastRate > kMaxIterUs)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld would take too long, "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld would take too long, "
                        "stopping\n",
                        ep.providerKey.c_str(), row.c_str(),
                        (long long)sp, (long long)sp);
@@ -393,7 +392,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (lastRate > 0.0 && runCapUs > 0.0 &&
             convFlops(v, sp) / lastRate > runCapUs)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld would keep the GPU busy "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld would keep the GPU busy "
                        "~%.2f s a pass, past --max-time-ml-gpu (%.2f s), "
                        "stopping\n",
                        ep.providerKey.c_str(), row.c_str(), (long long)sp,
@@ -408,7 +407,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (sp > kMinSpatial && prevCreateUs > 0.0 &&
             predictedCreateUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld predicted create %.1f s%s > "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld predicted create %.1f s%s > "
                        "%.1f s, stopping\n",
                        ep.providerKey.c_str(), row.c_str(),
                        (long long)sp, (long long)sp, predictedCreateUs / 1.0e6,
@@ -429,7 +428,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         auto createEnd = std::chrono::steady_clock::now();
         double createUs = std::chrono::duration<double, std::micro>(
                               createEnd - createStart).count();
-        XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld session create %.1f s\n",
+        XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld session create %.1f s\n",
                      ep.providerKey.c_str(), row.c_str(),
                      (long long)sp, (long long)sp, createUs / 1.0e6);
         if (!c.session)
@@ -438,7 +437,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             firstErr = c.error;
           if (c.offDevice)
           {
-            XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld %s\n", ep.providerKey.c_str(),
+            XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld %s\n", ep.providerKey.c_str(),
                          row.c_str(), (long long)sp, (long long)sp, c.error.c_str());
             if (rungs > 0)
             {
@@ -464,7 +463,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           const char *want = onnxProfileTypeName(dt.dtype);
           if (want[0] && !ranIn.empty() && ranIn != want)
           {
-            XPUPEAK_VLOG("onnx-conv[%s/%s]: ran in %s, not %s\n",
+            XPUPEAK_VLOG("convolution[%s/%s]: ran in %s, not %s\n",
                          ep.providerKey.c_str(), row.c_str(), ranIn.c_str(), want);
             ranWider = ranIn;
           }
@@ -516,7 +515,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           break;
         if (!wrong.empty())
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %s\n", ep.providerKey.c_str(),
+          XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(),
                        row.c_str(), wrong.c_str());
           best = 0.0;
           firstErr = wrong;
@@ -530,7 +529,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         const double flops = convFlops(v, sp);
         const double rate = flops * 1.0e6 / mean_us;
         lastRate = flops / mean_us;
-        XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld -> %.3f\n",
+        XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld -> %.3f\n",
                      ep.providerKey.c_str(), row.c_str(),
                      (long long)sp, (long long)sp, rate);
 
@@ -550,7 +549,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           }
           if (ladderDropEnds(rate, best, 4.0 * mean_us))
           {
-            XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld fell to %.0f%% of the best, and the next "
+            XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld fell to %.0f%% of the best, and the next "
                          "size would take ~%.0f s a pass, stopping\n",
                          ep.providerKey.c_str(), row.c_str(), (long long)sp, (long long)sp,
                          100.0 * rate / best, 4.0 * mean_us / 1.0e6);
@@ -558,7 +557,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           }
           if (++strikes >= kOnnxPlateauStrikes)
           {
-            XPUPEAK_VLOG("onnx-conv[%s/%s]: plateau past %lldx%lld\n",
+            XPUPEAK_VLOG("convolution[%s/%s]: plateau past %lldx%lld\n",
                          ep.providerKey.c_str(), row.c_str(),
                          (long long)bestSpatial, (long long)bestSpatial);
             break;
@@ -572,7 +571,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // allowed to, and the next feature map is four times the work.
         if (per_iter_us > kMaxIterUs)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld measured %.1f s per pass, "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld measured %.1f s per pass, "
                        "stopping\n",
                        ep.providerKey.c_str(), row.c_str(),
                        (long long)sp, (long long)sp, per_iter_us / 1.0e6);
@@ -580,7 +579,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
         if (runCapUs > 0.0 && per_iter_us > runCapUs)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld measured %.2f s a pass, "
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld measured %.2f s a pass, "
                        "past --max-time-ml-gpu (%.2f s), stopping\n",
                        ep.providerKey.c_str(), row.c_str(), (long long)sp,
                        (long long)sp, per_iter_us / 1.0e6, runCapUs / 1.0e6);
@@ -591,7 +590,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // ladder.
         if (sp != kMinSpatial && createUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("onnx-conv[%s/%s]: %lldx%lld create %.1f s > %.1f s, stopping\n",
+          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld create %.1f s > %.1f s, stopping\n",
                        ep.providerKey.c_str(), row.c_str(),
                        (long long)sp, (long long)sp,
                        createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);

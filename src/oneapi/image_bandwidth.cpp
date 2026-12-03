@@ -23,8 +23,7 @@ template <int TW, int TH, bool TRANSPOSE> struct WalkOf<ImageWalk<TW, TH, TRANSP
 
 int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"image_memory_bandwidth", "Image memory bandwidth", "bps",
-                        Category::Unknown,
+  logger::TestSpec spec{"bps",
                         "Image read bandwidth, reading each pixel once.",
                         TestShape::Homogeneous};
   // 2: both walk orders race, and fetches stride by the global size, since
@@ -142,7 +141,7 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     auto timeWalk = [&](auto walkTag, const char *label) {
       float us = runKernel(dev, submit(walkTag), cfg.targetTimeUs, forced);
       float bps = us > 0.0f ? (float)bytes / us * 1e6f : 0.0f;
-      XPUPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", label, bps);
+      XPUPEAK_VLOG("image-memory-bandwidth: %-16s %.1f B/s\n", label, bps);
       best = std::max(best, bps);
     };
     timeWalk(ImageWalk<imgW, 1, false>{}, "row");

@@ -10,8 +10,7 @@ using xpupeak_cpu::kernels;
 
 int CpuPeak::runComputeInt32(benchmark_config_t &cfg)
 {
-  emitVariants(*this, withDims({"integer_compute", "Integer compute", "ops",
-                                Category::Unknown,
+  emitVariants(*this, withDims({"ops",
                                 "Peak speed on 32-bit whole numbers -- the arithmetic behind "
                                 "array indexing, hashing, compression and address math."},
                                {{Dim::Dtype, DType::Int32}}),
@@ -19,23 +18,15 @@ int CpuPeak::runComputeInt32(benchmark_config_t &cfg)
   return 0;
 }
 
-// The integer dot-product instructions, as one test.  int8 (VPDPBUSD / SDOT)
-// and int16 (VPDPWSSD) are the same idea at two widths on the same unit, and
-// a CPU either has the VNNI family or it has neither -- so which of them exist
-// is one fact about the chip, not two tests.
+// The integer dot-product instructions: int8 (VPDPBUSD / SDOT) under
+// --int8-dot-product-compute and int16 (VPDPWSSD) under
+// --int16-dot-product-compute, a test each, as each family's admit opens it.
+// int16 is x86-only (NEON and SVE have no 16-bit dot), so on ARM there is no
+// int16 test rather than a permanently unsupported row nobody can fix.
 //
-// Each width is measured under its own Benchmark, int8 under
-// --int8-dot-product-compute and int16 under --int16-dot-product-compute:
-// whichever the run reaches first opens the test, the other reopens it, and
-// each reading names the family it belongs to (docs/format-v4.md).  int16 is
-// x86-only (NEON and SVE have no 16-bit dot), so on ARM the family is the
-// int8 row alone rather than a permanently unsupported int16 row nobody can
-// fix.
-//
-// The two widths share the test, so each row names its data type.  x86's
-// VPDPBUSD multiplies unsigned by signed bytes where SDOT and VPDPBSSD take
-// two signed ones; all are `int8`, since the signedness changes nothing the
-// rate is compared on.
+// x86's VPDPBUSD multiplies unsigned by signed bytes where SDOT and VPDPBSSD
+// take two signed ones; all are `int8`, since the signedness changes nothing
+// the rate is compared on.
 namespace {
 
 std::vector<FamilyRow> int8DotRows()
@@ -67,20 +58,22 @@ std::vector<FamilyRow> int16DotRows()
   return rows;
 }
 
-const logger::TestSpec kIntDotSpec = {
-    "integer_dot_product", "Integer dot-product compute", "ops",
-    Category::Unknown,
-    "Peak speed of the CPU's integer dot-product instructions, which multiply "
-    "several pairs of small whole numbers and sum them in one step.  Each "
-    "reading is a different input width; having them at all is what makes a "
-    "CPU worth running a quantized model on.",
+const logger::TestSpec kInt8DotSpec = {"ops",
+    "Peak speed of the CPU's int8 dot-product instruction, which multiplies "
+    "four pairs of 8-bit whole numbers and sums them in one step; having it at "
+    "all is what makes a CPU worth running a quantized model on.",
+    TestShape::Heterogeneous, "data type"};
+
+const logger::TestSpec kInt16DotSpec = {"ops",
+    "Peak speed of the CPU's int16 dot-product instruction, which multiplies "
+    "two pairs of 16-bit whole numbers and sums them in one step.",
     TestShape::Heterogeneous, "data type"};
 
 } // namespace
 
 int CpuPeak::runComputeInt8DP(benchmark_config_t &cfg)
 {
-  emitFamily(*this, kIntDotSpec, int8DotRows(), cfg);
+  emitFamily(*this, kInt8DotSpec, int8DotRows(), cfg);
   return 0;
 }
 
@@ -88,7 +81,7 @@ int CpuPeak::runComputeInt16DP(benchmark_config_t &cfg)
 {
   const std::vector<FamilyRow> rows = int16DotRows();
   if (!rows.empty())
-    emitFamily(*this, kIntDotSpec, rows, cfg);
+    emitFamily(*this, kInt16DotSpec, rows, cfg);
   return 0;
 }
 
@@ -99,8 +92,7 @@ int CpuPeak::runComputeIntDiv(benchmark_config_t &cfg)
   // every TU and read straight from kernels().intdiv (always present via the
   // generic floor).  The number is the scalar DIV unit's throughput in Gops.
   const auto &v = kernels().intdiv;
-  logger::TestSpec spec{"integer_divide_compute", "Integer divide compute u64", "ops",
-                        Category::Unknown,
+  logger::TestSpec spec{"ops",
                         "How many 64-bit whole-number divisions the CPU sustains per "
                         "second.  No CPU has a vector integer divide, so this is one "
                         "narrow scalar unit and usually the slowest instruction on "

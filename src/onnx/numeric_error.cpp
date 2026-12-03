@@ -11,7 +11,7 @@
 // quantized matmul at all.  A provider that declined dequantizes the operands
 // and multiplies in floating point, and the error that comes back is then the
 // quantization scheme's rather than the integer unit's -- the same distinction
-// onnx_gemm refuses to publish a rate without.  Both tests now gate on the
+// gemm refuses to publish a rate without.  Both tests now gate on the
 // same fusion check and try the same signed→unsigned schemes, so their
 // supported sets stay symmetric.  They also stay in step on folding: when
 // gemm's resident ladder proves the provider folded the operands, the rate is
@@ -54,7 +54,7 @@ namespace
 constexpr int64_t kDim = 1024;
 
 // How this backend's answer checks name things (include/common/answer_check.h).
-const xpupeak::AnswerWords kWords = {"this provider's", "onnx_numeric_error", "the fp32 reference",
+const xpupeak::AnswerWords kWords = {"this provider's", "numeric-error", "the fp32 reference",
                                      "the fp32 reference"};
 
 // What the accuracy row of a wrong answer says became of its rates.
@@ -555,7 +555,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
       {
         if (firstErr.empty())
           firstErr = err;
-        XPUPEAK_VLOG("onnx-numeric-error[%s/%s]: %s rejected: %s\n",
+        XPUPEAK_VLOG("numeric-error[%s/%s]: %s rejected: %s\n",
                      ep.providerKey.c_str(), what, qs.name, err.c_str());
         continue;
       }
@@ -568,7 +568,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
       const std::string joined = joinRan(ops);
       if (tried.empty() && !joined.empty())
         tried = joined;
-      XPUPEAK_VLOG("onnx-numeric-error[%s/%s]: %s executed %s (no fused quantized matmul)\n",
+      XPUPEAK_VLOG("numeric-error[%s/%s]: %s executed %s (no fused quantized matmul)\n",
                    ep.providerKey.c_str(), what, qs.name, joined.c_str());
       // Symmetry requires a fused kernel, so an unfused success is not kept.
       raw.clear();
@@ -649,7 +649,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
     // The fusion check the gemm probe applies to these rows.
     if (!onnxOpsRanQuantizedMatMul(ops))
     {
-      XPUPEAK_VLOG("onnx-numeric-error[%s/%s]: executed %s (no fused quantized matmul)\n",
+      XPUPEAK_VLOG("numeric-error[%s/%s]: executed %s (no fused quantized matmul)\n",
                    ep.providerKey.c_str(), what, joinRan(ops).c_str());
       c.status = ResultStatus::Unsupported;
       c.error = unfusedReason(v, joinRan(ops));
@@ -705,7 +705,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
   // NaN or an infinity in it is the provider's.
   xpupeak::judgeAnswer(c, got.data(), ref.data(), got.size(), kWords);
   if (c.ppm >= 0.0)
-    XPUPEAK_VLOG("onnx-numeric-error[%s/%s]: %.2f ppm%s\n", ep.providerKey.c_str(), what, c.ppm,
+    XPUPEAK_VLOG("numeric-error[%s/%s]: %.2f ppm%s\n", ep.providerKey.c_str(), what, c.ppm,
                  c.wrong() ? ", a wrong answer" : "");
 }
 
@@ -745,9 +745,7 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 {
   (void)cfg;
 
-  logger::TestSpec spec{
-      "onnx_numeric_error", "ONNX MatMul numeric error", "ppm",
-      Category::Compute,
+  logger::TestSpec spec{"ppm",
       "How far each data type's answer on a 1024-cubed matmul drifts from "
       "an fp32 reference, in parts per million.  The reference multiplies "
       "the exact values this provider was given, so only the arithmetic and "
@@ -783,7 +781,7 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // publishes the accuracy alone.
     if (onnxGemmFolded(ep, v.label))
     {
-      XPUPEAK_VLOG("onnx-numeric-error[%s/%s]: suppressed (gemm folded)\n",
+      XPUPEAK_VLOG("numeric-error[%s/%s]: suppressed (gemm folded)\n",
                    ep.providerKey.c_str(), v.label);
       test.skip(v.label, ResultStatus::Unsupported,
                 "suppressed: onnx-gemm folded the operands for this datatype, "

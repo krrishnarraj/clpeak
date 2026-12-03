@@ -27,8 +27,6 @@ int vkPeak::runComputeSP(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   vk_compute_desc_t d = {};
-  d.title       = "Single-precision compute";
-  d.resultTag   = "single_precision_compute";
   d.unit        = "flops";
   d.description = "Peak fp32 arithmetic rate of the device's ALUs, with no memory "
                   "traffic.";
@@ -62,8 +60,6 @@ int vkPeak::runComputeHP(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   vk_compute_desc_t d = {};
-  d.title       = "Half-precision compute fp16xfp16+fp16";
-  d.resultTag   = "half_precision_compute";
   d.unit        = "flops";
   d.description = "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.";
   d.shape       = TestShape::Homogeneous;
@@ -99,8 +95,6 @@ int vkPeak::runComputeDP(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   double A = 1.3;
   vk_compute_desc_t d = {};
-  d.title       = "Double-precision compute";
-  d.resultTag   = "double_precision_compute";
   d.unit        = "flops";
   d.description = "Peak fp64 arithmetic rate.";
   d.shape       = TestShape::Homogeneous;
@@ -139,8 +133,6 @@ int vkPeak::runComputeMP(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   vk_compute_desc_t d = {};
-  d.title       = "Mixed-precision compute fp16xfp16+fp32";
-  d.resultTag   = "mixed_precision_compute";
   d.unit        = "flops";
   d.description = "Peak rate of fp16 multiplies accumulated in fp32, "
                   "without the matrix engine.";
@@ -180,8 +172,6 @@ int vkPeak::runComputeBF16(VulkanDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   vk_compute_desc_t d = {};
-  d.title       = "BF16 compute bf16xbf16+fp32";
-  d.resultTag   = "bfloat16_compute";
   d.unit        = "flops";
   d.description = "Peak rate of bf16 multiplies accumulated in fp32, "
                   "without the matrix engine.";

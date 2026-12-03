@@ -61,8 +61,7 @@ static inline uint64_t readBufferChecksum(const float *p, size_t M, uint64_t ite
 // ---------------------------------------------------------------------------
 int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"cache_bandwidth", "Cache bandwidth (read)", "bps",
-                        Category::Bandwidth,
+  logger::TestSpec spec{"bps",
                         "How many bytes per second the CPU can read out of each "
                         "cache, from the tiny fast one next to the core to the big "
                         "slow one shared by all of them.  Each reading uses a working "
@@ -267,24 +266,27 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   // libc memset/memcpy: those switch to non-temporal stores above a size
   // threshold and would bypass the very cache under test.
   {
-    logger::TestSpec wspec{"l1_write_bandwidth", "L1 bandwidth (write / copy)",
-                           "bps", Category::Bandwidth,
+    logger::TestSpec wspec{"bps",
                            "How many bytes per second a core can write into its "
                            "nearest cache, and copy within it.  Cores have fewer "
                            "paths out to memory than in, so writing usually lands "
                            "below the matching read row.",
                            TestShape::Heterogeneous, "operation"};
-    wspec.dims = {{Dim::Level, dim::Level::L1}};
+    // The same family as the read test above, with no variant to tell it
+    // apart: this open reopens that test, which keeps its own header.  So
+    // every reading names its level itself rather than through the test.
     auto wtest = currentDeviceScope->beginTest(wspec);
     const char *wStNote = "One thread storing new values into its own L1.";
     const char *wMtNote = "Every core storing into its own L1 at the same time.";
     const char *cStNote = "One thread copying inside L1 -- one read plus one write "
                           "for every byte moved.";
     const char *cMtNote = "Every core copying inside its own L1 at the same time.";
-    const Dims wSt{{Dim::Op, dim::Op::Write}, {Dim::Scope, dim::Scope::Core}};
-    const Dims wMt{{Dim::Op, dim::Op::Write}};
-    const Dims cSt{{Dim::Op, dim::Op::Copy}, {Dim::Scope, dim::Scope::Core}};
-    const Dims cMt{{Dim::Op, dim::Op::Copy}};
+    const Dims wSt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write},
+                   {Dim::Scope, dim::Scope::Core}};
+    const Dims wMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write}};
+    const Dims cSt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy},
+                   {Dim::Scope, dim::Scope::Core}};
+    const Dims cMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}};
 
     if (gap[0])
     {
@@ -409,7 +411,7 @@ static size_t pickStreamFloats(const cpu_device_info_t &info, int maxT)
 int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
 {
   auto test = currentDeviceScope->beginTest(
-      {"global_memory_bandwidth", "DRAM bandwidth", "bps", Category::Unknown,
+      {"bps",
        "How many bytes per second all cores together can move to and from main "
        "memory.  The arrays are far too big for any cache, so every access goes "
        "out to RAM.  The two rows that write count only the bytes the program "

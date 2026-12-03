@@ -7,7 +7,7 @@
 int RocmPeak::runComputeKernel(RocmDevice &dev, benchmark_config_t &cfg,
                                const rocm_compute_desc_t &d)
 {
-  logger::TestSpec spec{d.resultTag, d.title, d.unit, Category::Unknown,
+  logger::TestSpec spec{d.unit,
                         d.description ? d.description : "",
                         d.shape, d.axis ? d.axis : ""};
   spec.dims     = d.dims;

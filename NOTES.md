@@ -25,7 +25,7 @@ stay measured.  Lifting either is deleting its `if`.
 
 - **Gate**: `onnxProviderFenceReason()`, the `NvTensorRTRTXExecutionProvider`
   branch.
-- **Withheld**: `onnx_gemm` and `onnx_numeric_error` row `fp4_e2m1`, the
+- **Withheld**: `gemm` and `numeric-error` row `fp4_e2m1`, the
   per-tensor float4 QDQ matmul.  The block-scaled float4 rows (`nvfp4`,
   `fp4_weight`) are a different graph and are still put to the provider.
 - **Fault**: `GetCapability` takes the whole graph and the engine build ends
@@ -44,9 +44,9 @@ stay measured.  Lifting either is deleting its `if`.
 
 - **Gate**: `onnxProviderFenceReason()`, the `TensorrtExecutionProvider`
   branch, keyed on int8 with a block size.
-- **Withheld**: `onnx_gemm` row `int8_weight`, and the transformer block's
-  `int8_weight` rows (`onnx_block_prefill`, `onnx_block_decode`,
-  `onnx_block_latency`), which take the gemm probe's verdict.  `int4_weight`,
+- **Withheld**: `gemm` row `int8_weight`, and the transformer block's
+  `int8_weight` rows (`transformer-block.prefill`, `transformer-block.decode`,
+  `transformer-block.latency`), which take the gemm probe's verdict.  `int4_weight`,
   `fp4_weight` and `int8_qdq` are other graphs and are still put to it.
 - **Fault**: `DequantizeLinear` of int8 codes with one fp16 scale per 32 rows
   (opset 21, `block_size=32`, `axis=0`) is not declined, although
@@ -84,8 +84,8 @@ stay measured.  Lifting either is deleting its `if`.
   carries no `note`, so `runNumericError` writes no row for it.  There is no
   `if` to delete: the graph that would keep NVFP4's answer in four bits is
   not in the tree.
-- **Withheld**: `onnx_numeric_error` row `nvfp4`, on every provider.  The
-  `onnx_gemm` row `nvfp4` and its answer check still run: the check reads the
+- **Withheld**: `numeric-error` row `nvfp4`, on every provider.  The
+  `gemm` row `nvfp4` and its answer check still run: the check reads the
   rate graph's whole fp32 product (`onnxResidentNvfp4MatMulModel`'s
   `wholeProduct`) and quantizes nothing.
 - **Fault**: an accuracy row for a four-bit rate needs the answer kept in
@@ -114,10 +114,10 @@ stay measured.  Lifting either is deleting its `if`.
   `validateVariant` -- before the fusion probe, which is the session that
   dies.
 - **Withheld**: on `DmlExecutionProvider`, every `int8_weight` row of the
-  block test (`onnx_block_prefill`, `onnx_block_decode`,
-  `onnx_block_latency`).  The whole variant goes because one probe session
+  block test (`transformer-block.prefill`, `transformer-block.decode`,
+  `transformer-block.latency`).  The whole variant goes because one probe session
   gates all of them and it is prefill-shaped whichever row asked.
-  `onnx_gemm`, conv and the accuracy rows still measure the format.
+  `gemm`, conv and the accuracy rows still measure the format.
 - **Fault**: seven `DequantizeLinear`(int8, one fp16 scale per 32 rows: opset
   21, `block_size=32`, `axis=0`) feeding 2048-wide MatMuls ends the process
   with an integer divide by zero (exit 0xC0000094) inside session creation,
@@ -153,8 +153,8 @@ stay measured.  Lifting either is deleting its `if`.
 
 - **Gate**: `decodeFence` in `src/coreml/block.cpp`, on
   `coremlOsMajorVersion() >= 27` (`src/coreml/coreml_peak.mm`).
-- **Withheld**: `coreml_block_decode` and the decode rows of
-  `coreml_block_latency` -- on the CPU unit for every weight format, on the
+- **Withheld**: `transformer-block.decode` and the decode rows of
+  `transformer-block.latency` -- on the CPU unit for every weight format, on the
   GPU unit for the fp16-weight variants (`fp16`, `fp16_explicit`,
   `int8_kv`), whose M=1 projections the planner hands to BNNS.  Prefill of
   the same block compiles everywhere; the Neural Engine, which takes the
@@ -183,7 +183,7 @@ XpuPeak stops running those.
 
 - **Gate**: `litertPlanFor()` in `src/litert/litert_model.cpp`, the
   `Int16x8` branch.
-- **Withheld**: on the GPU device, `litert_gemm` and `litert_numeric_error`
+- **Withheld**: on the GPU device, `gemm` and `numeric-error`
   row `int16x8`.
 - **Fault**: the graph reader `CHECK`s that a tensor is
   fp32/fp16/int8/uint8/int4/int2/bool/int32 (`object_reader.cc`) and glog
@@ -202,7 +202,7 @@ XpuPeak stops running those.
 
 - **Gate**: `litertPlanFor()`, the `gpuAborts` branches, on an ABI 1.0.0
   runtime only.
-- **Withheld**: on the GPU device, `litert_gemm` and `litert_numeric_error`
+- **Withheld**: on the GPU device, `gemm` and `numeric-error`
   rows `bf16` and `fp8_weight`; `litert_block_*` rows `bf16` and
   `fp8_weight`.
 - **Fault**: the graph reader's type `CHECK` above, on bfloat16 and float8
@@ -215,7 +215,7 @@ XpuPeak stops running those.
 ### Blockwise int4_weight is never sent to the GPU
 
 - **Gate**: `litertPlanFor()`, the `Int4Weight` branch.
-- **Withheld**: on the GPU device, `litert_gemm`, `litert_numeric_error` and
+- **Withheld**: on the GPU device, `gemm`, `numeric-error` and
   `litert_block_*` rows `int4_weight`.
 - **Fault**: the weight conversion transposes the packed nibbles with an
   8-bit 16x16 transpose microkernel
@@ -233,8 +233,8 @@ XpuPeak stops running those.
 ### The composite block variant's decode rows are not sent to the GPU
 
 - **Gate**: `decodeFence()` in `src/litert/block.cpp`.
-- **Withheld**: on the GPU device, `litert_block_decode`
-  `fp16_composite_kv2048` and `litert_block_latency`
+- **Withheld**: on the GPU device, `transformer-block.decode`
+  `fp16_composite_kv2048` and `transformer-block.latency`
   `fp16_composite_decode_kv*`.  Its prefill rows run.
 - **Fault**: the graph reader `CHECK`-fails `CanReadValue(node_input_index)`
   (`object_reader.cc`) on a `STABLEHLO_COMPOSITE` whose operand is a constant
@@ -250,7 +250,7 @@ XpuPeak stops running those.
   where the GPU options are written: `enable_constant_tensors_sharing` is
   left out when the device's GPU backend is WebGPU.
 - **Withheld**: the option, not a row.  `int8_weight`'s form with the
-  GPU's 8-bit kernels (`litert_gemm`, `litert_numeric_error`,
+  GPU's 8-bit kernels (`gemm`, `numeric-error`,
   `litert_block_*`) is sent with it to the other accelerators and without
   it to this one, where the kernels run anyway: the accuracy matmul reads
   3926 ppm with them allowed, against 1212 without.
@@ -276,7 +276,7 @@ XpuPeak stops running those.
 - **Gate**: `variantFence()` in `src/litert/block.cpp`, asked at the top of
   `validateVariant`.
 - **Withheld**: on the WebGPU device, every `fp16_composite` row of
-  `litert_block_prefill`, `litert_block_decode` and `litert_block_latency`.
+  `transformer-block.prefill`, `transformer-block.decode` and `transformer-block.latency`.
   On the other GPU accelerators only the decode rows are withheld (the
   composite entry above); their prefill rows run.
 - **Fault**: `LiteRtCreateCompiledModel` segfaults inside
@@ -330,7 +330,7 @@ XpuPeak stops running those.
 
 - **Gate**: `f16AccumulatorFence()` in `src/vulkan/coopmat.cpp`, on
   `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (`vk_device_info_t::driverID`).
-- **Withheld**: the `coopmat` row `fp16 f16acc` (fp16 x fp16 + fp16), at
+- **Withheld**: the `matrix-compute@cooperative matrix` row `fp16 f16acc` (fp16 x fp16 + fp16), at
   every tile -- the smaller ones it advertises (64x32x16, 64x16x16) carry
   the same `OpPhi`, and the coopmat tile fallback moves on from a refusal,
   not a crash.  The other rows are still put to the driver: on the 840 it

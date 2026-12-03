@@ -8,8 +8,7 @@ using xpupeak::Dim;
 int RocmPeak::runLocalBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
 {
   auto test = currentDeviceScope->beginTest(
-    {"local_memory_bandwidth", "Local memory bandwidth", "bps",
-     Category::Unknown,
+    {"bps",
      "Bandwidth of LDS, the on-chip scratchpad a block shares.",
      TestShape::Homogeneous, "vector width"});
 

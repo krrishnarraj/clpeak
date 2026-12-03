@@ -8,13 +8,13 @@ using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 int RocmPeak::runRocwmma(RocmDevice &dev, benchmark_config_t &cfg)
 {
   // One test for all data types -- integer reading carries its own unit.
-  logger::TestSpec spec{"rocwmma", "rocWMMA matrix multiply",
-                        "flops", Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak matrix-core rate through AMD's rocWMMA library instead of the raw "
                         "WMMA or MFMA instructions.",
                         TestShape::Heterogeneous, "data type"};
   // The library is a variant of the matrix-compute measurement, not a family
-  // of its own: its rows compare with wmma's and mfma's.
+  // of its own: its rows compare with WMMA's and MFMA's.
+  spec.variant = "rocWMMA";
   spec.dims = {{Dim::Impl, dim::Impl::Rocwmma}};
   auto test = currentDeviceScope->beginTest(spec);
 

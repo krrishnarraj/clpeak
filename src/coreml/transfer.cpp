@@ -129,7 +129,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   const int spec = coremlSpecVersion();
 
   auto test = currentDeviceScope->beginTest(
-      {"coreml_transfer_bw", "Core ML input transfer bandwidth", "bps", Category::Bandwidth,
+      {"bps",
        "How fast a tensor handed to Core ML reaches this compute unit and how "
        "fast a result comes back.  Each is the difference between one matmul "
        "run with its input resident, handed in, and handed back, so the "
@@ -174,7 +174,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
     if (res.us > 0.0 && in.us > 0.0 && res.us < kFoldShare * in.us)
     {
       // The reduced resident form was folded; the live-operand one cannot be.
-      XPUPEAK_VLOG("coreml-transfer[%s]: resident %.0f us against %.0f us input-fed -- folded, "
+      XPUPEAK_VLOG("transfer-bandwidth[%s]: resident %.0f us against %.0f us input-fed -- folded, "
                    "retrying the operand-scaled form\n",
                    dev.displayName.c_str(), res.us, in.us);
       res = measure(dev, spec, CoremlTransfer::Resident, rows, false, warmupCount, forceIters, specifiedIters);
@@ -182,7 +182,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
     if (res.us <= 0.0 || in.us <= 0.0)
     {
       const Run &bad = res.us <= 0.0 ? res : in;
-      XPUPEAK_VLOG("coreml-transfer[%s/h2d]: %lld MB: %s form failed: %s\n",
+      XPUPEAK_VLOG("transfer-bandwidth[%s/h2d]: %lld MB: %s form failed: %s\n",
                    dev.displayName.c_str(), (long long)(bytes >> 20),
                    res.us <= 0.0 ? "resident" : "input-fed",
                    bad.error.empty() ? "run failed" : bad.error.c_str());
@@ -194,7 +194,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
       break;
     }
     const double tripUs = in.us - res.us;
-    XPUPEAK_VLOG("coreml-transfer[%s/h2d]: %lld MB: input-fed %.0f us, resident %.0f us\n",
+    XPUPEAK_VLOG("transfer-bandwidth[%s/h2d]: %lld MB: input-fed %.0f us, resident %.0f us\n",
                  dev.displayName.c_str(), (long long)(bytes >> 20), in.us, res.us);
     if (firstRows == 0)
     {
@@ -236,7 +236,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
     Run rt = measure(dev, spec, CoremlTransfer::RoundTrip, firstRows, true, warmupCount, forceIters, specifiedIters);
     const uint64_t inBytes = (uint64_t)firstRows * kK * 2;
     const uint64_t outBytes = (uint64_t)firstRows * kN * 2;
-    XPUPEAK_VLOG("coreml-transfer[%s/roundtrip]: %.0f us (input-fed %.0f, resident %.0f)\n",
+    XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %.0f us (input-fed %.0f, resident %.0f)\n",
                  dev.displayName.c_str(), rt.us, firstToDeviceUs, firstResidentUs);
     if (rt.us <= 0.0)
     {
@@ -272,7 +272,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
         Run rtLast = measure(dev, spec, CoremlTransfer::RoundTrip, lastRows, true, warmupCount, forceIters,
                              specifiedIters);
         const double d2hLast = rtLast.us > 0.0 ? rtLast.us - lastToDeviceUs : -1.0;
-        XPUPEAK_VLOG("coreml-transfer[%s/d2h]: %.0f us at %lld MB, %.0f us at %lld MB\n",
+        XPUPEAK_VLOG("transfer-bandwidth[%s/d2h]: %.0f us at %lld MB, %.0f us at %lld MB\n",
                      dev.displayName.c_str(), d2hFirst, (long long)(outBytes >> 20), d2hLast,
                      (long long)(((uint64_t)lastRows * kN * 2) >> 20));
         copies = d2hLast > 0.0 && d2hFirst > 0.0 && d2hLast > d2hFirst * 2.0 &&

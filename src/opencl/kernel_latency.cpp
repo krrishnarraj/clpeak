@@ -46,8 +46,7 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
 
   unsigned int iters = forceIters ? specifiedIters : cfg.kernelLatencyIters;
 
-  logger::TestSpec spec = {
-    "kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
+  logger::TestSpec spec = {"s",
     "Time to launch an empty kernel, the fixed cost every dispatch pays.",
     TestShape::Heterogeneous};
   // Revision 2: since it first shipped, the launch has become an empty kernel
@@ -131,7 +130,7 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
       double tickNs = 1.0;
       if (ticks < lo || ticks > hi)
         tickNs = ns(last0 - first0) / ticks;
-      XPUPEAK_VLOG("kernel_launch_latency: event timer %.4f ns per unit (QUEUED stamps "
+      XPUPEAK_VLOG("kernel-launch-latency: event timer %.4f ns per unit (QUEUED stamps "
                    "%.0f apart, %.0f-%.0f ns of host clock, %u launches)\n",
                    tickNs, ticks, lo, hi, launches);
       float dispatchUs = (float)(totalDispatchTicks * tickNs / 1000.0 / iters);

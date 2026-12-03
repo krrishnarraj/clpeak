@@ -23,8 +23,6 @@ int WebgpuPeak::runKernelLatency(WebgpuDevice &dev, benchmark_config_t &cfg)
                                   : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
   logger::TestSpec testSpec;
-  testSpec.tag = "kernel_launch_latency";
-  testSpec.display = "Kernel launch latency";
   testSpec.unit = "s";
   testSpec.description =
       "Time to launch an empty kernel, the fixed cost every dispatch pays.";

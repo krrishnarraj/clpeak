@@ -72,7 +72,7 @@ const Variant kVariants[] = {
 };
 
 // How this backend's answer checks name things (include/common/answer_check.h).
-const xpupeak::AnswerWords kWords = {"this accelerator's", "litert_numeric_error", "the host's reference",
+const xpupeak::AnswerWords kWords = {"this accelerator's", "numeric-error", "the host's reference",
                                      "the host's double-precision reference"};
 
 // y[m][n] = sum_k x[m][k] * w[n][k], in double, across the host's threads.
@@ -414,13 +414,13 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
       const double p2 = xpupeak::answerPpm(got2.data(), ref.data(), got2.size());
       c.rerunPpm = std::isfinite(p2) ? p2 : -1.0;
     }
-    XPUPEAK_VLOG("litert-numeric-error[%s/%s]: wrong answer, %.0f ppm%s; %.1f%% of the output still held the "
+    XPUPEAK_VLOG("numeric-error[%s/%s]: wrong answer, %.0f ppm%s; %.1f%% of the output still held the "
                  "marker after the run, %.1f%% after a second run, which read %.0f ppm\n",
                  dev.displayName.c_str(), label.c_str(), c.ppm, c.nonFinite ? " (NaN or infinity)" : "",
                  100.0 * c.unwritten, 100.0 * c.unwrittenRerun, c.rerunPpm);
   }
   else
-    XPUPEAK_VLOG("litert-numeric-error[%s/%s]: %.2f ppm\n", dev.displayName.c_str(), label.c_str(), c.ppm);
+    XPUPEAK_VLOG("numeric-error[%s/%s]: %.2f ppm\n", dev.displayName.c_str(), label.c_str(), c.ppm);
   return c;
 }
 
@@ -482,8 +482,7 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
 {
   (void)cfg;
 
-  logger::TestSpec testSpec{
-      "litert_numeric_error", "LiteRT matmul numeric error", "ppm", Category::Compute,
+  logger::TestSpec testSpec{"ppm",
       "How far each format's answer on a 1024-cubed matmul drifts from a "
       "double-precision reference, in parts per million.  The reference "
       "multiplies the exact values this accelerator was given, so only the "

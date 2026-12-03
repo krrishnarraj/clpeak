@@ -26,7 +26,6 @@ constexpr uint64_t kWmmaPerWave = kWmmaIters * kWmmaAcc;
 struct WmmaEntry
 {
   const char *label;    // reading id within the family test
-  const char *title;
   const char *unit;     // "flops" or "ops"
   const rocm_kernels::Blob *blob;
   const char *kernelName;
@@ -58,23 +57,23 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
 {
 
   static const WmmaEntry fpEntries[] = {
-    {"fp16", "WMMA fp16xfp16+fp32 16x16x16", "flops",
+    {"fp16", "flops",
      &rocm_kernels::wmma_fp16, "wmma_fp16",
      16, 16, 16, false,
      "fp16 inputs, fp32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Fp16},
-    {"bf16", "WMMA bf16xbf16+fp32 16x16x16", "flops",
+    {"bf16", "flops",
      &rocm_kernels::wmma_bf16, "wmma_bf16",
      16, 16, 16, false,
      "bf16 inputs, fp32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Bf16},
-    {"fp8_e4m3", "WMMA fp8(E4M3)xfp8(E4M3)+fp32 16x16x16", "flops",
+    {"fp8_e4m3", "flops",
      &rocm_kernels::wmma_fp8, "wmma_fp8_e4m3",
      16, 16, 16, false,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
      "(WMMA 16x16x16).  RDNA4 only.",
      xpupeak::DType::Fp8E4m3},
-    {"fp8_e5m2", "WMMA fp8(E5M2)xfp8(E5M2)+fp32 16x16x16", "flops",
+    {"fp8_e5m2", "flops",
      &rocm_kernels::wmma_fp8, "wmma_fp8_e5m2",
      16, 16, 16, false,
      "fp8 E5M2 inputs (more range, less precision), fp32 accumulator "
@@ -82,7 +81,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
      xpupeak::DType::Fp8E5m2},
   };
   static const WmmaEntry intEntries[] = {
-    {"int8", "WMMA int8xint8+int32 16x16x16", "ops",
+    {"int8", "ops",
      &rocm_kernels::wmma_int8, "wmma_int8",
      16, 16, 16, true,
      "int8 inputs, int32 accumulator (WMMA 16x16x16).",
@@ -114,11 +113,12 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
   };
 
   // One scope for the whole family -- all data types in one test.
-  auto test = currentDeviceScope->beginTest(
-    {"wmma", "Matrix cores (WMMA)", "flops", Category::Unknown,
-       "Peak rate of the RDNA3 and RDNA4 matrix cores (WMMA, wave32), with no "
-       "memory traffic.  CDNA parts use MFMA instead.",
-       TestShape::Heterogeneous, "data type"});
+  logger::TestSpec spec{"flops",
+                        "Peak rate of the RDNA3 and RDNA4 matrix cores (WMMA, wave32), with no "
+                        "memory traffic.  CDNA parts use MFMA instead.",
+                        TestShape::Heterogeneous, "data type"};
+  spec.variant = "WMMA";
+  auto test = currentDeviceScope->beginTest(spec);
 
   for (size_t e = 0; e < sizeof(fpEntries)/sizeof(fpEntries[0]); e++)
   {

@@ -27,7 +27,6 @@ constexpr uint64_t kPerWave = kIters * kAcc;
 struct SparseEntry
 {
   const char *label;    // reading id within the family test
-  const char *title;
   const char *unit;     // "flops" or "ops"
   const rocm_kernels::Blob *blob;
   const char *kernelName;
@@ -59,17 +58,17 @@ int RocmPeak::runSparseMfma(RocmDevice &dev, benchmark_config_t &cfg)
 {
 
   static const SparseEntry fpEntries[] = {
-    {"fp16", "Sparse MFMA fp16 2:4 16x16x32 (TFLOPS)", "flops",
+    {"fp16", "flops",
      &rocm_kernels::smfmac_fp16, "smfmac_fp16",
      16, 16, 32, false,
      "fp16 inputs, fp32 accumulator (SMFMAC 16x16x32).",
      xpupeak::DType::Fp16},
-    {"bf16", "Sparse MFMA bf16 2:4 16x16x32 (TFLOPS)", "flops",
+    {"bf16", "flops",
      &rocm_kernels::smfmac_bf16, "smfmac_bf16",
      16, 16, 32, false,
      "bf16 inputs, fp32 accumulator (SMFMAC 16x16x32).",
      xpupeak::DType::Bf16},
-    {"fp8", "Sparse MFMA fp8 2:4 16x16x64 (TFLOPS)", "flops",
+    {"fp8", "flops",
      &rocm_kernels::smfmac_fp8, "smfmac_fp8",
      16, 16, 64, false,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
@@ -77,7 +76,7 @@ int RocmPeak::runSparseMfma(RocmDevice &dev, benchmark_config_t &cfg)
      xpupeak::DType::Fp8E4m3},
   };
   static const SparseEntry intEntries[] = {
-    {"int8", "Sparse MFMA int8 2:4 16x16x64 (TOPS)", "ops",
+    {"int8", "ops",
      &rocm_kernels::smfmac_int8, "smfmac_int8",
      16, 16, 64, true,
      "int8 inputs, int32 accumulator (SMFMAC 16x16x64).",
@@ -106,11 +105,13 @@ int RocmPeak::runSparseMfma(RocmDevice &dev, benchmark_config_t &cfg)
   };
 
   // One scope for the whole family -- all data types in one test.
-  logger::TestSpec spec{"smfmac", "Matrix cores, 2:4 sparse (SMFMAC)", "flops",
-                        Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak rate of the CDNA3+ matrix cores with 2:4 structured sparsity "
                         "(SMFMAC), counted as dense-equivalent work.",
                         TestShape::Heterogeneous, "data type"};
+  // A test of its own until its rows join MFMA's: the sparsity is the test's
+  // dim, which a reopen of that test would not take.
+  spec.variant = "SMFMAC";
   spec.dims = {{Dim::Sparsity, dim::Sparsity::S2_4}};
   auto test = currentDeviceScope->beginTest(spec);
 

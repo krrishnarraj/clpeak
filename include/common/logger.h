@@ -26,10 +26,14 @@ namespace xpupeak { struct CompareBaseline; }   // run_compare.h
 //
 //   auto backend = log->beginBackend("OpenCL");
 //   auto device  = backend.beginDevice(openclDescribe(...));   // a DeviceDescription
-//   auto test    = device.beginTest({"global_bandwidth",
-//                                    "Global memory bandwidth", "bps"});
+//   auto admission = admit(Benchmark::GlobalBW);       // Peak::admit
+//   auto test    = device.beginTest({"bps"});
 //   test.emit("float",  123.45f);
 //   test.emit("float2", 456.78f);
+//
+// A test's id, title and category are its family's -- the Benchmark whose
+// admission is open (Peak::admit) -- and never authored: the id above is
+// `global-memory-bandwidth`, the title "Global memory bandwidth".
 //
 // Handles auto-close on destruction.  The logger builds a RunDocument
 // (run_document.h) as it goes — backends never format text for structured
@@ -153,11 +157,12 @@ public:
   // document's device.  An empty `platform` is the backend's name.
   using DeviceSpec = DeviceDescription;
 
+  // What a backend authors about a test: what it alone knows.  The test's
+  // id, title and category are its family's -- the Benchmark admit() has
+  // open when it begins (openBenchmark()) -- and a facet's, where one
+  // device has two tests of one family that measure different quantities.
   struct TestSpec {
-    std::string tag;              // canonical tag, e.g. "global_memory_bandwidth"
-    std::string display;          // human-readable, e.g. "Global memory bandwidth"
     std::string unit;             // "flops" | "bps" | "s" | … (see units.h)
-    Category    category = Category::Unknown;  // auto-derived from unit if omitted
 
     // One or two sentences on what this test measures, for readers who don't
     // already know.  Optional: an undocumented test simply shows no info
@@ -183,10 +188,13 @@ public:
     // right for every test that measures what its unit suggests.
     Direction direction = Direction::FromUnit;
 
-    // Runtime qualifier that is not part of the test's identity — the CPU
-    // backend's detected ISA, a GPU arch, a library version.  Keeping it here
-    // rather than slugged onto `tag` is what keeps tags stable across
-    // machines, and so keeps --compare working across them.
+    // How the family was reached, where it is reached through a mechanism:
+    // the CPU's ISA ("AVX2", "NEON"), a matrix interface ("MFMA",
+    // "cooperative matrix"), a library ("cuBLASLt", "MPS").  Two mechanisms
+    // on one device are two tests of one id.  A GPU's vector families and
+    // the ML runtimes have none.  Keeping it here rather than in the id is
+    // what keeps ids one per family on every backend and machine, and so
+    // keeps --compare working across them.
     std::string variant;
 
     // The coordinates every reading of the test shares, from the vocabulary
@@ -199,6 +207,13 @@ public:
     // the change and with the commit saying why, whenever a change moves the
     // numbers for a reason other than the hardware.
     int revision = 1;
+
+    // The facet that sets this test apart from another of its family on the
+    // same device (xpupeak::TestFacet): the transformer block's prefill,
+    // decode and latency, and nothing else.  It follows the family in the id
+    // (`transformer-block.decode`) and the title ("Transformer block,
+    // decode").
+    xpupeak::TestFacet facet = xpupeak::TestFacet::None;
 
     std::string ext{};            // experimental fields: a JSON object, or ""
   };
@@ -265,11 +280,9 @@ public:
 
   /// The Benchmark the backend's admit() has open, or Benchmark::COUNT for
   /// none.  Peak::Admission sets it for as long as its guard lives.  A test
-  /// opened while it is open is that Benchmark's -- the test's `benchmark`
-  /// -- and a reading recorded while another is open names that one as its
-  /// own, which is how one test holds the readings of two families (the
-  /// CPU's integer dot product: int8 under one Benchmark, int16 under the
-  /// other).
+  /// opened while it is open is that Benchmark's: its `benchmark`, and the
+  /// family its id, title and category come from.  A test opened with none
+  /// open is a backend bug, which a debug build stops at.
   Benchmark openBenchmark() const { return curBenchmark; }
   void setOpenBenchmark(Benchmark b) { curBenchmark = b; }
 
@@ -427,12 +440,12 @@ public:
   DeviceScope(DeviceScope &&other) noexcept;
   DeviceScope &operator=(DeviceScope &&) = delete;
 
-  /// Open a test.  A tag+variant already recorded for this device reopens
-  /// that test and appends to it, which is how a backend measures the fp
-  /// readings of a GEMM test in one category phase and the int ones in
-  /// another without splitting it in two.  The first open defines the test's
-  /// header (title, shape, unit, description); a reopen only adds readings,
-  /// so a reading in another unit carries its own via EmitOptions::unit.
+  /// Open a test of the open Benchmark.  An id+variant already recorded for
+  /// this device reopens that test and appends to it, which is how a
+  /// backend measures a test's readings in two passes without splitting it
+  /// in two.  The first open defines the test's header (shape, unit,
+  /// description); a reopen only adds readings, so a reading in another
+  /// unit carries its own via EmitOptions::unit.
   TestScope beginTest(const TestSpec &spec);
   void end();
 

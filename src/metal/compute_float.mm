@@ -23,8 +23,6 @@ int MetalPeak::runComputeSP(MetalDevice &dev, benchmark_config_t &cfg)
     };
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    d.title       = "Single-precision compute";
-    d.resultTag      = "single_precision_compute";
     // 2: its chain changed shape after it first shipped -- one accumulator
     // (2.1.0), raced shapes (2.1.3), 128-deep trips (3.0.2) -- which moved its
     // numbers.
@@ -58,8 +56,6 @@ int MetalPeak::runComputeHP(MetalDevice &dev, benchmark_config_t &cfg)
     };
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    d.title       = "Half-precision compute";
-    d.resultTag      = "half_precision_compute";
     // 2: its chain changed shape after it first shipped -- one accumulator
     // (2.1.0), raced shapes (2.1.3), 128-deep trips (3.0.2) -- which moved its
     // numbers.
@@ -90,8 +86,6 @@ int MetalPeak::runComputeMP(MetalDevice &dev, benchmark_config_t &cfg)
     };
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    d.title       = "Mixed-precision compute fp16xfp16+fp32";
-    d.resultTag      = "mixed_precision_compute";
     // 2: its chain changed shape after it first shipped -- one accumulator
     // (2.1.0), raced shapes (2.1.3), 128-deep trips (3.0.2) -- which moved its
     // numbers.

@@ -11,7 +11,7 @@ int RocmPeak::runTransferBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   unsigned int forced = forceIters ? specifiedIters : 0;
 
   logger::TestSpec spec =
-    {"transfer_bandwidth", "Transfer bandwidth", "bps", Category::Unknown,
+    {"bps",
      "Copy bandwidth between host and GPU memory, over PCIe on a discrete card.  "
      "Both rows use pinned host memory.",
      TestShape::Heterogeneous, "direction"};

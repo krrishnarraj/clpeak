@@ -61,18 +61,24 @@ table somewhere else, because none of them can be recovered from anywhere else.
 | `shape` | whether the readings are comparable to one another (below) |
 | `axis` | what varies across them: `"vector width"`, `"data type"`, `"cache level"`, `"direction"`, `"threads"` |
 | `direction` | which way is better, when the unit table's default is wrong |
-| `variant` | a runtime qualifier that is *not* identity — a CPU ISA, a GPU arch |
+| `variant` | how the family was reached, where it is reached through a mechanism: the CPU's ISA, a matrix interface (`MFMA`, `cooperative matrix`), a library (`cuBLASLt`, `MPS`) (below) |
 | `description` | what the test measures (below) |
 | `unit` | the token the unit table resolves (`src/common/units.cpp`) |
 | `dims` | the coordinates every reading shares, from `vocabulary.h` (below) |
 | `revision` | the method's version: raised when a change moves the numbers for a reason other than the hardware (below) |
 
-The test's family — the document's `benchmark` — is not authored at all:
+The test's family — the document's `benchmark` — is not authored at all, and
+neither are its id, title and category, which are the family's:
 `Peak::admit()`'s guard tells the logger which Benchmark is open, and
-`beginTest()` stamps it. So a test must open under the `admit()` of the
-Benchmark it measures, and a test holding the readings of two (the CPU's
-integer dot product) opens under each in turn, reopening the test, so a
-reading of the second names its own family.
+`beginTest()` builds them from the family table (`kFamilies`,
+`src/common/vocabulary.cpp`) — the id `gemm`, the title "GEMM", the category
+`compute`. So a test must open under the `admit()` of the Benchmark it
+measures; a debug build stops at one opened under none. A test holds one
+family's readings. Two tests of one family on one device are told apart by
+their `variant` (`gemm@rocBLAS`, `gemm@hipBLASLt`), or, where they measure
+different quantities, by a facet (`TestSpec::facet`): the transformer
+block's `transformer-block.prefill`, `.decode` and `.latency`, the only
+family that has one.
 
 ### `dims` — what a reading measured
 
@@ -98,8 +104,8 @@ Rules that span every backend:
   call, or the table the loop walks — the variant tables of the ML backends,
   a runner's descriptor — never in a mapping table somewhere else. The same
   label means different things in different backends: OpenCL's
-  integer-compute `int8` is `{width: 8}` on an int32 test, Vulkan's coopmat
-  `int8` is `{dtype: int8}`.
+  integer-compute `int8` is `{width: 8}` on an int32 test, Vulkan's
+  cooperative-matrix `int8` is `{dtype: int8}`.
 - **Every identity dim that is not at its default.** Two readings compare
   when their family, quantity and non-default identity dims match, so a
   missing `acc: fp16` merges an fp16-accumulate reading into the fp32 one. A
@@ -130,29 +136,38 @@ best of them is the test's answer and the GUI shows that one number.
 GEMM datatypes, L1/L2/L3/DRAM, h2d vs d2h, ST vs MT — so the GUI shows them all
 and no headline.
 
-It cannot be inferred from anything. `wmma_fp16` has one reading and is
-homogeneous; `mps-gemm-fp` has three and is not; both are flops. The same tag
-even differs by backend: a GPU's `global_memory_bandwidth` is a vector-width
+It cannot be inferred from anything. `attention@MPSGraph` has one reading and
+is homogeneous; `gemm@MPS` has three and is not; both are flops. The same id
+even differs by backend: a GPU's `global-memory-bandwidth` is a vector-width
 sweep, the CPU's is read/copy/triad.
 
 Heterogeneous is the default, so an unclassified test is verbose, never wrong.
 Classifying one is what turns the collapsed row on.
 
-### `variant`, not a slugged tag
+### `variant` — the mechanism, never in the id
 
-A runtime qualifier belongs in `TestSpec::variant`, never appended to `tag`.
-Slugging it in is lossy — `"NEON + SME2 (SVL=512b)"` and `"AMX/SME"` both
-collapse to underscores — and it makes the tag differ between machines, which
-breaks `--compare` across them. `variant` participates in the test's key
-(`id@variant`) so two ISAs of one test stay two rows, and the GUI shows it
-beside the title.
+How the family was reached belongs in `TestSpec::variant`: the CPU's ISA
+(`NEON`, `AVX2+FMA`), a matrix interface (`WMMA / mma.sync`, `MFMA`, `WMMA`,
+`rocWMMA`, `cooperative matrix`, `simdgroup_matrix`, `joint_matrix`), a
+library (`cuBLASLt`, `rocBLAS`, `hipBLASLt`, `oneMKL`, `MPS`, `Accelerate`,
+`BNNS`), `MPSGraph` for attention. A GPU's vector families have none (the
+ALU is the family), and neither do the ML runtimes (the runtime is the
+backend, the provider the device's `software`). The id is the family's on
+every backend and machine, which is what keeps `--compare` working across
+them; `variant` participates in the test's key (`id@variant`), so two ISAs
+or two libraries of one family on one device stay two tests, and both
+presenters show it beside the title ("GEMM · cuBLASLt", "GEMM [cuBLASLt]").
+A library test keeps its `impl` dim: the variant qualifies the test, the dim
+is each reading's fact. A variant that tells a test apart from another of its
+family is named even where the mechanism is missing — the CPU's
+`bfloat16-compute@AVX10.2` — or its skip would reopen the other test.
 
 ### A reading in another unit
 
 `EmitOptions::unit` overrides the test's for one reading. That is what lets a
 single heterogeneous GEMM test hold both flops and ops readings. 
-`DeviceScope::beginTest()` on a tag already recorded for the device
-*reopens* it and appends.
+`DeviceScope::beginTest()` on a key (`id@variant`) already recorded for the
+device *reopens* it and appends.
 
 Two things are easy to get wrong here:
 
@@ -238,10 +253,10 @@ backends.  OpenCL's integer-compute `int8` is an 8-wide int32 vector, not
 the data type; `int8_dp2` is a second *chain*, not a wider vector.
 
 Where a test reports a value by a non-obvious convention, the description is
-the place to say so — ROCm's `smfmac` counts its sparse work as
+the place to say so — ROCm's `matrix-compute@SMFMAC` counts its sparse work as
 dense-equivalent, and its test description says that.
 
-`src/cpu/latency.cpp` (`memory_latency`) is the worked example of both levels.
+`src/cpu/latency.cpp` (`memory-latency`) is the worked example of both levels.
 
 Style: technical and terse — name formats as the metric labels do (fp16,
 int8, fp8 E4M3) instead of glossing them, and keep only a caveat the reader
@@ -272,8 +287,8 @@ sit beside the code named here.
 
 - **The same tests on every unit.** An execution provider, a compute unit or
   an accelerator is one device, and the three run the same micro-graphs under
-  the same `Benchmark` values.  Test ids keep the backend's prefix
-  (`onnx_gemm`, `coreml_gemm`, `litert_gemm`), every test is heterogeneous,
+  the same `Benchmark` values, so the same test ids (`gemm`,
+  `transformer-block.decode`), every test is heterogeneous,
   and a format the three share has one label (`fp16`, `int8_qdq`,
   `int8_weight`, `int4_weight`), so a block reading on one divides by a gemm
   reading on another.  gemm is a chain of sixteen distinct square layers fed
@@ -396,7 +411,7 @@ sit beside the code named here.
 | File | Purpose |
 |------|---------|
 | `peak.h` | `Peak` abstract base class + gating — every backend implements this |
-| `benchmark_enums.h` | `Benchmark`, `Category`, `DeviceType` enums, `categoryOf()` |
+| `benchmark_enums.h` | `Benchmark`, `Category`, `DeviceType` enums; `benchmarkFlag()`, `benchmarkFromFlag()`, `categoryOf()`, which read the family table |
 | `common.h` | The umbrella every backend includes (through `peak.h`): the OS and standard headers, and `kernel_constants.h`, `calibration.h`, `ml_ladder.h`, `host_resources.h`, `json_writer.h`, `diagnostics.h`, `run_cancel.h`. In this directory and `src/common/` only `peak.h` includes it; every other file includes the header it needs |
 | `kernel_constants.h` | What every backend's kernels share: the per-work-item op and byte budgets kernel sources hard-code (`FETCH_PER_WI`, `COMPUTE_*_WORK_PER_WI`, `COOPMAT_*`), the image-walk and MAD chain rules with their measurements, `MAX_ALT_CHAIN_RATIO`, `MAX_WG_SIZE`, `targetGlobalThreads()`, and `populate()` (incompressible buffer content) |
 | `calibration.h` | The default time budgets (`DEFAULT_TARGET_TIME_US`, `DEFAULT_ML_GPU_TARGET_TIME_US`, `DEFAULT_CPU_TARGET_TIME_US`), `pickIters()` (a timed batch sized to a budget), and `benchmark_config_t` with `forDevice()` (the per-device knobs, the global-bandwidth working set among them) |
@@ -411,7 +426,7 @@ sit beside the code named here.
 | `measures.h` | The measure engine of docs/format-v4.md § Comparing runs: `MeasureKey` / `identityDims()` / `measureReading()`, `readingOrder()` / `isBetter()`, `RunMeasures::of(doc)` (per processor, the best of every key overall and per backend), `HeadlineCatalog` (`bundled()` is `app/assets/measures.json`, embedded at build time) and `ProcessorMeasures::headline()`, `describeReading()`; `asSaved()`, a run's document as its file holds it, which is what a host keys its own run through |
 | `run_compare.h` | Two runs side by side: `CompareRun`, `pairProcessors()` / `processorModel()`, `RunCompare::of()` (`PairCompare`: headlines, keys both have, one side's alone, devices reading by reading), `Verdict` / `judge()`, `measureKeyOrder()`; `ReadingBaseline` and `loadCompareBaseline()`, the `--compare` baseline every backend's logger shares |
 | `hardware_link.h` | The linker: `linkHardware()` (the run, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `parseProcessorId()` |
-| `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: method, data type, accumulator rule), processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
+| `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: flag, title, category, method, data type, accumulator rule) and `TestFacet`, processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
 | `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix |
 | `json.h` | Minimal JSON DOM parser (the writers stream text), and `jsonSerialize()`, which writes a parsed value back: what keeps an `ext` whole |
 | `path_scrub.h` | `scrubPaths()` / `scrubArgv()`: a path without the user's or the install's name in it, for every log entry and a shared file's argv (docs/format-v4.md § Never recorded) |

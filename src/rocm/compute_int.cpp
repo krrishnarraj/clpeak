@@ -18,8 +18,6 @@ int RocmPeak::runComputeInt32(RocmDevice &dev, benchmark_config_t &cfg)
   };
   int A = 3;
   rocm_compute_desc_t d = {};
-  d.title = "Integer compute (32-bit IMAD)";
-  d.resultTag = "integer_compute";
   // 2: its MAD chain went from two ping-ponged registers to one accumulator
   // (2.1.0) after it first shipped, which moved its numbers.
   d.revision = 2;
@@ -55,8 +53,6 @@ int RocmPeak::runComputeInt8DP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   int A = 4;
   rocm_compute_desc_t d = {};
-  d.title = "INT8 dot-product compute (DP4a)";
-  d.resultTag = "integer_compute_int8_dp";
   // 2: its chain stopped issuing an op beside each dot that the budget did not
   // count (2.1.4), which had read it low.
   d.revision = 2;

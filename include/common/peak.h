@@ -74,8 +74,9 @@ public:
     //
     // While it lives, the backend's logger knows the Benchmark is open
     // (logger::openBenchmark): every test the runner opens is that family's
-    // -- the document's `benchmark` -- with no call site saying so, and a
-    // reading it adds to a test another Benchmark opened names its own.
+    // -- the document's `benchmark`, and the test's id, title and category
+    // -- with no call site saying so.  A test opened under none is a bug a
+    // debug build stops at.
     //
     // isAllowed() stays the question a backend asks without starting
     // anything -- which kernels to build, whether a shared probe is needed.
@@ -101,6 +102,13 @@ public:
     };
 
     Admission admit(Benchmark b);
+
+    // The family the open admission measures, by its flag ("gemm"): the id
+    // of the test it opens, and what a --verbose line names it by.  "" with
+    // none open.
+    const char *openFamily() const {
+        return log ? benchmarkFlag(log->openBenchmark()) : "";
+    }
 
     // ---- Device selection ------------------------------------------------
     // The --devices items that name this backend, resolved by applyOptions.

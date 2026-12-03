@@ -233,7 +233,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
                              " " + coremlLayoutName(transposed);
     if (!s)
     {
-      XPUPEAK_VLOG("coreml-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
                    what.c_str(), err.c_str());
       pt.error = err;
       pt.status = ResultStatus::Unsupported;
@@ -241,14 +241,14 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     }
     const double createUs = coremlCreateUs(*s);
     pt.createUs = createUs;
-    XPUPEAK_VLOG("coreml-block[%s/%s]: %s create %.1f s\n", dev.displayName.c_str(), v.label, what.c_str(),
+    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create %.1f s\n", dev.displayName.c_str(), v.label, what.c_str(),
                  createUs / 1.0e6);
     if (!s->onDevice())
     {
       pt.error = coremlOffDeviceReason(dev, *s);
       pt.status = ResultStatus::Unsupported;
       pt.plannerDeclined = s->offDeviceCapable();
-      XPUPEAK_VLOG("coreml-block[%s/%s]: %s %s\n", dev.displayName.c_str(), v.label, what.c_str(),
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s %s\n", dev.displayName.c_str(), v.label, what.c_str(),
                    pt.error.c_str());
       return;
     }
@@ -282,7 +282,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
             ", weights stored " + coremlLayoutName(transposed));
     if (!wrong.empty())
     {
-      XPUPEAK_VLOG("coreml-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
       pt.error = wrong;
       pt.status = ResultStatus::Error;
       pt.wrong = true;
@@ -291,7 +291,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     pt.us = m.meanUs;
     pt.status = ResultStatus::Ok;
     pt.glue = coremlGlueNote(*s);
-    XPUPEAK_VLOG("coreml-block[%s/%s]: %s %.1f us\n", dev.displayName.c_str(), v.label, what.c_str(),
+    XPUPEAK_VLOG("transformer-block[%s/%s]: %s %.1f us\n", dev.displayName.c_str(), v.label, what.c_str(),
                  m.meanUs);
   };
 
@@ -427,7 +427,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       if (!wrongWhy[0].empty() && !wrongWhy[1].empty())
       {
         const int read = answerCheck(dev, v.w).read;
-        XPUPEAK_VLOG("coreml-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrongWhy[read == 1].c_str());
+        XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrongWhy[read == 1].c_str());
         vr.skipReason = wrongWhy[read == 1];
         vr.skipStatus = ResultStatus::Error;
         return false;
@@ -435,7 +435,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       for (int t = 0; t < 2; t++)
         if (!wrongWhy[t].empty())
         {
-          XPUPEAK_VLOG("coreml-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrongWhy[t].c_str());
+          XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrongWhy[t].c_str());
           vr.wrongLayout[t] = true;
           vr.prefillRace.drop(t);
           vr.wrongNote = std::string("; ") + coremlLayoutName(t) + " answered wrong";
@@ -602,8 +602,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
   // prompt rows they are: a prompt longer than the seed enters through a
   // 64-wide seed widened by one uncounted multiply, where 3.0.0 scaled the
   // whole input.  Decode's one row never had a seed.
-  logger::TestSpec prefillSpec = {
-      "coreml_block_prefill", "Transformer block, prefill", "flops", Category::Ai,
+  logger::TestSpec prefillSpec = {"flops",
       std::string("Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
                   "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
                   "sets time to the first token.  ") +
@@ -611,27 +610,28 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
           ", and the compute plan confirms the block ran on this unit.",
       TestShape::Heterogeneous, "data type and prompt length"};
   prefillSpec.revision = 2;
-  logger::TestSpec prefillOpsSpec = {
-      "coreml_block_prefill", "Transformer block, prefill", "ops", Category::Ai,
+  prefillSpec.facet = xpupeak::TestFacet::Prefill;
+  logger::TestSpec prefillOpsSpec = {"ops",
       prefillSpec.description, TestShape::Heterogeneous, "data type and prompt length"};
   prefillOpsSpec.revision = 2;
+  prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
   // Revision 2 (3.0.1): every point races the two weight layouts
   // (CoremlLayoutRace), where 3.0.0 stored one per unit -- the M1 Pro GPU's
   // blockwise int4 decode went from 18.7 GB/s to 48.6.
-  logger::TestSpec decodeSpec = {
-      "coreml_block_decode", "Transformer block, decode", "bps", Category::Ai,
+  logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 context, counting "
       "the bytes each format actually moves.  A narrow-weight row far below fp16 means this "
       "compute unit unpacks the weights to full width first.",
       TestShape::Heterogeneous, "data type"};
   decodeSpec.revision = 2;
-  logger::TestSpec latencySpec = {
-      "coreml_block_latency", "Transformer block latency", "s", Category::Ai,
+  decodeSpec.facet = xpupeak::TestFacet::Decode;
+  logger::TestSpec latencySpec = {"s",
       "Time for one pass of the block at each precision; multiply by a model's layer count for a "
       "floor on time to first token and per-token time.  What the decode rows add as the context "
       "grows is attention.",
       TestShape::Heterogeneous, "data type, phase and context length"};
   latencySpec.revision = 2;
+  latencySpec.facet = xpupeak::TestFacet::Latency;
 
   // ---- Prefill, flops ------------------------------------------------------
   {

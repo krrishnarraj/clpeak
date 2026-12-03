@@ -31,8 +31,6 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   unsigned int forced = forceIters ? specifiedIters : 0;
 
   logger::TestSpec testSpec;
-  testSpec.tag = "transfer_bandwidth";
-  testSpec.display = "Transfer bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Copy bandwidth between host and device memory.";
@@ -40,7 +38,7 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   testSpec.axis = "direction";
   auto test = currentDeviceScope->beginTest(testSpec);
 
-  XPUPEAK_VLOG("transfer_bandwidth: buffer size %llu MB\n",
+  XPUPEAK_VLOG("transfer-bandwidth: buffer size %llu MB\n",
                static_cast<unsigned long long>(bytes >> 20));
 
   // The two readings.  The host side is a mappable buffer the implementation

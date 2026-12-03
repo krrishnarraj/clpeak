@@ -91,7 +91,7 @@ int LitertPeak::runDispatchLatency(const LitertRuntime &rt, const litert_device_
   const LitertPlan plan = litertPlanFor(LitertFormat::Fp32, dev.accel);
 
   auto test = currentDeviceScope->beginTest(
-      {"litert_dispatch_latency", "LiteRT dispatch latency", "s", Category::Latency,
+      {"s",
        "The fixed cost of handing this accelerator a one-operator graph whose "
        "arithmetic is negligible, and of compiling a model for it.  It is why a "
        "chip rated at tens of TOPS can still lose to the host on small work.",

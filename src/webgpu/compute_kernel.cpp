@@ -25,8 +25,6 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   const WebgpuRuntime &rt = *dev.rt;
 
   logger::TestSpec testSpec;
-  testSpec.tag = d.resultTag;
-  testSpec.display = d.title;
   testSpec.unit = d.unit;
   if (d.description)
     testSpec.description = d.description;
@@ -182,11 +180,11 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
       return r;
     const double altValue = toValue(altTimed);
     XPUPEAK_VLOG("%s %s: %s%sfirst shape %.1f, alt shape %.1f %s\n",
-                 d.resultTag, label, spelling ? spelling : "", spelling ? ": " : "",
+                 openFamily(), label, spelling ? spelling : "", spelling ? ": " : "",
                  r.value, altValue, d.unit);
     if (altValue > r.value * MAX_ALT_CHAIN_RATIO)
       XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a compiler fold\n",
-                   d.resultTag, label, altValue / r.value);
+                   openFamily(), label, altValue / r.value);
     else if (altValue > r.value)
       r.value = altValue;
     return r;
@@ -237,14 +235,14 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
           const bool kept = spellingRace.runs(true);
           if (margin >= xpupeak::kFormRaceBehind)
             XPUPEAK_VLOG("%s %s: %s trails %s by %.1fx -- dropped from here\n",
-                         d.resultTag, v.label, d.spelling[!kept], d.spelling[kept], margin);
+                         openFamily(), v.label, d.spelling[!kept], d.spelling[kept], margin);
           else
             XPUPEAK_VLOG("%s %s: %s and %s tie -- %s from here\n",
-                         d.resultTag, v.label, d.spelling[0], d.spelling[1], d.spelling[kept]);
+                         openFamily(), v.label, d.spelling[0], d.spelling[1], d.spelling[kept]);
         }
         else
           XPUPEAK_VLOG("%s %s: %s leads by %.2fx\n",
-                       d.resultTag, v.label, d.spelling[lead], margin);
+                       openFamily(), v.label, d.spelling[lead], margin);
       }
     }
 

@@ -122,7 +122,7 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
   const uint64_t elem = litertElemBytes(plan.act, 1);
 
   auto test = currentDeviceScope->beginTest(
-      {"litert_transfer_bw", "LiteRT host transfer bandwidth", "bps", Category::Bandwidth,
+      {"bps",
        "How fast a tensor reaches this accelerator and comes back, through "
        "LiteRT's tensor buffers.  The trip in is read at the largest size, the "
        "round trip at the smallest, and the trip back is their difference.",
@@ -159,7 +159,7 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
       break;
     }
     const double bps = (double)bytes / (r.us * 1.0e-6);
-    XPUPEAK_VLOG("litert-transfer[%s]: h2d %llu MB -> %.2f GB/s (%.1f us)\n", dev.displayName.c_str(),
+    XPUPEAK_VLOG("transfer-bandwidth[%s]: h2d %llu MB -> %.2f GB/s (%.1f us)\n", dev.displayName.c_str(),
                  (unsigned long long)(bytes >> 20), bps / 1.0e9, r.us);
     if (smallElems == 0)
     {
@@ -183,7 +183,7 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
     if (r.us > 0.0)
     {
       const double bps = 2.0 * (double)bytes / (r.us * 1.0e-6);
-      XPUPEAK_VLOG("litert-transfer[%s]: roundtrip %llu MB -> %.2f GB/s (%.1f us)\n", dev.displayName.c_str(),
+      XPUPEAK_VLOG("transfer-bandwidth[%s]: roundtrip %llu MB -> %.2f GB/s (%.1f us)\n", dev.displayName.c_str(),
                    (unsigned long long)(bytes >> 20), bps / 1.0e9, r.us);
       test.emit("roundtrip", (float)bps, rtNote, rtDims);
       const double backUs = r.us - h2dSmallUs;

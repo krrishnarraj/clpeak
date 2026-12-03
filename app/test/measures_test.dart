@@ -102,11 +102,11 @@ void main() {
       expect(onnx.software.version, '1.31.0');
       expect(onnx.evidence, {'soc': 'npu'});
 
-      final simd = metal.findTest('simdgroup_matrix')!;
+      final simd = metal.findTest('matrix-compute@simdgroup_matrix')!;
       expect(simd.header.benchmark, 'matrix-compute');
       expect(simd.header.revision, 2);
       expect(simd.metrics.first.dims, {'dtype': 'fp16'});
-      final sp = metal.findTest('single_precision_compute')!;
+      final sp = metal.findTest('single-precision-compute')!;
       expect(sp.header.revision, 1);
       expect(sp.header.dims, {'dtype': 'fp32'});
       expect(sp.metrics.last.dims, {'width': 4});
@@ -137,12 +137,12 @@ void main() {
       expect(doc.devicesOf('gpu0').map((r) => r.backend),
           ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT', 'ONNX']);
 
-      // A reading measured under another family than its test's.
-      final dot = doc.runs
-          .firstWhere((r) => r.backend == 'CPU')
-          .findTest('integer_dot_product@AVX2')!;
-      expect(dot.header.benchmark, 'int8-dot-product-compute');
-      expect(dot.metrics.last.benchmark, 'int16-dot-product-compute');
+      // One family per test: the int8 and int16 dot products are a test each.
+      final cpuRun = doc.runs.firstWhere((r) => r.backend == 'CPU');
+      expect(cpuRun.findTest('int8-dot-product-compute@AVX2')!.header.benchmark,
+          'int8-dot-product-compute');
+      expect(cpuRun.findTest('int16-dot-product-compute@AVX2')!.header.benchmark,
+          'int16-dot-product-compute');
     });
   });
 
@@ -152,41 +152,41 @@ void main() {
 
     test('drop variant dims and defaults, keep the rest sorted', () {
       // Width is variant, fp32 the family's own type.
-      expect(_keyOf(laptop, 'Metal', 'single_precision_compute', 'float4'),
+      expect(_keyOf(laptop, 'Metal', 'single-precision-compute', 'float4'),
           'single-precision-compute|flops');
       // An ISA is variant too; one core is not the default scope.
       expect(
-          _keyOf(laptop, 'CPU', 'single_precision_compute@NEON', 'float ST'),
+          _keyOf(laptop, 'CPU', 'single-precision-compute@NEON', 'float ST'),
           'single-precision-compute|flops|scope=core');
-      expect(_keyOf(laptop, 'CPU', 'single_precision_compute@NEON', 'float MT'),
+      expect(_keyOf(laptop, 'CPU', 'single-precision-compute@NEON', 'float MT'),
           'single-precision-compute|flops');
       // A matrix family has no type of its own; fp32 is fp16's usual
       // accumulator, so only an fp16 one is keyed.
-      expect(_keyOf(laptop, 'Metal', 'simdgroup_matrix', 'fp16'),
+      expect(_keyOf(laptop, 'Metal', 'matrix-compute@simdgroup_matrix', 'fp16'),
           'matrix-compute|flops|dtype=fp16');
-      expect(_keyOf(laptop, 'Vulkan', 'coopmat', 'fp16'),
+      expect(_keyOf(laptop, 'Vulkan', 'matrix-compute@cooperative matrix', 'fp16'),
           'matrix-compute|flops|dtype=fp16');
-      expect(_keyOf(laptop, 'Vulkan', 'coopmat', 'fp16 f16acc'),
+      expect(_keyOf(laptop, 'Vulkan', 'matrix-compute@cooperative matrix', 'fp16 f16acc'),
           'matrix-compute|flops|acc=fp16|dtype=fp16');
-      expect(_keyOf(laptop, 'CoreML', 'coreml_gemm', 'int8_weight'),
+      expect(_keyOf(laptop, 'CoreML', 'gemm', 'int8_weight'),
           'gemm|flops|dtype=fp16|weights=int8');
       // The reading's own quantity, over its test's.
-      expect(_keyOf(laptop, 'ONNX', 'onnx_gemm', 'int8_qdq'),
+      expect(_keyOf(laptop, 'ONNX', 'gemm', 'int8_qdq'),
           'gemm|ops|dtype=int8|quant=qdq');
       expect(
-          _keyOf(laptop, 'CPU', 'integer_dot_product@NEON', 'int8_dp MT'),
+          _keyOf(laptop, 'CPU', 'int8-dot-product-compute@NEON', 'int8_dp MT'),
           'int8-dot-product-compute|ops');
-      expect(_keyOf(laptop, 'CPU', 'memory_latency', 'DRAM x8'),
+      expect(_keyOf(laptop, 'CPU', 'memory-latency', 'DRAM x8'),
           'memory-latency|seconds|in_flight=8|level=dram');
-      expect(_keyOf(laptop, 'CoreML', 'coreml_block_prefill', 'fp16_prefill_s512'),
+      expect(_keyOf(laptop, 'CoreML', 'transformer-block.prefill', 'fp16_prefill_s512'),
           'transformer-block|flops|context=512|dtype=fp16|phase=prefill');
 
-      expect(_keyOf(desktop, 'CUDA', 'wmma', 'nvfp4 2:4'),
+      expect(_keyOf(desktop, 'CUDA', 'matrix-compute@WMMA / mma.sync', 'nvfp4 2:4'),
           'matrix-compute|flops|dtype=nvfp4|sparsity=2:4');
-      expect(_keyOf(desktop, 'CUDA', 'transfer_bandwidth', 'h2d'),
+      expect(_keyOf(desktop, 'CUDA', 'transfer-bandwidth', 'h2d'),
           'transfer-bandwidth|bytes_per_second|direction=h2d|memory=pinned');
       // Its own family, whose type is int16.
-      expect(_keyOf(desktop, 'CPU', 'integer_dot_product@AVX2', 'int16_dp MT'),
+      expect(_keyOf(desktop, 'CPU', 'int16-dot-product-compute@AVX2', 'int16_dp MT'),
           'int16-dot-product-compute|ops');
     });
 
@@ -262,7 +262,7 @@ void main() {
       final cpu0 = m.forProcessor('cpu0')!;
       final sp = cpu0.byKey['single-precision-compute|flops']!;
       expect(sp.best.backend, 'CPU');
-      expect(sp.best.test.key, 'single_precision_compute@AVX2+FMA');
+      expect(sp.best.test.key, 'single-precision-compute@AVX2+FMA');
       expect({for (final e in sp.byBackend.entries) e.key: e.value.value},
           {'Vulkan': 4.6e11, 'OpenCL': 1.21e12, 'CPU': 2.05e12});
       // Measured on one processor, never merged with another's.
@@ -319,43 +319,43 @@ void main() {
       // The CPU's best float is its AMX, through Accelerate; its integer,
       // the NEON SDOT rows on every core; its bandwidth, STREAM's read.
       expect(_headline(m, 'cpu0', 'peak-float'),
-          (2.3e12, 'CPU', 'accelerate_gemm', 'fp32'));
+          (2.3e12, 'CPU', 'gemm@Accelerate', 'fp32'));
       expect(_headline(m, 'cpu0', 'peak-integer'),
-          (3.4e12, 'CPU', 'integer_dot_product@NEON', 'int8_dp MT'));
+          (3.4e12, 'CPU', 'int8-dot-product-compute@NEON', 'int8_dp MT'));
       expect(_headline(m, 'cpu0', 'peak-memory-bandwidth'),
-          (1.18e11, 'CPU', 'global_memory_bandwidth', 'read'));
+          (1.18e11, 'CPU', 'global-memory-bandwidth', 'read'));
       // The GPU's: fp16 ALUs on Metal, int32 on OpenCL, and Vulkan's read.
       expect(_headline(m, 'gpu0', 'peak-float'),
-          (5.3e12, 'Metal', 'half_precision_compute', 'half4'));
+          (5.3e12, 'Metal', 'half-precision-compute', 'half4'));
       expect(_headline(m, 'gpu0', 'peak-integer'),
-          (1.31e12, 'OpenCL', 'integer_compute', 'int4'));
+          (1.31e12, 'OpenCL', 'integer-compute', 'int4'));
       expect(_headline(m, 'gpu0', 'peak-memory-bandwidth'),
-          (1.97e11, 'Vulkan', 'global_memory_bandwidth', 'float4'));
+          (1.97e11, 'Vulkan', 'global-memory-bandwidth', 'float4'));
       // The Neural Engine: fp16 through Core ML, int8 through ONNX's
       // CoreML provider -- Core ML's own int8 row did not run -- and no
       // memory bandwidth, which no NPU backend measures.
       expect(_headline(m, 'npu0', 'peak-float'),
-          (1.1e13, 'CoreML', 'coreml_gemm', 'fp16'));
+          (1.1e13, 'CoreML', 'gemm', 'fp16'));
       expect(_headline(m, 'npu0', 'peak-integer'),
-          (6.2e12, 'ONNX', 'onnx_gemm', 'int8_qdq'));
+          (6.2e12, 'ONNX', 'gemm', 'int8_qdq'));
       expect(_headline(m, 'npu0', 'peak-memory-bandwidth'), isNull);
     });
 
     test('the desktop', () {
       final m = RunMeasures.of(_fixture('desktop_two_packages'));
       expect(_headline(m, 'cpu0', 'peak-float'),
-          (2.05e12, 'CPU', 'single_precision_compute@AVX2+FMA', 'float MT'));
+          (2.05e12, 'CPU', 'single-precision-compute@AVX2+FMA', 'float MT'));
       // ONNX Runtime's int8 GEMM beats the CPU backend's own dot products.
       expect(_headline(m, 'cpu0', 'peak-integer'),
-          (4.4e12, 'ONNX', 'onnx_gemm', 'int8_qdq'));
+          (4.4e12, 'ONNX', 'gemm', 'int8_qdq'));
       expect(_headline(m, 'cpu0', 'peak-memory-bandwidth'),
-          (1.13e11, 'CPU', 'global_memory_bandwidth', 'read'));
+          (1.13e11, 'CPU', 'global-memory-bandwidth', 'read'));
       expect(_headline(m, 'gpu0', 'peak-float'),
-          (6.33e14, 'CUDA', 'wmma', 'nvfp4 2:4'));
+          (6.33e14, 'CUDA', 'matrix-compute@WMMA / mma.sync', 'nvfp4 2:4'));
       expect(_headline(m, 'gpu0', 'peak-integer'),
-          (3.16e14, 'CUDA', 'wmma', 'int8 2:4'));
+          (3.16e14, 'CUDA', 'matrix-compute@WMMA / mma.sync', 'int8 2:4'));
       expect(_headline(m, 'gpu0', 'peak-memory-bandwidth'),
-          (4.21e11, 'CUDA', 'global_memory_bandwidth', 'float4'));
+          (4.21e11, 'CUDA', 'global-memory-bandwidth', 'float4'));
     });
 
     test('each backend\'s best, best first, in a person\'s words', () {

@@ -83,9 +83,9 @@ See `include/common/AGENTS.md` § Test documentation.  ROCm specifics:
   `WmmaEntry` / `MfmaEntry` / `SparseEntry` tables, so the description is a
   field on the entry.  Add one whenever you add an entry — it is the
   *reading's* note now, carried on every emit and skip by `unitOpts()`.
-- **Each of those three tables is ONE test**, not one per entry: `wmma`,
-  `mfma`, `smfmac`.  The entry's `label` is the data type; the family tag,
-  title and description are constants at a single `beginTest` above the loop.
+- **Each of those three tables is ONE test**, not one per entry: `matrix-compute@WMMA`,
+  `matrix-compute@MFMA`, `matrix-compute@SMFMAC`.  The entry's `label` is the data type; the variant
+  and description are constants at a single `beginTest` above the loop.
   Opening it inside the loop instead would close and reopen the test per
   reading, which the CLI renders as a column that widens down the page.  The three stay separate from one
   another because they are different instructions on different hardware (RDNA
@@ -96,7 +96,7 @@ See `include/common/AGENTS.md` § Test documentation.  ROCm specifics:
   vector, and carries its own note.
 - **`int8_dp`/`dp2`/`dp4`/`dp8` are NOT widths** — one, two, four and eight
   *independent chains*.  They carry their own notes.
-- `rocblas_gemm` and `rocwmma` are each one test, with the integer reading carrying its own unit.
+- `gemm@rocBLAS` and `matrix-compute@rocWMMA` are each one test, with the integer reading carrying its own unit.
 - `rocblas.cpp` and `hipblaslt_gemm.cpp` thread a `note` next to `label`
   through `runTimed` / `runVariant`.
 
@@ -107,14 +107,14 @@ See `include/common/AGENTS.md` § `dims`.  ROCm specifics:
 - `rocm_compute_desc_t::dims`, `::revision` and `::metricDims`, and
   `rocm_compute_variant_t::dims`, as CUDA's: vector tests carry their data
   type on the test, `width` or (int8-dot) `chains` per reading, and
-  `bfloat16_compute` is `{dtype: bf16, acc: fp32}`.
+  `bfloat16-compute` is `{dtype: bf16, acc: fp32}`.
 - `WmmaEntry`, `MfmaEntry` and `SparseEntry` carry each row's `dtype`;
   `unitOpts()` adds its `tile` from M x N x K (`rocmTile()`) on every path.
-  `smfmac` is `{sparsity: 2:4}` on the test.  An "fp8" row is E4M3 in the
+  `matrix-compute@SMFMAC` is `{sparsity: 2:4}` on the test.  An "fp8" row is E4M3 in the
   arch's encoding (`rocmFp8Format()`): `fp8_e4m3fnuz` on gfx94x, `fp8_e4m3`
   on gfx950 and RDNA4.
-- `rocwmma` is `impl` rocwmma: a way to the same matrix-compute rows.
-- `rocblas_gemm` (`impl` rocblas) and `hipblaslt-fp8` (`impl` hipblaslt)
+- `matrix-compute@rocWMMA` is `impl` rocwmma: a way to the same matrix-compute rows.
+- `gemm@rocBLAS` (`impl` rocblas) and `gemm@hipBLASLt` (`impl` hipblaslt)
   keep each row's dims beside its note.  hipBLASLt asks for FNUZ fp8 on
   every arch, so its rows say `fp8_e4m3fnuz`, and `fp8_e5m2` is
   `{dtype: fp8_e5m2fnuz, weights: fp8_e4m3fnuz}`.

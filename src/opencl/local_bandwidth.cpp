@@ -43,8 +43,7 @@ int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
 
   uint64_t globalWIs = (uint64_t)devInfo.numCUs * cfg.computeWgsPerCU * devInfo.maxWGSize;
 
-  logger::TestSpec spec = {"local_memory_bandwidth", "Local memory bandwidth", "bps",
-                           Category::Unknown,
+  logger::TestSpec spec = {"bps",
                            "Bandwidth of local memory, the scratchpad a work-group shares.",
                            TestShape::Homogeneous, "vector width"};
   // Revision 2: since it first shipped, a device with no local memory of its

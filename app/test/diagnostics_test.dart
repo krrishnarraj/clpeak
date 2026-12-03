@@ -87,7 +87,7 @@ void main() {
         'level': 'warning',
         'source': 'vulkan',
         'elapsed_s': 4.25,
-        'test': 'kernel_latency',
+        'test': 'kernel-launch-latency',
         'variant': '',
         'message': 'query timeout (VK_ERROR_DEVICE_LOST)',
       }) as LogEntryEvent;
@@ -96,8 +96,8 @@ void main() {
       expect(e.source, 'vulkan');
       expect(e.elapsedSeconds, 4.25);
       expect(e.deviceIndex, 1);
-      expect(e.test, 'kernel_latency');
-      expect(e.scope, 'Vulkan · Apple M1 Pro · kernel_latency');
+      expect(e.test, 'kernel-launch-latency');
+      expect(e.scope, 'Vulkan · Apple M1 Pro · kernel-launch-latency');
       expect(e.level.isProblem, isTrue);
     });
 
@@ -105,11 +105,11 @@ void main() {
       final event = XpuPeakEvent.fromJson({
         't': 'log',
         'level': 'debug',
-        'test': 'single_precision_compute',
+        'test': 'single-precision-compute',
         'variant': 'NEON',
         'message': 'x',
       }) as LogEntryEvent;
-      expect(event.entry.test, 'single_precision_compute@NEON');
+      expect(event.entry.test, 'single-precision-compute@NEON');
       expect(event.entry.level.isProblem, isFalse);
     });
 

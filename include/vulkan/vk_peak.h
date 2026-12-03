@@ -340,9 +340,8 @@ struct vk_compute_variant_t
 
 struct vk_compute_desc_t
 {
-  // Display / reporting
-  const char *title;         // e.g. "Single-precision compute (FLOPS)"
-  const char *resultTag;        // e.g. "single_precision_compute"
+  // Reporting.  The test's id and title are its family's (the Benchmark
+  // admitted around the runner), never the desc's.
   const char *metricLabel;   // used when variants==nullptr
   const char *unit;          // "flops" / "ops"
 
@@ -432,11 +431,11 @@ struct vk_compute_desc_t
   // Test to write into.  nullptr means "open one from the fields above" --
   // the ordinary case.  A family measured in several descs (every data type
   // its own #ifdef block) passes one scope instead, so the test opens and
-  // closes once rather than once per reading.  `resultTag` is still read then,
-  // as the name the runner's --verbose lines report themselves under.
+  // closes once rather than once per reading.  The runner's --verbose lines
+  // name the family either way (Peak::openFamily).
   logger::TestScope *scope;
 
-  // Optional feature gate.  If skip==true, emit skipMsg and close the tag.
+  // Optional feature gate.  If skip==true, emit skipMsg and close the test.
   bool skip;
   const char *skipMsg;
 

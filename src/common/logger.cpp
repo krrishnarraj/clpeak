@@ -1,6 +1,6 @@
 #include <common/logger.h>
 #include <common/hardware_link.h>   // evidenceFrom
-#include <common/options.h>   // benchmarkFlag
+#include <common/vocabulary.h>   // the family a test's id, title and category come from
 #include <common/run_cancel.h>
 #include <common/run_checkpoint.h>
 #include <common/run_compare.h>  // the --compare baseline
@@ -498,7 +498,8 @@ logger::TestScope logger::DeviceScope::beginTest(const TestSpec &spec)
     {
         std::string prev = log->openTest() ? log->openTest()->id : std::string();
         log->closeOpenTest();
-        log->note("logger: test '" + spec.tag + "' opened while '" + prev +
+        log->note("logger: a test of '" + std::string(benchmarkFlag(log->curBenchmark)) +
+                  "' opened while '" + prev +
                   "' was still open; closed it first (call end() on the "
                   "previous TestScope before starting a sibling test)");
     }
@@ -514,9 +515,36 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
     assert(log->contextDepth == 2);
     assert(log->curDeviceIdx != logger::kNoIndex);
 
+    // The family names the test: its id is the family's flag, its title the
+    // family's, its category the family's heading, and a facet follows the
+    // family in both.  A test opened under no admission has no family -- a
+    // backend that skipped admit() -- which a debug build stops at; a
+    // release build records it under an id that says so.
+    assert(log->curBenchmark != Benchmark::COUNT &&
+           "a test opens under its family's admit() (Peak::admit)");
     TestResult fresh;
-    fresh.id          = spec.tag;
-    fresh.title       = spec.display.empty() ? spec.tag : spec.display;
+    if (log->curBenchmark != Benchmark::COUNT)
+    {
+        const xpupeak::FamilyInfo &family = xpupeak::familyInfo(log->curBenchmark);
+        fresh.id        = family.flag;
+        fresh.title     = family.title;
+        fresh.category  = family.category;
+        fresh.benchmark = family.flag;
+    }
+    else
+    {
+        fresh.id    = "unadmitted";
+        fresh.title = "Test opened outside admit()";
+        log->note("logger: a test opened with no Benchmark admitted; it is "
+                  "recorded as '" + fresh.id + "' (the backend should open it "
+                  "under admit())");
+    }
+    if (spec.facet != xpupeak::TestFacet::None)
+    {
+        const std::string word = xpupeak::toString(spec.facet);
+        fresh.id    += "." + word;
+        fresh.title += ", " + word;
+    }
     fresh.variant     = spec.variant;
     fresh.axis        = spec.axis;
     fresh.description = oneLine(spec.description);
@@ -524,9 +552,6 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
     fresh.dims        = spec.dims;
     fresh.revision    = spec.revision > 1 ? spec.revision : 1;
     fresh.ext         = extFromJson(spec.ext);
-    // The family it measures: the Benchmark whose admission is open.
-    if (log->curBenchmark != Benchmark::COUNT)
-        fresh.benchmark = benchmarkFlag(log->curBenchmark);
 
     // Resolve the authored unit token exactly once.  Everything downstream --
     // the CLI header, the GUI's SI scaling, the direction of a compare delta
@@ -536,9 +561,6 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
     fresh.quantity  = u.quantity;
     fresh.direction = (spec.direction != Direction::FromUnit) ? spec.direction
                                                               : u.direction;
-    fresh.category  = (spec.category != Category::Unknown)
-                          ? spec.category
-                          : categoryFromUnit(spec.unit);
 
     DeviceResult &dev  = log->doc.devices[log->curDeviceIdx];
     bool          reopened = false;
@@ -549,7 +571,6 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
         // EmitOptions::unit.
         reopened        = true;
         log->curTestIdx = static_cast<std::size_t>(known - &dev.tests[0]);
-        if (known->benchmark.empty()) known->benchmark = fresh.benchmark;
     }
     else
     {

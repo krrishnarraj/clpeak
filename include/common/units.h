@@ -81,10 +81,4 @@ struct ScaledValue {
 // measured, in the authored unit.
 ScaledValue formatScaledValue(double value, const UnitInfo &unit);
 
-// Derive a test's category from its unit when the author did not name one.
-// Units that several categories share (bps is Bandwidth *and* the crypto and
-// string tests; s is Latency) cannot be resolved here -- those call sites
-// pass Category explicitly.
-Category categoryFromUnit(const std::string &unit);
-
 #endif  // XPUPEAK_UNITS_H

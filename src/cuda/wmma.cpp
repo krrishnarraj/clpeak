@@ -19,9 +19,10 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
   // One scope for the whole family -- all data types in one test.
   // The integer readings carry their own unit (ops) so they share the
   // test with the floating-point ones.
-  logger::TestSpec spec{"wmma", "Tensor cores (WMMA / mma.sync)", "flops", Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak matrix-multiply rate of the tensor cores.",
                         TestShape::Heterogeneous, "data type"};
+  spec.variant = "WMMA / mma.sync";
   // 2: the fp16, bf16, tf32, int8 and fp64 kernels once folded their four
   // accumulator chains through mma_sync's destination, which dead-coded three
   // of them while the host counted all four -- up to 4x high (fp16 165.9

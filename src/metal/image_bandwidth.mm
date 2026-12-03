@@ -9,8 +9,7 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
 {
-    logger::TestSpec spec{"image_memory_bandwidth", "Image memory bandwidth", "bps",
-                          Category::Unknown,
+    logger::TestSpec spec{"bps",
                           "Read bandwidth through the texture units, reading each pixel of an "
                           "image once.",
                           TestShape::Heterogeneous, "pixel format"};
@@ -160,7 +159,7 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
         uint64_t bytes = (uint64_t)IMAGE_FETCH_PER_WI * v.bytesPerPixel * globalThreads;
         float rowBps = (float)bytes / us * 1e6f;
         float colBps = colUs > 0.0f ? (float)bytes / colUs * 1e6f : 0.0f;
-        XPUPEAK_VLOG("image_memory_bandwidth %s: row-major %.1f, column-major %.1f B/s\n",
+        XPUPEAK_VLOG("image-memory-bandwidth %s: row-major %.1f, column-major %.1f B/s\n",
                      v.label, rowBps, colBps);
         test.emit(v.label, std::max(rowBps, colBps), v.note,
                   {{Dim::PixelFormat, v.px}});
@@ -180,8 +179,7 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
 int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
 {
     auto test = currentDeviceScope->beginTest(
-        {"texture_sample_rate", "Texture sample rate (bilinear)", "texels",
-         Category::Bandwidth,
+        {"texels",
          "Bilinear-filtered texture samples per second, from a texture small "
          "enough to stay cached.",
          TestShape::Heterogeneous, "pixel format"});

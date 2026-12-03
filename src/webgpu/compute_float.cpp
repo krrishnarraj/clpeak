@@ -40,8 +40,6 @@ int WebgpuPeak::runComputeSP(WebgpuDevice &dev, benchmark_config_t &cfg)
 {
   const float params[4] = {1.3f, 0.0f, 0.0f, 0.0f};
   wgpu_compute_desc_t d;
-  d.title = "Single-precision compute";
-  d.resultTag = "single_precision_compute";
   d.unit = "flops";
   d.description = "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.";
   d.shape = TestShape::Homogeneous;
@@ -68,8 +66,6 @@ int WebgpuPeak::runComputeHP(WebgpuDevice &dev, benchmark_config_t &cfg)
 {
   const float params[4] = {1.3f, 0.0f, 0.0f, 0.0f};
   wgpu_compute_desc_t d;
-  d.title = "Half-precision compute fp16xfp16+fp16";
-  d.resultTag = "half_precision_compute";
   d.unit = "flops";
   d.description = "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.";
   d.shape = TestShape::Homogeneous;
@@ -98,8 +94,6 @@ int WebgpuPeak::runComputeMP(WebgpuDevice &dev, benchmark_config_t &cfg)
 {
   const float params[4] = {1.3f, 0.0f, 0.0f, 0.0f};
   wgpu_compute_desc_t d;
-  d.title = "Mixed-precision compute fp16xfp16+fp32";
-  d.resultTag = "mixed_precision_compute";
   d.unit = "flops";
   d.description = "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.";
   d.shape = TestShape::Homogeneous;

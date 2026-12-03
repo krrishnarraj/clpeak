@@ -178,9 +178,7 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        kSmallMatMul, kSmallMatMul, mmDtype, warmupCount,
                        forceIters, specifiedIters);
 
-  logger::TestSpec spec{
-      "onnx_dispatch_latency", "ONNX dispatch latency", "s",
-      Category::Latency,
+  logger::TestSpec spec{"s",
       "The fixed cost of handing this provider one piece of work whose "
       "arithmetic is negligible, and of creating a session for it.  It is why "
       "a chip rated at tens of TOPS can still lose to the host on small "

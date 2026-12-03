@@ -219,9 +219,10 @@ double timeMPSGraph(id<MTLCommandQueue> queue,
 
 int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
 {
-    logger::TestSpec spec{"mps_gemm", "MPS GEMM peak", "flops", Category::Unknown,
+    logger::TestSpec spec{"flops",
                           "Peak GEMM rate through Apple's MPS library, on a large square problem.",
                           TestShape::Heterogeneous, "data type"};
+    spec.variant = "MPS";
     // MPSMatrixMultiplication runs fp32 and fp16; bf16 says it took MPSGraph.
     spec.dims = {{Dim::Impl, dim::Impl::Mps}};
     // 2: its problem size is measured per device since 2.1.0, no longer derived
@@ -438,11 +439,11 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
     // B=1, H=16 heads, seq N=4096, head dim F=128 -- llama-class shape.
     const uint32_t H = 16, N = 4096, F = 128;
 
-    logger::TestSpec spec{"mps_attention", "MPS attention SDPA (H16 S4096 D128)", "flops",
-                          Category::Unknown,
+    logger::TestSpec spec{"flops",
                           "Fused fp16 scaled-dot-product attention through MPSGraph, at a fixed "
                           "shape.  FLOPs count only the QK^T and PV matmuls.",
                           TestShape::Homogeneous};
+    spec.variant = "MPSGraph";
     // Its one reading, skips included, is fp16 through MPSGraph.
     spec.dims = {{Dim::Dtype, DType::Fp16}, {Dim::Impl, dim::Impl::Mpsgraph}};
     auto test = currentDeviceScope->beginTest(spec);

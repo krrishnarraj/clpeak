@@ -16,8 +16,6 @@ int RocmPeak::runComputeSP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  d.title = "Single-precision compute";
-  d.resultTag = "single_precision_compute";
   // 2: its MAD chain went from two ping-ponged registers to one accumulator
   // (2.1.0) after it first shipped, which moved its numbers.
   d.revision = 2;
@@ -45,8 +43,6 @@ int RocmPeak::runComputeHP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  d.title = "Half-precision compute";
-  d.resultTag = "half_precision_compute";
   // 2: its MAD chain went from two ping-ponged registers to one accumulator
   // (2.1.0) after it first shipped, which moved its numbers.
   d.revision = 2;
@@ -78,8 +74,6 @@ int RocmPeak::runComputeDP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   double A = 1.3;
   rocm_compute_desc_t d = {};
-  d.title = "Double-precision compute";
-  d.resultTag = "double_precision_compute";
   // 2: its MAD chain went from two ping-ponged registers to one accumulator
   // (2.1.0) after it first shipped, which moved its numbers.
   d.revision = 2;
@@ -102,8 +96,6 @@ int RocmPeak::runComputeMP(RocmDevice &dev, benchmark_config_t &cfg)
 {
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  d.title = "Mixed-precision compute fp16xfp16+fp32";
-  d.resultTag = "mixed_precision_compute";
   // 2: its MAD chain went to one accumulator (2.1.0) and its fp16 round trip
   // out of the chain (2.1.4) after it first shipped, which moved its numbers.
   d.revision = 2;
@@ -131,8 +123,6 @@ int RocmPeak::runComputeBF16(RocmDevice &dev, benchmark_config_t &cfg)
 {
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  d.title = "BF16 compute bf16xbf16+fp32";
-  d.resultTag = "bfloat16_compute";
   // 2: its MAD chain went from two ping-ponged registers to one accumulator
   // (2.1.0) after it first shipped, which moved its numbers.
   d.revision = 2;

@@ -50,13 +50,13 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | `onnx_model.{h,cpp}` | `OnnxGraph` -- emits ONNX protobuf directly; `reduceRows()` and `OnnxReduceView`; the model recipes (`onnxMatMulModel()`, `onnxQdqMatMulModel()`, `onnxWeightOnlyMatMulModel()`, the `onnxResident*Model()` family, `onnxBlockModel()`, `onnxTransferModel()`); `OnnxLiveShape` / `OnnxLiveSeed`; `onnxFloatScalar()` and float4 (fp16, bf16 and fp8 are `include/common/float_formats.h`); `onnxOpsetForDtype()` / `onnxMinOrtApiForOpset()`; `onnxQuantScaleFor()` |
 | `onnx_probe.{h,cpp}` | `onnxProbeGemmCache()` -- the 32³ probe: per variant, which quantization scheme fuses and which live shapes build; `onnxPrefersRank4Reduce()`, `onnxGemmReduceView()`; the streaming-width probe (`onnxStreamDtype()`, `onnxStreamBps()`, `onnxFp32Narrowed()`); the fold record (`onnxGemmFolded()`); `onnxEpViable()` |
 | `gemm_setup.{h,cpp}` | The variant table (`onnxgemm::Variant`), quantization schemes (`schemesFor()`), operand generator and resident-session builder shared by `gemm.cpp` and `onnx_probe.cpp`; `liveShapesFor()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) -- `onnx_gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`).  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1, nvfp4 and fp4/int4/int8 weight-only in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions (`int8_qdq_conv1x1`; `kIntVariants` says why) |
+| `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`).  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1, nvfp4 and fp4/int4/int8 weight-only in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions (`int8_qdq_conv1x1`; `kIntVariants` says why) |
 | `conv.cpp` | `runConv` (`--convolution`) -- fp32/fp16 × 3×3 at stride 2 / 1×1 / depthwise 3×3 (`kShapes` says why stride 2, and why no bf16), swept over feature-map size |
-| `activation.cpp` | `runActivation` (`--activation`) -- SiLU, softmax and LayerNorm in GB/s at `onnx_tensor_bw`'s three working sets, each net of a reference graph measured once per size |
+| `activation.cpp` | `runActivation` (`--activation`) -- SiLU, softmax and LayerNorm in GB/s at `tensor-bandwidth`'s three working sets, each net of a reference graph measured once per size |
 | `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) -- GEMV against a resident weight at three sizes and up, net of the dispatch floor |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) -- h2d swept, round trip, d2h |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) -- relative RMS error per dtype vs an fp32 CPU-EP reference, in ppm, one row per gemm row but `nvfp4`; the answer checks behind every rate row (`OnnxPeak::answerCheck` / `wrongAnswer`, per provider and gemm label, plus `fp32_conv1x1` / `fp16_conv1x1` for the convolution rows) |
-| `block.cpp` | `runBlock` (`--transformer-block`) -- one fixed decoder block at each precision a model ships in (`kVariants`): `onnx_block_prefill`, `onnx_block_decode`, `onnx_block_latency`; `variantFence` |
+| `block.cpp` | `runBlock` (`--transformer-block`) -- one fixed decoder block at each precision a model ships in (`kVariants`): `transformer-block.prefill`, `transformer-block.decode`, `transformer-block.latency`; `variantFence` |
 | `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) -- per-submission overhead and session-creation cost |
 
 ## Identity and description
@@ -311,7 +311,7 @@ initializers, so a provider sees them as model weights it may pre-pack.
 - **The reduction.**  `reduceRows()` reduces in an `OnnxReduceView`: 2-D, a
   rank-4 view for a provider that refused the 2-D form
   (`onnxPrefersRank4Reduce()`), or `TwoStep` to one value, which only
-  `onnx_gemm` takes, only on a live shape, and only where
+  `gemm` takes, only on a live shape, and only where
   `onnxGemmReduceView()` raced it faster.  A provider with a bf16 matmul but
   no bf16 `ReduceMax` gets the product cast to fp32 before the reduction,
   lazily, and the row says so.
@@ -347,13 +347,13 @@ and accuracy rows' supported sets stay symmetric.
 - **The block** predicts a GPU prompt from the precision's own points; a
   first prompt past 64 tokens borrows the last precision's rate only with
   `kBorrowedRateMargin` of room under the cap (`firstPromptRate`).
-- **`onnx_tensor_bw`** always runs its three base rungs, then climbs while
+- **`tensor-bandwidth`** always runs its three base rungs, then climbs while
   the rate is still falling; rungs are named for their working set.
-- **`onnx_activation`** publishes every rung at `onnx_tensor_bw`'s three
+- **`activation`** publishes every rung at `tensor-bandwidth`'s three
   working sets and picks none, so `silu_32mb` divides by `32mb`.  Each rung is
   net of a reference graph, and the operation must account for
   `kMinOpShare` of the work net of the submission charge.
-- **`onnx_transfer_bw`**: `h2d` reports its largest size, and counts as a
+- **`transfer-bandwidth`**: `h2d` reports its largest size, and counts as a
   copy only where the time grew with the tensor; `roundtrip` is one
   measurement at the smallest size, and `d2h` the round trip less a third
   graph that does everything but ship the result home.  Tensors are
@@ -363,12 +363,12 @@ and accuracy rows' supported sets stay symmetric.
   resident bandwidth and the dispatch matmul take whichever of fp16 and fp32
   the provider streams faster, and `onnxFp32Narrowed()` says when fp32 is
   held at half width.
-- **`onnx_numeric_error` is fixed at 1024**: accumulation depth is part of
+- **`numeric-error` is fixed at 1024**: accumulation depth is part of
   what its error means.
 
 ## Rate and accuracy
 
-`onnx_gemm` and `onnx_numeric_error` are a pair: every gemm row but `nvfp4`
+`gemm` and `numeric-error` are a pair: every gemm row but `nvfp4`
 has an accuracy row of its label (`gemmDims()` gives it the gemm row's dims).
 The reference is the CPU provider's fp32 matmul of the provider's operands,
 widened -- `widen()` must know every dtype the rows use, and returns empty
@@ -387,16 +387,16 @@ control, and an int8 KV cache.  Only the seven projection matmuls change;
 attention, softmax, SwiGLU and the cache stay at the arithmetic width, so
 what separates two rows is the projection format.  The one exception is
 measured: the `int8_qdq` prompt also runs its float parts in fp32 and
-reports whichever width the provider takes faster.  Labels are `onnx_gemm`'s,
+reports whichever width the provider takes faster.  Labels are `gemm`'s,
 so a block reading divides by a gemm reading.  Three graph forms, in
 `onnxBlockModel()`'s `projection` lambda: plain MatMul, blocked weight-only
 dequantize, canonical QDQ.
 
 | scope | unit | rows |
 |---|---|---|
-| `onnx_block_prefill` | flops (`ops` for `int8_qdq`) | `s64`, `s512`, `s2048` |
-| `onnx_block_decode` | bps | `kv2048` |
-| `onnx_block_latency` | s | `prefill_s512`, `decode_kv512`, `decode_kv2048`, `decode_kv8192` |
+| `transformer-block.prefill` | flops (`ops` for `int8_qdq`) | `s64`, `s512`, `s2048` |
+| `transformer-block.decode` | bps | `kv2048` |
+| `transformer-block.latency` | s | `prefill_s512`, `decode_kv512`, `decode_kv2048`, `decode_kv8192` |
 
 A scope carries one unit, and a ladder's headline rung gets no scope of its
 own.  Only `fp16` and `int4_weight` sweep the prompt ladder (`int8_kv`
@@ -461,10 +461,10 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   (the rung's weight bytes, whichever width streams them), transfer
   `direction`, dispatch `workload` (`matmul_256` is `small_matmul`, and
   `session_create` is `model_create`, as Core ML's creation row is).
-- **`revision` is 2** for `onnx_gemm` (the sixteen-layer chain),
-  `onnx_conv` (the 3x3 at stride 2), and `onnx_block_prefill` and
-  `onnx_block_latency` (the prompt through a seed), all since 3.0.1, and for
-  `onnx_block_decode` and `onnx_dispatch_latency` since 4.0.0 (the CPU
+- **`revision` is 2** for `gemm` (the sixteen-layer chain),
+  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` and
+  `transformer-block.latency` (the prompt through a seed), all since 3.0.1, and for
+  `transformer-block.decode` and `kernel-launch-latency` since 4.0.0 (the CPU
   provider's caller on a core of its own, which moved the 3.0.1 ones too);
   1 elsewhere.  The rule is the GPU backends': 2 where a release after the
   test first shipped changed its method in a way that moved its numbers.

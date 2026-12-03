@@ -11,8 +11,7 @@ int MetalPeak::runGlobalBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
 {
     const uint32_t tgSize = 256;
 
-    logger::TestSpec spec{"global_memory_bandwidth", "Global memory bandwidth", "bps",
-                          Category::Unknown,
+    logger::TestSpec spec{"bps",
                           "Read bandwidth from GPU memory, over a buffer too large to cache.",
                           TestShape::Homogeneous, "vector width"};
     // Only the bytes read are counted: the CPU backend's read row is the same
@@ -35,7 +34,7 @@ int MetalPeak::runGlobalBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
     // size and the SLC is memory-side, so this stays on the shared default --
     // print the working set so an implausible reading can be checked without
     // a rebuild.
-    XPUPEAK_VLOG("global_memory_bandwidth: working set %llu MB (Metal reports no cache size)\n",
+    XPUPEAK_VLOG("global-memory-bandwidth: working set %llu MB (Metal reports no cache size)\n",
                  (unsigned long long)(numItems * sizeof(float) >> 20));
 
     id<MTLBuffer> inBuf  = [dev.impl->device newBufferWithLength:numItems * sizeof(float)

@@ -54,7 +54,7 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
     bytes = 256;
 
   auto test = currentDeviceScope->beginTest(
-    {"transfer_bandwidth", "Transfer bandwidth", "bps", Category::Unknown,
+    {"bps",
      "Copy bandwidth between host and device memory.",
      TestShape::Heterogeneous, "direction"});
 

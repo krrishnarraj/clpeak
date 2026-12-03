@@ -83,12 +83,11 @@ See `include/common/AGENTS.md` § Test documentation.  Vulkan specifics:
   *independent dot-product chains*.  They carry their own notes; do not unify
   them onto `vkWidthNote()`, and their axis is "chains in flight", not "vector
   width".
-- **Every coopmat data type is one reading of ONE test** (`coopmat`), not a
-  test each.  `runCoopMatrix` opens one scope and every
-  `#ifdef` block writes into it via `vk_compute_desc_t::scope` — a desc that
-  does still sets `resultTag`, which the runner's --verbose lines report
-  themselves under, but leaves the other header fields null.  The reading is
-  named by its data type alone;
+- **Every coopmat data type is one reading of ONE test**
+  (`matrix-compute@cooperative matrix`), not a test each.  `runCoopMatrix`
+  opens one scope and every `#ifdef` block writes into it via
+  `vk_compute_desc_t::scope`, leaving the other header fields null.  The
+  reading is named by its data type alone;
   the driver-advertised tile goes in its NOTE, appended by `bindCoopTile`,
   because a shape in the name would differ between a device that measured the
   reading and one that skipped it — the same reading under two ids.  A data
@@ -116,9 +115,9 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   reading, beside its note); `runComputeKernel()` forwards them on every
   path, skips included, and sets the compute families' `revision`.
 - Vector tests carry their data type on the test and `width` per reading;
-  `bfloat16_compute` is `{dtype: bf16, acc: fp32}` (fp32 chains between bf16
+  `bfloat16-compute` is `{dtype: bf16, acc: fp32}` (fp32 chains between bf16
   roundings), and the int8_dp rows are `chains`.
-- `coopmat`: each block's `metricDims` say `dtype`, and `acc: fp16` on the
+- `matrix-compute@cooperative matrix`: each block's `metricDims` say `dtype`, and `acc: fp16` on the
   f16acc row; `bindCoopTile` adds the `tile` that ran ("16x16x16"), and a row
   that raced subgroup widths names the winner as `form` ("subgroup_16").
 - Bandwidth: global `{op: read}` and `width`, local `width`, image

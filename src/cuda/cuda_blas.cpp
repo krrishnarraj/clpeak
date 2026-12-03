@@ -224,11 +224,11 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // cuBLASLt is an optional runtime dependency (not part of the driver).
     if (!g_lt.load())
     {
-        logger::TestSpec spec{"cublas_gemm", "cuBLASLt GEMM peak",
-                              "flops", Category::Unknown,
+        logger::TestSpec spec{"flops",
                               "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large "
                               "square problem.",
                               TestShape::Heterogeneous, "data type"};
+        spec.variant = "cuBLASLt";
         spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
         auto t = currentDeviceScope->beginTest(spec);
         t.skip("fp32", ResultStatus::Unsupported,
@@ -636,10 +636,11 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
 #endif // XPUPEAK_CUBLASLT_HAS_FP4
 
     // One test for all data types -- integer readings carry their own unit.
-    logger::TestSpec spec{"cublas_gemm", "cuBLASLt GEMM peak", "flops", Category::Unknown,
+    logger::TestSpec spec{"flops",
                           "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large "
                           "square problem.",
                           TestShape::Heterogeneous, "data type"};
+    spec.variant = "cuBLASLt";
     spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
     auto test = currentDeviceScope->beginTest(spec);
     blasTest = &test;
@@ -721,7 +722,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
 
         // mxfp4 / nvfp4: block-scaled 4-bit GEMM on Blackwell tensor cores.
         // Same dtypes the wmma microbench measures (mxf4_e2m1 / nvf4_e2m1), so
-        // the cublas_gemm rows line up against the wmma rows.  Gated on
+        // gemm@cuBLASLt lines up against matrix-compute@WMMA / mma.sync.  Gated on
         // fp4GemmSupported (all Blackwell) rather than fp4MmaSupported (the
         // consumer-only raw-mma microbench): the library FP4 path runs on
         // datacenter sm_100/103 as well, and self-skips where it can't.

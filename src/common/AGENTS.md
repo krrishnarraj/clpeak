@@ -78,7 +78,7 @@ overlapping `beginTest` would interleave rows from two tests — the saved file
 would still be complete in the `RunDocument`, the table wouldn't.
 
 Three guards make that impossible now: `beginTest()` implicitly closes an open
-test and emits a `Note` naming both tags; `TestScope::end()` only emits
+test and emits a `Note` naming both tests; `TestScope::end()` only emits
 `TestEnd` while it is still the open scope, so every `TestBegin` has exactly one
 `TestEnd` (which the FFI/GUI channel depends on); and `renderTestBegin()`
 flushes rather than clears. Still prefer calling `end()` explicitly (see

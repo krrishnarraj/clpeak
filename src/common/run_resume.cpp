@@ -93,8 +93,8 @@ std::string endOfLatestPart(const ResumePlan &plan)
 }
 
 // Where the latest part was when it died: the last line its log scoped to a
-// test, and that test's title from the line that opened it
-// (logger::mirrorEvent's "    Title [variant]").
+// test.  Its title is its family's, which the row recorded in its place
+// takes again (Peak::recordCrashed).
 RunCheckpoint::Crash crashSite(const ResumePlan &plan)
 {
     RunCheckpoint::Crash crash;
@@ -114,20 +114,6 @@ RunCheckpoint::Crash crashSite(const ResumePlan &plan)
         const size_t at = key.find('@');
         crash.testId  = key.substr(0, at);
         crash.variant = at == std::string::npos ? "" : key.substr(at + 1);
-        for (auto it = plan.priorLog.rbegin(); it != plan.priorLog.rend(); ++it)
-        {
-            if (it->test != key || it->level != xpupeak::LogLevel::Info ||
-                it->message.compare(0, 4, "    ") != 0 || it->message.size() <= 4 ||
-                it->message[4] == ' ')
-                continue;
-            std::string title = it->message.substr(4);
-            const std::string suffix = " [" + crash.variant + "]";
-            if (!crash.variant.empty() && title.size() > suffix.size() &&
-                title.compare(title.size() - suffix.size(), suffix.size(), suffix) == 0)
-                title.resize(title.size() - suffix.size());
-            crash.title = title;
-            break;
-        }
     }
     crash.reason = "XpuPeak ended here before the run was resumed";
     if (!plan.after.empty()) crash.reason += " (" + plan.after + ")";

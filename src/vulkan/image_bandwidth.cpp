@@ -24,8 +24,6 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   logger::TestSpec testSpec;
-  testSpec.tag = "image_memory_bandwidth";
-  testSpec.display = "Image memory bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Image read bandwidth, reading each pixel once.";
@@ -357,7 +355,7 @@ int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
 
     float bps = us > 0.0f ? (float)bytes / us * 1e6f : 0.0f;
     best = std::max(best, bps);
-    XPUPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", s.label, bps);
+    XPUPEAK_VLOG("image-memory-bandwidth: %-16s %.1f B/s\n", s.label, bps);
   }
 
   if (best <= 0.0f)

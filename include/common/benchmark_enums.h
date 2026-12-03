@@ -5,6 +5,8 @@
 // Neutral enums shared by every backend.  No backend-specific includes.
 // --------------------------------------------------------------------------
 
+#include <string>
+
 // Neutral device type — replaces cl_device_type / VkPhysicalDeviceType.  The
 // document's `type`, in the strings ProcessorKind uses (vocabulary.h): an ML
 // runtime's NPU is Npu, and Accelerator is for every other kind of device
@@ -123,66 +125,13 @@ enum class Category {
     Unknown
 };
 
-// Map every benchmark to its primary category.
-inline Category categoryOf(Benchmark b)
-{
-    switch (b) {
-    case Benchmark::ComputeSP:
-    case Benchmark::ComputeHP:
-    case Benchmark::ComputeDP:
-    case Benchmark::ComputeMP:
-    case Benchmark::ComputeBF16:
-    case Benchmark::ComputeInt:
-    case Benchmark::ComputeIntFast:
-    case Benchmark::ComputeChar:
-    case Benchmark::ComputeShort:
-    case Benchmark::ComputeInt8DP:
-    case Benchmark::ComputeInt16DP:
-    case Benchmark::ComputeFP8DP:
-    case Benchmark::ComputeDivSqrt:
-    case Benchmark::ComputeIntDiv:
-    case Benchmark::MatrixCompute:
-    case Benchmark::Gemm:
-    case Benchmark::Attention:
-    case Benchmark::Conv:
-    case Benchmark::NumericError:
-    case Benchmark::SmtScaling:
-        return Category::Compute;
-
-    case Benchmark::CryptoAes:
-    case Benchmark::CryptoSha256:
-    case Benchmark::CryptoSha512:
-    case Benchmark::CryptoCrc32c:
-        return Category::Crypto;
-
-    case Benchmark::StringScan:
-    case Benchmark::Utf8Validate:
-        return Category::String;
-
-    case Benchmark::GlobalBW:
-    case Benchmark::LocalBW:
-    case Benchmark::ImageBW:
-    case Benchmark::TransferBW:
-    case Benchmark::TensorBW:
-    case Benchmark::Activation:
-    case Benchmark::CacheBandwidth:
-    case Benchmark::TextureSample:
-        return Category::Bandwidth;
-
-    case Benchmark::KernelLatency:
-    case Benchmark::MemoryLatency:
-    case Benchmark::Atomics:
-    case Benchmark::BranchPenalty:
-    case Benchmark::StoreForward:
-        return Category::Latency;
-
-    case Benchmark::TransformerBlock:
-        return Category::Ai;
-
-    case Benchmark::COUNT:
-        break;
-    }
-    return Category::Unknown;
-}
+// What the one family table (kFamilies, src/common/vocabulary.cpp) says of a
+// Benchmark.  Its flag: what --<flag> selects it by, its family's name in a
+// result file, the id of each of its tests, and the name a run's checkpoint
+// records it finished under; and back.  Its category: its --help heading,
+// the run-order phase it runs in, and the category of each of its tests.
+const char *benchmarkFlag(Benchmark b);
+bool        benchmarkFromFlag(const std::string &flag, Benchmark &out);
+Category    categoryOf(Benchmark b);
 
 #endif // XPUPEAK_BENCHMARK_ENUMS_H

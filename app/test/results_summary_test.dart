@@ -221,7 +221,7 @@ void main() {
       doc
           .runFor(backend, backend, 'M1 Pro')
           .openTest(const TestHeader(
-            id: 'global_memory_bandwidth',
+            id: 'global-memory-bandwidth',
             title: 'Global memory bandwidth',
             category: BenchCategory.bandwidth,
             shape: TestShape.homogeneous,

@@ -19,7 +19,7 @@ int OneapiPeak::runKernelLatency(OneapiDevice &dev, benchmark_config_t &cfg)
                                   : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
   auto test = currentDeviceScope->beginTest(
-    {"kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
+    {"s",
      "Time to launch an empty kernel, the fixed cost every dispatch pays.",
      TestShape::Heterogeneous});
 

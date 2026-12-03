@@ -156,7 +156,7 @@ Result measure(const OrtRuntime &rt, const onnx_ep_info_t &ep, int64_t d,
     auto createEnd = std::chrono::steady_clock::now();
     double createUs = std::chrono::duration<double, std::micro>(
                           createEnd - createStart).count();
-    XPUPEAK_VLOG("onnx-tensor-bw[%s]: %lld dim create %.1f s\n",
+    XPUPEAK_VLOG("tensor-bandwidth[%s]: %lld dim create %.1f s\n",
                  ep.providerKey.c_str(), (long long)d, createUs / 1.0e6);
     model.clear();
     model.shrink_to_fit();
@@ -168,7 +168,7 @@ Result measure(const OrtRuntime &rt, const onnx_ep_info_t &ep, int64_t d,
     }
     if (createUs > kOnnxMaxCreateUs)
     {
-      XPUPEAK_VLOG("onnx-tensor-bw[%s]: %lld dim create %.1f s > %.1f s, skipping\n",
+      XPUPEAK_VLOG("tensor-bandwidth[%s]: %lld dim create %.1f s > %.1f s, skipping\n",
                    ep.providerKey.c_str(), (long long)d,
                    createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
       r.error = "session creation took " +
@@ -254,8 +254,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   (void)cfg;
 
   auto test = currentDeviceScope->beginTest(
-      {"onnx_tensor_bw", "ONNX resident-tensor bandwidth", "bps",
-       Category::Bandwidth,
+      {"bps",
        "How fast this provider streams a resident weight matrix through a "
        "matrix-vector product -- the shape of generating a token -- at "
        "growing sizes, net of dispatch cost.  Where the rate drops, the "
@@ -276,7 +275,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   Result floor = measure(rt, ep, kFloorDim, dtype, warmupCount, forceIters,
                          specifiedIters);
   const double floorUs = (floor.us > 0.0) ? floor.us : 0.0;
-  XPUPEAK_VLOG("onnx-tensor-bw[%s]: dispatch floor %.2f us\n",
+  XPUPEAK_VLOG("tensor-bandwidth[%s]: dispatch floor %.2f us\n",
                ep.providerKey.c_str(), floorUs);
 
   double prevBps = 0.0;
@@ -293,7 +292,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // what every reading is compared against.
     if (rung >= kAlwaysMeasured && prevBps > 0.0 && !stillFalling)
     {
-      XPUPEAK_VLOG("onnx-tensor-bw[%s]: rate flattened, stopping below %s\n",
+      XPUPEAK_VLOG("tensor-bandwidth[%s]: rate flattened, stopping below %s\n",
                    ep.providerKey.c_str(), s.label);
       break;
     }
@@ -307,7 +306,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const uint64_t budget = xpupeak::memoryBudget(2ull << 30);
     if (held > budget)
     {
-      XPUPEAK_VLOG("onnx-tensor-bw[%s]: %s needs %llu MB of a %llu MB budget, "
+      XPUPEAK_VLOG("tensor-bandwidth[%s]: %s needs %llu MB of a %llu MB budget, "
                    "stopping\n", ep.providerKey.c_str(), s.label,
                    (unsigned long long)(held >> 20),
                    (unsigned long long)(budget >> 20));
@@ -327,7 +326,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // worth a row.
       if (s.dim > 8192)
       {
-        XPUPEAK_VLOG("onnx-tensor-bw[%s]: %s unavailable (%s)\n",
+        XPUPEAK_VLOG("tensor-bandwidth[%s]: %s unavailable (%s)\n",
                      ep.providerKey.c_str(), s.label, r.error.c_str());
         break;
       }

@@ -39,8 +39,7 @@ using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 // ---------------------------------------------------------------------------
 int CpuPeak::runAtomics(benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"atomics", "Atomic fetch-add latency", "s",
-                        Category::Latency,
+  logger::TestSpec spec{"s",
                         "How long one all-or-nothing counter update takes.  This is "
                         "the operation behind locks, reference counts and every "
                         "shared data structure, so it sets the cost of coordinating "
@@ -150,8 +149,7 @@ static void branchPenalty(double &predictedNs, double &randomNs, double &penalty
 int CpuPeak::runBranchPenalty(benchmark_config_t &cfg)
 {
   (void)cfg;
-  logger::TestSpec spec{"branch_mispredict", "Branch mispredict penalty", "s",
-                        Category::Latency,
+  logger::TestSpec spec{"s",
                         "What it costs when the CPU guesses the wrong way at an "
                         "if-statement.  The same loop runs over sorted data (easy to "
                         "guess) and shuffled data (a coin flip), and the difference "
@@ -265,9 +263,7 @@ static double storeForwardNs()
 int CpuPeak::runStoreForward(benchmark_config_t &cfg)
 {
   (void)cfg;
-  logger::TestSpec spec{
-      "store_forward", "Store-to-load forwarding", "s",
-      Category::Latency,
+  logger::TestSpec spec{"s",
       "How fast the core can read back a value it just wrote, without the "
       "write having reached the cache yet.",
       TestShape::Homogeneous};
@@ -363,8 +359,7 @@ static std::vector<int> primaryCpusPerCore(int logicalCores)
 
 int CpuPeak::runSmtScaling(benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"smt_scaling", "SMT scaling (fp32 FMA)", "flops",
-                        Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Whether the CPU's extra hardware threads (SMT, or Intel's "
                         "Hyper-Threading) add throughput, on two maths kernels each "
                         "run once with one thread per physical core and again on "

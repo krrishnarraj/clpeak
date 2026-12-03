@@ -154,7 +154,7 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
     trivial = t;
     if (t.perRunUs > 0.0 || t.status != ResultStatus::Unsupported)
       break;
-    XPUPEAK_VLOG("coreml-dispatch[%s]: %lld-wide multiply: %s\n", dev.displayName.c_str(), (long long)w,
+    XPUPEAK_VLOG("kernel-launch-latency[%s]: %lld-wide multiply: %s\n", dev.displayName.c_str(), (long long)w,
                  t.error.c_str());
   }
 
@@ -169,12 +169,12 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
     matmul = t;
     if (t.perRunUs > 0.0 || t.status != ResultStatus::Unsupported)
       break;
-    XPUPEAK_VLOG("coreml-dispatch[%s]: %lld-cube matmul: %s\n", dev.displayName.c_str(), (long long)d,
+    XPUPEAK_VLOG("kernel-launch-latency[%s]: %lld-cube matmul: %s\n", dev.displayName.c_str(), (long long)d,
                  t.error.c_str());
   }
 
   auto test = currentDeviceScope->beginTest(
-      {"coreml_dispatch_latency", "Core ML dispatch latency", "s", Category::Latency,
+      {"s",
        "The fixed cost of handing this compute unit one prediction -- at the "
        "smallest work Core ML will send it, which each row names -- and of "
        "compiling a model for it.  It is why a chip rated at tens of TOPS can "

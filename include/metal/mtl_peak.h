@@ -81,8 +81,10 @@ struct mtl_compute_variant_t
 
 struct mtl_compute_desc_t
 {
-  const char *title;
-  const char *resultTag;
+  // The test's id and title are its family's (the Benchmark admitted around
+  // the runner).  `variant` names the mechanism where the family is reached
+  // through one -- "simdgroup_matrix" -- and is nullptr for a vector family.
+  const char *variant;
   const char *unit;                // "flops" / "ops"
 
   // One or two sentences on what the test measures; travels to

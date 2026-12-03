@@ -37,8 +37,6 @@ int vkPeak::runTransferBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   unsigned int forced = forceIters ? specifiedIters : 0;
 
   logger::TestSpec testSpec;
-  testSpec.tag = "transfer_bandwidth";
-  testSpec.display = "Transfer bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Copy bandwidth between host and device memory.";

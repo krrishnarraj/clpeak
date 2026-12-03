@@ -64,8 +64,7 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 
   // Opened before the sizing diagnostic below, so that line lands under
   // this test's header rather than under the previous test's readings.
-  logger::TestSpec spec{"global_memory_bandwidth", "Global memory bandwidth", "bps",
-                        Category::Unknown,
+  logger::TestSpec spec{"bps",
                         "Read bandwidth from device memory, over a buffer too large to cache.",
                         TestShape::Homogeneous, "vector width"};
   // Only the bytes read are counted: the CPU backend's read row is the same
@@ -81,7 +80,7 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   // the last-level cache reports the cache.  benchmark_config_t::forDevice sizes
   // globalBWMaxSize to clear it; print both so an implausible reading can be
   // checked against them without a rebuild.
-  XPUPEAK_VLOG("global_memory_bandwidth: working set %llu MB, device cache %llu MB\n",
+  XPUPEAK_VLOG("global-memory-bandwidth: working set %llu MB, device cache %llu MB\n",
                (unsigned long long)(numItems * sizeof(float) >> 20),
                (unsigned long long)(dev.info.globalMemCacheSize >> 20));
 

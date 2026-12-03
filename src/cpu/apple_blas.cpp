@@ -112,24 +112,20 @@ SweepResult sweep(const std::vector<uint64_t> &sizes, size_t elemBytes,
 int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
 {
   (void)cfg;
-#if defined(__aarch64__)
-  const char *engine = "AMX/SME";
-#else
-  const char *engine = "";
-#endif
+  // Each library is a test of the family, named by its variant.  The engine
+  // under it (AMX, SME) is the processor's `engines` fact.
 
   // ---- Accelerate BLAS GEMM: fp32 + fp64 ----
   {
     auto test = currentDeviceScope->beginTest(
-        {"accelerate_gemm", "Accelerate GEMM", "flops",
-         Category::Unknown,
+        {"flops",
          "Matrix-multiply speed through Apple's Accelerate library, the only way "
          "to reach the matrix coprocessor Apple ships but does not expose as "
          "instructions.  The library uses every core itself, so there is no "
          "single-thread row.",
          // Precision and problem size both vary, so no one noun heads the
          // column -- but none of the three readings stands for the others.
-         TestShape::Heterogeneous, "", Direction::FromUnit, engine,
+         TestShape::Heterogeneous, "", Direction::FromUnit, "Accelerate",
          {{Dim::Impl, dim::Impl::Accelerate}}});
 
 #pragma clang diagnostic push
@@ -191,11 +187,10 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
   // ---- BNNS matmul: fp16 / bf16 (+ int8 unsupported row) ----
   {
     auto test = currentDeviceScope->beginTest(
-        {"bnns_matmul", "BNNS matmul", "flops",
-         Category::Unknown,
+        {"flops",
          "Matrix-multiply speed through Apple's BNNS library, the only public "
          "route to reduced-precision (16-bit) matrix maths on Apple Silicon.",
-         TestShape::Heterogeneous, "data type", Direction::FromUnit, engine,
+         TestShape::Heterogeneous, "data type", Direction::FromUnit, "BNNS",
          {{Dim::Impl, dim::Impl::Bnns}}});
 
     const char *fp16Note = "16-bit float inputs.";

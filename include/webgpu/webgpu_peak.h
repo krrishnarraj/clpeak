@@ -161,8 +161,6 @@ struct wgpu_compute_variant_t
 
 struct wgpu_compute_desc_t
 {
-  const char *title = nullptr;
-  const char *resultTag = nullptr;
   const char *unit = nullptr;
   const char *description = nullptr;
   TestShape shape = TestShape::Homogeneous;

@@ -17,8 +17,6 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   const WebgpuRuntime &rt = *dev.rt;
 
   logger::TestSpec testSpec;
-  testSpec.tag = "local_memory_bandwidth";
-  testSpec.display = "Local memory bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Bandwidth of shared memory, the scratchpad a workgroup shares.";

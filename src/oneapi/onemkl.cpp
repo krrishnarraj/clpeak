@@ -63,9 +63,10 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   const Dims bf16Dims = {{Dim::Dtype, DType::Bf16}};
   const Dims int8Dims = {{Dim::Dtype, DType::Int8}};
 
-  logger::TestSpec spec{"onemkl_gemm", "oneMKL GEMM peak", "flops", Category::Unknown,
+  logger::TestSpec spec{"flops",
                         "Peak GEMM rate through Intel's oneMKL library, on a large square problem.",
                         TestShape::Heterogeneous, "data type"};
+  spec.variant = "oneMKL";
   spec.dims = {{Dim::Impl, xpupeak::dim::Impl::Onemkl}};
   // 2: each data type races oneMKL's overloads and layouts since 3.0.2.
   spec.revision = 2;

@@ -79,14 +79,14 @@ See `include/common/AGENTS.md` § Test documentation.  CUDA specifics:
 - **`int8_dp`/`dp2`/`dp4`/`dp8` are NOT widths** — one, two, four and eight
   *independent chains* (see `compute_int8_dp.cu`).  They carry their own notes,
   and their axis is "chains in flight".
-- **Every tensor-core row is one reading of ONE test** (`wmma`), not a test
+- **Every tensor-core row is one reading of ONE test** (`matrix-compute@WMMA / mma.sync`), not a test
   each.  `runWmma` opens one scope and every block writes
   into it via `cuda_compute_desc_t::scope`; the block's prose goes on
   `metricDescription`
   and the exact instruction ends it in parentheses (`(mma.sync m16n8k32)`),
   since the metric label is the data type alone.  The integer rows carry `metricUnit = "ops"` — that override is what makes a
   `wmma_int` twin unnecessary.
-- `cublas_gemm` is likewise one test; `blasOpts()` attaches
+- `gemm@cuBLASLt` is likewise one test; `blasOpts()` attaches
   the note and integer rows carry their own unit.
 - `cuda_blas.cpp` threads a `note` next to `label` through `runVariantAB` /
   `runVariant` / `runVariantFp4`.
@@ -100,14 +100,14 @@ See `include/common/AGENTS.md` § `dims`.  CUDA specifics:
   `cuda_compute_variant_t::dims` (one reading); `runComputeKernel()`
   forwards them on every path.
 - Vector tests carry their data type on the test and `width` per reading;
-  `bfloat16_compute` is `{dtype: bf16, acc: fp32}`, and the int8-dot rows are
+  `bfloat16-compute` is `{dtype: bf16, acc: fp32}`, and the int8-dot rows are
   `chains`.
-- `wmma`: each block's `metricDims` say `dtype`, `acc` where it is fp16 (the
+- `matrix-compute@WMMA / mma.sync`: each block's `metricDims` say `dtype`, `acc` where it is fp16 (the
   f16acc rows), `sparsity`, and `tile`, the instruction's M x N x K
   (mma.sync m16n8k32 is "16x8x32").  `fp4_e2m1` is plain E2M1 with no block
   scale, `mxf4_e2m1` and `nvf4_e2m1` are `mxfp4` and `nvfp4`, and `int8 k32`
   is int8 at another `tile`.
-- `cublas_gemm` is `impl` cublaslt, and each row's dims sit beside its note
+- `gemm@cuBLASLt` is `impl` cublaslt, and each row's dims sit beside its note
   at the `runVariant` / `runVariantAB` / `runVariantFp4` call.  fp16 is
   `{acc: fp16}` (CUBLAS_COMPUTE_16F); `fp8_e5m2` is E5M2 x E4M3, so
   `{dtype: fp8_e5m2, weights: fp8_e4m3}`.

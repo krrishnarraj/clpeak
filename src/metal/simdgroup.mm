@@ -42,8 +42,7 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
 
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    d.title            = "simdgroup_matrix 8x8x8";
-    d.resultTag        = "simdgroup_matrix";
+    d.variant          = "simdgroup_matrix";
     d.unit             = "flops";
     d.description      = "Peak rate of Apple's simdgroup_matrix 8x8x8 "
                          "multiply-accumulate instruction.";

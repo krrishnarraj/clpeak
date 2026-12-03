@@ -70,7 +70,7 @@ Result measure(const LitertRuntime &rt, const litert_device_info_t &dev, const L
     r.status = ResultStatus::Unsupported;
     return r;
   }
-  XPUPEAK_VLOG("litert-tensor-bw[%s]: %lld dim create %.3f s\n", dev.displayName.c_str(), (long long)d,
+  XPUPEAK_VLOG("tensor-bandwidth[%s]: %lld dim create %.3f s\n", dev.displayName.c_str(), (long long)d,
                s->createUs / 1.0e6);
   if (enforcePlacement && !s->onDevice())
   {
@@ -115,7 +115,7 @@ int LitertPeak::runTensorBandwidth(const LitertRuntime &rt, const litert_device_
   const LitertPlan plan = litertPlanFor(LitertFormat::Fp16, dev.accel);
 
   auto test = currentDeviceScope->beginTest(
-      {"litert_tensor_bw", "LiteRT resident-weight bandwidth", "bps", Category::Bandwidth,
+      {"bps",
        "How fast this accelerator streams a resident weight matrix through a "
        "matrix-vector product -- the shape of generating a token -- at growing "
        "sizes, net of dispatch cost.  Where the rate drops, the weights no longer "
@@ -125,7 +125,7 @@ int LitertPeak::runTensorBandwidth(const LitertRuntime &rt, const litert_device_
   // The floor is the smallest graph's whole time.
   Result floor = measure(rt, dev, plan, kFloorDim, warmupCount, forceIters, specifiedIters, 200000, 200, false);
   const double floorUs = floor.us > 0.0 ? floor.us : 0.0;
-  XPUPEAK_VLOG("litert-tensor-bw[%s]: per-dispatch floor %.1f us\n", dev.displayName.c_str(), floorUs);
+  XPUPEAK_VLOG("tensor-bandwidth[%s]: per-dispatch floor %.1f us\n", dev.displayName.c_str(), floorUs);
 
   double prevBps = 0.0;
   bool stillFalling = true;
@@ -167,7 +167,7 @@ int LitertPeak::runTensorBandwidth(const LitertRuntime &rt, const litert_device_
       break;
     }
     const double bps = (double)bytes / (netUs * 1.0e-6);
-    XPUPEAK_VLOG("litert-tensor-bw[%s]: %s -> %.2f GB/s (%.1f us net of %.1f)\n", dev.displayName.c_str(),
+    XPUPEAK_VLOG("tensor-bandwidth[%s]: %s -> %.2f GB/s (%.1f us net of %.1f)\n", dev.displayName.c_str(),
                  s.label, bps / 1.0e9, netUs, floorUs);
     stillFalling = (prevBps <= 0.0) || (bps < prevBps * kFallingRatio);
     prevBps = bps;

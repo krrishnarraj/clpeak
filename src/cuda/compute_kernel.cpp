@@ -17,7 +17,7 @@ int CudaPeak::runComputeKernel(CudaDevice &dev, benchmark_config_t &cfg,
   std::unique_ptr<logger::TestScope> ownTest;
   if (!d.scope)
   {
-    logger::TestSpec spec{d.resultTag, d.title, d.unit, Category::Unknown,
+    logger::TestSpec spec{d.unit,
                           d.description ? d.description : "",
                           d.shape, d.axis ? d.axis : ""};
     spec.dims     = d.dims;

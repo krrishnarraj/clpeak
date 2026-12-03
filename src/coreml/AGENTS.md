@@ -41,10 +41,10 @@ measured, sit in comments beside the code.
 | `coreml_internal.h` | ObjC helpers shared by the `.mm` files (`coremlKindOf`, `coremlConfigurationFor`); never included from a `.cpp` |
 | `coreml_model.{h,cpp}` | `CoremlProgram` — emits `Model.proto` wrapping a `MILSpec.Program` plus the MIL storage-format weight blob; the weight formats (`CoremlWeight`), the projection recipe, `coremlWeightDims()`, and every model recipe (`coremlMatMulChainModel`, `coremlBlockModel`, …); `coremlFloatScalar()` (the formats themselves are `include/common/float_formats.h`) |
 | `coreml_bench.h` | `coremlMeasure()` (warmup / probe / timed), `coremlBindScalar()`, `coremlOffDeviceReason()`, `coremlNonFiniteReason()`, `CoremlLayoutRace`, `coremlHeldBytes()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) — `coreml_gemm`: the sixteen-layer chain per weight format over a doubling width ladder; fp16, fp32, bf16, int8_weight, int4_weight, int4_lut, fp8_weight in flops, int8_qdq in ops |
+| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per weight format over a doubling width ladder; fp16, fp32, bf16, int8_weight, int4_weight, int4_lut, fp8_weight in flops, int8_qdq in ops |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error per format vs a double-precision host reference (Accelerate `cblas_dgemm`), in ppm; the answer checks behind every rate row (`CoreMLPeak::answerCheck` / `wrongAnswer`) |
 | `conv.cpp` | `runConv` (`--convolution`) — 3×3 at stride 2 / 1×1 / depthwise 3×3 at 256 channels, fp16 and fp32, swept over feature-map size |
-| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block: `coreml_block_prefill` (flops, `ops` for int8_qdq), `coreml_block_decode` (bps), `coreml_block_latency` (s); `decodeFence` |
+| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block: `transformer-block.prefill` (flops, `ops` for int8_qdq), `transformer-block.decode` (bps), `transformer-block.latency` (s); `decodeFence` |
 | `activation.cpp` | `runActivation` (`--activation`) — SiLU / softmax / layer norm as GB/s at 8/32/128 MB, net of a reference graph |
 | `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) — GEMV against a resident fp16 weight, 8 MB to 2 GB, net of the dispatch floor |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / d2h / round trip as differences between three spellings of one matmul |
@@ -145,15 +145,15 @@ Core ML's planner keeps small work on the CPU whatever unit was asked for,
 so the ONNX shapes of these tests would measure the CPU under the Neural
 Engine's name.  Each file's header has the design:
 
-- **`coreml_dispatch_latency`** climbs a ladder of sizes per row and reports
+- **`kernel-launch-latency`** climbs a ladder of sizes per row and reports
   the smallest the planner sends to the unit; `model_create` is salted so the
   compile cache cannot answer.
-- **`coreml_transfer_bw`** builds one matmul three ways -- input resident,
+- **`transfer-bandwidth`** builds one matmul three ways -- input resident,
   input handed in, whole result handed back -- and reports the differences.
-- **`coreml_tensor_bw`** tries each of its base rungs even after an earlier
+- **`tensor-bandwidth`** tries each of its base rungs even after an earlier
   one was refused.
 
-`coreml_activation` is a difference too, guarded against session-to-session
+`activation` is a difference too, guarded against session-to-session
 variance and fusion (`activation.cpp`).
 
 ## Weight formats
@@ -215,10 +215,10 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   transfer `direction`, dispatch `workload` -- `model_create` for this
   backend's creation row (ONNX's and LiteRT's `session_create` rows too),
   and `small_matmul` with the `problem_size` the planner first sent the unit.
-- **`revision` is 2** for `coreml_gemm` (the sixteen-layer chain),
-  `coreml_conv` (the 3x3 at stride 2), `coreml_block_prefill` and
-  `coreml_block_latency` (the prompt through a seed), and
-  `coreml_block_decode` and `coreml_numeric_error` (the layout race), all
+- **`revision` is 2** for `gemm` (the sixteen-layer chain),
+  `convolution` (the 3x3 at stride 2), `transformer-block.prefill` and
+  `transformer-block.latency` (the prompt through a seed), and
+  `transformer-block.decode` and `numeric-error` (the layout race), all
   since 3.0.1; 1 elsewhere, with the reason beside each line.
 
 ## When You Change This Directory

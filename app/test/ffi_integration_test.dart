@@ -64,7 +64,7 @@ void main() {
       // and direction included, so the row exists before its first reading.
       final latency = events
           .whereType<TestBeginEvent>()
-          .firstWhere((e) => e.header.id == 'memory_latency');
+          .firstWhere((e) => e.header.id == 'memory-latency');
       expect(latency.header.description, isNotEmpty);
       expect(latency.header.direction, Direction.lowerIsBetter);
       expect(latency.header.units.quantity, Quantity.seconds);
@@ -73,7 +73,7 @@ void main() {
       // reopened file has to go on.
       expect(
           metrics.any((m) =>
-              m.testKey == 'memory_latency' &&
+              m.testKey == 'memory-latency' &&
               m.metric.id == 'DRAM x8' &&
               m.metric.description.isNotEmpty),
           isTrue);
@@ -82,7 +82,7 @@ void main() {
       // reads history this way, with no native loader involved.
       final doc = RunDocument.fromJson(
           jsonDecode(out.readAsStringSync()) as Map<String, dynamic>);
-      final reloaded = doc.runs.single.findTest('memory_latency')!;
+      final reloaded = doc.runs.single.findTest('memory-latency')!;
       expect(reloaded.description, latency.header.description);
       expect(reloaded.shape, latency.header.shape);
       expect(

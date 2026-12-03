@@ -22,8 +22,6 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   const WebgpuRuntime &rt = *dev.rt;
 
   logger::TestSpec testSpec;
-  testSpec.tag = "image_memory_bandwidth";
-  testSpec.display = "Image memory bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Image read bandwidth, reading each pixel once.";
@@ -219,7 +217,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
 
     float bps = (us > 0.0f) ? static_cast<float>(static_cast<double>(bytes) / us * 1e6) : 0.0f;
     best = std::max(best, bps);
-    XPUPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", s.label, bps);
+    XPUPEAK_VLOG("image-memory-bandwidth: %-16s %.1f B/s\n", s.label, bps);
   }
 
   if (best <= 0.0f)

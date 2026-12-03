@@ -147,7 +147,7 @@ static void runIntWidth(OneapiPeak &peak, OneapiDevice &dev,
 int OneapiPeak::runComputeInt32(OneapiDevice &dev, benchmark_config_t &cfg)
 {
   logger::TestSpec spec =
-    {"integer_compute", "Integer compute (32-bit IMAD)", "ops", Category::Unknown,
+    {"ops",
      "Peak 32-bit integer arithmetic rate.",
      TestShape::Homogeneous, "vector width"};
   // Its "int8" and "int16" are vector widths of int32, as its dims say.

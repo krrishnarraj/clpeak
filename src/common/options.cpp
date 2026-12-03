@@ -152,93 +152,72 @@ static const CategoryFlag categoryFlags[] = {
 };
 static const int numCategoryFlags = sizeof(categoryFlags) / sizeof(categoryFlags[0]);
 
+// A test flag's --help line.  The flag itself is its family's
+// (benchmarkFlag(): "gemm" matches --gemm / --no-gemm), from the one family
+// table (src/common/vocabulary.cpp), which also gives the heading
+// (categoryOf()); this table holds only what --help says beside it.
 struct TestFlag
 {
-  const char *name; // flag suffix; e.g. "gemm" matches --gemm / --no-gemm
   Benchmark test;
   const char *blurb;
 };
 
 // --help groups these by categoryOf(test), in table order within a group,
 // so a test can never be listed under the wrong heading.
-//
-// A flag's name is also its family's in every result file (`benchmark`,
-// docs/format-v4.md § Families), and a family never changes its name once
-// 4.0.0 ships: a reader groups and compares by it.  A new spelling for the
-// command line is an alias beside the old one, never a rename.
 static const TestFlag testFlags[] = {
-    {"single-precision-compute", Benchmark::ComputeSP, "fp32"},
-    {"half-precision-compute", Benchmark::ComputeHP, "fp16"},
-    {"double-precision-compute", Benchmark::ComputeDP, "fp64"},
-    {"mixed-precision-compute", Benchmark::ComputeMP, "fp16 inputs, fp32 accumulate"},
-    {"bfloat16-compute", Benchmark::ComputeBF16, "bf16"},
-    {"integer-compute", Benchmark::ComputeInt, "int32"},
-    {"integer-compute-fast", Benchmark::ComputeIntFast, "24-bit integer (mad24)"},
-    {"integer-compute-char", Benchmark::ComputeChar, "8-bit integer vectors"},
-    {"integer-compute-short", Benchmark::ComputeShort, "16-bit integer vectors"},
-    {"int8-dot-product-compute", Benchmark::ComputeInt8DP, "int8 dot product (DP4a / VNNI / SDOT / dot())"},
-    {"int16-dot-product-compute", Benchmark::ComputeInt16DP, "int16 dot product (x86 VNNI)"},
-    {"fp8-dot-product-compute", Benchmark::ComputeFP8DP, "fp8 dot product (ARM FP8)"},
-    {"divide-sqrt-compute", Benchmark::ComputeDivSqrt, "fp divide and sqrt throughput"},
-    {"integer-divide-compute", Benchmark::ComputeIntDiv, "64-bit integer divide throughput"},
-    {"matrix-compute", Benchmark::MatrixCompute, "matrix engine via intrinsics: tensor cores, MFMA/WMMA,\n"
-                                                 "coopmat, simdgroup_matrix, joint_matrix, AMX/SME"},
-    {"gemm", Benchmark::Gemm, "the vendor library's tuned matmul: cuBLASLt, hipBLASLt,\n"
-                              "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML"},
-    {"attention", Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
-    {"convolution", Benchmark::Conv, "2-D convolution peak through a graph runtime"},
-    {"numeric-error", Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
-    {"smt-scaling", Benchmark::SmtScaling, "fp32 FMA at one thread per core vs every SMT thread"},
+    {Benchmark::ComputeSP, "fp32"},
+    {Benchmark::ComputeHP, "fp16"},
+    {Benchmark::ComputeDP, "fp64"},
+    {Benchmark::ComputeMP, "fp16 inputs, fp32 accumulate"},
+    {Benchmark::ComputeBF16, "bf16"},
+    {Benchmark::ComputeInt, "int32"},
+    {Benchmark::ComputeIntFast, "24-bit integer (mad24)"},
+    {Benchmark::ComputeChar, "8-bit integer vectors"},
+    {Benchmark::ComputeShort, "16-bit integer vectors"},
+    {Benchmark::ComputeInt8DP, "int8 dot product (DP4a / VNNI / SDOT / dot())"},
+    {Benchmark::ComputeInt16DP, "int16 dot product (x86 VNNI)"},
+    {Benchmark::ComputeFP8DP, "fp8 dot product (ARM FP8)"},
+    {Benchmark::ComputeDivSqrt, "fp divide and sqrt throughput"},
+    {Benchmark::ComputeIntDiv, "64-bit integer divide throughput"},
+    {Benchmark::MatrixCompute, "matrix engine via intrinsics: tensor cores, MFMA/WMMA,\n"
+                               "coopmat, simdgroup_matrix, joint_matrix, AMX/SME"},
+    {Benchmark::Gemm, "the vendor library's tuned matmul: cuBLASLt, hipBLASLt,\n"
+                      "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML"},
+    {Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
+    {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
+    {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
+    {Benchmark::SmtScaling, "fp32 FMA at one thread per core vs every SMT thread"},
 
-    {"aes", Benchmark::CryptoAes, "AES-128 (AES-NI / VAES / ARM AES)"},
-    {"sha256", Benchmark::CryptoSha256, "SHA-256 (SHA-NI / ARM SHA2)"},
-    {"sha512", Benchmark::CryptoSha512, "SHA-512 (ARM SHA512)"},
-    {"crc32c", Benchmark::CryptoCrc32c, "CRC32-C"},
-    {"string-scan", Benchmark::StringScan, "memchr-style SIMD byte scan"},
-    {"utf8-validate", Benchmark::Utf8Validate, "UTF-8 validation (PSHUFB / TBL)"},
+    {Benchmark::CryptoAes, "AES-128 (AES-NI / VAES / ARM AES)"},
+    {Benchmark::CryptoSha256, "SHA-256 (SHA-NI / ARM SHA2)"},
+    {Benchmark::CryptoSha512, "SHA-512 (ARM SHA512)"},
+    {Benchmark::CryptoCrc32c, "CRC32-C"},
+    {Benchmark::StringScan, "memchr-style SIMD byte scan"},
+    {Benchmark::Utf8Validate, "UTF-8 validation (PSHUFB / TBL)"},
 
-    {"global-memory-bandwidth", Benchmark::GlobalBW, "device memory"},
-    {"local-memory-bandwidth", Benchmark::LocalBW, "work-group local / shared memory"},
-    {"image-memory-bandwidth", Benchmark::ImageBW, "image / texture memory"},
-    {"transfer-bandwidth", Benchmark::TransferBW, "host <-> device, each direction"},
-    {"tensor-bandwidth", Benchmark::TensorBW, "resident-tensor read through a graph runtime"},
-    {"activation", Benchmark::Activation, "softmax / layer-norm / SiLU throughput through a graph\n"
-                                          "runtime"},
-    {"cache-bandwidth", Benchmark::CacheBandwidth, "per cache level and DRAM"},
-    {"texture-sample", Benchmark::TextureSample, "bilinear texel rate"},
+    {Benchmark::GlobalBW, "device memory"},
+    {Benchmark::LocalBW, "work-group local / shared memory"},
+    {Benchmark::ImageBW, "image / texture memory"},
+    {Benchmark::TransferBW, "host <-> device, each direction"},
+    {Benchmark::TensorBW, "resident-tensor read through a graph runtime"},
+    {Benchmark::Activation, "softmax / layer-norm / SiLU throughput through a graph\n"
+                            "runtime"},
+    {Benchmark::CacheBandwidth, "per cache level and DRAM"},
+    {Benchmark::TextureSample, "bilinear texel rate"},
 
-    {"kernel-launch-latency", Benchmark::KernelLatency, "the fixed cost of one submission: a kernel launch, a\n"
-                                                        "session run, a prediction"},
-    {"memory-latency", Benchmark::MemoryLatency, "pointer chase per memory level, MLP and TLB"},
-    {"atomics", Benchmark::Atomics, "atomic fetch-add, uncontended and contended"},
-    {"branch-penalty", Benchmark::BranchPenalty, "branch mispredict cost"},
-    {"store-forward", Benchmark::StoreForward, "store-to-load forwarding round trip"},
+    {Benchmark::KernelLatency, "the fixed cost of one submission: a kernel launch, a\n"
+                               "session run, a prediction"},
+    {Benchmark::MemoryLatency, "pointer chase per memory level, MLP and TLB"},
+    {Benchmark::Atomics, "atomic fetch-add, uncontended and contended"},
+    {Benchmark::BranchPenalty, "branch mispredict cost"},
+    {Benchmark::StoreForward, "store-to-load forwarding round trip"},
 
-    {"transformer-block", Benchmark::TransformerBlock, "one decoder block: prefill, decode and latency at each\n"
-                                                       "precision"},
+    {Benchmark::TransformerBlock, "one decoder block: prefill, decode and latency at each\n"
+                                  "precision"},
 };
 static const int numTestFlags = sizeof(testFlags) / sizeof(testFlags[0]);
 static_assert(numTestFlags == static_cast<int>(Benchmark::COUNT),
               "every Benchmark needs exactly one flag");
-
-const char *benchmarkFlag(Benchmark b)
-{
-  for (int t = 0; t < numTestFlags; t++)
-    if (testFlags[t].test == b)
-      return testFlags[t].name;
-  return "";
-}
-
-bool benchmarkFromFlag(const std::string &flag, Benchmark &out)
-{
-  for (int t = 0; t < numTestFlags; t++)
-    if (flag == testFlags[t].name)
-    {
-      out = testFlags[t].test;
-      return true;
-    }
-  return false;
-}
 
 bool backendFromName(const std::string &name, Backend &out)
 {
@@ -413,7 +392,7 @@ static std::string helpText()
     s += "\n";
     for (int t = 0; t < numTestFlags; t++)
       if (categoryOf(testFlags[t].test) == categoryFlags[c].cat)
-        helpLine(s, std::string("--") + testFlags[t].name, testFlags[t].blurb, 3);
+        helpLine(s, std::string("--") + benchmarkFlag(testFlags[t].test), testFlags[t].blurb, 3);
   }
   s += "\n";
   return s;
@@ -857,7 +836,7 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
           matched = true;
         }
       for (int t = 0; t < numTestFlags && !matched; t++)
-        if (name == testFlags[t].name)
+        if (name == benchmarkFlag(testFlags[t].test))
         {
           applySelection(out.enabledTests,
                          static_cast<size_t>(testFlags[t].test), negated,
@@ -975,7 +954,7 @@ Invocation invocationFrom(const CliOptions &opts, int argc, char **argv)
   if (!opts.enabledTests.all())
     for (int t = 0; t < numTestFlags; t++)
       if (opts.enabledTests.test(static_cast<size_t>(testFlags[t].test)))
-        inv.tests.push_back(testFlags[t].name);
+        inv.tests.push_back(benchmarkFlag(testFlags[t].test));
 
   inv.verbose = opts.verbose;
 

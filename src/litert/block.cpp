@@ -259,13 +259,13 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
                              litertGpuFormWords(plan, form);
     if (!s)
     {
-      XPUPEAK_VLOG("litert-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
                    what.c_str(), err.c_str());
       pt.error = err;
       pt.status = ResultStatus::Unsupported;
       return;
     }
-    XPUPEAK_VLOG("litert-block[%s/%s]: %s create %.2f s\n", dev.displayName.c_str(), v.label, what.c_str(),
+    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create %.2f s\n", dev.displayName.c_str(), v.label, what.c_str(),
                  s->createUs / 1.0e6);
     pt.createUs = s->createUs;
     if (!s->onDevice())
@@ -307,7 +307,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
                : "for a " + std::to_string(prefillSeq) + "-token prompt");
     if (!wrong.empty())
     {
-      XPUPEAK_VLOG("litert-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
       pt.error = wrong;
       pt.status = ResultStatus::Error;
       pt.nonFinite = true;
@@ -569,11 +569,11 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       const std::string kernel = litertProfiledKernel(
           rt, dev, [&] { return litertBlockModel(plan, shapeFor(v, false, kDecodeKv, seq)); },
           litertConfigFor(plan, vr.forms[f], true), sp);
-      XPUPEAK_VLOG("litert-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
+      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
                    v.label, (long long)seq, litertGpuFormWords(plan, vr.forms[f]).c_str(), kernel.c_str());
       if (litertKernelArithmetic(kernel, dev.accel) == LitertArithmetic::Unknown)
       {
-        XPUPEAK_VLOG("litert-block[%s]: no kernel to read in the profile, so no more are taken\n",
+        XPUPEAK_VLOG("transformer-block[%s]: no kernel to read in the profile, so no more are taken\n",
                      dev.displayName.c_str());
         profileReadable = false;
       }
@@ -675,32 +675,32 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   // prompt rows they are: a prompt longer than the seed enters through a
   // 64-wide seed widened by one uncounted multiply, where 3.0.0 scaled the
   // whole input.  Decode's one row never had a seed.
-  logger::TestSpec prefillSpec = {
-      "litert_block_prefill", "Transformer block, prefill", "flops", Category::Ai,
+  logger::TestSpec prefillSpec = {"flops",
       "Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
       "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
       "sets time to the first token.  LiteRT confirms every operation ran on this "
       "accelerator.",
       TestShape::Heterogeneous, "format and prompt length"};
   prefillSpec.revision = 2;
-  logger::TestSpec prefillOpsSpec = {
-      "litert_block_prefill", "Transformer block, prefill", "ops", Category::Ai,
+  prefillSpec.facet = xpupeak::TestFacet::Prefill;
+  logger::TestSpec prefillOpsSpec = {"ops",
       prefillSpec.description, TestShape::Heterogeneous, "format and prompt length"};
   prefillOpsSpec.revision = 2;
-  const logger::TestSpec decodeSpec = {
-      "litert_block_decode", "Transformer block, decode", "bps", Category::Ai,
+  prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
+  logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 "
       "context, counting the bytes each format actually moves.  A narrow-weight "
       "row far below fp16 means this accelerator unpacks the weights to full "
       "width first.",
       TestShape::Heterogeneous, "format"};
-  logger::TestSpec latencySpec = {
-      "litert_block_latency", "Transformer block latency", "s", Category::Ai,
+  decodeSpec.facet = xpupeak::TestFacet::Decode;
+  logger::TestSpec latencySpec = {"s",
       "Time for one pass of the block at each precision; multiply by a model's "
       "layer count for a floor on time to first token and per-token time.  What "
       "the decode rows add as the context grows is attention.",
       TestShape::Heterogeneous, "format, phase and context length"};
   latencySpec.revision = 2;
+  latencySpec.facet = xpupeak::TestFacet::Latency;
 
   // ---- Prefill, flops ------------------------------------------------------
   {

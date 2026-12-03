@@ -20,8 +20,6 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
 
   // Opened before sizing diagnostics so logs attach to this test's header.
   logger::TestSpec testSpec;
-  testSpec.tag = "global_memory_bandwidth";
-  testSpec.display = "Global memory bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Read bandwidth from device memory, over a buffer too large to cache.";
@@ -53,7 +51,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   const uint64_t inputBytes = numItems * sizeof(float);
   const uint64_t outputBytes = static_cast<uint64_t>(numGroups) * wgSize * sizeof(float);
 
-  XPUPEAK_VLOG("global_memory_bandwidth: working set %llu MB (maxStorageBinding %llu MB)\n",
+  XPUPEAK_VLOG("global-memory-bandwidth: working set %llu MB (maxStorageBinding %llu MB)\n",
                static_cast<unsigned long long>(inputBytes >> 20),
                static_cast<unsigned long long>(dev.info.maxStorageBufferBindingSize >> 20));
 

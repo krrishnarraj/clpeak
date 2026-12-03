@@ -32,7 +32,7 @@
 // the same HTP then read 35 TOPS int8 and 10.2 TFLOPS fp16, from 29.4 and
 // 9.05.
 //
-// One test, `onnx_gemm`: the same chained model on whichever formats the
+// One test, `gemm`: the same chained model on whichever formats the
 // provider accepts, and the int8 one once more with its layers spelled as
 // 1x1 convolutions (kIntVariants says why).  The int8 QDQ readings are
 // measured in ops rather than flops and carry that unit themselves.  int8 is
@@ -208,10 +208,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // (gpuRunCapUs); elsewhere 0, unbounded.
   const double runCapUs = gpuRunCapUs(ep.deviceType, cfg);
 
-  logger::TestSpec spec{
-      "onnx_gemm", "ONNX MatMul peak",
-      "flops",
-      Category::Unknown,
+  logger::TestSpec spec{"flops",
       "Matrix-multiply rate on this provider, one data type per row: sixteen "
       "chained matmuls in one dispatch, swept over layer width -- and, where "
       "wider square layers fell off, over taller activations against "
@@ -295,7 +292,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // and 2048 and lost its device at 4096, and only the runtime's log said
     // so.
     auto logFailure = [&](int64_t D, const char *what, const std::string &why) {
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d %s: %s\n",
+      XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d %s: %s\n",
                    ep.providerKey.c_str(), tag, (long long)D, layers, what,
                    why.empty() ? "no reason given" : why.c_str());
     };
@@ -348,7 +345,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             2.0 * (double)kMinDim * (double)kMinDim * (double)kMinDim * layers / lastRate;
         if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / layers > kMaxIterUs)
           startDim = kScoutDim;
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d scout %.1f ms%s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d scout %.1f ms%s\n",
                      ep.providerKey.c_str(), tag, (long long)kScoutDim, layers,
                      scoutUs / 1.0e3,
                      startDim == kScoutDim
@@ -381,12 +378,12 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       if (weightBytes > kProtobufCeiling || held > budget)
       {
         if (weightBytes > kProtobufCeiling)
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 needs %llu MB of operands, "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 needs %llu MB of operands, "
                        "past protobuf's 2 GB, stopping\n",
                        ep.providerKey.c_str(), tag,
                        (long long)D, (unsigned long long)(weightBytes >> 20));
         else
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 needs %llu MB of a %llu MB "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 needs %llu MB of a %llu MB "
                        "budget, stopping\n",
                        ep.providerKey.c_str(), tag, (long long)D,
                        (unsigned long long)(held >> 20),
@@ -403,13 +400,13 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (runTooLong || predictedUs / layers > kMaxIterUs)
         {
           if (runTooLong)
-            XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d would keep the GPU "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d would keep the GPU "
                          "busy ~%.2f s a run, past --max-time-ml-gpu (%.2f s), "
                          "stopping\n",
                          ep.providerKey.c_str(), tag, (long long)D, layers,
                          predictedUs / 1.0e6, runCapUs / 1.0e6);
           else
-            XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 would take ~%.1f s per "
+            XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 would take ~%.1f s per "
                          "multiply, stopping\n",
                          ep.providerKey.c_str(),
                          tag, (long long)D, predictedUs / layers / 1.0e6);
@@ -443,7 +440,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             prevCreateUs, prevPrevCreateUs, /*confirming=*/strikes > 0);
         if (predictedUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 predicted create %.1f s "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 predicted create %.1f s "
                        "(prev %.1f s%s) > %.1f s, stopping\n",
                        ep.providerKey.c_str(), tag, (long long)D,
                        predictedUs / 1.0e6, prevCreateUs / 1.0e6,
@@ -461,7 +458,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         createUs = std::chrono::duration<double, std::micro>(
                        std::chrono::steady_clock::now() - createStart)
                        .count();
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d session create %.1f s%s%s%s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d session create %.1f s%s%s%s\n",
                      ep.providerKey.c_str(), tag, (long long)D, layers,
                      createUs / 1.0e6,
                      rv == OnnxReduceView::Rows ? "" : " (reduced ",
@@ -498,7 +495,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         {
           if (xpupeak::cancelRequested())
             break;
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 refused (%s); retrying the "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 refused (%s); retrying the "
                        "reduction %s\n",
                        ep.providerKey.c_str(), tag, (long long)D, why.c_str(),
                        viewNameFor(nv));
@@ -520,7 +517,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           destroySetup(rt, r);
         }
         if (!g.session)
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 refused in every view (%s)\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 refused in every view (%s)\n",
                        ep.providerKey.c_str(), tag, (long long)D, why.c_str());
       }
 
@@ -538,7 +535,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           // and each refused size still costs a compile.  Above a measured
           // rung it is the unit declining larger work, which ends the
           // ladder the way any other limit does.
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 %s\n", ep.providerKey.c_str(),
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 %s\n", ep.providerKey.c_str(),
                        tag, (long long)D, g.error.c_str());
           if (rungs > 0)
           {
@@ -617,7 +614,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // arithmetic differently and is no way around a wrong answer.
       if (!wrong.empty())
       {
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d, %s: %s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d, %s: %s\n",
                      ep.providerKey.c_str(), tag, (long long)D, layers,
                      shapeNameFor(shape), wrong.c_str());
         L.best = 0.0;
@@ -639,7 +636,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // Rate per FLOP-count is what the ladder is searching on; the raw rate
       // in ops/us drives the time prediction for the next rung.
       lastRate = ops / mean_us;
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d -> %.3f\n",
+      XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d -> %.3f\n",
                    ep.providerKey.c_str(), tag, (long long)D, layers, rate);
 
       // Per-doubling fold detector, for the foldable shape only.  A folded
@@ -682,13 +679,13 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       if (computedNothing || workFlat)
       {
         if (computedNothing)
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 took %.1f us against a %.1f us "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 took %.1f us against a %.1f us "
                        "submission -- it computed nothing, constants were "
                        "folded\n",
                        ep.providerKey.c_str(), tag, (long long)D, mean_us,
                        dispatchUs);
         else
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %.1f us at %lld vs %.1f us at %lld, "
+          XPUPEAK_VLOG("gemm[%s/%s]: %.1f us at %lld vs %.1f us at %lld, "
                        "less a %.1f us submission -- %.2fx for 8x the work, "
                        "constants were folded\n",
                        ep.providerKey.c_str(), tag, prevUs,
@@ -724,7 +721,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
         if (ladderDropEnds(rate, L.best, 8.0 * mean_us))
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 fell to %.0f%% of the best, and the next "
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 fell to %.0f%% of the best, and the next "
                        "size would take ~%.0f s a run, stopping\n",
                        ep.providerKey.c_str(), tag, (long long)D, 100.0 * rate / L.best,
                        8.0 * mean_us / 1.0e6);
@@ -732,7 +729,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
         if (++strikes >= kOnnxPlateauStrikes)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: plateau past %lld^3\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld^3\n",
                        ep.providerKey.c_str(), tag, (long long)L.bestDim);
           break;
         }
@@ -754,7 +751,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // wait, whatever the rate did.
       if (per_iter_us / layers > kMaxIterUs)
       {
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 measured %.1f s per multiply, "
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 measured %.1f s per multiply, "
                      "stopping\n",
                      ep.providerKey.c_str(), tag,
                      (long long)D, per_iter_us / layers / 1.0e6);
@@ -766,7 +763,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // it eight times as long.
       if (runCapUs > 0.0 && per_iter_us > runCapUs)
       {
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 x%d measured %.2f s a run, "
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d measured %.2f s a run, "
                      "past --max-time-ml-gpu (%.2f s), stopping\n",
                      ep.providerKey.c_str(), tag, (long long)D, layers,
                      per_iter_us / 1.0e6, runCapUs / 1.0e6);
@@ -779,7 +776,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // the prediction above; truncating it would discard a valid peak.
       if (D != startDim && createUs > kOnnxMaxCreateUs)
       {
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %lld^3 create %.1f s > %.1f s, stopping\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 create %.1f s > %.1f s, stopping\n",
                      ep.providerKey.c_str(), tag,
                      (long long)D, createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
         break;
@@ -802,7 +799,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (foldable && L.best > 0.0 && firstUs > 0.0 && lastDim > L.firstDim &&
         lastUs < firstUs * expectedGrowth / 64.0)
     {
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: %.1f us at %lld vs %.1f us at %lld -- "
+      XPUPEAK_VLOG("gemm[%s/%s]: %.1f us at %lld vs %.1f us at %lld -- "
                    "work does not scale, constants were folded\n",
                    ep.providerKey.c_str(), tag, firstUs,
                    (long long)L.firstDim, lastUs, (long long)lastDim);
@@ -825,7 +822,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // all the same 179 us, before this rule existed.
     if (foldable && L.best > 0.0 && rungs == 1 && !endedOnWork)
     {
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: one rung, ended on a compile-time gate; "
+      XPUPEAK_VLOG("gemm[%s/%s]: one rung, ended on a compile-time gate; "
                    "cannot rule out folding\n",
                    ep.providerKey.c_str(), tag);
       L.best = 0.0;
@@ -847,7 +844,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         !xpupeak::cancelRequested())
     {
       const int64_t squareDim = L.bestDim;
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: fell off past %lld-wide layers; trying "
+      XPUPEAK_VLOG("gemm[%s/%s]: fell off past %lld-wide layers; trying "
                    "%lld-wide layers with taller activations\n",
                    ep.providerKey.c_str(), tag, (long long)squareDim,
                    (long long)K);
@@ -873,7 +870,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             (uint64_t)(layers + 1) * layerOutputBytes(v, K, M));
         if (weightBytes > kProtobufCeiling || held > maxRungBytes())
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s needs %llu MB, past the memory "
+          XPUPEAK_VLOG("gemm[%s/%s]: %s needs %llu MB, past the memory "
                        "budget or protobuf's 2 GB, stopping\n",
                        ep.providerKey.c_str(), tag, size.c_str(),
                        (unsigned long long)(std::max(weightBytes, held) >> 20));
@@ -884,7 +881,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if ((runCapUs > 0.0 && predictedUs > runCapUs) ||
             predictedUs / layers > kMaxIterUs)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s would take ~%.2f s a run, "
+          XPUPEAK_VLOG("gemm[%s/%s]: %s would take ~%.2f s a run, "
                        "stopping\n",
                        ep.providerKey.c_str(), tag, size.c_str(),
                        predictedUs / 1.0e6);
@@ -894,7 +891,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             (M == 4 * squareDim) ? prevTallCreateUs : 2.0 * prevTallCreateUs;
         if (predictedCreateUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s predicted create %.1f s > %.1f s, "
+          XPUPEAK_VLOG("gemm[%s/%s]: %s predicted create %.1f s > %.1f s, "
                        "stopping\n",
                        ep.providerKey.c_str(), tag, size.c_str(),
                        predictedCreateUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
@@ -908,12 +905,12 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         const double createUs = std::chrono::duration<double, std::micro>(
                                     std::chrono::steady_clock::now() - createStart)
                                     .count();
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s x%d session create %.1f s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %s x%d session create %.1f s\n",
                      ep.providerKey.c_str(), tag, size.c_str(), layers,
                      createUs / 1.0e6);
         if (!g.session)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s x%d refused, stopping: %s\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d refused, stopping: %s\n",
                        ep.providerKey.c_str(), tag, size.c_str(), layers,
                        g.error.empty() ? "no reason given" : g.error.c_str());
           destroySetup(rt, g);
@@ -947,7 +944,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         destroySetup(rt, g);
         if (mean_us <= 0.0)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s x%d timed runs failed, stopping: "
+          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d timed runs failed, stopping: "
                        "%s\n",
                        ep.providerKey.c_str(), tag, size.c_str(), layers,
                        g.error.empty() ? "no reason given" : g.error.c_str());
@@ -956,7 +953,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // A wrong answer withholds the row, as it does at a square rung.
         if (!wrong.empty())
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s x%d, %s: %s\n",
+          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d, %s: %s\n",
                        ep.providerKey.c_str(), tag, size.c_str(), layers,
                        shapeNameFor(shape), wrong.c_str());
           L.best = 0.0;
@@ -970,7 +967,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (foldable && pr.probeUs > 0.0 &&
             mean_us - pr.probeUs < kFoldWorkFloor * pr.probeUs)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s took %.1f us against a %.1f us "
+          XPUPEAK_VLOG("gemm[%s/%s]: %s took %.1f us against a %.1f us "
                        "submission -- it computed nothing, stopping\n",
                        ep.providerKey.c_str(), tag, size.c_str(), mean_us,
                        pr.probeUs);
@@ -979,7 +976,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
         const double rate = ops * 1.0e6 / mean_us;
         predRate = ops / mean_us;
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s x%d -> %.3f\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %s x%d -> %.3f\n",
                      ep.providerKey.c_str(), tag, size.c_str(), layers, rate);
         if (rate > L.best * kOnnxPlateauGain)
         {
@@ -1007,7 +1004,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           // to the third figure, stopped there at 22.7.
           if (!climbing && !gained)
           {
-            XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s did not gain on %lld-wide "
+            XPUPEAK_VLOG("gemm[%s/%s]: %s did not gain on %lld-wide "
                          "layers, stopping\n",
                          ep.providerKey.c_str(), tag, size.c_str(),
                          (long long)squareDim);
@@ -1016,7 +1013,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           climbing = true;
           if (++tallStrikes >= kOnnxPlateauStrikes)
           {
-            XPUPEAK_VLOG("onnx-gemm[%s/%s]: plateau past %lld x %lld\n",
+            XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld x %lld\n",
                          ep.providerKey.c_str(), tag,
                          (long long)L.bestRows, (long long)K);
             break;
@@ -1027,7 +1024,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             (runCapUs > 0.0 && per_iter_us > runCapUs) ||
             createUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s x%d took %.2f s a run and %.1f s "
+          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d took %.2f s a run and %.1f s "
                        "to build, stopping\n",
                        ep.providerKey.c_str(), tag, size.c_str(), layers,
                        per_iter_us / 1.0e6, createUs / 1.0e6);
@@ -1083,7 +1080,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // checked before a ladder is built.
     if (const std::string wrong = wrongAnswer(rt, ep, v.label); !wrong.empty())
     {
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wrong.c_str());
+      XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wrong.c_str());
       test.skip(v.label, ResultStatus::Error, wrong, o);
       return;
     }
@@ -1105,7 +1102,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     else if (providerFolds && shapes.size() > 1 &&
              shapes.front() == OnnxLiveShape::ResultScaled)
     {
-      XPUPEAK_VLOG("onnx-gemm[%s/%s]: this provider folded an earlier row's "
+      XPUPEAK_VLOG("gemm[%s/%s]: this provider folded an earlier row's "
                    "resident product; starting at %s\n",
                    ep.providerKey.c_str(), v.label, shapeNameFor(shapes[1]));
       shapes.erase(shapes.begin());
@@ -1135,7 +1132,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // error.
       if (L.folded && shi + 1 < shapes.size())
       {
-        XPUPEAK_VLOG("onnx-gemm[%s/%s]: %s folded, retrying %s\n",
+        XPUPEAK_VLOG("gemm[%s/%s]: %s folded, retrying %s\n",
                      ep.providerKey.c_str(), v.label,
                      shapeNameFor(shapes[shi]), shapeNameFor(shapes[shi + 1]));
         continue;

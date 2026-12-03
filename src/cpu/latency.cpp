@@ -222,9 +222,7 @@ static double tlbChaseNs()
 int CpuPeak::runMemoryLatency(benchmark_config_t &cfg)
 {
   (void)cfg;
-  logger::TestSpec spec{
-      "memory_latency", "Memory latency (pointer-chase)", "s",
-      Category::Latency,
+  logger::TestSpec spec{"s",
       "How long the core waits for one memory read when it has nothing else "
       "to do -- each read's address comes from the previous read, so the "
       "hardware cannot start the next one early.",
