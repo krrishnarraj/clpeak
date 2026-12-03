@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+class JsonWriter;
 struct CliOptions;
 struct WebgpuRuntime;
 
@@ -212,6 +213,12 @@ public:
   int runKernelLatency(WebgpuDevice &dev, benchmark_config_t &cfg);
 
   static BackendInventory enumerate();
+
+  // The run's runtime setup -- --webgpu-lib -- before the first enumeration
+  // loads the runtime (BackendEntry::configure).
+  static void configure(const CliOptions &opts);
+  // webgpuRuntimeStatus() for the app's settings (BackendEntry::runtimeStatus).
+  static void writeRuntimeStatus(JsonWriter &w);
 
 private:
   float runKernel(WebgpuDevice &dev,

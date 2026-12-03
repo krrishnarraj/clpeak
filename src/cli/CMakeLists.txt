@@ -27,7 +27,3 @@ xpupeak_link_backends(xpupeak)
 
 target_include_directories(xpupeak PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../include)
 xpupeak_setup_version(xpupeak)
-# The configuration goes into every run document's `build` block: a debug
-# build's host-side work (model generation, reference arithmetic) runs
-# unoptimised, and a report from one should say so.
-target_compile_definitions(xpupeak PRIVATE XPUPEAK_BUILD_CONFIG="$<CONFIG>")

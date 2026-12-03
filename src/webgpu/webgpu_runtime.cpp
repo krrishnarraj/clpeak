@@ -4,6 +4,8 @@
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
 #include <common/dynlib.h>
+#include <common/json_writer.h>
+#include <common/options.h>
 
 #include <atomic>
 #include <mutex>
@@ -177,6 +179,28 @@ WebgpuRuntimeStatus webgpuRuntimeStatus()
     st.pendingPath = g_requested;
   }
   return st;
+}
+
+void WebgpuPeak::configure(const CliOptions &opts)
+{
+  if (!opts.webgpuLibPath.empty())
+    webgpuSetLibraryOverride(opts.webgpuLibPath);
+}
+
+void WebgpuPeak::writeRuntimeStatus(JsonWriter &w)
+{
+  const WebgpuRuntimeStatus st = webgpuRuntimeStatus();
+  w.boolean("available", st.available);
+  w.str("implementation", st.implementation);
+  w.str("version", st.version);
+  w.str("path", st.path);
+  w.str("error", st.error);
+  if (st.pending)
+  {
+    w.beginObject("pendingRuntime");
+    w.str("path", st.pendingPath);
+    w.endObject();
+  }
 }
 
 std::string webgpuLoadDiagnostic()

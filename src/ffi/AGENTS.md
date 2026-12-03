@@ -33,16 +33,17 @@ shared library / Apple framework.
   `app/lib/src/ffi/xpupeak_engine.dart`).  A vendor runtime beside the GUI
   toolkit and GL driver can break on what they load -- `engine.cpp` has the
   case.  Mobile calls the C ABI in-process
-- Backend run loop? → `xpupeak_ffi.cpp` (ports `src/cli/main.cpp`: both walk
-  the shared `backendRegistry()` so the catalog, the run and the CLI agree on
-  which backends exist and in what order; `RunDocument::append` merge,
-  centralized `-o` save — which also stamps `cancelled` so a partial run does
-  not read as a complete one). The `RunLog` is created before argv is parsed,
-  so a rejected argument is a `log` event like any other diagnostic; with `-o`
-  it streams the `<output>.log` sidecar the app adopts after a native crash,
-  and keeps the `<output>.partial.json` checkpoint `--resume` continues from
-  (`include/common/run_resume.h`, the same calls as the CLI) -- beside the
-  saved document too when the run was cancelled
+- Backend run loop? → `runBenchmarks()` (`src/common/run_host.cpp`), the run
+  the CLI drives too, over the shared `backendRegistry()`, so the catalog, the
+  run and the CLI agree on which backends exist and in what order; with `-o`
+  it saves the document -- which stamps `cancelled`, so a partial run does not
+  read as a complete one -- streams the `<output>.log` sidecar the app adopts
+  after a native crash, and keeps the `<output>.partial.json` checkpoint
+  `--resume` continues from (`include/common/run_resume.h`) -- beside the saved
+  document too when the run was cancelled.  `xpupeak_ffi.cpp` gives it the
+  bridge's `RunHost`: a `LoggerFfi` per backend, an entry between backends as a
+  `log` event, and a refusal -- an argv that does not parse among them -- as an
+  error `log` event (`refuseLaunch()`) before `done`
 - Diagnostics (`log` events, `--verbose`)? → `xpupeak_ffi.h` documents the
   event; the entry is the document's `LogEntry` verbatim. Vendor-relayed
   entries (ONNX Runtime's logger, a Vulkan messenger, a console capture) can
@@ -72,7 +73,7 @@ shared library / Apple framework.
 | File | Purpose |
 |------|---------|
 | `xpupeak_ffi.h` | `extern "C"` surface + event schema + `XPUPEAK_RUN_*` codes |
-| `xpupeak_ffi.cpp` | launch loop, catalog (linked, with its hardware), cancel, run-document assembly + save, the run's `RunLog` + sidecar, the `--verbose` inventory; a launch resolves `--devices` processor ids and writes `--annotate`'s annotations as the CLI does |
+| `xpupeak_ffi.cpp` | launch (argv parsed, then `runBenchmarks()` with the bridge's `RunHost`, then `done`), catalog (linked, with its hardware), cancel, the runtime setters, and the runtime statuses: one envelope by `JsonWriter` (`builtIn`, then the backend's `BackendEntry::runtimeStatus`, or `available` / `version` / `path` / `error` for a build without it) |
 | `launch.h` | `xpuPeakLaunch()`: `xpupeak_launch()` with a choice of whether to clear a pending cancel and pause (the engine does not) |
 | `engine.cpp` | `xpupeak_engine_main`: the desktop engine process's catalog / launch modes, events one JSON line per stdout line, cancel, pause and resume on stdin |
 | `engine_host.cpp` | `xpupeak-engine` executable: dlopens the library path the app passes and calls `xpupeak_engine_main`; beside the runner in every desktop bundle |
@@ -134,8 +135,10 @@ shared library / Apple framework.
 
 - If you change the C ABI or event schema → update `xpupeak_ffi.h` docs,
   `app/lib/src/ffi/xpupeak_bindings.dart` + `xpupeak_events.dart`, and this file.
-- If the run loop changes in `src/cli/main.cpp` → mirror it in
-  `xpupeak_ffi.cpp`.  A new backend needs nothing here -- the registry and
-  `src/common/cmake/backends.cmake` bring it into both binaries -- unless
-  it dlopens a runtime with options of its own, which take an
-  `#ifdef ENABLE_*` setup block and a status function here.
+- The run itself is `src/common/run_host.cpp`'s, shared with the CLI; only
+  the bridge's `RunHost` lives here.  A new backend needs nothing here -- the
+  registry and `src/common/cmake/backends.cmake` bring it into both binaries,
+  and its runtime's options and status come through its registry entry.  The
+  `#ifdef ENABLE_*` setters are the C ABI of the three runtimes the app's
+  Settings lets a person choose; another runtime gets one only if the app is
+  to offer that choice.

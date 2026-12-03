@@ -554,9 +554,9 @@ struct RunDocument {
 
 // ---- Helpers --------------------------------------------------------------
 
-// Current UTC time as ISO-8601 ("2026-08-29T14:03:11Z").  Both hosts (CLI and
-// the GUI bridge) stamp a run with this, so it lives next to the field it
-// fills rather than being written twice.
+// Current UTC time as ISO-8601 ("2026-08-29T14:03:11Z").  A run is stamped
+// with this (runBenchmarks(), run_host.h), and a resumed part's record too,
+// so it lives next to the field it fills.
 std::string isoTimestampUtc();
 
 // The same form back to seconds since the epoch; false when it is not one.

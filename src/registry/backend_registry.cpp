@@ -4,9 +4,11 @@
 // which backends exist or in what order they run.
 
 #include <common/backend_registry.h>
+#include <common/options.h>
 #include <common/peak.h>
 #include <algorithm>
 #include <type_traits>
+#include <utility>
 
 #ifdef ENABLE_OPENCL
 #include <opencl/cl_peak.h>
@@ -57,6 +59,30 @@ struct BuildSdk<P, std::void_t<decltype(P::buildSdk())>>
     static std::string get() { return P::buildSdk(); }
 };
 
+// A backend class's runtime options (P::configure()), or nothing to set.
+template <class P, class = void>
+struct Configure
+{
+    static void apply(const CliOptions &) {}
+};
+template <class P>
+struct Configure<P, std::void_t<decltype(P::configure(std::declval<const CliOptions &>()))>>
+{
+    static void apply(const CliOptions &opts) { P::configure(opts); }
+};
+
+// A backend class's runtime status (P::writeRuntimeStatus()), or none.
+template <class P, class = void>
+struct RuntimeStatus
+{
+    static constexpr void (*writer)(JsonWriter &) = nullptr;
+};
+template <class P>
+struct RuntimeStatus<P, std::void_t<decltype(P::writeRuntimeStatus(std::declval<JsonWriter &>()))>>
+{
+    static constexpr void (*writer)(JsonWriter &) = &P::writeRuntimeStatus;
+};
+
 // The class says which backend it is (P::kBackend); nothing is repeated here.
 template <class P>
 BackendEntry entry()
@@ -64,7 +90,9 @@ BackendEntry entry()
     return {P::kBackend,
             [] { return P::enumerate(); },
             []() -> std::unique_ptr<Peak> { return std::make_unique<P>(); },
-            [] { return BuildSdk<P>::get(); }};
+            [] { return BuildSdk<P>::get(); },
+            &Configure<P>::apply,
+            RuntimeStatus<P>::writer};
 }
 
 std::vector<BackendEntry> build()

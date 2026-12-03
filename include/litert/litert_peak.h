@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+class JsonWriter;
 struct CliOptions;
 struct LitertRuntime;
 
@@ -75,6 +76,12 @@ public:
   int runAll() override;
 
   static BackendInventory enumerate();
+
+  // The run's runtime setup -- --litert-lib, --litert-npu-dir -- before the
+  // first enumeration loads the runtime (BackendEntry::configure).
+  static void configure(const CliOptions &opts);
+  // litertRuntimeStatus() for the app's settings (BackendEntry::runtimeStatus).
+  static void writeRuntimeStatus(JsonWriter &w);
 
   // Per-benchmark entry points (one .cpp each, like the other backends).
   int runGemm(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg);
@@ -138,8 +145,8 @@ std::vector<litert_device_info_t> litertUsableDevices(
     std::vector<std::pair<litert_device_info_t, std::string>> *skipped = nullptr);
 
 // Choose which LiteRT library to load, ahead of the platform's conventional
-// names; empty clears the choice.  Backs `--litert-lib` and the FFI's
-// xpupeak_set_litert_library().  Re-declared here so the CLI and the FFI can
+// names; empty clears the choice.  Backs `--litert-lib` (LitertPeak::configure)
+// and the FFI's xpupeak_set_litert_library().  Re-declared here so the FFI can
 // set it without the backend's private loader header.  Between runs only.
 void litertSetLibraryOverride(const std::string &path);
 

@@ -16,8 +16,8 @@ class logger;
 
 // ── The run's diagnostic stream ────────────────────────────────────────────
 //
-// One RunLog per run, owned by the host (the CLI's main(), xpupeak_launch())
-// and alive for the whole of it.  It is the process's LogSink while it lives:
+// One RunLog per run, owned by the run both hosts drive (runBenchmarks(),
+// run_host.h) and alive for the whole of it.  It is the process's LogSink while it lives:
 // every xpupeak::logMessage() -- a XPUPEAK_VLOG line in a backend, a logger's
 // note(), a warning relayed from ONNX Runtime's logger, a line captured off
 // a muted console -- lands here, and from here on the document's `log`.

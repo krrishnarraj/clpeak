@@ -29,7 +29,7 @@
 namespace xpupeak {
 
 // The OS's thermal status is watched for as long as one lives: one per run,
-// beside KeepAwake, in the CLI's run loop and the GUI bridge's alike.
+// beside KeepAwake, in the run both hosts drive (runBenchmarks(), run_host.h).
 // Outside a run -- the device listing, the GUI's catalog -- the gate does
 // nothing.
 class ThermalWatch

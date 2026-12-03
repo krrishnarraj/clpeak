@@ -32,10 +32,9 @@ class RunCheckpoint;
 // (the same release, build, kernel and distribution, all of `system.os`):
 // another build can run other tests in another order, and the parts would
 // not be one run; another OS build can bring other drivers, and the file
-// names one.  Both hosts (src/cli/main.cpp,
-// src/ffi/xpupeak_ffi.cpp) go through these three calls in this order, and
-// take this part's `resumed` record from the checkpoint once it is over
-// (RunCheckpoint::partRecord).
+// names one.  The run both hosts drive (runBenchmarks(), run_host.h) goes
+// through these three calls in this order, and takes this part's `resumed`
+// record from the checkpoint once it is over (RunCheckpoint::partRecord).
 
 struct ResumePlan {
     std::string outputFile;           // the run's -o file, which this part writes

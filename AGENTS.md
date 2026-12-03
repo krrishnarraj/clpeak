@@ -29,10 +29,11 @@ own `CMakeLists.txt` that builds a static library (`peak_opencl`, etc.).
 The CLI entry point is `src/cli/main.cpp`. The Flutter GUI (`app/`) drives the
 same backends through the `xpupeak_ffi` C-ABI bridge (`src/ffi/`) -- on
 desktop from a `xpupeak-engine` process per catalog and run, never inside the
-GUI's own process. Both iterate
-the one backend registry (`src/registry/`), which is sorted by the `Backend`
-enum -- the single order that `--help`, `--list-devices`, the GUI catalog, a
-run and the result document all share.
+GUI's own process. Both run benchmarks through one function,
+`runBenchmarks()` (`include/common/run_host.h`), over the one backend
+registry (`src/registry/`), which is sorted by the `Backend` enum -- the
+single order that `--help`, `--list-devices`, the GUI catalog, a run and the
+result document all share.
 
 ## Directory Map
 
@@ -100,7 +101,7 @@ run and the result document all share.
 ## Quick Lookups
 
 - **Adding a new benchmark?** → the backend's `AGENTS.md` + `include/common/benchmark_enums.h` (a `Benchmark` names what is measured, never which backend; reuse one when the measurement exists elsewhere), its flag in `src/common/options.cpp` and its family row in `src/common/vocabulary.cpp`; its tests open under its `admit()`, which is what names their family in the file
-- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), an `entry<YourPeak>()` in `src/registry/backend_registry.cpp`, its name in the `foreach` of `src/common/cmake/backends.cmake`, and its kind in `backendKind()` / `backendPortable()` (`src/common/vocabulary.cpp`); in the root `CMakeLists.txt` its `XPUPEAK_ENABLE_*` option, `add_subdirectory()` and configure-summary lines; in its own CMakeLists, `ENABLE_*` on `peak_common` too, which `options.cpp`'s `XPUPEAK_BUILT_*` block reads for the table's built-in column. A dlopen'd runtime with options of its own (`--webgpu-lib`) also needs its `#ifdef ENABLE_*` setup in both hosts (`src/cli/main.cpp`, `src/ffi/xpupeak_ffi.cpp`) and an FFI status function. The help, the listing, `--devices` and both run loops need nothing else
+- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), an `entry<YourPeak>()` in `src/registry/backend_registry.cpp`, its name in the `foreach` of `src/common/cmake/backends.cmake`, and its kind in `backendKind()` / `backendPortable()` (`src/common/vocabulary.cpp`); in the root `CMakeLists.txt` its `XPUPEAK_ENABLE_*` option, `add_subdirectory()` and configure-summary lines; in its own CMakeLists, `ENABLE_*` on `peak_common` too, which `options.cpp`'s `XPUPEAK_BUILT_*` block reads for the table's built-in column. A dlopen'd runtime with options of its own (`--webgpu-lib`) sets them in a `static configure(const CliOptions &)` on its class, and says what loaded in a `static writeRuntimeStatus(JsonWriter &)`, which its registry entry finds. The CLI, the GUI bridge, the help, the listing and `--devices` need nothing else
 - **Classifying or explaining a test?** → `include/common/AGENTS.md`
   § What a backend authors at `beginTest()` (shape, axis, variant, prose)
 - **Result output format?** → `docs/format-v4.md` (the schema, and the *Compatibility* rules every change to it follows) + `include/common/run_document.h`; its words — data types, dim keys, vendors, kinds, families — are `include/common/vocabulary.h`, and the headline catalog is `app/assets/measures.json`

@@ -23,8 +23,6 @@ set_target_properties(xpupeak_ffi PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
-# See src/cli/CMakeLists.txt: the run document records the configuration.
-target_compile_definitions(xpupeak_ffi PRIVATE XPUPEAK_BUILD_CONFIG="$<CONFIG>")
 if(NOT ANDROID)
     # Place the library at the build root for easy discovery (xpupeak-gui,
     # XPUPEAK_FFI_PATH dev override).  Android keeps CMake defaults so the

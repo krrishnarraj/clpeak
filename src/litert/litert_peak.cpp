@@ -9,6 +9,7 @@
 #include <common/console_mute.h>
 #include <common/dynlib.h>
 #include <common/hardware_link.h>
+#include <common/json_writer.h>
 #include <common/options.h>
 #include <common/vocabulary.h>
 
@@ -497,6 +498,29 @@ LitertRuntimeStatus litertRuntimeStatus()
   }
   st.pending = litertPendingLibrary(st.pendingPath);
   return st;
+}
+
+void LitertPeak::configure(const CliOptions &opts)
+{
+  if (!opts.litertLibPath.empty())
+    litertSetLibraryOverride(opts.litertLibPath);
+  if (!opts.litertNpuDir.empty())
+    litertSetNpuDirOverride(opts.litertNpuDir);
+}
+
+void LitertPeak::writeRuntimeStatus(JsonWriter &w)
+{
+  const LitertRuntimeStatus st = litertRuntimeStatus();
+  w.boolean("available", st.available);
+  w.str("version", st.version);
+  w.str("path", st.path);
+  w.str("error", st.error);
+  if (st.pending)
+  {
+    w.beginObject("pendingRuntime");
+    w.str("path", st.pendingPath);
+    w.endObject();
+  }
 }
 
 // A library chosen after this one loaded: asked for and not loaded, which

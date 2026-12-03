@@ -165,8 +165,9 @@ enum class LinkHost {
 };
 
 // Link a run's document: replaces `packages` and `processors`, and sets
-// every device's `processor` and `link`.  Both hosts call it once, after the
-// last backend and before the document is saved; a resumed run's devices
+// every device's `processor` and `link`.  The run calls it once
+// (runBenchmarks(), run_host.h), after the last backend and before the
+// document is saved; a resumed run's devices
 // are linked with the ones the parts before measured, from their tokens.
 void linkHardware(RunDocument &doc, LinkHost host = LinkHost::Probe);
 

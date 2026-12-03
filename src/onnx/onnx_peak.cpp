@@ -10,6 +10,7 @@
 
 #include <common/coreml_cache.h>
 #include <common/hardware_link.h>
+#include <common/json_writer.h>
 #include <common/options.h>
 
 #include <algorithm>
@@ -309,6 +310,64 @@ OnnxRuntimeStatus onnxRuntimeStatus()
     st.pendingWinmlPath = pending.winmlPath;
   }
   return st;
+}
+
+void OnnxPeak::configure(const CliOptions &opts)
+{
+  if (!opts.onnxLibPath.empty())
+    onnxSetLibraryOverride(opts.onnxLibPath);
+  // Plugin providers register on the runtime's environment, which the
+  // first enumeration creates: the set has to be in place before it.
+  if (!opts.onnxEpLibraries.empty())
+  {
+    std::vector<OnnxEpLibrary> libs;
+    for (const auto &e : opts.onnxEpLibraries)
+      libs.push_back({e.first, e.second, true});
+    onnxSetEpLibraries(std::move(libs));
+  }
+  if (opts.onnxWinml)
+    onnxSetWinml(true, opts.onnxWinmlPath);
+}
+
+void OnnxPeak::writeRuntimeStatus(JsonWriter &w)
+{
+  const OnnxRuntimeStatus st = onnxRuntimeStatus();
+  w.boolean("available", st.available);
+  w.boolean("linkedIn", st.linkedIn);
+  w.str("version", st.version);
+  w.str("path", st.path);
+  w.str("error", st.error);
+  w.beginArray("epLibraries");
+  for (const OnnxEpLibraryStatus &e : st.epLibraries)
+  {
+    w.beginObject();
+    w.str("name", e.lib.name);
+    w.str("path", e.lib.path);
+    w.boolean("named", e.lib.named);
+    w.boolean("registered", e.registered);
+    w.str("error", e.error);
+    w.beginArray("replaces");
+    for (const std::string &r : e.replaces)
+      w.rawString(r);
+    w.endArray();
+    w.endObject();
+  }
+  w.endArray();
+  w.beginObject("winml");
+  w.boolean("enabled", st.winmlEnabled);
+  w.str("path", st.winmlPath);
+  w.str("error", st.winmlError);
+  w.endObject();
+  if (st.pending)
+  {
+    w.beginObject("pendingRuntime");
+    w.str("path", st.pendingLibrary);
+    w.beginObject("winml");
+    w.boolean("enabled", st.pendingWinml);
+    w.str("path", st.pendingWinmlPath);
+    w.endObject();
+    w.endObject();
+  }
 }
 
 // A number from a provider's metadata: decimal, or hex with "0x".

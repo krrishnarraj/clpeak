@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+class JsonWriter;
 struct CliOptions;
 struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
@@ -176,6 +177,12 @@ public:
 
   static BackendInventory enumerate();
 
+  // The run's runtime setup -- --onnx-lib, --onnx-ep, --onnx-winml -- before
+  // the first enumeration loads the runtime (BackendEntry::configure).
+  static void configure(const CliOptions &opts);
+  // onnxRuntimeStatus() for the app's settings (BackendEntry::runtimeStatus).
+  static void writeRuntimeStatus(JsonWriter &w);
+
   // Per-benchmark entry points (one .cpp each, like the other backends).
   int runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
               benchmark_config_t &cfg);
@@ -239,9 +246,9 @@ std::vector<onnx_ep_info_t> onnxUsableEps(
 
 // Choose which onnxruntime library to load, ahead of the platform's
 // conventional names; empty clears the choice.  Backs
-// `--onnx-lib` and the FFI's xpupeak_set_onnx_library().  Re-declared here so
-// the CLI and the FFI can set it without reaching into the backend's private
-// loader header (and its ONNX Runtime include).  Details, including why a
+// `--onnx-lib` (OnnxPeak::configure) and the FFI's xpupeak_set_onnx_library().
+// Re-declared here so the FFI can set it without reaching into the backend's
+// private loader header (and its ONNX Runtime include).  Details, including why a
 // choice made after a runtime has loaded waits for the next start:
 // src/onnx/onnx_runtime.h.
 void onnxSetLibraryOverride(const std::string &path);

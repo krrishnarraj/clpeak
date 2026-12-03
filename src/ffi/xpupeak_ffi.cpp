@@ -6,36 +6,31 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/json_writer.h>
-#include <common/coreml_cache.h>
 #include <common/options.h>
-#include <common/peak.h>
 #include <common/host_info.h>
-#include <common/keep_awake.h>
 #include <common/screen_hold.h>
-#include <common/thermal.h>
-#include <common/run_checkpoint.h>
 #include <common/run_document.h>
+#include <common/run_host.h>
 #include <common/run_log.h>
-#include <common/run_resume.h>
-#include <common/console_mute.h>
-#include <common/hardware_link.h>
 #include <version.h>
 
+// The setters of the three runtimes the app lets a person choose.
 #ifdef ENABLE_ONNX
-#include <onnx/onnx_peak.h>  // onnxSetLibraryOverride / onnxRuntimeStatus
+#include <onnx/onnx_peak.h>  // onnxSetLibraryOverride, onnxSetEpLibraries, onnxSetWinml
 #endif
 #ifdef ENABLE_LITERT
-#include <litert/litert_peak.h>  // litertSetLibraryOverride / litertRuntimeStatus
+#include <litert/litert_peak.h>  // litertSetLibraryOverride, litertSetNpuDirOverride, ...
 #endif
 #ifdef ENABLE_WEBGPU
-#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride / webgpuRuntimeStatus
+#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride
 #endif
 
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -64,6 +59,18 @@ void emitLogEntry(XpuPeakEventCallback cb, void *userData, const LogEntry &entry
     ffiEmitJson(cb, userData, ffiEventToJson(e));
 }
 
+// Why a launch cannot start (an argv that does not parse, a --resume that
+// cannot continue, a --devices processor id that names nothing), as the
+// `log` event any error is: through a RunLog of its own, since the run's is
+// made only once the run starts.
+void refuseLaunch(XpuPeakEventCallback cb, void *userData, const std::string &why)
+{
+    RunDocument doc;
+    RunLog runLog(doc);
+    runLog.setFallbackRenderer([&](const LogEntry &e) { emitLogEntry(cb, userData, e); });
+    xpupeak::logMessage(xpupeak::LogLevel::Error, "", why);
+}
+
 // `durationS` is the saved document's `duration_s`, negative when there is
 // none: for a resumed run only the native side knows the parts' time.
 void emitDone(XpuPeakEventCallback cb, void *userData, int status, bool cancelled,
@@ -88,20 +95,30 @@ const char *xpupeak_version(void)
 namespace
 {
 
-// Every backend `on` says, in registry order, vendor stderr muted.
-template <class On>
-std::vector<BackendInventory> enumerateBackends(On on)
+// The status of a runtime the app lets a person choose: its backend's
+// (BackendEntry::runtimeStatus) after `builtIn`, or in a build without the
+// backend, the same envelope saying so.
+char *copyRuntimeStatus(Backend b)
 {
-    std::vector<BackendInventory> inv;
+    const BackendEntry *entry = nullptr;
     for (const auto &be : backendRegistry())
-        if (on(be.id))
-        {
-            xpupeak::ScopedConsoleMute mute(
-                xpupeak::ScopedConsoleMute::Capture::Verbose, {},
-                /*stderrOnly=*/true);
-            inv.push_back(be.enumerate());
-        }
-    return inv;
+        if (be.id == b)
+            entry = &be;
+    std::ostringstream out;
+    JsonWriter w(out, /*compact=*/true);
+    w.beginObject();
+    w.boolean("builtIn", entry != nullptr);
+    if (entry && entry->runtimeStatus)
+        entry->runtimeStatus(w);
+    else
+    {
+        w.boolean("available", false);
+        w.str("version", "");
+        w.str("path", "");
+        w.str("error", std::string(backendInfo(b).name) + " backend not built in");
+    }
+    w.endObject();
+    return copyString(out.str());
 }
 
 } // namespace
@@ -122,53 +139,7 @@ void xpupeak_free_string(char *s)
 
 char *xpupeak_copy_onnx_status_json(void)
 {
-#ifdef ENABLE_ONNX
-    const OnnxRuntimeStatus st = onnxRuntimeStatus();
-    std::string json = "{\"available\":";
-    json += st.available ? "true" : "false";
-    json += ",\"linkedIn\":";
-    json += st.linkedIn ? "true" : "false";
-    json += ",\"version\":\"" + jsonEscape(st.version) + "\"";
-    json += ",\"path\":\"" + jsonEscape(st.path) + "\"";
-    json += ",\"error\":\"" + jsonEscape(st.error) + "\"";
-    json += ",\"epLibraries\":[";
-    for (size_t i = 0; i < st.epLibraries.size(); i++)
-    {
-        const OnnxEpLibraryStatus &e = st.epLibraries[i];
-        if (i) json += ",";
-        json += "{\"name\":\"" + jsonEscape(e.lib.name) + "\"";
-        json += ",\"path\":\"" + jsonEscape(e.lib.path) + "\"";
-        json += ",\"named\":";
-        json += e.lib.named ? "true" : "false";
-        json += ",\"registered\":";
-        json += e.registered ? "true" : "false";
-        json += ",\"error\":\"" + jsonEscape(e.error) + "\"";
-        json += ",\"replaces\":[";
-        for (size_t k = 0; k < e.replaces.size(); k++)
-            json += (k ? ",\"" : "\"") + jsonEscape(e.replaces[k]) + "\"";
-        json += "]}";
-    }
-    json += "]";
-    json += ",\"winml\":{\"enabled\":";
-    json += st.winmlEnabled ? "true" : "false";
-    json += ",\"path\":\"" + jsonEscape(st.winmlPath) + "\"";
-    json += ",\"error\":\"" + jsonEscape(st.winmlError) + "\"}";
-    if (st.pending)
-    {
-        json += ",\"pendingRuntime\":{\"path\":\"" + jsonEscape(st.pendingLibrary) + "\"";
-        json += ",\"winml\":{\"enabled\":";
-        json += st.pendingWinml ? "true" : "false";
-        json += ",\"path\":\"" + jsonEscape(st.pendingWinmlPath) + "\"}}";
-    }
-    json += "}";
-    return copyString(json);
-#else
-    return copyString(
-        "{\"available\":false,\"linkedIn\":false,\"version\":\"\","
-        "\"path\":\"\",\"error\":\"ONNX backend not built in\","
-        "\"epLibraries\":[],\"winml\":{\"enabled\":false,\"path\":\"\","
-        "\"error\":\"\"}}");
-#endif
+    return copyRuntimeStatus(Backend::Onnx);
 }
 
 void xpupeak_set_onnx_library(const char *path)
@@ -227,22 +198,7 @@ void xpupeak_set_onnx_winml(int enabled, const char *path)
 
 char *xpupeak_copy_litert_status_json(void)
 {
-#ifdef ENABLE_LITERT
-    const LitertRuntimeStatus st = litertRuntimeStatus();
-    std::string json = "{\"available\":";
-    json += st.available ? "true" : "false";
-    json += ",\"version\":\"" + jsonEscape(st.version) + "\"";
-    json += ",\"path\":\"" + jsonEscape(st.path) + "\"";
-    json += ",\"error\":\"" + jsonEscape(st.error) + "\"";
-    if (st.pending)
-        json += ",\"pendingRuntime\":{\"path\":\"" + jsonEscape(st.pendingPath) + "\"}";
-    json += "}";
-    return copyString(json);
-#else
-    return copyString(
-        "{\"available\":false,\"version\":\"\",\"path\":\"\","
-        "\"error\":\"LiteRT backend not built in\"}");
-#endif
+    return copyRuntimeStatus(Backend::Litert);
 }
 
 void xpupeak_set_litert_library(const char *path)
@@ -256,23 +212,7 @@ void xpupeak_set_litert_library(const char *path)
 
 char *xpupeak_copy_webgpu_status_json(void)
 {
-#ifdef ENABLE_WEBGPU
-    const WebgpuRuntimeStatus st = webgpuRuntimeStatus();
-    std::string json = "{\"builtIn\":true,\"available\":";
-    json += st.available ? "true" : "false";
-    json += ",\"implementation\":\"" + jsonEscape(st.implementation) + "\"";
-    json += ",\"version\":\"" + jsonEscape(st.version) + "\"";
-    json += ",\"path\":\"" + jsonEscape(st.path) + "\"";
-    json += ",\"error\":\"" + jsonEscape(st.error) + "\"";
-    if (st.pending)
-        json += ",\"pendingRuntime\":{\"path\":\"" + jsonEscape(st.pendingPath) + "\"}";
-    json += "}";
-    return copyString(json);
-#else
-    return copyString(
-        "{\"builtIn\":false,\"available\":false,\"implementation\":\"\","
-        "\"version\":\"\",\"path\":\"\",\"error\":\"WebGPU backend not built in\"}");
-#endif
+    return copyRuntimeStatus(Backend::WebGPU);
 }
 
 void xpupeak_set_webgpu_library(const char *path)
@@ -346,210 +286,33 @@ int xpuPeakLaunch(int argc, const char **argv, XpuPeakEventCallback on_event,
     for (int i = 0; i < argc; i++)
         mutableArgv.push_back(const_cast<char *>(argv[i]));
 
-    // The run's diagnostic stream, live before the arguments are even parsed
-    // so a rejected argv is on it too.  Entries a backend's logger records
-    // reach the GUI through that logger; the rest through this fallback, as
-    // the same `log` event.
-    RunDocument   combined;
-    RunLog        runLog(combined);
-    RunCheckpoint checkpoint(combined);
-    runLog.setFallbackRenderer([&](const LogEntry &e) {
-        emitLogEntry(on_event, user_data, e);
-    });
+    // The run (include/common/run_host.h), as events: a backend's results
+    // through its LoggerFfi, an entry recorded between backends as the same
+    // `log` event a logger would have sent.
+    RunHost host;
+    host.makeLogger = [&](bool mirror) -> std::unique_ptr<logger> {
+        return std::make_unique<LoggerFfi>(on_event, user_data, mirror);
+    };
+    host.renderLog = [&](const LogEntry &e) { emitLogEntry(on_event, user_data, e); };
+    host.refuse = [&](const std::string &why) { refuseLaunch(on_event, user_data, why); };
 
     CliOptions opts;
     std::string parseError;
+    std::optional<int> status;
+    RunDocument doc;
     if (!parseCliOptionsNoExit(argc, mutableArgv.data(), opts, parseError))
-    {
-        xpupeak::logMessage(xpupeak::LogLevel::Error, "", parseError);
-        emitDone(on_event, user_data, XPUPEAK_RUN_BAD_ARGS, false);
-        g_running.store(false);
-        return XPUPEAK_RUN_BAD_ARGS;
-    }
-
-    // --resume: the interrupted run's own options, from its checkpoint, less
-    // what it finished (include/common/run_resume.h).
-    ResumePlan resume;
-    const bool resuming = !opts.resumeFile.empty();
-    if (resuming)
-    {
-        CliOptions resumed;
-        std::string error;
-        if (!loadResumePlan(opts.resumeFile, resume, error) ||
-            !resumeOptions(resume, opts, resumed, error))
-        {
-            xpupeak::logMessage(xpupeak::LogLevel::Error, "", error);
-            emitDone(on_event, user_data, XPUPEAK_RUN_BAD_ARGS, false);
-            g_running.store(false);
-            return XPUPEAK_RUN_BAD_ARGS;
-        }
-        opts = std::move(resumed);
-    }
-
-    xpupeak::setVerbose(opts.verbose);
-#ifdef ENABLE_ONNX
-    if (!opts.onnxLibPath.empty())
-        onnxSetLibraryOverride(opts.onnxLibPath);
-    // Plugin providers register on the runtime's environment, which the
-    // first enumeration creates: the set has to be in place before it.
-    if (!opts.onnxEpLibraries.empty())
-    {
-        std::vector<OnnxEpLibrary> libs;
-        for (const auto &e : opts.onnxEpLibraries)
-            libs.push_back({e.first, e.second, true});
-        onnxSetEpLibraries(std::move(libs));
-    }
-    if (opts.onnxWinml)
-        onnxSetWinml(true, opts.onnxWinmlPath);
-#endif
-#ifdef ENABLE_LITERT
-    if (!opts.litertLibPath.empty())
-        litertSetLibraryOverride(opts.litertLibPath);
-    if (!opts.litertNpuDir.empty())
-        litertSetNpuDirOverride(opts.litertNpuDir);
-#endif
-#ifdef ENABLE_WEBGPU
-    if (!opts.webgpuLibPath.empty())
-        webgpuSetLibraryOverride(opts.webgpuLibPath);
-#endif
-
-    // --devices gpu0: every device on that processor, as the CLI resolves it
-    // -- from a listing of the backends the flags leave on.
-    if (!opts.deviceProcessors.empty())
-    {
-        std::vector<BackendInventory> inv = enumerateBackends(
-            [&](Backend b) { return opts.enabledBackends.test(static_cast<size_t>(b)); });
-        const InventoryHardware hw = linkInventory(inv);
-        std::string error;
-        if (!resolveProcessorSelectors(inv, hw, opts, error))
-        {
-            xpupeak::logMessage(xpupeak::LogLevel::Error, "", "xpupeak: " + error);
-            emitDone(on_event, user_data, XPUPEAK_RUN_BAD_ARGS, false);
-            g_running.store(false);
-            return XPUPEAK_RUN_BAD_ARGS;
-        }
-    }
-
-    if (resuming)
-    {
-        // The parts before: their meta, devices, log and progress.
-        seedResume(resume, opts, combined, runLog, checkpoint);
-    }
+        host.refuse(parseError);
     else
-    {
-        combined.meta.generator     = {RESULT_GENERATOR_NAME, XPUPEAK_VERSION_STR};
-        combined.meta.generatedAt   = isoTimestampUtc();
-        combined.meta.runId         = newRunId();
-        combined.meta.evidenceKey   = newEvidenceKey();
-        for (const auto &be : backendRegistry())
-        {
-            BuildBackend built = buildBackendFor(be.id);
-            built.sdk = be.sdk();
-            combined.meta.build.backends.push_back(std::move(built));
-        }
-#ifdef XPUPEAK_BUILD_CONFIG
-        combined.meta.build.config = XPUPEAK_BUILD_CONFIG;
-#endif
-        combined.meta.system        = probeSystem();
-        combined.meta.conditions    = probeConditions();
-        combined.meta.invocation    = invocationFrom(opts, argc, mutableArgv.data());
-        combined.meta.annotations   = opts.annotations;   // --annotate, as in the CLI
-    }
-    // The sidecar: every entry on disk as it happens, for the native crash
-    // the document never gets written after.  The app adopts one left behind
-    // on its next launch (app/lib/src/services/run_history_store.dart).  And
-    // the checkpoint of what finished, which a run left behind continues
-    // from (include/common/run_checkpoint.h).
-    if (opts.enableOutput)
-    {
-        runLog.openSidecar(opts.outputFile, /*append=*/resuming && resume.sidecarFound);
-        checkpoint.open(opts.outputFile);
-    }
-    int status = 0;
+        status = runBenchmarks(host, opts, argc, mutableArgv.data(), doc);
 
-    for (Backend b : opts.requestedButNotBuilt())
-        XPUPEAK_LOG(Warning, "xpupeak: the %s backend is not in this build",
-                    backendInfo(b).name);
-
-    // --verbose: the catalog as the run saw it, in the file.  Already
-    // enumerated once for the run screen, so the memoised probes make this
-    // cheap here, unlike in the CLI.
-    if (opts.verbose && opts.enableOutput)
-        for (const auto &be : backendRegistry())
-            if (opts.backendEnabled(be.id))
-            {
-                xpupeak::ScopedConsoleMute mute(
-                    xpupeak::ScopedConsoleMute::Capture::Verbose, {},
-                    /*stderrOnly=*/true);
-                combined.inventory.push_back(be.enumerate());
-            }
-
-    // Held until the launch returns, as in the CLI.  The desktop app holds
-    // nothing else, and a window being open does not count as activity to
-    // any OS idle timer; on Android and iOS it is a no-op and the app keeps
-    // the screen on itself (include/common/keep_awake.h).
-    xpupeak::KeepAwake keepAwake;
-    // And paused while the OS says the device is too hot (thermal.h) --
-    // on a phone, where it matters.
-    xpupeak::ThermalWatch thermalWatch;
-
-    for (const auto &be : backendRegistry())
-    {
-        if (!opts.backendEnabled(be.id) || xpupeak::cancelRequested())
-            continue;
-        // Finished by the part of the run this one resumes.
-        if (opts.resume.backendsDone.test(static_cast<size_t>(be.id)))
-            continue;
-
-        auto peak = be.create();
-        // --verbose with -o: the base logger mirrors the metric rows onto the
-        // document's log beside the backend/device/test headers it always
-        // records, so a GUI-saved file reads as the run looked live.  The
-        // sidecar gets them either way.
-        const bool mirror = opts.verbose && opts.enableOutput;
-        peak->log.reset(new LoggerFfi(on_event, user_data, mirror));
-        peak->applyOptions(opts);
-        status |= peak->runAll();
-        combined.append(peak->log->doc);
-        // Backstop for Core ML's compile cache, as in the CLI (see
-        // include/common/coreml_cache.h); the app's own cache directory on
-        // iOS and macOS is where it lands.
-        xpupeak::purgeCoreMLCompileCache();
-    }
-
-    // Every device onto the processor it is a view of, before the file is
-    // written, as in the CLI (include/common/hardware_link.h).
-    xpupeak::linkHardware(combined);
-
-    bool cancelled = xpupeak::cancelRequested();
-
-    combined.meta.cancelled = cancelled;
-    combined.meta.durationS = checkpoint.runningS();
-    finishConditions(combined.meta.conditions);
-    if (resuming)
-        combined.meta.resumed.push_back(checkpoint.partRecord(combined));
-    runLog.finish();
-
-    // Centralized file dump, exactly like the CLI — also runs after a
-    // cancellation so partial results get persisted.  The `cancelled` flag is
-    // what tells a reader those results are partial: without it, every test
-    // the run never reached looks like hardware that lacks the feature.  The
-    // sidecar goes once the document is safely written, and stays if it is
-    // not.
-    if (opts.enableOutput)
-    {
-        const bool saved = saveRunJson(combined, opts.outputFile);
-        runLog.closeSidecar(/*remove=*/saved);
-        // A cancelled run keeps its checkpoint, so it can still be continued
-        // (--resume): what it saved is its result until then.
-        checkpoint.close(/*remove=*/saved && !cancelled);
-        if (!saved)
-            status |= 1;
-    }
-
-    int result = cancelled ? XPUPEAK_RUN_CANCELLED : status;
-
-    emitDone(on_event, user_data, result, cancelled, combined.meta.durationS);
+    // A run that started ends `cancelled` when a cancel cut it short; its
+    // partial results are saved (-o) all the same.
+    const bool cancelled = status && doc.meta.cancelled;
+    const int result = !status ? XPUPEAK_RUN_BAD_ARGS
+                       : cancelled ? XPUPEAK_RUN_CANCELLED
+                                   : *status;
+    emitDone(on_event, user_data, result, cancelled,
+             status ? doc.meta.durationS : -1.0);
     g_running.store(false);
     return result;
 }

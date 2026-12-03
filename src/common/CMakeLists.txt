@@ -18,6 +18,7 @@ add_library(peak_common STATIC
     run_compare.cpp
     run_document.cpp
     run_log.cpp
+    run_host.cpp
     run_resume.cpp
     screen_hold.cpp
     thermal.cpp
@@ -102,3 +103,7 @@ endif()
 # include of cmake/version.cmake (the root CMakeLists.txt and the Android and
 # iOS superprojects each include it before adding this directory)
 xpupeak_setup_version(peak_common)
+# The configuration goes into every run document's `build` block
+# (run_host.cpp): a debug build's host-side work (model generation,
+# reference arithmetic) runs unoptimised, and a report from one should say so.
+target_compile_definitions(peak_common PRIVATE XPUPEAK_BUILD_CONFIG="$<CONFIG>")

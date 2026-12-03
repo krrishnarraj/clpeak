@@ -4,7 +4,7 @@
 #include <memory>
 
 // Holds the machine out of idle sleep for as long as it lives: one per run,
-// in the CLI's run loop and in the GUI bridge's alike.
+// held by the run both hosts drive (runBenchmarks(), run_host.h).
 //
 // A run is minutes to hours of compute with no keyboard or mouse input, which
 // is exactly what an OS idle timer waits for -- none of them counts CPU or GPU

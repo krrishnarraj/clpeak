@@ -84,8 +84,15 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_ep_libraries(const char *spec);
 // everywhere; off Windows the status reports the catalog as unavailable.
 XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_winml(int enabled, const char *path);
 
+// The three runtime statuses below share one envelope: `builtIn` (the build
+// has the backend), `available`, `version`, `path`, `error` (why nothing
+// loaded) and, when a choice waits for the next start, `pendingRuntime`
+// {"path":str, ...}; then the runtime's own keys.  Without the backend each
+// is {"builtIn":false,"available":false,"version":"","path":"",
+// "error":"<backend> backend not built in"}.
+//
 // State of the ONNX Runtime, for a settings screen to report back with:
-//   {"available":bool,"linkedIn":bool,"version":str,"path":str,"error":str,
+//   {"builtIn":true,"available":bool,"linkedIn":bool,"version":str,"path":str,"error":str,
 //    "epLibraries":[{"name":str,"path":str,"named":bool,"registered":bool,
 //                    "error":str,"replaces":[str]}],
 //    "winml":{"enabled":bool,"path":str,"error":str},
@@ -106,7 +113,6 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_winml(int enabled, const char *path);
 // `pendingRuntime`, present only then, is a setup chosen after the runtime
 // loaded (see xpupeak_set_onnx_library), which loads at the next start: the
 // library (`path`, empty = the default search) and the catalog.
-// {"available":false,"error":"ONNX backend not built in"} without one.
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_onnx_status_json(void);
 
 // The same two entry points for LiteRT: which libLiteRt to load (absolute
@@ -132,13 +138,12 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_litert_npu_dir(const char *dir);
 XPUPEAK_FFI_EXPORT void xpupeak_set_litert_npu_stage_dir(const char *dir);
 
 // State of the LiteRT runtime, for a settings screen:
-//   {"available":bool,"version":str,"path":str,"error":str,
+//   {"builtIn":true,"available":bool,"version":str,"path":str,"error":str,
 //    "pendingRuntime"?:{"path":str}}
 // `version` is the ABI version this build was compiled against -- LiteRT
 // exposes no runtime version string.  `pendingRuntime`, present only then,
 // is a library chosen after one loaded, which loads at the next start
-// (`path` empty = the default search).  {"available":false,"error":"LiteRT
-// backend not built in"} without the backend.
+// (`path` empty = the default search).
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_litert_status_json(void);
 
 // The same for WebGPU: which webgpu.h implementation to load (absolute path,
@@ -154,8 +159,8 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_webgpu_library(const char *path);
 // `implementation` and `version` are what the library says of itself
 // ("wgpu-native", "29.0.1.1"), empty where it says nothing -- webgpu.h has
 // no query for either.  `pendingRuntime` as for LiteRT.  Without the
-// backend, {"builtIn":false,"available":false,"error":"WebGPU backend not
-// built in"}, which a settings screen reads as nothing to offer.
+// backend, `builtIn` false, which a settings screen reads as nothing to
+// offer.
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_webgpu_status_json(void);
 
 // ---- Event stream -------------------------------------------------------------
