@@ -212,8 +212,9 @@ method is shaped that way belongs in a comment beside the code, not in the
 row, and a row never repeats its test's description.
 
 Authoring natively, next to the measurement, is what makes this work at all:
-CPU tags are ISA-slugged at runtime, so no static table keyed by tag could
-cover them, and the same tag means different things across backends.
+what a row measured is often known only at run time (which ISA's kernel ran,
+which form won a race), so no static table could cover it, and the same test
+means different things across backends.
 
 The strings travel on the document (`TestResult::description`,
 `MetricResult::description`), so the dump round-trips them and a reopened file

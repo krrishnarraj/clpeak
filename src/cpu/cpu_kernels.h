@@ -59,7 +59,10 @@ struct CpuFeatures {
   bool aes = false, sha256 = false, sha512 = false, crc32 = false;
   bool vaes = false;
   // x86 binary translated on an ARM64 host (Windows Prism, Apple Rosetta 2,
-  // Linux qemu-user).  Informational: the device header names the translation.
+  // Linux qemu-user).  Informational: every x86 row still runs, and a guest
+  // row above the native NEON one points at a latency-bound native kernel.
+  // The document records translation as `system.translated`, from its own
+  // probe (src/common/host_info.cpp).
   bool emulatedX86OnArm = false;
 };
 

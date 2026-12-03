@@ -64,9 +64,9 @@ static inline uint64_t xgetbv0()
 
 // x86 binary translated on an ARM64 host (Windows Prism, Apple Rosetta 2,
 // Linux qemu-user/binfmt).  Guest CPUID describes the translator's virtual CPU
-// ("Virtual CPU", AuthenticAMD under Prism), so the device header names the
-// translation: every x86 row is then a reading of translated code on an ARM
-// core, not of the x86 part CPUID claims.  This file only builds it for x86,
+// ("Virtual CPU", AuthenticAMD under Prism): every x86 row is then a reading
+// of translated code on an ARM core, not of the x86 part CPUID claims (the
+// document's `system.translated`, from its own probe).  This file only builds it for x86,
 // so an ARM64 host is by itself proof of translation.
 //
 //   - Windows Prism: x64 emulation is NOT WOW64 -- IsWow64Process2 reports the

@@ -488,6 +488,10 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
             "Reading one large array straight through, start to end.", dim::Op::Read);
   }
   {
+    // libc memcpy on purpose, unlike the cache rows' kernels: these arrays are
+    // far out of cache, so its switch to non-temporal stores bypasses nothing
+    // this row measures.  Copy can come out above the read row (an M1 Pro's
+    // does): that is the memory system, not a sizing bug.
     Workload body = [&](int tid, uint64_t iters)
     {
       size_t lo, hi;
@@ -501,6 +505,9 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
             "every element.", dim::Op::Copy);
   }
   {
+    // This loop vectorises on arm64 and x86.  Triad reads below copy
+    // everywhere, and furthest below on Windows, where the gap tracks
+    // page-size/TLB pressure over three concurrent streams, not codegen.
     const float s = 1.5f;
     Workload body = [&](int tid, uint64_t iters)
     {
