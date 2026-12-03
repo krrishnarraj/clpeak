@@ -27,7 +27,7 @@ enum CoremlDtype : int
   CML_STRING = 2,
   CML_FP16   = 10,
   CML_FP32   = 11,
-  CML_BF16   = 13,   // in the enum, accepted by no operation -- see gemm.cpp
+  CML_BF16   = 13,   // in the enum, accepted by no operation -- see CoremlWeight::Bf16
   CML_INT8   = 21,
   CML_INT16  = 22,
   CML_INT32  = 23,
@@ -188,7 +188,9 @@ enum class CoremlWeight
 {
   Fp32,        // plain fp32 constant
   Fp16,        // plain fp16 constant
-  Bf16,        // a bfloat16 constant -- the enum has the type, no op takes it
+  Bf16,        // a bfloat16 constant -- the enum and the blob format have the
+               // type, no op takes it; attempted so the refusal is Core ML's own
+               // sentence ("Param 'y' has incorrect type for operator ..."), not ours
   Int8Channel, // int8, one fp scale per output column (constexpr_affine_dequantize)
   Int4Block,   // int4, one fp scale per block of kWeightBlock along K
   Int4Lut,     // 4-bit indices into a 16-entry lookup table (palettized)

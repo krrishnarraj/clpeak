@@ -13,8 +13,10 @@
 // the block is 2048 wide, 16 heads of 128, a 5504-wide SwiGLU feed-forward
 // -- 50.6M parameters, 101 MB at fp16.  Attention is explicit batched
 // matmul / softmax / matmul, the primitive spelling every runtime accepts;
-// the composite-op spelling LiteRT-LM ships (odml.scaled_dot_product_
-// attention and friends) is a later variant.
+// the fp16_composite variant spells it as the odml.scaled_dot_product_
+// attention composite AI Edge Torch and LiteRT-LM ship, and what each
+// accelerator makes of that -- fused, read into its own graph, or run as
+// the decomposition -- is its row.
 //
 // The block is where a format's real answer lives.  A single matmul with
 // resident activations can be packed once and run at its kernel's rate; a

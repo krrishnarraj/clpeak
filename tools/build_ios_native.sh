@@ -276,7 +276,9 @@ fi
 # Google's device slice is unsigned and the simulator's ad-hoc signed; the
 # embed phase signs whatever it copies with the app's identity, as it does
 # the frameworks.  The two must share a directory: the runtime finds the
-# accelerator as <its own directory>/libLiteRtMetalAccelerator.dylib.
+# accelerator as <its own directory>/libLiteRtMetalAccelerator.dylib, which
+# is why they stay bare dylibs rather than framework bundles.  App Store
+# review may want the bundles (bare dylibs have drawn ITMS-90171); untested.
 if [[ -n "$LITERT_SRC" ]]; then
     echo "==> Staging LiteRT $LITERT_VERSION from $LITERT_SRC"
     mkdir -p "$OUT/embed-device" "$OUT/embed-simulator"

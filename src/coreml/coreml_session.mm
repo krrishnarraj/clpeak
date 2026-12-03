@@ -149,6 +149,8 @@ MLModelConfiguration *coremlConfigurationFor(const coreml_device_info_t &dev)
     cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
     break;
   case CoremlDeviceKind::Gpu:
+    // allowLowPrecisionAccumulationOnGPU stays at its default, off: the rows
+    // author no accumulator, and the numeric-error row shows what ran.
     cfg.computeUnits = MLComputeUnitsCPUAndGPU;
     if (dev.gpuIndex >= 0)
     {

@@ -77,8 +77,7 @@ Dims litertFormatDims(LitertFormat f, const LitertPlan &p)
     break;
   }
   // The GPU's fp16 policy keeps the running sums in fp16 too: on an M1 Pro
-  // and a Pixel 7a its fp16 row reads 4690 ppm where fp16_acc32's reads 388
-  // (src/litert/AGENTS.md).
+  // and a Pixel 7a its fp16 row reads 4690 ppm where fp16_acc32's reads 388.
   if (p.gpuPrecision == kLiteRtDelegatePrecisionFp16)
     d.set({Dim::Acc, DType::Fp16});
   else if (p.gpuPrecision == kLiteRtDelegatePrecisionFp16WithFp32Accum)
@@ -164,7 +163,10 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     // chain it took another operator whose input is int16 and CHECK-failed
     // reading it (object_reader.cc); its IrModel pipeline CHECK-fails on the
     // QUANTIZE that writes int16 in the float-boundary form ("Type invalid
-    // for quantized tensor", ir_model_builder_helper.cc).
+    // for quantized tensor", ir_model_builder_helper.cc).  XNNPACK has no
+    // int16x8 kernel either: the CPU row is the runtime's reference kernel,
+    // orders of magnitude slower, which is the honest number for a format
+    // only an NPU implements.
     if (accel == LitertAccel::Gpu)
     {
       p.applies = false;
@@ -1646,7 +1648,8 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
   // composite form keeps AI Edge Torch's boundary layout, [1, S, H, Dh]
   // (batch, tokens, heads, head size), and does the transposes inside the
   // decomposition, the way its exporter does; an accelerator that fuses
-  // the composite expects that layout.  Decode reads a resident cache in
+  // the composite expects that layout (with heads leading, the Metal
+  // accelerator silently computed something else).  Decode reads a resident cache in
   // whichever layout the form wants; prefill builds K/V from this pass.
   const std::vector<int32_t> hsdCache = {1, (int32_t)H, (int32_t)ctx, (int32_t)Dh};
   const std::vector<int32_t> shdCache = {1, (int32_t)ctx, (int32_t)H, (int32_t)Dh};

@@ -109,7 +109,9 @@ void referenceGemm(const std::vector<double> &x, const std::vector<float> &w, in
 // The marker every byte of an answer's output is set to before the run.  An
 // element still holding it was never written: as int8 it is -128, past the
 // 4-sigma code the scales put at 127, and as int16, fp16 and fp32 a value no
-// product here can take.
+// product here can take.  The figure alone cannot say it: any full-range
+// int8 output uncorrelated with the product reads near 2.5 million ppm
+// against these operands, written or not.
 constexpr uint8_t kUnwrittenByte = 0x80;
 // A share of the output past this still holding the marker is an answer not
 // written, not a coincidence.
@@ -422,6 +424,19 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
   return c;
 }
 
+// ML Drift builds a quantized model's GPU graph on float staging tensors
+// (TFLite's quant_conversion_map_).  The Metal and WebGPU accelerators'
+// Invoke dequantizes the int8 inputs into them and quantizes the outputs
+// back (DequantizeInputs / QuantizeOutputs); the OpenCL one
+// (ml_drift_delegate/delegate/delegate_opencl.cc, LiteRT 2.2.0 and 2.3.0)
+// calls neither.  So with int8 inputs and outputs that GPU computes from a
+// staging tensor nothing wrote, and the output keeps whatever its buffer
+// held.  The one sign LiteRT gives, "Failed to get buffer requirements for
+// tensor" for each int8 input and output (compiled_model.cc), Metal prints
+// too and answers right, so only the answer decides.  The int8 form is
+// checked first everywhere, so a release whose OpenCL Invoke converts gets
+// int8 back with no change here.  Not raced: the boundary is a scalar and
+// one reduced row, so it moves no rate.
 LitertForm LitertPeak::resolveIo(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                  LitertForm form)
 {

@@ -17,6 +17,13 @@
 // weight small enough that its transfer cannot matter, and that floor is
 // taken off every rung.  The design and its reasons are the ONNX backend's
 // (src/onnx/tensor_bandwidth.cpp).
+//
+// Under cpuAndGPU the planner gives the GPU no matrix-vector product at any
+// size (M1 Pro) -- nor the fp16 block's decode, whose projections are the
+// same shape -- so on the GPU device these rows report its refusal: a Core ML app
+// decoding fp16 weights on a Mac GPU decodes on the CPU.  The compressed
+// formats' decode does reach the GPU, whose decompression makes it the
+// cheaper unit in the plan.
 
 #include <coreml/coreml_peak.h>
 #include "coreml_bench.h"

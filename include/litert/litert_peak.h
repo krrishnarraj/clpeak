@@ -150,8 +150,8 @@ public:
   // The inputs and outputs an integer format's graph takes in `form` on this
   // device: its own int8 or int16 ones while its answer is right with them,
   // float ones quantized inside the graph when only those answer right --
-  // LiteRT 2.2.0's OpenCL accelerator never converts an integer graph's
-  // inputs and outputs (src/litert/AGENTS.md has the source).  Any other
+  // LiteRT's OpenCL accelerator never converts an integer graph's inputs
+  // and outputs (its definition in numeric_error.cpp has the source).  Any other
   // format's are float already, and `form` comes back as it went in.
   LitertForm resolveIo(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                        LitertForm form);
