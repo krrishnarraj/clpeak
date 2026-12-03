@@ -219,16 +219,6 @@ uint64_t featureDtype(int dtype)
   }
 }
 
-uint32_t hash32(uint32_t h)
-{
-  h ^= h >> 16;
-  h *= 0x7feb352du;
-  h ^= h >> 15;
-  h *= 0x846ca68bu;
-  h ^= h >> 16;
-  return h;
-}
-
 void storeNibble(std::string &dst, int64_t index, uint8_t nib)
 {
   char &b = dst[(size_t)(index >> 1)];
@@ -561,126 +551,6 @@ std::string CoremlProgram::buildModel() const
 // Scalar conversions
 // ---------------------------------------------------------------------------
 
-uint16_t coremlFloatToHalf(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  const uint32_t sign = (x >> 16) & 0x8000u;
-  const int32_t exp = (int32_t)((x >> 23) & 0xff) - 127 + 15;
-  const uint32_t man = x & 0x7fffffu;
-  if (exp <= 0)
-    return (uint16_t)sign;                     // flush to zero
-  if (exp >= 31)
-    return (uint16_t)(sign | 0x7c00u);         // inf
-  // Round to nearest even on the 13 dropped bits.
-  uint32_t h = sign | ((uint32_t)exp << 10) | (man >> 13);
-  const uint32_t rem = man & 0x1fffu;
-  if (rem > 0x1000u || (rem == 0x1000u && (h & 1)))
-    h++;
-  return (uint16_t)h;
-}
-
-float coremlHalfToFloat(uint16_t h)
-{
-  const uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
-  const uint32_t exp = (h >> 10) & 0x1fu;
-  const uint32_t man = h & 0x3ffu;
-  uint32_t x;
-  if (exp == 0)
-  {
-    if (man == 0)
-      x = sign;
-    else
-    {
-      // Subnormal: normalise.
-      uint32_t m = man;
-      int32_t e = 127 - 15 + 1;
-      while (!(m & 0x400u))
-      {
-        m <<= 1;
-        e--;
-      }
-      m &= 0x3ffu;
-      x = sign | ((uint32_t)e << 23) | (m << 13);
-    }
-  }
-  else if (exp == 31)
-    x = sign | 0x7f800000u | (man << 13);
-  else
-    x = sign | ((exp - 15 + 127) << 23) | (man << 13);
-  float f;
-  std::memcpy(&f, &x, 4);
-  return f;
-}
-
-uint16_t coremlFloatToBf16(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  const uint32_t lsb = (x >> 16) & 1u;
-  x += 0x7fffu + lsb;                          // round to nearest even
-  return (uint16_t)(x >> 16);
-}
-
-// Float8 E4M3FN: bias 7, no infinity, 448 the largest finite value.
-uint8_t coremlFloatToFp8E4M3(float f)
-{
-  if (std::isnan(f))
-    return 0x7f;
-  const uint8_t sign = f < 0 ? 0x80 : 0;
-  float a = std::fabs(f);
-  if (a > 448.0f)
-    a = 448.0f;                                // saturate rather than overflow
-  if (a < 0.0009765625f)                       // below the smallest subnormal / 2
-    return sign;
-  int e;
-  const float m = std::frexp(a, &e);           // a = m * 2^e, m in [0.5, 1)
-  // Normal range: exponent field 1..15 covers 2^-6 .. 2^8.
-  int expField = e - 1 + 7;
-  uint8_t code;
-  if (expField >= 1)
-  {
-    // Three mantissa bits of (2m - 1), rounded to nearest even.
-    float frac = (m * 2.0f - 1.0f) * 8.0f;
-    int mant = (int)std::floor(frac);
-    const float rem = frac - (float)mant;
-    if (rem > 0.5f || (rem == 0.5f && (mant & 1)))
-      mant++;
-    if (mant == 8)
-    {
-      mant = 0;
-      expField++;
-    }
-    if (expField > 15 || (expField == 15 && mant == 7))
-    {
-      expField = 15;
-      mant = 6;                                // 448
-    }
-    code = (uint8_t)((expField << 3) | mant);
-  }
-  else
-  {
-    // Subnormal: value = mant * 2^-9.
-    int mant = (int)std::lround(a / 0.001953125f);
-    if (mant > 7)
-      mant = 7;
-    code = (uint8_t)mant;
-  }
-  return (uint8_t)(sign | code);
-}
-
-float coremlFp8E4M3ToFloat(uint8_t v)
-{
-  const float sign = (v & 0x80) ? -1.0f : 1.0f;
-  const int expField = (v >> 3) & 0xf;
-  const int mant = v & 7;
-  if (expField == 0)
-    return sign * (float)mant * 0.001953125f;  // 2^-9
-  if (expField == 15 && mant == 7)
-    return std::nanf("");
-  return sign * std::ldexp(1.0f + (float)mant / 8.0f, expField - 7);
-}
-
 std::string coremlFloatScalar(float v, int dtype)
 {
   std::string s;
@@ -691,7 +561,7 @@ std::string coremlFloatScalar(float v, int dtype)
   }
   else
   {
-    const uint16_t h = (dtype == CML_BF16) ? coremlFloatToBf16(v) : coremlFloatToHalf(v);
+    const uint16_t h = (dtype == CML_BF16) ? xpupeak::floatToBf16(v) : xpupeak::floatToHalf(v);
     s.resize(2);
     std::memcpy(&s[0], &h, 2);
   }
@@ -713,16 +583,17 @@ std::string coremlFillFloats(int dtype, int64_t count, uint32_t seed, float magn
     if (dtype == CML_FP32)
       f[i] = v;
     else if (dtype == CML_BF16)
-      h[i] = coremlFloatToBf16(v);
+      h[i] = xpupeak::floatToBf16(v);
     else
-      h[i] = coremlFloatToHalf(v);
+      h[i] = xpupeak::floatToHalf(v);
   }
   return raw;
 }
 
 float coremlWeightAt(int64_t i, int64_t j, uint32_t seed)
 {
-  const uint32_t h = hash32((uint32_t)i * 2654435761u ^ hash32((uint32_t)j * 2246822519u ^ seed));
+  const uint32_t h =
+      xpupeak::hash32((uint32_t)i * 2654435761u ^ xpupeak::hash32((uint32_t)j * 2246822519u ^ seed));
   return (float)(h & 0xffffffu) / 16777216.0f - 0.5f;
 }
 
@@ -852,7 +723,7 @@ namespace
 // quantized against the value that actually comes back.
 float storedScale(float s, int dtype)
 {
-  return dtype == CML_FP32 ? s : coremlHalfToFloat(coremlFloatToHalf(s));
+  return dtype == CML_FP32 ? s : xpupeak::halfToFloat(xpupeak::floatToHalf(s));
 }
 
 // The value a decompressed weight takes for the accuracy reference: the
@@ -917,13 +788,13 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
         f[k] = v;
       else if (act == CML_BF16)
       {
-        h[k] = coremlFloatToBf16(v);
+        h[k] = xpupeak::floatToBf16(v);
         stored = v; // no bf16 arithmetic exists to compare against
       }
       else
       {
-        h[k] = coremlFloatToHalf(v);
-        stored = coremlHalfToFloat(h[k]);
+        h[k] = xpupeak::floatToHalf(v);
+        stored = xpupeak::halfToFloat(h[k]);
       }
       if (dequantized)
         (*dequantized)[(size_t)i * N + j] = stored;
@@ -986,10 +857,10 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
           const float v = value(i, j) / scale;
           if (fp8)
           {
-            const uint8_t code = coremlFloatToFp8E4M3(v);
+            const uint8_t code = xpupeak::floatToFp8E4M3(v);
             packed[k] = (char)code;
             if (dequantized)
-              (*dequantized)[(size_t)i * N + j] = dequantizedTo(scale, coremlFp8E4M3ToFloat(code), act);
+              (*dequantized)[(size_t)i * N + j] = dequantizedTo(scale, xpupeak::fp8E4M3ToFloat(code), act);
           }
           else
           {
@@ -1026,7 +897,7 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
       std::memcpy(&lut[(size_t)coremlElemBytes(act, q)], coremlFloatScalar(levels[q], act).data(),
                   (size_t)coremlElemBytes(act, 1));
       if (act == CML_FP16)
-        levels[q] = coremlHalfToFloat(coremlFloatToHalf(levels[q]));
+        levels[q] = xpupeak::halfToFloat(xpupeak::floatToHalf(levels[q]));
     }
     std::string packed((count + 1) / 2, '\0');
     each([&](int64_t i, int64_t j) {
@@ -1257,7 +1128,7 @@ CoremlProgram coremlPlainConv1x1Model(int spec, int64_t M, int64_t K, int64_t N,
       {
         uint16_t h;
         std::memcpy(&h, wRaw.data() + i * 2, 2);
-        (*weights)[(size_t)i] = coremlHalfToFloat(h);
+        (*weights)[(size_t)i] = xpupeak::halfToFloat(h);
       }
     }
   }
@@ -1547,7 +1418,7 @@ CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh)
             q = std::max(-127, std::min(127, q));
             packed[(size_t)i * Dh + j] = (char)(int8_t)q;
           }
-        const float scale = coremlHalfToFloat(coremlFloatToHalf(0.25f / 127.0f));
+        const float scale = xpupeak::halfToFloat(xpupeak::floatToHalf(0.25f / 127.0f));
         p.affineDequantize({name, act, {H, ctx, Dh}}, CML_INT8, packed,
                            coremlFloatScalar(scale, act), 1, act, 0);
       };

@@ -237,10 +237,10 @@ void fillTensor(std::string &raw, int dtype, int64_t count, uint32_t seed,
       f[i] = v * floatScale;
       break;
     case ONNX_DT_FLOAT16:
-      h[i] = floatToHalf(v * floatScale);
+      h[i] = xpupeak::floatToHalf(v * floatScale);
       break;
     case ONNX_DT_BFLOAT16:
-      h[i] = floatToBf16(v * floatScale);
+      h[i] = xpupeak::floatToBf16(v * floatScale);
       break;
     // Quantized types all store a value already spread over [-1, 1], so the
     // dequantized operands match whatever the format's rounding leaves of
@@ -429,7 +429,7 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       uint16_t *sc = reinterpret_cast<uint16_t *>(&scales[0]);
       const size_t n = scales.size() / 2;
       for (size_t i = 0; i < n; i++)
-        sc[i] = floatToHalf(halfToFloat(sc[i]) * by);
+        sc[i] = xpupeak::floatToHalf(xpupeak::halfToFloat(sc[i]) * by);
     };
     std::vector<std::pair<std::string, std::string>> chain;
     for (int l = 1; l < layers; l++)

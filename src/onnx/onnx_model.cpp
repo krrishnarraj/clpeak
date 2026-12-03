@@ -428,7 +428,7 @@ std::string onnxTrivialMulModel(int64_t width)
   {
     uint16_t *h = reinterpret_cast<uint16_t *>(&k[0]);
     for (int64_t i = 0; i < width; i++)
-      h[i] = floatToHalf(1.0009765625f);   // not 1.0: nothing to fold away
+      h[i] = xpupeak::floatToHalf(1.0009765625f);   // not 1.0: nothing to fold away
   }
   g.initializer("K", ONNX_DT_FLOAT16, {1, width}, k);
 
@@ -450,7 +450,7 @@ static std::string constVector(int64_t count, float v, int dtype)
   else
   {
     uint16_t *h = reinterpret_cast<uint16_t *>(&raw[0]);
-    const uint16_t hv = floatToHalf(v);
+    const uint16_t hv = xpupeak::floatToHalf(v);
     for (int64_t i = 0; i < count; i++)
       h[i] = hv;
   }
@@ -1091,8 +1091,8 @@ std::string blockWeights(int64_t rows, int64_t cols, uint32_t seed, int dtype,
       switch (dtype)
       {
       case ONNX_DT_FLOAT:    f[k] = v; break;
-      case ONNX_DT_BFLOAT16: h[k] = floatToBf16(v); break;
-      default:               h[k] = floatToHalf(v); break;
+      case ONNX_DT_BFLOAT16: h[k] = xpupeak::floatToBf16(v); break;
+      default:               h[k] = xpupeak::floatToHalf(v); break;
       }
     }
   return raw;
@@ -1108,7 +1108,7 @@ std::string floatScalar(float v, int dtype)
     return s;
   }
   std::string s(2, '\0');
-  uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? floatToBf16(v) : floatToHalf(v);
+  uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? xpupeak::floatToBf16(v) : xpupeak::floatToHalf(v);
   std::memcpy(&s[0], &h, 2);
   return s;
 }
@@ -1357,7 +1357,7 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
         uint16_t *sc = reinterpret_cast<uint16_t *>(&scales[0]);
         const size_t n = (size_t)(K / sh.wBlock) * (size_t)N;
         for (size_t i = 0; i < n; i++)
-          sc[i] = floatToHalf(halfToFloat(sc[i]) * 0.5f);
+          sc[i] = xpupeak::floatToHalf(xpupeak::halfToFloat(sc[i]) * 0.5f);
       }
       g.initializer(w + "_q", sh.wDtype, {K, N}, packed);
       g.initializer(w + "_s", act, {K / sh.wBlock, N}, scales);
@@ -1467,40 +1467,6 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
 // Scalar conversions
 // ---------------------------------------------------------------------------
 
-uint16_t floatToHalf(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  uint32_t sign = (x >> 16) & 0x8000u;
-  int32_t  exp  = (int32_t)((x >> 23) & 0xff) - 127 + 15;
-  uint32_t man  = x & 0x7fffffu;
-
-  if (exp <= 0)
-    return (uint16_t)sign;                      // flush to zero (inputs are ~1)
-  if (exp >= 31)
-    return (uint16_t)(sign | 0x7c00u);          // inf
-  return (uint16_t)(sign | ((uint32_t)exp << 10) | (man >> 13));
-}
-
-float halfToFloat(uint16_t h)
-{
-  uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
-  uint32_t exp  = (h >> 10) & 0x1fu;
-  uint32_t man  = h & 0x3ffu;
-  uint32_t x;
-
-  if (exp == 0)
-    x = sign;                                   // zero / denormal -> zero
-  else if (exp == 31)
-    x = sign | 0x7f800000u | (man << 13);       // inf / NaN
-  else
-    x = sign | ((exp - 15 + 127) << 23) | (man << 13);
-
-  float f;
-  std::memcpy(&f, &x, 4);
-  return f;
-}
-
 void onnxStoreNibble(void *dst, int64_t index, uint8_t nib)
 {
   uint8_t *b = static_cast<uint8_t *>(dst) + (index >> 1);
@@ -1584,7 +1550,7 @@ void onnxFillBlockedWeights(std::string &packed, std::string &scales,
       // A block of identical zeros cannot happen with this generator, but a
       // zero scale would produce NaNs on dequantize rather than a bad number.
       const float scale = (maxAbs > 0.0f) ? maxAbs / top : 1.0f;
-      sc[b * N + j] = floatToHalf(scale);
+      sc[b * N + j] = xpupeak::floatToHalf(scale);
 
       for (int64_t r = 0; r < blockSize; r++)
       {
@@ -1637,9 +1603,9 @@ void onnxFillNvfp4(std::string &packed, std::string &blockScales,
       // quantized against the value that will actually be recovered rather
       // than the one that was intended.
       const float wanted = (maxAbs > 0.0f) ? maxAbs / 6.0f : 1.0f;
-      const uint8_t stored = floatToFp8E4M3(wanted / globalScale);
+      const uint8_t stored = xpupeak::floatToFp8E4M3(wanted / globalScale);
       bs[sr * sCols + sc] = stored;
-      const float scale = fp8E4M3ToFloat(stored) * globalScale;
+      const float scale = xpupeak::fp8E4M3ToFloat(stored) * globalScale;
       const float inv   = (scale > 0.0f) ? 1.0f / scale : 0.0f;
 
       for (int64_t b = 0; b < blockSize; b++)
@@ -1662,7 +1628,7 @@ std::string onnxFloatScalar(float v, int dtype)
     return s;
   }
   std::string s(2, '\0');
-  const uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? floatToBf16(v) : floatToHalf(v);
+  const uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? xpupeak::floatToBf16(v) : xpupeak::floatToHalf(v);
   std::memcpy(&s[0], &h, 2);
   return s;
 }
@@ -1715,10 +1681,10 @@ void onnxStoreQuantElem(void *dst, int64_t index, int dtype, float v)
     static_cast<uint8_t *>(dst)[index] = (uint8_t)(v * 127.0f + 128.0f);
     break;
   case ONNX_DT_FLOAT8E4M3FN:
-    static_cast<uint8_t *>(dst)[index] = floatToFp8E4M3(v);
+    static_cast<uint8_t *>(dst)[index] = xpupeak::floatToFp8E4M3(v);
     break;
   case ONNX_DT_FLOAT8E5M2:
-    static_cast<uint8_t *>(dst)[index] = floatToFp8E5M2(v);
+    static_cast<uint8_t *>(dst)[index] = xpupeak::floatToFp8E5M2(v);
     break;
   case ONNX_DT_FLOAT4E2M1:
     onnxStoreNibble(dst, index, floatToFp4E2M1(v * 6.0f));
@@ -1729,9 +1695,6 @@ void onnxStoreQuantElem(void *dst, int64_t index, int dtype, float v)
   }
 }
 
-// E4M3FN: sign, 4 exponent bits biased by 7, 3 mantissa bits, no infinity.
-// Exponent 15 with mantissa 7 is the only NaN, so the largest finite value is
-// 2^8 * 1.75 = 448.
 // Float4 E2M1 has eight magnitudes and nothing else, so rounding is a search
 // over them rather than bit surgery.  Ties go to the even code, as IEEE
 // rounding does: 0.25 lands on 0 rather than 0.5, and 5.0 on 4 rather than 6.
@@ -1768,102 +1731,6 @@ float fp4E2M1ToFloat(uint8_t code)
 {
   const float mag = kFp4Magnitudes[code & 0x7u];
   return (code & 0x8u) ? -mag : mag;
-}
-
-uint8_t floatToFp8E4M3(float f)
-{
-  uint32_t b;
-  std::memcpy(&b, &f, 4);
-  const uint32_t sign = (b >> 31) & 1u;
-  const uint32_t rawE = (b >> 23) & 0xFFu;
-  const uint32_t man  = b & 0x7FFFFFu;
-
-  if (rawE == 0xFFu)                       // inf or NaN: E4M3FN has only NaN
-    return (uint8_t)((sign << 7) | 0x7Fu);
-
-  int32_t  e = (int32_t)rawE - 127 + 7;
-  uint32_t m;
-  if (e >= 1)
-  {
-    m = man >> 20;                         // keep 3 mantissa bits
-    const uint32_t rem = man & 0xFFFFFu;
-    if (rem > 0x80000u || (rem == 0x80000u && (m & 1u)))
-    {
-      if (++m == 8u) { m = 0; e++; }
-    }
-  }
-  else
-  {
-    // Subnormal: shift the implicit one down into the stored mantissa.
-    const int32_t shift = 1 - e;
-    if (shift > 24)
-      return (uint8_t)(sign << 7);         // underflows to a signed zero
-    const uint32_t full  = (1u << 23) | man;
-    const uint32_t drop  = (uint32_t)(20 + shift);
-    m = (drop >= 32) ? 0u : (full >> drop);
-    const uint32_t rem   = (drop >= 32) ? full : (full & ((1u << drop) - 1u));
-    const uint32_t half  = (drop >= 32) ? 0u : (1u << (drop - 1));
-    if (rem > half || (rem == half && (m & 1u)))
-      m++;
-    e = 0;
-    if (m == 8u) { m = 0; e = 1; }
-  }
-
-  if (e > 15 || (e == 15 && m > 6))        // saturate rather than signal
-    return (uint8_t)((sign << 7) | 0x7Eu); // 448, the largest finite
-  return (uint8_t)((sign << 7) | ((uint32_t)e << 3) | m);
-}
-
-float fp8E4M3ToFloat(uint8_t v)
-{
-  const uint32_t sign = (v >> 7) & 1u;
-  const uint32_t e    = (v >> 3) & 0xFu;
-  const uint32_t m    = v & 0x7u;
-  float mag;
-  if (e == 0)
-    mag = std::ldexp((float)m, -9);        // 2^-6 * m/8
-  else if (e == 15u && m == 7u)
-    mag = std::numeric_limits<float>::quiet_NaN();
-  else
-    mag = std::ldexp((float)(8u + m), (int)e - 10);   // 2^(e-7) * (8+m)/8
-  return sign ? -mag : mag;
-}
-
-// E5M2 has fp16's exponent field exactly, so it is fp16 with eight mantissa
-// bits rounded away -- no separate exponent handling needed.
-uint8_t floatToFp8E5M2(float f)
-{
-  const uint16_t h  = floatToHalf(f);
-  const uint16_t lo = h & 0xFFu;
-  uint8_t        hi = (uint8_t)(h >> 8);
-  const bool     isNaNOrInf = ((h & 0x7C00u) == 0x7C00u);
-  if (!isNaNOrInf && (lo > 0x80u || (lo == 0x80u && (hi & 1u))))
-    hi++;                                  // may carry into the exponent, correctly
-  return hi;
-}
-
-float fp8E5M2ToFloat(uint8_t v)
-{
-  return halfToFloat((uint16_t)((uint16_t)v << 8));
-}
-
-float bf16ToFloat(uint16_t h)
-{
-  // bfloat16 is the top half of an fp32, so widening is a shift -- exact for
-  // every value including the NaNs and infinities.
-  const uint32_t bits = (uint32_t)h << 16;
-  float f;
-  std::memcpy(&f, &bits, 4);
-  return f;
-}
-
-uint16_t floatToBf16(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  // Round to nearest even on the truncated 16 bits.
-  x += 0x7fffu + ((x >> 16) & 1u);
-  return (uint16_t)(x >> 16);
 }
 
 #endif // ENABLE_ONNX

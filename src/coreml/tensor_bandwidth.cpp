@@ -101,7 +101,7 @@ Result measure(const coreml_device_info_t &dev, int spec, int64_t d, unsigned wa
     return r;
   }
   {
-    const uint16_t half = coremlFloatToHalf(0.5f);
+    const uint16_t half = xpupeak::floatToHalf(0.5f);
     uint16_t *p = static_cast<uint16_t *>(x);
     for (int64_t i = 0; i < d; i++)
       p[i] = half;
@@ -134,7 +134,7 @@ Result measureFloor(const coreml_device_info_t &dev, int spec, unsigned warmup,
   void *x = s->bindInput("x", CML_FP16, {1, kFloorDim}, (size_t)kFloorDim * 2, err);
   if (!x)
     return r;
-  const uint16_t half = coremlFloatToHalf(0.5f);
+  const uint16_t half = xpupeak::floatToHalf(0.5f);
   for (int64_t i = 0; i < kFloorDim; i++)
     static_cast<uint16_t *>(x)[i] = half;
   auto m = coremlMeasure(*s, warmup, 200000, forceIters, forced, 200);

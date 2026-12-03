@@ -174,7 +174,7 @@ namespace
             if (dtype == ONNX_DT_FLOAT)
               f[i] = v;
             else
-              h[i] = floatToHalf(v);
+              h[i] = xpupeak::floatToHalf(v);
           }
         }
         std::string model =

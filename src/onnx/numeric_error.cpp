@@ -201,8 +201,8 @@ void fillTensor(std::string &raw, int dtype, int64_t count, uint32_t seed)
     switch (dtype)
     {
     case ONNX_DT_FLOAT:    f[i] = v; break;
-    case ONNX_DT_FLOAT16:  h[i] = floatToHalf(v); break;
-    case ONNX_DT_BFLOAT16: h[i] = floatToBf16(v); break;
+    case ONNX_DT_FLOAT16:  h[i] = xpupeak::floatToHalf(v); break;
+    case ONNX_DT_BFLOAT16: h[i] = xpupeak::floatToBf16(v); break;
     default:               onnxStoreQuantElem(&raw[0], i, dtype, v * 2.0f);
                            break;
     }
@@ -241,11 +241,11 @@ std::vector<float> widen(const std::string &raw, int dtype, int64_t count,
     break;
   case ONNX_DT_FLOAT16:
     out.resize((size_t)count);
-    for (int64_t i = 0; i < count; i++) out[i] = halfToFloat(h[i]);
+    for (int64_t i = 0; i < count; i++) out[i] = xpupeak::halfToFloat(h[i]);
     break;
   case ONNX_DT_BFLOAT16:
     out.resize((size_t)count);
-    for (int64_t i = 0; i < count; i++) out[i] = bf16ToFloat(h[i]);
+    for (int64_t i = 0; i < count; i++) out[i] = xpupeak::bf16ToFloat(h[i]);
     break;
   case ONNX_DT_UINT8:
     out.resize((size_t)count);
@@ -258,11 +258,11 @@ std::vector<float> widen(const std::string &raw, int dtype, int64_t count,
     break;
   case ONNX_DT_FLOAT8E4M3FN:
     out.resize((size_t)count);
-    for (int64_t i = 0; i < count; i++) out[i] = fp8E4M3ToFloat(u[i]) * scale;
+    for (int64_t i = 0; i < count; i++) out[i] = xpupeak::fp8E4M3ToFloat(u[i]) * scale;
     break;
   case ONNX_DT_FLOAT8E5M2:
     out.resize((size_t)count);
-    for (int64_t i = 0; i < count; i++) out[i] = fp8E5M2ToFloat(u[i]) * scale;
+    for (int64_t i = 0; i < count; i++) out[i] = xpupeak::fp8E5M2ToFloat(u[i]) * scale;
     break;
   case ONNX_DT_FLOAT4E2M1:
     out.resize((size_t)count);
@@ -295,7 +295,7 @@ std::vector<float> dequantizeBlocked(const std::string &packed, const std::strin
       case ONNX_DT_FLOAT4E2M1: code = fp4E2M1ToFloat(onnxLoadNibble(packed.data(), i)); break;
       default:                 code = (float)(int8_t)packed[(size_t)i]; break;
       }
-      out[(size_t)i] = code * halfToFloat(sc[(k / block) * N + n]);
+      out[(size_t)i] = code * xpupeak::halfToFloat(sc[(k / block) * N + n]);
     }
   return out;
 }
@@ -314,7 +314,7 @@ std::vector<float> dequantizeNvfp4(const std::string &packed, const std::string 
     {
       const int64_t s = (blockAxis == 0) ? (i / block) * sCols + j : i * sCols + j / block;
       out[(size_t)(i * cols + j)] =
-          fp4E2M1ToFloat(onnxLoadNibble(packed.data(), i * cols + j)) * fp8E4M3ToFloat(bs[s]) * globalScale;
+          fp4E2M1ToFloat(onnxLoadNibble(packed.data(), i * cols + j)) * xpupeak::fp8E4M3ToFloat(bs[s]) * globalScale;
     }
   return out;
 }
@@ -745,15 +745,22 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 {
   (void)cfg;
 
-  auto test = currentDeviceScope->beginTest(
-      {"onnx_numeric_error", "ONNX MatMul numeric error", "ppm",
-       Category::Compute,
-       "How far each data type's answer on a 1024-cubed matmul drifts from "
-       "an fp32 reference, in parts per million.  The reference multiplies "
-       "the exact values this provider was given, so only the arithmetic and "
-       "the width the answer was kept in remain.",
-       // Lower is better, which the `ppm` unit already says.
-       TestShape::Heterogeneous, "data type"});
+  logger::TestSpec spec{
+      "onnx_numeric_error", "ONNX MatMul numeric error", "ppm",
+      Category::Compute,
+      "How far each data type's answer on a 1024-cubed matmul drifts from "
+      "an fp32 reference, in parts per million.  The reference multiplies "
+      "the exact values this provider was given, so only the arithmetic and "
+      "the width the answer was kept in remain.",
+      // Lower is better, which the `ppm` unit already says.
+      TestShape::Heterogeneous, "data type"};
+  // Revision 2 (4.0.0): fp16 and fp8 round to nearest even with subnormals
+  // kept (include/common/float_formats.h), where fp16 truncated, e5m2 rounded
+  // twice and e4m3 sent values under 2^-17 to its smallest subnormal.  The
+  // fp16 operands and the weight-only rows' fp16 scales differ, and an M1
+  // Pro's CPU provider read fp16 at 207.49 ppm against 207.39.
+  spec.revision = 2;
+  auto test = currentDeviceScope->beginTest(spec);
 
   for (const Variant &v : kVariants)
   {

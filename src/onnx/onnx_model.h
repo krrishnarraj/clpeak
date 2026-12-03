@@ -7,6 +7,8 @@
 // every platform, which is what makes the cross-vendor comparison mean
 // anything.
 
+#include <common/float_formats.h>
+
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -574,22 +576,12 @@ std::string onnxBlockModel(const OnnxBlockShape &s);
 // One scalar of `dtype` (fp32, fp16 or bf16) as the raw bytes a tensor holds.
 std::string onnxFloatScalar(float v, int dtype);
 
-// Scalar float -> IEEE fp16 / bfloat16 bit conversion for weight buffers.
-uint16_t floatToHalf(float f);
-uint16_t floatToBf16(float f);
-float    halfToFloat(uint16_t h);
-float    bf16ToFloat(uint16_t h);
-
-// Float8, round-to-nearest-even, saturating rather than overflowing to
-// infinity -- the values these graphs carry sit inside [-1, 1] so the extreme
-// paths are unreachable in practice, but a quantization helper that silently
-// produced a NaN would poison an accuracy row rather than fail it.
+// Float4 E2M1, round-to-nearest-even, saturating: the values these graphs
+// carry sit inside the format's range, and a NaN, which the format has no
+// code for, becomes the largest magnitude.  fp16, bfloat16 and float8 are
+// include/common/float_formats.h, shared with Core ML and LiteRT.
 uint8_t floatToFp4E2M1(float f);   // returns the 4-bit code, 0..15
 float   fp4E2M1ToFloat(uint8_t code);
-uint8_t floatToFp8E4M3(float f);
-uint8_t floatToFp8E5M2(float f);
-float   fp8E4M3ToFloat(uint8_t v);
-float   fp8E5M2ToFloat(uint8_t v);
 
 // Is `dtype` one of the quantized element types the QDQ recipes accept?
 bool onnxIsQuantElem(int dtype);

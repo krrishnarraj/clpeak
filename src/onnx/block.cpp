@@ -547,8 +547,8 @@ namespace
         std::memcpy(r.inBuf.data(), &one, 4);
       else
       {
-        uint16_t h = (v.actDtype == ONNX_DT_BFLOAT16) ? floatToBf16(one)
-                                                      : floatToHalf(one);
+        uint16_t h = (v.actDtype == ONNX_DT_BFLOAT16) ? xpupeak::floatToBf16(one)
+                                                      : xpupeak::floatToHalf(one);
         std::memcpy(r.inBuf.data(), &h, 2);
       }
     }

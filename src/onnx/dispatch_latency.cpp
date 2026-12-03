@@ -60,7 +60,7 @@ std::string smallMatMulModel(int64_t d, int dtype)
     if (dtype == ONNX_DT_FLOAT)
       f[i] = v;
     else
-      h[i] = floatToHalf(v);
+      h[i] = xpupeak::floatToHalf(v);
   }
   return onnxMatMulModel(d, d, d, dtype, w);
 }

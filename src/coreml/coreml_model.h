@@ -14,6 +14,7 @@
 // blob file, packaged as an .mlpackage directory (coreml_session.mm writes
 // that directory; this file only produces its two byte strings).
 
+#include <common/float_formats.h>
 #include <common/run_document.h>   // Dims
 
 #include <cstdint>
@@ -402,14 +403,8 @@ struct CoremlBlockShape
 CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh);
 
 // ---------------------------------------------------------------------------
-// Scalar conversions
+// Scalar conversions (the formats themselves: include/common/float_formats.h)
 // ---------------------------------------------------------------------------
-
-uint16_t coremlFloatToHalf(float f);
-float    coremlHalfToFloat(uint16_t h);
-uint16_t coremlFloatToBf16(float f);
-uint8_t  coremlFloatToFp8E4M3(float f);
-float    coremlFp8E4M3ToFloat(uint8_t v);
 
 // One fp16 / fp32 scalar as the raw bytes a tensor holds.
 std::string coremlFloatScalar(float v, int dtype);

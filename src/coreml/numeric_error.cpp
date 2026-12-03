@@ -125,7 +125,7 @@ std::vector<float> readAnswer(CoremlSession &s, int dtype, std::string &error)
     {
       uint16_t h;
       std::memcpy(&h, raw.data() + i * 2, 2);
-      got[i] = coremlHalfToFloat(h);
+      got[i] = xpupeak::halfToFloat(h);
     }
   }
   return got;
@@ -145,14 +145,14 @@ std::vector<double> widenInput(const std::string &xRaw, int ioDtype, CoremlWeigh
     {
       uint16_t h;
       std::memcpy(&h, xRaw.data() + i * 2, 2);
-      f = coremlHalfToFloat(h);
+      f = xpupeak::halfToFloat(h);
     }
     if (w == CoremlWeight::Int8Qdq)
     {
       // The device quantizes the activations before multiplying; the
       // reference multiplies what comes back from that, so the operand
       // rounding cancels here as it does for the weights.
-      const float scale = coremlHalfToFloat(coremlFloatToHalf(coremlQdqActScale(1.0f)));
+      const float scale = xpupeak::halfToFloat(xpupeak::floatToHalf(coremlQdqActScale(1.0f)));
       int q = (int)std::lround(f / scale);
       q = std::max(-128, std::min(127, q));
       f = scale * (float)q;
@@ -380,7 +380,10 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
   // (CoremlLayoutRace), where 3.0.0 read one layout per unit -- the M1 Pro
   // CPU's int4_weight went from 272 ppm to 3218, its fast kernel
   // accumulating in fp16.
-  testSpec.revision = 2;
+  // Revision 3 (4.0.0): fp16 operands under 2^-14 are subnormals rather than
+  // zero, and fp8 rounds to nearest even (include/common/float_formats.h):
+  // the M1 Pro's figures moved by 0.01 ppm.
+  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const Variant &v : kVariants)

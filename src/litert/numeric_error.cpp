@@ -156,7 +156,7 @@ bool decodeOutput(const std::vector<uint8_t> &out, xpupeak_tflite::TfType io, xp
     {
       uint16_t h;
       std::memcpy(&h, &out[i * 2], 2);
-      got[i] = io == TfType::F16 ? litertHalfToFloat(h) : litertBf16ToFloat(h);
+      got[i] = io == TfType::F16 ? xpupeak::halfToFloat(h) : xpupeak::bf16ToFloat(h);
     }
     return true;
   case TfType::I8:
@@ -306,7 +306,7 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
         // The GPU's fp16 policies round every operand to half; done here
         // first, the conversion is exact and the rounding cancels.
         if (plan.halfRounded)
-          v = litertHalfToFloat(litertFloatToHalf(v));
+          v = xpupeak::halfToFloat(xpupeak::floatToHalf(v));
         std::memcpy(&raw[(size_t)(i * kDim + j) * 4], &v, 4);
         a[(size_t)(i * kDim + j)] = v;
       }
@@ -318,9 +318,9 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
       for (int64_t j = 0; j < kDim; j++)
       {
         const float v = litertValueAt(i, j, 0x243f6a88u);
-        const uint16_t h = plan.act == TfType::F16 ? litertFloatToHalf(v) : litertFloatToBf16(v);
+        const uint16_t h = plan.act == TfType::F16 ? xpupeak::floatToHalf(v) : xpupeak::floatToBf16(v);
         std::memcpy(&raw[(size_t)(i * kDim + j) * 2], &h, 2);
-        a[(size_t)(i * kDim + j)] = plan.act == TfType::F16 ? litertHalfToFloat(h) : litertBf16ToFloat(h);
+        a[(size_t)(i * kDim + j)] = plan.act == TfType::F16 ? xpupeak::halfToFloat(h) : xpupeak::bf16ToFloat(h);
       }
     break;
   case TfType::I8:
@@ -482,13 +482,18 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
 {
   (void)cfg;
 
-  auto test = currentDeviceScope->beginTest(
-      {"litert_numeric_error", "LiteRT matmul numeric error", "ppm", Category::Compute,
-       "How far each format's answer on a 1024-cubed matmul drifts from a "
-       "double-precision reference, in parts per million.  The reference "
-       "multiplies the exact values this accelerator was given, so only the "
-       "arithmetic and the width the answer was kept in remain.",
-       TestShape::Heterogeneous, "model format"});
+  logger::TestSpec testSpec{
+      "litert_numeric_error", "LiteRT matmul numeric error", "ppm", Category::Compute,
+      "How far each format's answer on a 1024-cubed matmul drifts from a "
+      "double-precision reference, in parts per million.  The reference "
+      "multiplies the exact values this accelerator was given, so only the "
+      "arithmetic and the width the answer was kept in remain.",
+      TestShape::Heterogeneous, "model format"};
+  // Revision 2 (4.0.0): fp8_weight's codes round ties to even
+  // (include/common/float_formats.h), where they rounded away from zero --
+  // a few codes in a million, the fp8_weight row's operands.
+  testSpec.revision = 2;
+  auto test = currentDeviceScope->beginTest(testSpec);
 
   // What another form of the same product read, for the clause that quotes
   // it: its figure, or why it has none.

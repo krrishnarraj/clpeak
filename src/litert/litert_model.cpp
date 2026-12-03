@@ -12,18 +12,6 @@
 
 using namespace xpupeak_tflite;
 
-// AArch64 converts fp32 <-> fp16 in one instruction (fcvt: round to nearest
-// even, subnormals kept), which the fills lean on: a phone rounds a
-// 64M-element constant to half in the time the bit-level routine below
-// takes for a fraction of it.  The two agree to the bit -- the routine is
-// the same rounding spelt out -- and the bit-level one stays as the other
-// platforms' path and the definition.
-#if defined(__aarch64__) && defined(__ARM_FP16_FORMAT_IEEE)
-#define XPUPEAK_LITERT_HW_HALF 1
-#else
-#define XPUPEAK_LITERT_HW_HALF 0
-#endif
-
 // ---------------------------------------------------------------------------
 // Formats and plans
 // ---------------------------------------------------------------------------
@@ -240,224 +228,21 @@ int litertFcVersion(const LitertPlan &p, bool hasBias)
 }
 
 // ---------------------------------------------------------------------------
-// Scalar conversions
-// ---------------------------------------------------------------------------
-
-namespace
-{
-
-uint16_t softFloatToHalf(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  const uint32_t sign = (x >> 16) & 0x8000u;
-  const int32_t exp = (int32_t)((x >> 23) & 0xffu) - 127 + 15;
-  uint32_t mant = x & 0x7fffffu;
-  if (((x >> 23) & 0xffu) == 0xffu)   // inf / nan
-    return (uint16_t)(sign | 0x7c00u | (mant ? 0x200u : 0u));
-  if (exp >= 31)
-    return (uint16_t)(sign | 0x7c00u);
-  if (exp <= 0)
-  {
-    if (exp < -10)
-      return (uint16_t)sign;
-    mant |= 0x800000u;
-    const uint32_t shift = (uint32_t)(14 - exp);
-    uint32_t half = mant >> shift;
-    const uint32_t rem = mant & ((1u << shift) - 1);
-    const uint32_t halfway = 1u << (shift - 1);
-    if (rem > halfway || (rem == halfway && (half & 1u)))
-      half++;
-    return (uint16_t)(sign | half);
-  }
-  uint32_t half = sign | ((uint32_t)exp << 10) | (mant >> 13);
-  const uint32_t rem = mant & 0x1fffu;
-  if (rem > 0x1000u || (rem == 0x1000u && (half & 1u)))
-    half++;   // carries into the exponent correctly
-  return (uint16_t)half;
-}
-
-float softHalfToFloat(uint16_t h)
-{
-  const uint32_t sign = ((uint32_t)h & 0x8000u) << 16;
-  uint32_t exp = (h >> 10) & 0x1fu;
-  uint32_t mant = h & 0x3ffu;
-  uint32_t out;
-  if (exp == 0)
-  {
-    if (mant == 0)
-      out = sign;
-    else
-    {
-      // subnormal: normalise
-      int e = -1;
-      do
-      {
-        e++;
-        mant <<= 1;
-      } while ((mant & 0x400u) == 0);
-      mant &= 0x3ffu;
-      out = sign | ((uint32_t)(127 - 15 - e) << 23) | (mant << 13);
-    }
-  }
-  else if (exp == 31)
-    out = sign | 0x7f800000u | (mant << 13);
-  else
-    out = sign | ((exp + 112u) << 23) | (mant << 13);
-  float f;
-  std::memcpy(&f, &out, 4);
-  return f;
-}
-
-} // namespace
-
-uint16_t litertFloatToHalf(float f)
-{
-#if XPUPEAK_LITERT_HW_HALF
-  const __fp16 h = (__fp16)f;
-  uint16_t u;
-  std::memcpy(&u, &h, 2);
-  return u;
-#else
-  return softFloatToHalf(f);
-#endif
-}
-
-float litertHalfToFloat(uint16_t h)
-{
-#if XPUPEAK_LITERT_HW_HALF
-  __fp16 v;
-  std::memcpy(&v, &h, 2);
-  return (float)v;
-#else
-  return softHalfToFloat(h);
-#endif
-}
-
-bool litertHalfConversionsAgree()
-{
-#if XPUPEAK_LITERT_HW_HALF
-  // Every half-precision code back through both paths, and every float
-  // with a half-precision rounding case: the subnormal band, the halfway
-  // points, the overflow edge.
-  for (uint32_t h = 0; h < 0x10000u; h++)
-  {
-    const float a = litertHalfToFloat((uint16_t)h), b = softHalfToFloat((uint16_t)h);
-    if (std::memcmp(&a, &b, 4) != 0 && !(std::isnan(a) && std::isnan(b)))
-      return false;
-  }
-  for (uint32_t i = 0; i < (1u << 22); i++)
-  {
-    // A float per 2^10 codes across the whole range, plus the halfway points.
-    const uint32_t x = i << 10;
-    for (uint32_t y : {x, x + 0x1000u, x + 0x1fffu, x + 0x2000u})
-    {
-      float f;
-      std::memcpy(&f, &y, 4);
-      if (std::isnan(f))
-        continue;
-      if (litertFloatToHalf(f) != softFloatToHalf(f))
-        return false;
-    }
-  }
-#endif
-  return true;
-}
-
-uint16_t litertFloatToBf16(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  if (((x >> 23) & 0xffu) == 0xffu)
-    return (uint16_t)((x >> 16) | ((x & 0x7fffffu) ? 0x40u : 0u));
-  const uint32_t lsb = (x >> 16) & 1u;
-  x += 0x7fffu + lsb;   // round to nearest even
-  return (uint16_t)(x >> 16);
-}
-
-float litertBf16ToFloat(uint16_t b)
-{
-  const uint32_t x = (uint32_t)b << 16;
-  float f;
-  std::memcpy(&f, &x, 4);
-  return f;
-}
-
-// E4M3FN: bias 7, three mantissa bits, largest finite 448, no infinity, the
-// all-ones mantissa at the top exponent is NaN.
-uint8_t litertFloatToFp8E4M3(float f)
-{
-  if (std::isnan(f))
-    return 0x7f;
-  const uint8_t sign = f < 0.0f ? 0x80 : 0x00;
-  float a = std::fabs(f);
-  if (a > 448.0f)
-    a = 448.0f;
-  if (a < 0.0009765625f)   // below half the smallest subnormal (2^-9): zero
-    return sign;
-  int e;
-  const float m = std::frexp(a, &e);   // a = m * 2^e, m in [0.5, 1)
-  int exp = e - 1 + 7;                  // biased exponent of the leading one
-  float mant;
-  if (exp <= 0)
-  {
-    // subnormal: value = mant * 2^-9 with 3 bits
-    mant = a / 0.001953125f;            // 2^-9
-    int q = (int)std::lround(mant);
-    if (q >= 8)
-      return (uint8_t)(sign | 0x08);    // rounds up into the first normal
-    return (uint8_t)(sign | q);
-  }
-  mant = (m * 2.0f - 1.0f) * 8.0f;      // 0..8
-  int q = (int)std::lround(mant);
-  if (q == 8)
-  {
-    q = 0;
-    exp++;
-  }
-  if (exp > 15 || (exp == 15 && q == 7))
-    return (uint8_t)(sign | 0x7e);      // 448
-  return (uint8_t)(sign | (exp << 3) | q);
-}
-
-float litertFp8E4M3ToFloat(uint8_t v)
-{
-  const float sign = (v & 0x80) ? -1.0f : 1.0f;
-  const int exp = (v >> 3) & 0xf;
-  const int mant = v & 0x7;
-  if (exp == 15 && mant == 7)
-    return NAN;
-  if (exp == 0)
-    return sign * (float)mant * 0.001953125f;   // 2^-9
-  return sign * std::ldexp(1.0f + (float)mant / 8.0f, exp - 7);
-}
-
-// ---------------------------------------------------------------------------
 // Operand values and scales
 // ---------------------------------------------------------------------------
 
 namespace
 {
 
-uint32_t hash32(uint32_t h)
-{
-  h ^= h >> 16;
-  h *= 0x7feb352du;
-  h ^= h >> 15;
-  h *= 0x846ca68bu;
-  h ^= h >> 16;
-  return h;
-}
-
 // Row i's key, then one mix per element.  The inner loop over j is integer
 // multiply/shift/xor and a float convert with nothing carried between
 // elements, so it vectorises, and rows are independent, so a fill runs on
 // every core (fillTensor below).
-uint32_t rowKey(int64_t i, uint32_t seed) { return hash32((uint32_t)i * 2654435761u ^ seed); }
+uint32_t rowKey(int64_t i, uint32_t seed) { return xpupeak::hash32((uint32_t)i * 2654435761u ^ seed); }
 
 float valueIn(uint32_t key, int64_t j)
 {
-  const uint32_t h = hash32(key ^ ((uint32_t)j * 2246822519u));
+  const uint32_t h = xpupeak::hash32(key ^ ((uint32_t)j * 2246822519u));
   return (float)(h & 0xffffffu) * (1.0f / 16777216.0f) - 0.5f;
 }
 
@@ -516,13 +301,13 @@ std::string litertScalarBytes(TfType t, float v)
     break;
   case TfType::F16:
   {
-    const uint16_t h = litertFloatToHalf(v);
+    const uint16_t h = xpupeak::floatToHalf(v);
     out.assign(reinterpret_cast<const char *>(&h), 2);
     break;
   }
   case TfType::BF16:
   {
-    const uint16_t b = litertFloatToBf16(v);
+    const uint16_t b = xpupeak::floatToBf16(v);
     out.assign(reinterpret_cast<const char *>(&b), 2);
     break;
   }
@@ -568,11 +353,7 @@ struct Fill
   bool halfRounded;     // fp32 values pre-rounded to fp16 (LitertPlan::halfRounded)
 };
 
-#if XPUPEAK_LITERT_HW_HALF
-float roundHalf(float v) { return (float)(__fp16)v; }
-#else
-float roundHalf(float v) { return litertHalfToFloat(litertFloatToHalf(v)); }
-#endif
+float roundHalf(float v) { return xpupeak::halfToFloat(xpupeak::floatToHalf(v)); }
 
 // Run `rowFn(i)` for every row on every hardware thread, rows handed out
 // in small chunks so a phone's little cores do not decide when the big
@@ -642,7 +423,7 @@ void fillTensor(uint8_t *dst, size_t bytes, void *ctx)
       const uint32_t key = rowKey(i, f.seed);
       uint16_t *row = p + i * cols;
       for (int64_t j = 0; j < cols; j++)
-        row[j] = litertFloatToHalf(valueIn(key, j) * f.magnitude);
+        row[j] = xpupeak::floatToHalf(valueIn(key, j) * f.magnitude);
     });
     break;
   }
@@ -653,7 +434,7 @@ void fillTensor(uint8_t *dst, size_t bytes, void *ctx)
       const uint32_t key = rowKey(i, f.seed);
       uint16_t *row = p + i * cols;
       for (int64_t j = 0; j < cols; j++)
-        row[j] = litertFloatToBf16(valueIn(key, j) * f.magnitude);
+        row[j] = xpupeak::floatToBf16(valueIn(key, j) * f.magnitude);
     });
     break;
   }
@@ -662,7 +443,7 @@ void fillTensor(uint8_t *dst, size_t bytes, void *ctx)
       const uint32_t key = rowKey(i, f.seed);
       uint8_t *row = dst + i * cols;
       for (int64_t j = 0; j < cols; j++)
-        row[j] = litertFloatToFp8E4M3(valueIn(key, j) * f.magnitude / f.scale);
+        row[j] = xpupeak::floatToFp8E4M3(valueIn(key, j) * f.magnitude / f.scale);
     });
     break;
   case TfType::I8:
@@ -729,9 +510,9 @@ float storedValue(const Fill &f, int64_t i, int64_t j)
   switch (f.type)
   {
   case TfType::F32: return f.halfRounded ? roundHalf(v) : v;
-  case TfType::F16: return litertHalfToFloat(litertFloatToHalf(v));
-  case TfType::BF16: return litertBf16ToFloat(litertFloatToBf16(v));
-  case TfType::F8E4M3: return litertFp8E4M3ToFloat(litertFloatToFp8E4M3(v / f.scale)) * f.scale;
+  case TfType::F16: return xpupeak::halfToFloat(xpupeak::floatToHalf(v));
+  case TfType::BF16: return xpupeak::bf16ToFloat(xpupeak::floatToBf16(v));
+  case TfType::F8E4M3: return xpupeak::fp8E4M3ToFloat(xpupeak::floatToFp8E4M3(v / f.scale)) * f.scale;
   case TfType::I8:
   case TfType::I16:
   case TfType::I4:
@@ -858,7 +639,7 @@ int addWeight(Recipe &r, const LitertPlan &p, int64_t N, int64_t K, uint32_t see
       // Blockwise: one fp16 scale per block of `weightBlock` along K, in a
       // tensor of its own that the weight's quantization names by index.
       const int64_t nb = K / p.weightBlock;
-      const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), litertFloatToHalf(scale)));
+      const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), xpupeak::floatToHalf(scale)));
       const int st = r.m.addTensor(0, {(int32_t)N, (int32_t)nb}, TfType::F16, "W_scales", sbuf);
       q.blockSize = p.weightBlock;
       q.scalesTensor = st;
@@ -1130,7 +911,7 @@ TfliteBytes litertMatMulChainModel(const LitertPlan &p, int64_t D, int layers, i
     if (p.weightBlock > 0)
     {
       const int64_t nb = K / p.weightBlock;
-      const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), litertFloatToHalf(wScale)));
+      const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), xpupeak::floatToHalf(wScale)));
       q.blockSize = p.weightBlock;
       q.scalesTensor = r.m.addTensor(0, {(int32_t)N, (int32_t)nb}, TfType::F16, name + "_s", sbuf);
     }
@@ -1589,7 +1370,7 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
         if (p.weightBlock > 0)
         {
           const int64_t nb = K / p.weightBlock;
-          const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), litertFloatToHalf(scale)));
+          const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), xpupeak::floatToHalf(scale)));
           q.blockSize = p.weightBlock;
           q.scalesTensor = r.m.addTensor(0, {(int32_t)N, (int32_t)nb}, TfType::F16, "Ws_" + name, sbuf);
           q.quantizedDim = 0;

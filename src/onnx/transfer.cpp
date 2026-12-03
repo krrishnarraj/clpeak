@@ -94,7 +94,7 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // lot.  The tensor is [rows, kOnnxTransferCols] (onnx_model.h says why).
   const int64_t cols = kOnnxTransferCols;
   const int64_t rows = elems / cols;
-  std::vector<uint16_t> inBuf((size_t)elems, floatToHalf(0.5f));
+  std::vector<uint16_t> inBuf((size_t)elems, xpupeak::floatToHalf(0.5f));
   std::vector<uint16_t> outBuf((size_t)(bigOut ? elems : cols), 0);
 
   OrtMemoryInfo *mi = nullptr;

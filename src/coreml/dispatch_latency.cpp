@@ -90,7 +90,7 @@ Timed timeGraph(const coreml_device_info_t &dev, const CoremlProgram &prog, cons
     return t;
   }
   {
-    const uint16_t half = coremlFloatToHalf(0.5f);
+    const uint16_t half = xpupeak::floatToHalf(0.5f);
     uint16_t *p = static_cast<uint16_t *>(x);
     for (int64_t i = 0; i < rows * cols; i++)
       p[i] = half;

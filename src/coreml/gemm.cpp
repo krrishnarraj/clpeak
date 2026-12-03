@@ -167,7 +167,11 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       TestShape::Heterogeneous, "weight format"};
   // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
   // 3.0.0 timed one multiply per prediction (the header says what moved).
-  testSpec.revision = 2;
+  // Revision 3 (4.0.0): fp16 keeps subnormals (include/common/float_formats.h),
+  // so fp8_weight's block scales at 4096-wide layers and wider, which fall
+  // under 2^-14, are stored; they were flushed to zero, and every layer after
+  // the first multiplied zero (or NaN) weights.
+  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const Variant &v : kVariants)

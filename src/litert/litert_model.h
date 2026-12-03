@@ -23,6 +23,7 @@
 
 #include "tflite_model.h"
 
+#include <common/float_formats.h>
 #include <litert/litert_peak.h>
 #include "litert/c/litert_common.h"   // LiteRtDelegatePrecision
 
@@ -132,20 +133,6 @@ LitertPlan litertFormPlan(const LitertPlan &p, const LitertForm &form);
 // this plan (tflite/converter/tools/versioning/op_version.cc), with or
 // without the bias input.
 int litertFcVersion(const LitertPlan &p, bool hasBias);
-
-// ---- scalar conversions ---------------------------------------------------
-uint16_t litertFloatToHalf(float f);
-float litertHalfToFloat(uint16_t h);
-uint16_t litertFloatToBf16(float f);
-float litertBf16ToFloat(uint16_t b);
-uint8_t litertFloatToFp8E4M3(float f);
-float litertFp8E4M3ToFloat(uint8_t v);
-
-// On AArch64 the half conversions are the hardware's (one instruction each;
-// the fills depend on it); this checks them against the bit-level routine
-// they replace, across every half code and every rounding case.  True on
-// other platforms, which only have the routine.
-bool litertHalfConversionsAgree();
 
 // ---- operand values -------------------------------------------------------
 // Deterministic uniform values in [-0.5, 0.5) * magnitude: the same

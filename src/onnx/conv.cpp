@@ -131,10 +131,10 @@ namespace
         f[i] = v;
         break;
       case ONNX_DT_FLOAT16:
-        h[i] = floatToHalf(v);
+        h[i] = xpupeak::floatToHalf(v);
         break;
       case ONNX_DT_BFLOAT16:
-        h[i] = floatToBf16(v);
+        h[i] = xpupeak::floatToBf16(v);
         break;
       }
     }
@@ -216,8 +216,8 @@ namespace
     {
       // The runtime scalar "S" = 1.0 in the row's own dtype.
       c.inBuf.assign((size_t)onnxElemBytes(dtype, 1), '\0');
-      uint16_t h16 = dtype == ONNX_DT_FLOAT16 ? floatToHalf(1.0f)
-                                              : floatToBf16(1.0f);
+      uint16_t h16 = dtype == ONNX_DT_FLOAT16 ? xpupeak::floatToHalf(1.0f)
+                                              : xpupeak::floatToBf16(1.0f);
       if (dtype == ONNX_DT_FLOAT)
       {
         float one = 1.0f;

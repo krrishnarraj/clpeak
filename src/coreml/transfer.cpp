@@ -107,7 +107,7 @@ Run measure(const coreml_device_info_t &dev, int spec, CoremlTransfer dir, int64
       seed ^= seed << 13;
       seed ^= seed >> 17;
       seed ^= seed << 5;
-      p[i] = coremlFloatToHalf((float)(seed >> 8) / 16777216.0f - 0.5f);
+      p[i] = xpupeak::floatToHalf((float)(seed >> 8) / 16777216.0f - 0.5f);
     }
   }
   auto m = coremlMeasure(*s, warmup, kSizeBudgetUs, forceIters, forced);
