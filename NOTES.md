@@ -78,6 +78,36 @@ stay measured.  Lifting either is deleting its `if`.
   error there instead of publishing a rate, but only the comparison above
   catches an answer that is finite and wrong.
 
+### TensorRT: a blocked float4 `QuantizeLinear` (`nvfp4` has no accuracy row)
+
+- **Gate**: the `nvfp4` entry of `kVariants` in `src/onnx/numeric_error.cpp`
+  carries no `note`, so `runNumericError` writes no row for it.  There is no
+  `if` to delete: the graph that would keep NVFP4's answer in four bits is
+  not in the tree.
+- **Withheld**: `onnx_numeric_error` row `nvfp4`, on every provider.  The
+  `onnx_gemm` row `nvfp4` and its answer check still run: the check reads the
+  rate graph's whole fp32 product (`onnxResidentNvfp4MatMulModel`'s
+  `wholeProduct`) and quantizes nothing.
+- **Fault**: an accuracy row for a four-bit rate needs the answer kept in
+  four bits -- an fp32 answer would read near zero beside int8's and pass for
+  four bits beating eight -- which takes a blocked `QuantizeLinear` to float4,
+  and TensorRT segfaults building it.  The attribution is by elimination: the
+  NVFP4 rate graph, which only dequantizes, builds and runs; `fp4_e2m1`'s
+  accuracy graph, which quantizes per tensor, is refused with a message; and
+  naming the target type through a zero point instead of `output_dtype`
+  changed nothing.
+- **Seen**: the TensorRT provider, RTX 5060, Linux, 2026-08-28; the TensorRT
+  and ONNX Runtime versions were not recorded.
+- **Wider than the fault, and why**: every provider, because the graph was
+  removed rather than fenced.  TensorRT was then the only provider seen to
+  run float4 at all: ONNX Runtime 1.30's CUDA provider has no float4
+  `DequantizeLinear`, and 1.29's CPU provider no float4 kernel.
+- **To lift**: restore the accuracy model from before commit 79e3b33b (`git
+  show 79e3b33b -- src/onnx`) and give the entry its note, then run `xpupeak
+  --onnx --numeric-error --verbose` on a provider that runs NVFP4.  A figure,
+  or a refusal carrying a message, is a fixed runtime; a run that ends there
+  is not.
+
 ### DirectML: the transformer block's `int8_weight`
 
 - **Gate**: `variantFence()` in `src/onnx/block.cpp`, asked at the top of
@@ -141,11 +171,11 @@ stay measured.  Lifting either is deleting its `if`.
 
 ## LiteRT backend, GPU accelerator (LiteRT 2.2.0 and 2.3.0)
 
-`src/litert/AGENTS.md` § "What the accelerator libraries do wrong" has the
-full account of each.  2.3.0 fixed the bfloat16 and float8 aborts, the
-Metal residency leak and the crash without OpenCL; those gates now stand
-only for an older runtime handed in with `--litert-lib`
-(`LitertRuntime::abi11` false: no
+Each is fenced in `litertPlanFor()`, `litert_session.cpp`,
+`litert_peak.cpp` or `block.cpp`, with the fault in the row's reason.
+2.3.0 fixed the bfloat16 and float8 aborts, the Metal residency leak and the
+crash without OpenCL; those gates now stand only for an older runtime handed
+in with `--litert-lib` (`LitertRuntime::abi11` false: no
 `LiteRtCompiledModelIsNonCpuFullyAccelerated`, ABI 1.0.0), and go when
 XpuPeak stops running those.
 
@@ -192,7 +222,9 @@ XpuPeak stops running those.
   (`xnn_x8_transposec_ukernel__16x16_reuse_dec_zip_neon`, called from
   `ml_drift::RearrangeWeightsInt8AsUint4`) that runs past the buffer; guard
   malloc catches it on the first model, a normal run dies some rungs later
-  (4096-cubed on an M1 Pro).
+  (4096-cubed on an M1 Pro).  Per-row int4 takes another path and survives,
+  but it is not the format language models ship in, so it is not sent in the
+  blocked format's place.
 - **Seen**: 2.2.0 and 2.3.0, through both of 2.3.0's graph pipelines.
 - **To lift**: delete the branch and verify under guard malloc
   (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) before trusting a run

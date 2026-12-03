@@ -32,9 +32,10 @@ namespace xpupeak
 // answers are an fp4 answer, whose rounding alone costs about 12% at the
 // accuracy matmul's output scale, and the int8 matmul of a pre-VNNI x86 CPU,
 // whose 16-bit pair sums saturate and lose 18% on a Zen 2 -- a measured cost,
-// published beside its rate (src/onnx/AGENTS.md).  A wrong answer reads far
-// higher: exactly 100% for one that is zero everywhere, 141% or more for one
-// unrelated to the product, 252% for the full-range int8 the S24 returned.
+// published beside its rate (onnxQuantScaleFor, src/onnx/onnx_model.cpp).  A
+// wrong answer reads far higher: exactly 100% for one that is zero
+// everywhere, 141% or more for one unrelated to the product, 252% for the
+// full-range int8 the S24 returned.
 constexpr double kWrongAnswerPpm = 500000.0;
 
 // One answer, measured: the relative RMS error of a matmul's answer against

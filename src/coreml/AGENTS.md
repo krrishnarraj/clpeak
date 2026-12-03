@@ -44,16 +44,11 @@ micro-graphs on all three side by side.
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / d2h / round trip as differences between three spellings of one matmul |
 | `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — the smallest work the planner sends to the unit, and model creation |
 
-On the GPU, gemm, conv and the block also hold one prediction to
-`--max-time-ml-gpu` (`gpuRunCapUs()`), and gemm predicts each layout's first
-rung from one prediction of a 512-wide chain -- the ONNX backend's rule, for
-its reason (`src/onnx/AGENTS.md`, "Bound a ladder on what it measured").
-
-Test ids are lower_snake and keep the `coreml_` prefix (`coreml_gemm`,
-`coreml_block_decode`); the CLI flags that gate them are backend-neutral
-(`--gemm`, `--transformer-block`, …) and shared with the ONNX backend through
-the same `Benchmark` values.  Every test is heterogeneous: each reading is a
-different format, size or context length.
+The rules this backend shares with the ONNX Runtime and LiteRT backends --
+the measurement shape, the ladder bounds (on the GPU one prediction is held
+to `--max-time-ml-gpu`), memory gates, the read-back, the answer check,
+decode bytes, races -- are `include/common/AGENTS.md` § ML runtimes.  This
+file says how Core ML differs.
 
 ## Identity and description
 
@@ -160,45 +155,23 @@ which counts each operation whole and fails the session.  The ONNX backend
 reads the same plan through the provider's `ProfileComputePlan` option
 (`src/onnx/onnx_coreml_plan.h`) and applies the same rule.
 
-## A ladder reads back what it timed
+## Read-back and answer check
 
-A timing says nothing about what was computed, and a unit that
-miscompiles a graph times it like a correct one.  So once a rung's timed
-phase is over, `gemm.cpp`, `conv.cpp` and `block.cpp` read the row the
-last prediction reduced to, and `coremlNonFiniteReason()` turns a NaN or
-an infinity in it into an `Error` -- the ONNX backend's rule (its
-"A ladder reads back what it timed" has the reasoning).  In gemm and conv
-that withholds the whole row; in the block, the one point, which is its
-own row.  It rests on nothing in these graphs being able to overflow: the
-gemm chains keep each layer's magnitude (the reduced row reads 11-48 on an
-M1 Pro) and the block's largest value sits 31x under fp16's.  It sees only
-the reduced row, so it is a tripwire, not an accuracy test.
-
-## A fast kernel can be a wrong one
-
-The accuracy matmul sees the whole answer, so it doubles as the check every
-rate row asks before it publishes (`CoreMLPeak::answerCheck` /
-`wrongAnswer`; the line and the words are the three ML backends',
-`include/common/answer_check.h`): memoised per compute unit and weight
-format, measured by whichever test asks first -- gemm, before each ladder,
-since the rate tests run before the accuracy one.
+Both are the shared rules (`include/common/AGENTS.md` § ML runtimes):
+`coremlNonFiniteReason()` reads back the reduced row, and
+`CoreMLPeak::answerCheck` / `wrongAnswer` check the answer against a
+double-precision host reference (Accelerate `cblas_dgemm`).  What differs:
 
 - **Each weight layout is checked on its own**, since a layout can change the
   kernel: the check builds and times both (the accuracy row reads the faster
   of those that answer right) and measures each answer.  A wrong layout
-  leaves the gemm and block races, LiteRT's rule for a wrong form, and the
-  row says so; with no layout right the rows are withheld.  The block's
-  variants ask their projections' format (fp16's for `fp16_explicit` and
-  `int8_kv`).
-- **The convolution rows ask their precision's product written as a 1x1
-  convolution** (`coremlPlainConv1x1Model`, x[1, K, 32, 32]): the conv1x1
-  row's operator and the nearest there is to the other shapes'.
-- **Wrong is at or past 50% RMS, or NaN or infinity anywhere**
-  (`xpupeak::kWrongAnswerPpm`; the header says why the line sits there).  A
-  withheld rate row is an `Error` naming the figure, and the accuracy row an
-  `Error` carrying it, so the pair stands together.  A check that could not
-  be measured -- a format the OS lacks, a session refused or sent to another
-  unit -- gates nothing.
+  leaves the gemm and block races and the row says so; with no layout right
+  the rows are withheld.  The block's `fp16_explicit` and `int8_kv` ask
+  fp16's answer.
+- **The convolution rows' product is `coremlPlainConv1x1Model`**
+  (x[1, K, 32, 32]).
+- **A check that could not be measured** includes a format the OS lacks and
+  a session sent to another unit.
 
 ## Every weight is raced in both layouts
 
@@ -352,18 +325,10 @@ session uses the deprecated synchronous `compileModelAtURL:error:` inside
 `@try` so it becomes the row's reason.  Keep it that way.  The type exists
 so that some OS may take it; the row will say when one does.
 
-**macOS 27.0 crashes compiling the block's decode form for the GPU and
-CPU compute units**: a segfault inside `bnns::GraphCompile`, reached
-through Espresso's CPU-backend lowering pass (`MILCompilerForBnns`).  On the
-CPU unit every weight format's decode crashes (int4_weight's kv2048 point
-compiled, the next one did not); on the GPU unit only the fp16-weight
-variants (`fp16`, `int8_kv`), whose M=1 projections the planner hands to
-BNNS.  Prefill of the same block compiles everywhere, the Neural Engine
-runs every form (it takes the whole graph, so BNNS never compiles it), and
-26.6 ran everything.  It cannot be caught (no exception, a signal in a
-system library), so `block.cpp`'s `decodeFence` keeps those rows off on
-macOS >= 27 with the reason in the row; re-test and lift it when a release
-fixes it.
+**macOS 27 crashes compiling the block's decode form for the GPU and CPU
+compute units**, so `block.cpp`'s `decodeFence` withholds those rows there,
+with the reason in the row.  `NOTES.md` § Core ML backend has the fault and
+how to lift the fence.
 
 ## Reference readings, M1 Pro (macOS 26.6)
 

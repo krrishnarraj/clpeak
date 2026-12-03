@@ -102,7 +102,7 @@ const Variant kVariants[] = {
    "fp4 e2m1, quantized in and out: two fewer mantissa bits than e4m3, so "
    "roughly four times its error."},
   // No row: keeping NVFP4's answer in four bits needs a blocked
-  // QuantizeLinear, which segfaults TensorRT (src/onnx/AGENTS.md), and
+  // QuantizeLinear, which segfaults TensorRT (NOTES.md), and
   // without it the figure would read as though four bits cost nothing.  The
   // check reads the product whole, which is all a check needs.
   {"nvfp4", ONNX_DT_FLOAT4E2M1, Kind::Nvfp4, false, "nvfp4", nullptr},

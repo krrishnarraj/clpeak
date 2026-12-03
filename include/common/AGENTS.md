@@ -19,6 +19,7 @@ No backend-specific includes live here.
 - Describing a device, or showing one? → see *What a backend describes at beginDevice()* below; `device_info.h` (the description), `device_text.h` (the presenter)
 - Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
 - Classifying or documenting a test? → see *What a backend authors at beginTest()* below
+- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `form_race.h` and `common.h`'s ladder helpers
 
 ## What a backend describes at `beginDevice()`
 
@@ -258,6 +259,131 @@ constructor. Pass `.c_str()` for a composed description, or use `EmitOptions`.
 
 See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
 `desc` / `minfo` event fields) and `logger_text.h` (`--describe` rendering).
+
+## ML runtimes
+
+The ONNX Runtime (`src/onnx`), Core ML (`src/coreml`) and LiteRT
+(`src/litert`) backends reach their hardware through a vendor runtime that
+compiles whole graphs, and they measure it one way.  These rules hold in all
+three; each backend's `AGENTS.md` says only how it differs, and the reasons
+sit beside the code named here.
+
+- **The same tests on every unit.** An execution provider, a compute unit or
+  an accelerator is one device, and the three run the same micro-graphs under
+  the same `Benchmark` values.  Test ids keep the backend's prefix
+  (`onnx_gemm`, `coreml_gemm`, `litert_gemm`), every test is heterogeneous,
+  and a format the three share has one label (`fp16`, `int8_qdq`,
+  `int8_weight`, `int4_weight`), so a block reading on one divides by a gemm
+  reading on another.  gemm is a chain of sixteen distinct square layers fed
+  by a 64-wide live seed, and the block one fixed decoder layer (2048 wide,
+  16 heads, SwiGLU 5504), in every backend: a change to one is made to all
+  three.
+- **Models are bytes, written by hand.**  ONNX protobuf (`onnx_model.cpp`), an
+  ML Program and its weight blob (`coreml_model.cpp`), a `.tflite` FlatBuffer
+  (`tflite_model.cpp`): no converter, no shipped asset, the same bytes on
+  every platform.  Operands are deterministic values in a small range.
+- **Throughput graphs keep their operands resident.**  Weights and
+  activations are constants, a runtime scalar keeps a compiler from
+  evaluating the graph while it builds, and the result is reduced to one row
+  with a max -- never a sum, which an optimiser may distribute over the
+  product.  Nothing large crosses the host boundary per run; the transfer
+  tests measure that crossing on purpose.
+- **A timed rung has three phases** (`coremlMeasure()`, `litertMeasure()`,
+  inline in each ONNX test): an untimed warm-up of one run plus `--warmup`
+  (`warmAndProbe()`, `common.h`: runtimes compile on the first run, and a run
+  of a second or more is its own warm-up), one timed probe that sizes the
+  batch, then `pickIters(probe, budget, forced, …)` runs capped at 500
+  (`kOnnxMaxIters`, `kCoremlMaxIters`, `kLitertMaxIters`).  When the budget
+  affords one run, the probe is the measurement.  The dispatch-latency tests
+  pass a far larger cap: there the per-run overhead is what is measured.
+- **A ladder searches for the asymptote, bounded by what it measured.**  gemm
+  and conv double their size while each beats the best so far
+  (`kOnnxPlateauGain`; `kImproveFactor` in Core ML and LiteRT), stop after two
+  sizes that do not or one that fell where the next would cost seconds a run
+  (`ladderDropEnds()`), and report the peak with its size.  Each bound is a
+  pair, a prediction before the session is built and the measurement after:
+  one multiply (`kMaxIterUs`), one run on a GPU (`gpuRunCapUs()`,
+  `--max-time-ml-gpu`), and the compile (`k*MaxCreateUs` /
+  `k*MaxChainCreateUs` with `*PredictCreateUs()`; Core ML's and LiteRT's conv
+  ladders also end on a compile cliff, `k*CreateGrowthFactor`).  On a GPU or
+  a CPU a gemm ladder's first size is predicted from a 512-wide scout chain
+  (`kScoutDim`, `mlLadderScouts()`), which is never a rung, and the block
+  predicts a precision's prompts from that precision's own points.  There is
+  no wall-clock deadline: a sweep cut short by an invented number is not
+  comparable.  A test counts its sessions as well as its iterations, since an
+  NPU compile can take minutes.
+- **Memory is gated on what a session holds, not on the tensor.**  Every byte
+  ceiling is `xpupeak::memoryBudget()`, a fraction of physical RAM: these
+  backends run on phones, where the OS kills the process instead of failing
+  an allocation.  What is checked against it is the backend's count:
+  `onnxHeldBytes()` and `litertHeldBytes()` count three copies of the
+  constants, `coremlHeldBytes()` two, each plus every intermediate tensor.
+  A fixed rung list (activation, resident-tensor bandwidth) has only that
+  check to decline its largest rung, and the block, whose geometry cannot
+  shrink, checks each variant up front.
+- **A number from another unit is never published under this one's name.**
+  Each runtime keeps the CPU as a silent fallback, so every session on an
+  accelerator proves where its work ran, by the runtime's own evidence,
+  before it is timed: ONNX Runtime with its CPU fallback disabled (and the
+  CoreML provider's compute plan), Core ML with its compute plan, LiteRT with
+  `LiteRtCompiledModelIsFullyAccelerated`.  A session that fails is refused
+  as `Unsupported`, naming where the work went.  A planner that keeps small
+  work on the CPU is not a unit that cannot take it, so a ladder climbs past
+  a placement refusal below its first measured size and stops at one above.
+- **A ladder reads back what it timed.**  A runtime that miscompiles a graph
+  times it like a correct one, so once a rung's timed runs are over, gemm,
+  conv and the block read the reduced row the last run returned
+  (`onnxNonFiniteReason()`, `coremlNonFiniteReason()`,
+  `litertNonFiniteReason()`).  A NaN or an infinity withholds the timing as
+  an `Error`: the whole gemm or conv row, or the block's one point.  It rests
+  on nothing in these graphs being able to overflow -- the chains keep each
+  layer's magnitude and the block's largest value sits some 30x under fp16's
+  maximum -- so a new graph keeps that margin.  It sees only the reduced row:
+  a tripwire, not an accuracy test.
+- **A fast kernel can be a wrong one.**  Each backend's accuracy matmul
+  (`numeric_error.cpp`) is also the check every rate row asks before it
+  publishes (`answerCheck()` / `wrongAnswer()`; the line, the figure and the
+  reasons are `answer_check.h`).  It is memoised per device and format, and
+  per form where a backend races forms, and measured by whichever test asks
+  first -- gemm, before each ladder, since the rate tests run before the
+  accuracy one.  A conv row asks its precision's product written as a 1x1
+  convolution -- the conv1x1 row's operator and the nearest there is to the
+  other shapes, whose own kernels go unchecked -- and a block variant asks
+  its projections' format.  An answer at or past `kWrongAnswerPpm`, or with
+  NaN or infinity anywhere, withholds every rate row of its format as an
+  `Error` naming the figure, and the accuracy row is an `Error` carrying it;
+  a form that answers wrong leaves its race instead.  A check that could not
+  be measured gates nothing.
+- **The accuracy rows read the arithmetic, not the format.**  Every gemm row
+  has an accuracy row of the same label and dims (ONNX's `nvfp4` alone has
+  none, `NOTES.md`), and its reference multiplies the values the device was
+  handed, already rounded, so the operands' rounding cancels: a row reads
+  what the kernel and the width of its answer cost.
+- **The decode row counts the bytes the model stores**: the projection
+  weights in their stored format plus the cache at its stored width
+  (`weightBytes()` + `kvBytes()` in each `block.cpp`), never fp16-equivalent
+  bytes.  A narrow format reading fp16's GB/s moved its weights faster; its
+  gain is a duration, in the latency rows.
+- **Race the spellings and name the winner; key nothing on a name.**  Where
+  a runtime takes two ways of writing the same work and which runs faster
+  depends on the unit, the test times both point by point and reports the
+  faster, naming it in the row (`xpupeak::FormRace` / `MultiFormRace`,
+  `form_race.h`, close a race once its readings settle it): Core ML's weight
+  layouts, LiteRT's int8 forms, GPU kernels and graph pipelines, ONNX's
+  reduction view and the block's `int8_qdq` float width.  Everything that
+  moves a number is measured; a table that names a provider, a unit or a
+  vendor says only how to register it, what to call it, or which graph
+  crashes it (`NOTES.md`).
+- **`Unsupported` is a claim about the format; `Error` about the run.**  A
+  runtime that declines a graph -- no kernel, a refused placement, a
+  quantized matmul it did not fuse -- is `Unsupported`, with the runtime's
+  own words as the reason and never an empty one; a graph it took and then
+  got wrong -- a non-finite read-back, a wrong answer, a lost device -- is
+  `Error`.
+- **What a runtime prints reaches the run log, not the console.**  The calls
+  that print (session creation, compilation, the first run) are wrapped in
+  `xpupeak::ScopedConsoleMute` (`console_mute.h`), which discards vendor
+  console output and, under `--verbose`, captures it into the run log.
 
 ## Key Files
 

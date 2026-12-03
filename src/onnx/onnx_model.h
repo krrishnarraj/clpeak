@@ -354,8 +354,8 @@ struct OnnxLiveSeed
 //
 // `wholeProduct` returns the whole [M, N] product times S instead of its
 // reduced row: the accuracy check's form of the same graph, which needs the
-// values and must not quantize anything to get them (src/onnx/AGENTS.md has
-// the TensorRT crash a blocked QuantizeLinear is).
+// values and must not quantize anything to get them (NOTES.md has the
+// TensorRT crash a blocked QuantizeLinear is).
 std::string onnxResidentNvfp4MatMulModel(int64_t M, int64_t K, int64_t N,
                                          int64_t blockSize,
                                          const std::string &aPacked,

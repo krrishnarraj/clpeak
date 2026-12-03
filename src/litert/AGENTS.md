@@ -48,16 +48,11 @@ GPU, CPU -- is one device, exactly as a Core ML compute unit is.
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / round trip / d2h through LiteRT's tensor buffers |
 | `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — a one-operator graph, a 256-cube matmul, and compiled-model creation |
 
-On a GPU, gemm, conv and the block also hold one run to `--max-time-ml-gpu`
-(`gpuRunCapUs()`), and gemm predicts each operator's first rung from one run
-of a 512-wide chain -- the ONNX backend's rule, for its reason
-(`src/onnx/AGENTS.md`, "Bound a ladder on what it measured").
-
-Test ids are lower_snake and keep the `litert_` prefix (`litert_gemm`,
-`litert_block_decode`); the CLI flags that gate them are backend-neutral
-(`--gemm`, `--transformer-block`, …) and shared with the ONNX and Core ML
-backends through the same `Benchmark` values.  Every test is heterogeneous:
-each reading is a different format, shape, size or context length.
+The rules this backend shares with the ONNX Runtime and Core ML backends --
+the measurement shape, the ladder bounds (on a GPU one run is held to
+`--max-time-ml-gpu`), memory gates, the read-back, the answer check, decode
+bytes, races -- are `include/common/AGENTS.md` § ML runtimes.  This file
+says how LiteRT differs.
 
 ## Identity and description
 
@@ -112,8 +107,8 @@ no call that says its version, and `--litert-lib` takes any wheel, so
 `litertRuntime()` reads it from the exports: ABI 1.1.0 (LiteRT 2.3.0) added
 `LiteRtCompiledModelIsNonCpuFullyAccelerated`, and a library without it is
 1.0.0.  `LitertRuntime::abi11` is what the fences for faults 2.3.0 fixed
-key on (below), so an older runtime keeps them.  A later ABI needs its own
-new entry point added to the probe.
+key on (`NOTES.md`), so an older runtime keeps them.  A later ABI needs its
+own new entry point added to the probe.
 
 **One LiteRT per process.**  The first library that loads is the one for
 the process (`litertSetLibraryOverride()`): until one has, a choice applies
@@ -243,33 +238,21 @@ kernel name from one profiled run says which kernel it was.
   that worked names no kernel at all, no test on that device takes another
   (`litertProfiledKernel()`): an NPU's dispatch is one operator to the
   profiler, and each profile is a compile of its own.
-- **A fast kernel can be a wrong one, and a right one's answer can fail to
-  come back.**  The accuracy measurement is memoised per device, format and
-  form (`LitertPeak::answerCheck`, `LitertForm`) and every rate test asks
-  `wrongAnswer()` of each form it would time: at or past
-  `xpupeak::kWrongAnswerPpm` (50% RMS, the three ML backends' line --
-  `include/common/answer_check.h` says why it sits there), or with NaN or
-  infinity anywhere in the answer, the gemm, conv and block rows leave that
-  form out -- and are refused, with the figure or the non-finite answer in
-  the reason, when no form answers right -- and the accuracy row is an
-  `Error` carrying the figure.  A figure near 2.5 million ppm
+- **A right answer can fail to come back.**  The answer check and the
+  read-back are the shared rules (`include/common/AGENTS.md` § ML runtimes),
+  with the check memoised per device, format and form
+  (`LitertPeak::answerCheck`, `LitertForm`).  A figure near 2.5 million ppm
   says little by itself: any full-range int8 output uncorrelated with the
-  product reads that against XpuPeak's operands (a right one reads 9,300 to
-  10,500).  What says more is the marker: the check fills the output with
-  0x80 bytes before the run, an answer still holding it after two runs was
-  never written, and one that holds it only after the first landed after
-  the run returned (`AnswerCheck::unwritten`; both go into the reason).
-  That check runs the accuracy matmul, not the graph a rate is timed on, so
-  gemm, conv and the block also read back the row their own last timed run
-  reduced to: a NaN or an infinity there (`litertNonFiniteReason()`, the ONNX
-  backend's rule) withholds the gemm or conv row, or the block's point, as
-  an `Error`.  Nothing in those graphs can overflow, and integer rows hold
-  no NaN and are not read.  Convolution rows ask the format's answer as a
-  1x1 convolution -- the conv1x1 row's own graph, and for the 3x3 and the
-  depthwise the nearest there is, so their own kernels go unchecked -- and
-  the block asks it with float inputs and outputs, its own boundary.  The
-  full-integer FULLY_CONNECTED graphs carry the int32 zero bias a converted
-  model always has (version 5 with keep_num_dims), as CONV_2D's must.
+  product reads that against XpuPeak's operands.  What says more is the
+  marker: the check fills the output with 0x80 bytes before the run, an
+  answer still holding it after two runs was never written, and one that
+  holds it only after the first landed after the run returned
+  (`AnswerCheck::unwritten`; both go into the reason).  The read-back
+  (`litertNonFiniteReason()`) skips integer rows, which hold no NaN.  The
+  block asks the answer with float inputs and outputs, its own boundary.
+  The full-integer FULLY_CONNECTED graphs carry the int32 zero bias a
+  converted model always has (version 5 with keep_num_dims), as CONV_2D's
+  must.
 - **An integer graph's inputs and outputs are settled by its answer**
   (`LitertPeak::resolveIo`): `int8_qdq` and `int16x8` exchange int8 and
   int16 tensors while the accelerator answers right with them, and
@@ -299,7 +282,7 @@ kernel name from one profiled run says which kernel it was.
   full-integer FULLY_CONNECTED and CONV_2D carries fails the whole delegate
   ("Only quantized int8, int4, and int2 weights are supported for sharing",
   Metal).  It is never sent to the WebGPU accelerator, which crashes on it
-  (below) and runs its 8-bit kernels without it: `int8_weight`'s answer
+  (`NOTES.md`) and runs its 8-bit kernels without it: `int8_weight`'s answer
   moves from 1212 ppm to 3926 when they are allowed.  The Metal
   accelerator has no 8-bit kernels: every int8_qdq form
   runs `convolution1x1(conv_wave_matrix)` and ties, at 10430 ppm; for
@@ -397,76 +380,24 @@ activation test's noise floor is two timed batches of one session, not
 two sessions: LiteRT compiles a graph the same way each time, and building
 and uploading every constant twice was the other half of that six minutes.
 
-## What the accelerator libraries do wrong, and how the backend stays up
+## Crash gates
 
-Six faults in LiteRT 2.2.0's GPU accelerators would take the whole run
-down, and a benchmark that dies to prove a point has proved the wrong one.
-Each is fenced in `litertPlanFor()`, `litert_session.cpp`,
-`litert_peak.cpp` or `block.cpp` with the fault recorded in the row's reason, so lifting
-the fence when a release fixes it is a one-line change.  2.3.0 fixed three
-of them in whole or part, re-tested on an M1 Pro and an arm64 emulator
-(2026-10-11/14): those fences now apply to an ABI 1.0.0 runtime only
-(`LitertRuntime::abi11`), and `NOTES.md` lists every gate.
-
-- **Unsupported tensor types abort the process.**  The graph reader
-  `CHECK`s that a tensor is fp32/fp16/int8/uint8/int4/int2/bool/int32
-  (`object_reader.cc`) and glog aborts on anything else -- int16, bfloat16,
-  float8 -- rather than declining.  Those formats are never sent to such a
-  GPU.  2.3.0 declines bfloat16 and float8, and its refusal is the row; it
-  declines an int16 FULLY_CONNECTED too, but in the sixteen-layer chain it
-  took another operator whose input is int16 and aborted reading it, so
-  `int16x8` is never sent to any GPU.
-- **Blockwise int4 corrupts the heap.**  The weight conversion transposes
-  the packed nibbles with an 8-bit 16×16 transpose microkernel
-  (`xnn_x8_transposec_ukernel__16x16_reuse_dec_zip_neon`) that runs past the
-  buffer; guard malloc catches it on the first model, a normal run dies some
-  rungs later.  Per-row int4 goes through a different path and is safe, but
-  it is not the format language models ship in, so the blocked format is not
-  sent to the GPU rather than measured as something else.  Still so in
-  2.3.0, through both pipelines.
-- **A composite with a constant input aborts the process.**  The graph
-  reader CHECK-fails on `CanReadValue(node_input_index)` (`object_reader.cc`)
-  when a `STABLEHLO_COMPOSITE`'s operand is a constant tensor, which the
-  block's decode form has (its K/V cache); the composite variant's decode
-  rows are not sent to the GPU, its prefill rows are (except to WebGPU,
-  below).  Still so in 2.3.0, whose IrModel pipeline answers NaN there
-  instead.
-- **The OpenCL accelerator crashes without an OpenCL library.**  On a
-  machine with no `libOpenCL` at all (an emulator, a box without a driver)
-  `libLiteRtClGlAccelerator` dereferences a null inside `strlen` when it
-  compiles its first model instead of declining.  `litertUsableDevices()`
-  brings the GPU environment up on its own first, reads which accelerator
-  library registered, and when it is the OpenCL one requires an OpenCL
-  library to be loadable before any model is sent.  2.3.0's runs on OpenGL
-  ES there instead ("OpenCL not supported on this platform. Using OpenGL
-  instead."), and the device is named after the API the probe's log says
-  answered: "GPU via LiteRT (OpenGL)".
-- **The Metal accelerator leaks a residency set per compiled model** and
-  `IOGPUMetalCommandQueue` asserts on the 33rd ("command queue residency
-  set limit of 32 exceeded").  The `enable_metal_residency_set` option does
-  not stop it and neither does an autorelease pool; only a new command
-  queue does, so on Apple the GPU environment is torn down and rebuilt
-  every `kGpuModelsPerEnvironment` (24) compiled models, between sessions,
-  for ~300 ms of Metal initialisation each time.  2.3.0 compiled 125 models
-  in one environment, and keeps it.
-- **The WebGPU accelerator reads the runtime's subgraph through the wrong
-  layout.**  It carries its own copy of TFLite and reaches into the
-  runtime's `tflite::Subgraph` (`TfLiteContext::impl_`) through it, and the
-  two copies disagree on that class: in the ai-edge-litert 2.3.0 Linux
-  wheel libLiteRt keeps its list of subgraphs at offset 0x248 and the
-  accelerator reads it at 0x230.  What reaches in segfaults inside
-  `LiteRtCreateCompiledModel`, in 2.2.0 as in 2.3.0.  Constant tensor
-  sharing does, on any model, so `LitertSession::create()` never sends it
-  there (its 8-bit kernels run without it); so does a
-  `STABLEHLO_COMPOSITE`, prefill's included, so the block's composite
-  variant is not sent there at all (`variantFence`).
-
-Verify a new format or accelerator path under guard malloc
+The faults in LiteRT's accelerator libraries that take the process down
+instead of declining -- tensor types the GPU's graph reader aborts on,
+blockwise int4's heap overrun, the composite's constant input, the OpenCL
+accelerator without an OpenCL library, the Metal residency leak, the WebGPU
+accelerator's view of the runtime's subgraph -- are each fenced in
+`litertPlanFor()`, `litert_session.cpp`, `litert_peak.cpp` or `block.cpp`,
+with the fault in the row's reason.  `NOTES.md` § LiteRT backend has each
+fault, its gate and the command that lifts it; the fences for faults 2.3.0
+fixed apply to an ABI 1.0.0 runtime only (`LitertRuntime::abi11`).  Verify a
+new format or accelerator path under guard malloc
 (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) before trusting a run
-that merely completes: the int4 overrun completed several runs first.
+that merely completes.
 
-**One more fault returns where those crash: the OpenCL accelerator never
-converts an integer graph's inputs and outputs.**  ML Drift builds a
+## The OpenCL accelerator never converts an integer graph's inputs and outputs
+
+This fault returns a wrong answer instead of crashing.  ML Drift builds a
 quantized model's GPU graph on float staging tensors (TFLite's
 `quant_conversion_map_`), and the Metal and WebGPU `Invoke`s dequantize the
 int8 inputs into them and quantize the outputs back (`DequantizeInputs` /

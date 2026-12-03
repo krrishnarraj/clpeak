@@ -2,8 +2,8 @@
 #define XPUPEAK_COREML_BENCH_H
 
 // The measurement shape every timed test in this backend follows -- the one
-// the GPU backends use and the ONNX backend documents (src/onnx/AGENTS.md,
-// "Three phases per rung"):
+// the GPU backends use and the three ML-runtime backends share
+// (include/common/AGENTS.md, "ML runtimes"):
 //
 //   1. warmup   1 + warmupCount untimed predictions.  The extra one is not a
 //               spare: the Neural Engine finishes specialising on the first

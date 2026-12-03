@@ -1685,6 +1685,12 @@ float onnxQuantScaleFor(int dtype)
   // float8 types store the value itself, so their scale is one.  Both land in
   // the same dequantized range on purpose -- the accuracy rows then differ
   // only by how each format rounded, which is the comparison worth having.
+  //
+  // The int8 codes span the whole range, never the narrower one ONNX
+  // Runtime's quantizer offers for x86 without VNNI (`reduce_range`).  There
+  // MLAS's U8S8 kernel sums pairs of products in int16, which saturates on
+  // full-range weights -- 18% RMS error on a Zen 2 beside a 1.3 TOPS rate --
+  // and that cost is what the int8 rows exist to report.
   switch (dtype)
   {
   case ONNX_DT_FLOAT8E4M3FN:
