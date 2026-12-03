@@ -141,7 +141,6 @@ std::string ffiEventToJson(const LogEvent &e)
         if (e.metric.direction != Direction::FromUnit)
             appendStr(ss, "direction", directionString(e.metric.direction));
         appendStr(ss, "minfo", e.metric.description);
-        if (!e.metric.benchmark.empty()) appendStr(ss, "benchmark", e.metric.benchmark);
         if (!e.metric.dims.empty()) ss << ",\"dims\":" << dimsToJson(e.metric.dims);
         break;
 

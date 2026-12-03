@@ -143,16 +143,6 @@ MetricResult &logger::record(MetricResult m)
 {
     TestResult *t = openTest();
     assert(t && "record() outside an open test");
-    // A reading measured under another Benchmark than its test was opened
-    // under says so; one in a test opened with none open names it for both.
-    if (curBenchmark != Benchmark::COUNT)
-    {
-        const std::string open = benchmarkFlag(curBenchmark);
-        if (t->benchmark.empty())
-            t->benchmark = open;
-        else if (open != t->benchmark)
-            m.benchmark = open;
-    }
     t->metrics.push_back(std::move(m));
     return t->metrics.back();
 }

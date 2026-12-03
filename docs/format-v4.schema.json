@@ -413,7 +413,6 @@
       "properties": {
         "id": {"description": "C. Stable within the test; never reused for another measurement.", "type": "string", "minLength": 1},
         "label": {"description": "I. Absent means the id.", "type": "string"},
-        "benchmark": {"description": "C. The reading's family, present only when it is not its test's.", "$ref": "#/$defs/word"},
         "dims": {"description": "C. The reading's coordinates, over its test's.", "$ref": "#/$defs/dims"},
         "value": {"description": "C. The reading, in the unit; present exactly when it succeeded.", "type": "number"},
         "status": {

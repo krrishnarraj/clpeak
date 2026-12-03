@@ -660,8 +660,7 @@ CanonicalDims canonicalDims(const TestResult &t)
     std::vector<Dims> all;
     for (const MetricResult &m : t.metrics)
     {
-        all.push_back(withoutDefaults(effectiveDims(t.dims, m.dims),
-                                      m.benchmark.empty() ? t.benchmark : m.benchmark));
+        all.push_back(withoutDefaults(effectiveDims(t.dims, m.dims), t.benchmark));
         sortByKey(all.back());
     }
     if (all.empty())
@@ -701,7 +700,6 @@ void writeMetric(JsonWriter &w, const MetricResult &m, const Dims &dims)
     w.beginObject();
     w.str("id", m.id);
     w.strIf("label", m.label);
-    w.strIf("benchmark", m.benchmark);
     writeDimsKey(w, dims);
     if (m.status == ResultStatus::Ok)
     {
@@ -1544,7 +1542,6 @@ MetricResult readMetric(const JsonValue &v)
     if (v.has("direction"))
         m.direction = directionFromString(v.str("direction"));
     m.dims      = readDims(v);
-    m.benchmark = v.str("benchmark");
     m.ext       = readExt(v);
     return m;
 }

@@ -158,7 +158,7 @@ MeasuredReading? measureReading(
     DeviceRun device, TestResult test, MetricResult m,
     {Map<String, String> declared = const {}}) {
   if (!m.isOk || !m.value.isFinite) return null;
-  final family = m.benchmark.isNotEmpty ? m.benchmark : test.header.benchmark;
+  final family = test.header.benchmark;
   if (family.isEmpty) return null;
   final dims = <String, Object>{...test.header.dims, ...m.dims};
   final dtypeValue = dims['dtype'];

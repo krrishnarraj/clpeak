@@ -617,7 +617,6 @@ invented word for that pair would read worse than none.
 | key | class | meaning |
 |---|---|---|
 | `id` | C | stable slug within the test (`fp8_e4m3`, `DRAM x8`); never reused for another measurement |
-| `benchmark` | C | the reading's family, present only when it is not its test's |
 | `label` | I | display form; **omitted when it equals `id`**, which is the usual case |
 | `dims` | C | the reading's coordinates, over its test's |
 | `value` | C | the reading, in the test's `unit`: always a finite number. Present exactly when the reading succeeded; a measurement that came out NaN or infinite is an `error` reading instead. A reader takes a reading without one as not measured, whatever its `status` says: one it does not know, or none, reads as `error` |
@@ -1208,7 +1207,7 @@ the CLI's `--compare`, a site — derives the same.
 A reading's **measure key** is what it measured, in words every backend
 shares. For each reading that has a `value`:
 
-1. **Family**: the reading's `benchmark`, else its test's.
+1. **Family**: its test's `benchmark`.
 2. **Quantity**: the reading's `quantity`, else its test's, as written.
 3. **Dims**: the test's `dims` with the reading's over them — a key in both
    takes the reading's value. These are its **effective dims**.
@@ -1617,7 +1616,7 @@ XpuPeak.
 | `properties`: whatever a backend chose | the backend's extras only: never a fact a typed field holds, a path or an identifier |
 | `inventory`: each backend's devices under platforms, with the listing's own fields (`arch`, `api`, `compute_units`, `fp16`, …) and a backend `info` line | each backend's devices flat, as a run's device without its tests; `warnings` |
 | device `type`: `gpu`, `cpu`, `accelerator`, `unknown` | `npu` too |
-| — | on tests `benchmark`, `dims`, `revision`; on readings `dims` and a `benchmark` of their own |
+| — | on tests `benchmark`, `dims`, `revision`; on readings `dims` |
 | a test's `id` and `title` typed by each backend: 80 ids for 40 families, an implementation's (`cublas_gemm`, `coopmat`) or the backend's (`onnx_gemm`) in many, and up to ten titles for one family | the family's name and title, with the mechanism in `variant` (`gemm@cuBLASLt`, `matrix-compute@cooperative matrix`) and the transformer block's three tests told apart by a facet (`transformer-block.decode`); a test's `category` is its family's |
 | — | `ext` on the contract objects |
 | — | the checkpoint's `evidence_key` |

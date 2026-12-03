@@ -303,7 +303,7 @@ bool measureReading(const DeviceResult &device, const TestResult &test,
                     const std::map<std::string, std::string> &declared, MeasuredReading &out)
 {
     if (metric.status != ResultStatus::Ok || !std::isfinite(metric.value)) return false;
-    const std::string &family = !metric.benchmark.empty() ? metric.benchmark : test.benchmark;
+    const std::string &family = test.benchmark;
     if (family.empty()) return false;
     out.device = &device;
     out.test   = &test;

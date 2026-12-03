@@ -232,7 +232,6 @@ class MetricResult {
     this.description = '',
     this.units,
     this.direction,
-    this.benchmark = '',
     this.dims = const {},
   });
 
@@ -242,12 +241,9 @@ class MetricResult {
   /// Display form; empty means the id is the label.
   final String label;
 
-  /// The reading's family, set only when it is not its test's -- the CPU's
-  /// `integer_dot_product` holds int8 and int16 rows of two families.
-  final String benchmark;
-
   /// The reading's coordinates, over its test's ([TestHeader.dims]), which
-  /// they add to and win over.
+  /// they add to and win over.  Its family is its test's
+  /// ([TestHeader.benchmark]): one family per test.
   final Map<String, Object> dims;
 
   final ResultStatus status;
@@ -287,7 +283,6 @@ class MetricResult {
         direction: m.containsKey('direction')
             ? Direction.fromString(m['direction'] as String? ?? '')
             : null,
-        benchmark: m['benchmark'] as String? ?? '',
         dims: dimsFromJson(m['dims']),
       );
 }

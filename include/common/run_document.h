@@ -205,15 +205,9 @@ struct MetricResult {
     // Direction override.  FromUnit means "inherit the test's".
     Direction   direction = Direction::FromUnit;
 
-    // This reading's coordinates, over its test's (effectiveDims).
+    // This reading's coordinates, over its test's (effectiveDims).  Its
+    // family is its test's (TestResult::benchmark): one family per test.
     Dims        dims;
-
-    // The family this reading measures, when it is not its test's: a test
-    // that holds readings of two Benchmarks -- the CPU's integer dot
-    // product, int8 and int16 -- names the one it was opened under, and a
-    // reading recorded while the other was open names that one.  A
-    // Benchmark's flag name; empty means "its test's".
-    std::string benchmark;
 
     std::string ext;           // experimental fields, raw JSON; "" for none
 
