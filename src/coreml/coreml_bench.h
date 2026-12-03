@@ -11,10 +11,11 @@
 //               A prediction of a second or more is its own warm-up
 //               (warmAndProbe, include/common/common.h).
 //   2. probe    exactly one timed prediction, to size the batch.
-//   3. timed    pickIters(probe, budget, forced, kCoremlMaxIters) predictions;
+//   3. timed    pickIters(probe, budget, forced, kMlMaxIters) predictions;
 //               when the budget affords only one, the probe already is the
 //               measurement.
 
+#include <common/answer_check.h>
 #include <common/form_race.h>
 #include <coreml/coreml_peak.h>
 #include "coreml_session.h"
@@ -48,7 +49,7 @@ struct CoremlMeasurement
 
 inline CoremlMeasurement coremlMeasure(CoremlSession &s, unsigned warmupCount,
                                        unsigned budgetUs, bool forceIters, unsigned forced,
-                                       unsigned maxIters = kCoremlMaxIters)
+                                       unsigned maxIters = xpupeak::kMlMaxIters)
 {
   CoremlMeasurement m;
   m.probeUs = warmAndProbe([&](unsigned n) { return s.timeRuns(n, m.error); }, warmupCount);
@@ -140,15 +141,12 @@ inline const char *coremlLayoutName(bool transposed)
 // that closes a race.
 using CoremlLayoutRace = xpupeak::FormRace;
 
-// What the timed runs computed, read once they are over: a NaN or an
-// infinity in the row `output` reduces to withholds the timing as an error,
-// the ONNX backend's rule (onnxNonFiniteReason, src/onnx/onnx_session.cpp).
-// Nothing in these graphs can overflow -- the gemm chains keep each layer's
-// magnitude and the block's largest value sits 31x under fp16's -- so either
-// one says the unit computed something other than the graph.  Only the
-// reduced row is read, so a wrong but finite answer passes: a tripwire, not
-// an accuracy test.  `dtype` is the output's (fp16 or fp32); empty when the
-// row is finite or cannot be read.
+// What the timed runs computed, read once they are over: the row `output`
+// reduces to, under xpupeak::nonFiniteReason (include/common/answer_check.h),
+// naming Core ML and the compute unit.  The gemm chains keep each layer's
+// magnitude and the block's largest value sits 31x under fp16's, which the
+// rule rests on.  `dtype` is the output's (fp16 or fp32); empty when the row
+// is finite or cannot be read.
 inline std::string coremlNonFiniteReason(CoremlSession &s, const std::string &output, int dtype,
                                          const std::string &where)
 {
@@ -157,33 +155,8 @@ inline std::string coremlNonFiniteReason(CoremlSession &s, const std::string &ou
   const size_t es = (size_t)coremlElemBytes(dtype, 1);
   if (!s.outputBytes(output, raw, err) || raw.empty() || raw.size() % es != 0)
     return std::string();
-  // Every exponent bit set is an infinity or a NaN; read as bits, so no
-  // floating-point mode can compile the test away.
-  const size_t n = raw.size() / es;
-  size_t bad = 0;
-  for (size_t i = 0; i < n; i++)
-  {
-    if (es == 4)
-    {
-      uint32_t x;
-      std::memcpy(&x, &raw[4 * i], 4);
-      bad += (x & 0x7f800000u) == 0x7f800000u;
-    }
-    else
-    {
-      uint16_t h;
-      std::memcpy(&h, &raw[2 * i], 2);
-      bad += (h & 0x7c00u) == 0x7c00u;
-    }
-  }
-  if (bad == 0)
-    return std::string();
-  const std::string count = std::to_string(n);
-  return "Core ML returned NaN or infinity " + where + " (" +
-         (bad == n ? "all " + count : std::to_string(bad) + " of the " + count) +
-         " values of the row the graph reduces to), and every value in this graph stays far "
-         "inside its type's range: the compute unit computed something other than this graph, "
-         "so its timing is withheld";
+  const xpupeak::RowFormat f = (es == 4) ? xpupeak::RowFormat::Fp32 : xpupeak::RowFormat::Fp16;
+  return xpupeak::nonFiniteReason(raw.data(), raw.size() / es, f, "Core ML", "the compute unit", where);
 }
 
 #endif // XPUPEAK_COREML_BENCH_H

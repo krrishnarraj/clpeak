@@ -435,11 +435,11 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
       }
       // The compile cap, checked before paying for the build
-      // (onnxPredictCreateUs).  The first rung is always attempted -- its time
+      // (mlPredictCreateUs).  The first rung is always attempted -- its time
       // seeds the prediction.
       if (D > startDim && prevCreateUs > 0.0)
       {
-        const double predictedUs = onnxPredictCreateUs(
+        const double predictedUs = xpupeak::mlPredictCreateUs(
             prevCreateUs, prevPrevCreateUs, /*confirming=*/strikes > 0);
         if (predictedUs > kOnnxMaxCreateUs)
         {
@@ -575,7 +575,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
       unsigned int iters = pickIters(per_iter_us, kSizeBudgetUs,
                                      forceIters ? specifiedIters : 0,
-                                     kOnnxMaxIters);
+                                     xpupeak::kMlMaxIters);
       // The probe was one whole iteration, so when the budget affords only
       // one, it already is the measurement -- and at that end of the ladder
       // repeating it is the most expensive thing the sweep does.
@@ -926,7 +926,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         {
           const unsigned int iters = pickIters(
               per_iter_us, kSizeBudgetUs, forceIters ? specifiedIters : 0,
-              kOnnxMaxIters);
+              xpupeak::kMlMaxIters);
           if (iters > 1)
             mean_us = timeRuns(rt, g, iters);
         }

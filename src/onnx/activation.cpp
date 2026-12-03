@@ -294,7 +294,8 @@ namespace
     if (probe > 0.0)
     {
       unsigned int iters = pickIters(probe, kSizeBudgetUs,
-                                     forceIters ? forced : 0, kOnnxMaxIters);
+                                     forceIters ? forced : 0,
+                                     xpupeak::kMlMaxIters);
       // The probe was one whole pass; when the budget affords only one, it
       // already is the measurement.
       r.us = (iters > 1) ? run(iters) : probe;
@@ -340,9 +341,9 @@ namespace
       prevAt = si;
     }
 
-    // The compile cap, checked before paying for the build
-    // (onnxPredictCreateUs); a graph's first build is always paid for, and
-    // seeds the prediction.  Each size is four times the one below it, as
+    // The compile cap, checked before paying for the build (mlPredictCreateUs,
+    // include/common/ml_ladder.h); a graph's first build is always paid for,
+    // and seeds the prediction.  Each size is four times the one below it, as
     // each of onnx-gemm's widths holds four times the weights of the last.
     // QNN's HTP on a Galaxy S24 Ultra spent 17 s and then 68 s building and
     // timing softmax at 8 and 32 MB: four times as long at each size.
@@ -353,7 +354,8 @@ namespace
       double us = prevUs, before = prevPrevUs;
       for (size_t k = prevAt; k < si; k++)
       {
-        const double next = onnxPredictCreateUs(us, before, /*confirming=*/false);
+        const double next =
+            xpupeak::mlPredictCreateUs(us, before, /*confirming=*/false);
         before = us;
         us = next;
       }

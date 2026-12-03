@@ -7,6 +7,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
+#include <common/ml_ladder.h>
 #include <common/peak.h>
 
 #include <map>
@@ -17,40 +18,6 @@
 
 struct CliOptions;
 struct LitertRuntime;
-
-// Ceiling on the iteration count of a timed batch, for every throughput test
-// in this backend; same reasoning and value as the ONNX and Core ML backends
-// (include/onnx/onnx_peak.h).
-constexpr unsigned int kLitertMaxIters = 500;
-
-// Ceilings on model creation.  On the CPU and the GPU a compiled model is
-// milliseconds of packing and shader compilation; on an NPU it is a vendor
-// compiler run, and the doubling ladders need the same cliff detection the
-// ONNX backend has for QNN and TensorRT.
-constexpr double kLitertMaxCreateUs = 30.0e6;
-constexpr double kLitertMaxBlockCreateUs = 60.0e6;
-constexpr double kLitertCreateGrowthFactor = 6.0;
-constexpr double kLitertCreateGrowthFloor = 2.0e6;
-
-// The gemm ladder's compile cap and the next doubling's predicted compile:
-// the ONNX backend's (kOnnxMaxCreateUs, onnxPredictCreateUs in
-// include/onnx/onnx_peak.h, which has the evidence from QNN's HTP and
-// TensorRT), because the ladder is its sixteen-layer chain and an NPU
-// compiles it as slowly.  The growth already seen is carried forward, 4x to
-// 16x, and squared on the size after one that failed to gain.
-constexpr double kLitertMaxChainCreateUs = 240.0e6;
-inline double litertPredictCreateUs(double prevUs, double prevPrevUs, bool confirming)
-{
-  double growth = 4.0;
-  if (prevPrevUs > 0.0 && prevUs > kLitertCreateGrowthFloor)
-  {
-    growth = prevUs / prevPrevUs;
-    if (confirming)
-      growth *= growth;
-    growth = growth < 4.0 ? 4.0 : (growth > 16.0 ? 16.0 : growth);
-  }
-  return prevUs * growth;
-}
 
 // Which hardware accelerator a device row drives.  LiteRT's model of the
 // machine is a bitmask of three -- CPU (XNNPACK), GPU (its ML Drift

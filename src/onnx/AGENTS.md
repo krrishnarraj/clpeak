@@ -335,9 +335,10 @@ and accuracy rows' supported sets stay symmetric.
 ## Ladders: what ONNX adds
 
 - **gemm and conv** climb while each size beats the best by
-  `kOnnxPlateauGain`, with `kOnnxPlateauStrikes` sizes of grace; compiles are
-  capped at `kOnnxMaxCreateUs` and predicted by `onnxPredictCreateUs()`
-  (`include/onnx/onnx_peak.h` has the evidence for each).  A chain whose
+  `kOnnxPlateauGain`, with `kOnnxPlateauStrikes` sizes of grace
+  (`include/onnx/onnx_peak.h` has the evidence); every graph's compile, the
+  block's included, is capped at the chain's (`kOnnxMaxCreateUs`), where
+  Core ML and LiteRT cap their other graphs lower.  A chain whose
   square ladder fell more than 10% under its best at a wider rung
   (`kTallCliffShare`) then tries tall rungs -- half its best width fed four
   times the rows, doubling while they gain.

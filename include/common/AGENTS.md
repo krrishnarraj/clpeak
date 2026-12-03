@@ -19,7 +19,7 @@ No backend-specific includes live here.
 - Describing a device, or showing one? → see *What a backend describes at beginDevice()* below; `device_info.h` (the description), `device_text.h` (the presenter)
 - Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
 - Classifying or documenting a test? → see *What a backend authors at beginTest()* below
-- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `form_race.h` and `common.h`'s ladder helpers
+- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `form_race.h`, `ml_ladder.h` and `common.h`'s ladder helpers
 
 ## What a backend describes at `beginDevice()`
 
@@ -294,9 +294,9 @@ sit beside the code named here.
   (`warmAndProbe()`, `common.h`: runtimes compile on the first run, and a run
   of a second or more is its own warm-up), one timed probe that sizes the
   batch, then `pickIters(probe, budget, forced, …)` runs capped at 500
-  (`kOnnxMaxIters`, `kCoremlMaxIters`, `kLitertMaxIters`).  When the budget
-  affords one run, the probe is the measurement.  The dispatch-latency tests
-  pass a far larger cap: there the per-run overhead is what is measured.
+  (`kMlMaxIters`, `ml_ladder.h`).  When the budget affords one run, the
+  probe is the measurement.  The dispatch-latency tests pass a far larger
+  cap: there the per-run overhead is what is measured.
 - **A ladder searches for the asymptote, bounded by what it measured.**  gemm
   and conv double their size while each beats the best so far
   (`kOnnxPlateauGain`; `kImproveFactor` in Core ML and LiteRT), stop after two
@@ -304,10 +304,11 @@ sit beside the code named here.
   (`ladderDropEnds()`), and report the peak with its size.  Each bound is a
   pair, a prediction before the session is built and the measurement after:
   one multiply (`kMaxIterUs`), one run on a GPU (`gpuRunCapUs()`,
-  `--max-time-ml-gpu`), and the compile (`k*MaxCreateUs` /
-  `k*MaxChainCreateUs` with `*PredictCreateUs()`; Core ML's and LiteRT's conv
-  ladders also end on a compile cliff, `k*CreateGrowthFactor`).  On a GPU or
-  a CPU a gemm ladder's first size is predicted from a 512-wide scout chain
+  `--max-time-ml-gpu`), and the compile (`ml_ladder.h`: `kMlMaxChainCreateUs`
+  for gemm, `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` for Core ML's and
+  LiteRT's other graphs, with `mlPredictCreateUs()`; their conv ladders also
+  end on a compile cliff, `kMlCreateGrowthFactor`).  On a GPU or a CPU a
+  gemm ladder's first size is predicted from a 512-wide scout chain
   (`kScoutDim`, `mlLadderScouts()`), which is never a rung, and the block
   predicts a precision's prompts from that precision's own points.  There is
   no wall-clock deadline: a sweep cut short by an invented number is not
@@ -334,13 +335,14 @@ sit beside the code named here.
 - **A ladder reads back what it timed.**  A runtime that miscompiles a graph
   times it like a correct one, so once a rung's timed runs are over, gemm,
   conv and the block read the reduced row the last run returned
-  (`onnxNonFiniteReason()`, `coremlNonFiniteReason()`,
-  `litertNonFiniteReason()`).  A NaN or an infinity withholds the timing as
-  an `Error`: the whole gemm or conv row, or the block's one point.  It rests
-  on nothing in these graphs being able to overflow -- the chains keep each
-  layer's magnitude and the block's largest value sits some 30x under fp16's
-  maximum -- so a new graph keeps that margin.  It sees only the reduced row:
-  a tripwire, not an accuracy test.
+  (`nonFiniteReason()`, `answer_check.h`, through each backend's
+  `*NonFiniteReason()`, which reads its row and names its unit).  A NaN or
+  an infinity withholds the timing as an `Error`: the whole gemm or conv
+  row, or the block's one point.  It rests on nothing in these graphs being
+  able to overflow -- the chains keep each layer's magnitude and the block's
+  largest value sits some 30x under fp16's maximum -- so a new graph keeps
+  that margin.  It sees only the reduced row: a tripwire, not an accuracy
+  test.
 - **A fast kernel can be a wrong one.**  Each backend's accuracy matmul
   (`numeric_error.cpp`) is also the check every rate row asks before it
   publishes (`answerCheck()` / `wrongAnswer()`; the line, the figure and the
@@ -414,7 +416,8 @@ sit beside the code named here.
 | `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream`, each device's header its card's rows (`deviceRows()`), + the `--compare` note beside each row (CLI); `printRunSummary()` (`--summary`) and `printRunCompare()` (`--compare`'s report), the run's text reports once it is saved |
 | `inventory.h` | `InventoryDevice` (a `DeviceDescription`, and once linked its `processor` and `link`), `BackendInventory` (its devices flat, `warnings`, `notes`), `inventoryDeviceResult()` (a listed device as a run's), `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, by processor, in the presenter's words) |
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
-| `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp` |
+| `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp`. Also the read-back of a rate row's own reduced row: `nonFiniteReason()`, the bit test for NaN and infinity and the reason it withholds a timing with, each backend naming its unit |
+| `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two) |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver. No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it) |
 | `backend_registry.h` | `BackendEntry` and `backendRegistry()`: every backend in this build, sorted by `Backend` -- the one list both hosts iterate |
 | `console_mute.h` | `xpupeak::ScopedConsoleMute` -- a vendor runtime's console output silenced for a scope, or captured onto the run's log under `--verbose` |

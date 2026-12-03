@@ -249,11 +249,11 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           {
             const double floorUs = std::min(litertCreateFloorUs(dev.accel), ln.prevCreateUs);
             const double predictedUs = floorUs + (ln.prevCreateUs - floorUs) * 4.0;
-            if (predictedUs > kLitertMaxCreateUs)
+            if (predictedUs > xpupeak::kMlMaxCreateUs)
             {
               XPUPEAK_VLOG("litert-conv[%s/%s]: %lld%s predicted create %.1f s > %.1f s, stopping\n",
                            dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), predictedUs / 1.0e6,
-                           kLitertMaxCreateUs / 1.0e6);
+                           xpupeak::kMlMaxCreateUs / 1.0e6);
               race.drop(f);
               continue;
             }
@@ -367,10 +367,10 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
                          runCapUs / 1.0e6);
             race.drop(f);
           }
-          else if (race.runs(f) && ln.prevCreateUs > 0.0 && createUs > kLitertCreateGrowthFloor &&
-                   createUs > ln.prevCreateUs * kLitertCreateGrowthFactor)
+          else if (race.runs(f) && ln.prevCreateUs > 0.0 && createUs > xpupeak::kMlCreateGrowthFloor &&
+                   createUs > ln.prevCreateUs * xpupeak::kMlCreateGrowthFactor)
             race.drop(f);
-          else if (race.runs(f) && sp != kMinSpatial && createUs > kLitertMaxCreateUs)
+          else if (race.runs(f) && sp != kMinSpatial && createUs > xpupeak::kMlMaxCreateUs)
             race.drop(f);
           ln.prevCreateUs = createUs;
         }

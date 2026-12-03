@@ -230,7 +230,7 @@ Result measure(const OrtRuntime &rt, const onnx_ep_info_t &ep, int64_t d,
   if (probe > 0.0)
   {
     unsigned int iters = pickIters(probe, 1000000u, forceIters ? forced : 0,
-                                   kOnnxMaxIters);
+                                   xpupeak::kMlMaxIters);
     // The probe was one whole pass; when the budget affords only one, it
     // already is the measurement.
     r.us = (iters > 1) ? run(iters) : probe;

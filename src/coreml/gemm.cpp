@@ -332,14 +332,14 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         if (D > ln.startDim && ln.prevCreateUs > 0.0)
         {
           const double predictedUs =
-              coremlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0);
-          if (predictedUs > kCoremlMaxChainCreateUs)
+              xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0);
+          if (predictedUs > xpupeak::kMlMaxChainCreateUs)
           {
             XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s predicted create %.1f s (prev "
                          "%.1f s%s) > %.1f s, stopping\n",
                          dev.displayName.c_str(), label, (long long)D, layout, predictedUs / 1.0e6,
                          ln.prevCreateUs / 1.0e6, strikes > 0 ? ", after a size that did not gain" : "",
-                         kCoremlMaxChainCreateUs / 1.0e6);
+                         xpupeak::kMlMaxChainCreateUs / 1.0e6);
             race.drop(t);
             continue;
           }
@@ -468,11 +468,11 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // A size that compiled past the cap anyway is kept, and ends this
         // layout's climb.  The first may exceed it once: its time seeds the
         // prediction.
-        else if (D != ln.startDim && cu > kCoremlMaxChainCreateUs)
+        else if (D != ln.startDim && cu > xpupeak::kMlMaxChainCreateUs)
         {
           XPUPEAK_VLOG("coreml-gemm[%s/%s]: %lld-wide layers %s create %.1f s > %.1f s, stopping\n",
                        dev.displayName.c_str(), label, (long long)D, layout, cu / 1.0e6,
-                       kCoremlMaxChainCreateUs / 1.0e6);
+                       xpupeak::kMlMaxChainCreateUs / 1.0e6);
           race.drop(t);
         }
         ln.prevPrevCreateUs = ln.prevCreateUs;

@@ -59,10 +59,10 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
     r.status = ResultStatus::Unsupported;
     return r;
   }
-  if (s->createUs > kLitertMaxCreateUs)
+  if (s->createUs > xpupeak::kMlMaxCreateUs)
   {
     r.error = "model creation took " + std::to_string((long long)(s->createUs / 1.0e6)) +
-              " s, exceeds " + std::to_string((long long)(kLitertMaxCreateUs / 1.0e6)) +
+              " s, exceeds " + std::to_string((long long)(xpupeak::kMlMaxCreateUs / 1.0e6)) +
               " s compilation budget";
     r.status = ResultStatus::Unsupported;
     return r;
@@ -102,7 +102,7 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
     r.status = ResultStatus::Error;
     return r;
   }
-  const unsigned iters = pickIters(probe, kSizeBudgetUs, forceIters ? forced : 0, kLitertMaxIters);
+  const unsigned iters = pickIters(probe, kSizeBudgetUs, forceIters ? forced : 0, xpupeak::kMlMaxIters);
   r.us = (iters > 1) ? once(iters) : probe;
   if (r.us <= 0.0)
   {

@@ -78,10 +78,10 @@ Result measure(const LitertRuntime &rt, const litert_device_info_t &dev, const L
     r.status = ResultStatus::Unsupported;
     return r;
   }
-  if (s->createUs > kLitertMaxCreateUs)
+  if (s->createUs > xpupeak::kMlMaxCreateUs)
   {
     r.error = "model creation took " + std::to_string((long long)(s->createUs / 1.0e6)) +
-              " s, exceeds " + std::to_string((long long)(kLitertMaxCreateUs / 1.0e6)) +
+              " s, exceeds " + std::to_string((long long)(xpupeak::kMlMaxCreateUs / 1.0e6)) +
               " s compilation budget";
     r.status = ResultStatus::Unsupported;
     return r;
@@ -153,7 +153,7 @@ int LitertPeak::runTensorBandwidth(const LitertRuntime &rt, const litert_device_
       break;
     }
     Result r = measure(rt, dev, plan, s.dim, warmupCount, forceIters, specifiedIters, kSizeBudgetUs,
-                       kLitertMaxIters, true);
+                       xpupeak::kMlMaxIters, true);
     if (r.us <= 0.0)
     {
       test.skip(s.label, r.status, r.error.empty() ? "run failed" : r.error, s.note, dims);

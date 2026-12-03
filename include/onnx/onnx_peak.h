@@ -7,6 +7,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
+#include <common/ml_ladder.h>
 #include <common/peak.h>
 
 #include <map>
@@ -16,29 +17,6 @@
 struct CliOptions;
 struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
-
-// Ceiling on the iteration count of a timed batch, for every throughput test
-// in this backend.  It is not a time budget -- each test keeps its own of
-// those -- it is the point past which more samples stop buying anything.
-//
-// Without it the budget alone sizes the batch, and at the small end of a
-// sweep that runs away: a 1x1 convolution over a 32x32 feature map takes
-// 166 us on an M1 Pro's Neural Engine, so a 2 s budget asks for twelve
-// thousand repetitions of it.  The mean stopped moving after a few hundred,
-// and the extra eleven thousand are the difference between measuring the
-// device and waiting for it.  The effect grows with the hardware: the faster
-// the provider, the more of the ladder lands in this regime, so an RTX 5060
-// under TensorRT spends more of its run here than a phone does.
-//
-// 500 leaves the search's own tolerance (3%) far above the sampling noise at
-// every rung measured, and it binds only where a rung is already fast enough
-// for the count to be meaningless.  Slow rungs never reach it and are
-// governed by the time budget exactly as before.
-//
-// The dispatch-latency test is the deliberate exception: there the
-// per-submission overhead *is* the measurement, one submission is
-// microseconds, and it passes its own far larger cap.
-constexpr unsigned int kOnnxMaxIters = 500;
 
 // How the doubling ladders (onnx-gemm, onnx-conv) decide to stop.
 //
@@ -59,53 +37,12 @@ constexpr unsigned int kOnnxMaxIters = 500;
 constexpr double kOnnxPlateauGain = 1.10;
 constexpr int kOnnxPlateauStrikes = 2;
 
-// Session creation (graph compilation) is capped, not budgeted.  It is a
-// separate axis from the per-iteration gates: on QNN's HTP a single 8192-cube
-// matmul compiles for 16-71 s while running in milliseconds, and TensorRT's
-// best NVFP4 reading (240 TFLOPS on an RTX 5060) needed a compile allowance
-// of three minutes to be reached at all.  A ladder skips a size whose compile the
-// earlier sizes predict past kOnnxMaxCreateUs (onnxPredictCreateUs), and stops
-// after a size whose compile went past it anyway -- keeping that size's
-// reading.  The first size is always built: its time seeds the prediction.
-constexpr double kOnnxMaxCreateUs = 240.0e6;
-constexpr double kOnnxMaxBlockCreateUs = 240.0e6;
-// A growth ratio means something only once the compile it ends with is this
-// long: ONNX Runtime's CPU EP went from 0.1 s to 0.7 s simply serializing a
-// larger model, and extrapolating that 7x would have cut a ladder short.
-constexpr double kOnnxCreateGrowthFloor = 2.0e6;
-
-// The next doubling's session creation, predicted from the last two.
-// Doubling a dimension is 4x the weights and up to 8x the work, and a
-// compiler's time lands anywhere in that range and past it.  Once the latest
-// compile is past kOnnxCreateGrowthFloor, the growth already seen is carried
-// forward -- at least 4x, bounded at 16x so one noisy pair cannot predict a
-// runaway; before that, 4x.  No steeper while the ladder is still climbing:
-// TensorRT's NVFP4 multiply on an RTX 5060 compiled in 6.1, 20.4 and then
-// 92 s for its best reading (238 TFLOPS at 32768), and squaring the 3.3x
-// step before it would have predicted that size within 5% of the cap.
-//
-// `confirming` marks the size after one that failed to gain (a plateau
-// strike) -- the size that decides whether the plateau is real -- and squares
-// the growth instead.  That is where compiles ran away.  QNN's HTP grew chains
-// 7.3x and then 49x (to 1262 s), 11.8x and then 67x, 5.3x and then 32x, and
-// 3.65x and then 18x, each time on the size after one that had not gained.
-// All four were predicted under the cap unsquared, for over an hour of
-// compiles in one run and no better reading.  The sizes that did beat a flat
-// step, on QNN, TensorRT, CUDA and CPU providers alike, gained 0-7%, and the
-// square predicted none of them past 71 s.
-inline double onnxPredictCreateUs(double prevUs, double prevPrevUs,
-                                  bool confirming)
-{
-  double growth = 4.0;
-  if (prevPrevUs > 0.0 && prevUs > kOnnxCreateGrowthFloor)
-  {
-    growth = prevUs / prevPrevUs;
-    if (confirming)
-      growth *= growth;
-    growth = growth < 4.0 ? 4.0 : (growth > 16.0 ? 16.0 : growth);
-  }
-  return prevUs * growth;
-}
+// Every ONNX graph's compile cap, the block's included: the gemm chain's
+// (xpupeak::kMlMaxChainCreateUs, include/common/ml_ladder.h), where Core ML
+// and LiteRT cap their other graphs lower.  The cap's evidence is this
+// backend's providers' compiles, a single matmul's among them.
+constexpr double kOnnxMaxCreateUs = xpupeak::kMlMaxChainCreateUs;
+constexpr double kOnnxMaxBlockCreateUs = xpupeak::kMlMaxChainCreateUs;
 
 // Tiny probe budget: 64^3 model should compile in <10s even on AOT.
 // If it exceeds this, the dtype is emulated/slow and the full 1024

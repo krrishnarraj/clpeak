@@ -252,10 +252,10 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
                    pt.error.c_str());
       return;
     }
-    if (createUs > kCoremlMaxBlockCreateUs)
+    if (createUs > xpupeak::kMlMaxBlockCreateUs)
     {
       pt.error = "model creation took " + std::to_string((long long)(createUs / 1.0e6)) + " s, exceeds " +
-                 std::to_string((long long)(kCoremlMaxBlockCreateUs / 1.0e6)) + " s compilation budget";
+                 std::to_string((long long)(xpupeak::kMlMaxBlockCreateUs / 1.0e6)) + " s compilation budget";
       pt.status = ResultStatus::Unsupported;
       return;
     }

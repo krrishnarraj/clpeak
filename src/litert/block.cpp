@@ -274,10 +274,10 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       pt.status = ResultStatus::Unsupported;
       return;
     }
-    if (s->createUs > kLitertMaxBlockCreateUs)
+    if (s->createUs > xpupeak::kMlMaxBlockCreateUs)
     {
       pt.error = "model creation took " + std::to_string((long long)(s->createUs / 1.0e6)) + " s, exceeds " +
-                 std::to_string((long long)(kLitertMaxBlockCreateUs / 1.0e6)) + " s compilation budget";
+                 std::to_string((long long)(xpupeak::kMlMaxBlockCreateUs / 1.0e6)) + " s compilation budget";
       pt.status = ResultStatus::Unsupported;
       return;
     }

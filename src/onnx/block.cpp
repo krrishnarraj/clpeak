@@ -687,7 +687,8 @@ namespace
     }
 
     unsigned int iters = pickIters(per_iter_us, kBlockBudgetUs,
-                                   forceIters ? forced : 0, kOnnxMaxIters);
+                                   forceIters ? forced : 0,
+                                   xpupeak::kMlMaxIters);
     // The probe was one whole block; when the budget affords only one, it
     // already is the measurement.
     double mean_us = (iters > 1) ? timeRuns(rt, r, iters) : per_iter_us;

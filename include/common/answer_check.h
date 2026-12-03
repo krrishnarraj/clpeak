@@ -16,12 +16,17 @@
 // Error carrying the figure too (wrongAnswerRowReason), so the two halves of
 // the pair stand together.  A check that could not be measured -- refused,
 // sent to another unit, a quantized matmul left unfused -- gates nothing.
+//
+// A rate row's own answer is checked too, but only for NaN and infinity: a
+// ladder reads back the row its timed runs reduced to (nonFiniteReason).
 
 #include <common/run_document.h>
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace xpupeak
@@ -168,6 +173,67 @@ inline std::string wrongAnswerRowReason(const AnswerCheck &c, const AnswerWords 
            " -- " + consequence;
   return head + " is wrong by " + detail::answerPercent(c) + " " + detail::answerFigure(c, "", w.refFull) + " -- " +
          detail::kKernelCause + " -- " + consequence;
+}
+
+// The float formats a ladder's returned row comes back in.
+enum class RowFormat { Fp32, Fp16, Bf16 };
+
+// What a ladder's timed runs computed, read once they are over.  Each
+// throughput graph reduces its answer to one row with a max, and nothing in
+// these graphs can overflow -- the gemm chains keep each layer's magnitude,
+// a convolution is a single layer, and the block's largest value sits some
+// 30x under fp16's -- so a NaN or an infinity in that row is a runtime
+// computing some other graph: TensorRT folding blocked int8 weights timed
+// all-NaN chains at 47-75 TFLOPS.  The caller withholds the timing as Error,
+// not Unsupported: the runtime took the graph rather than declining it, so
+// this says nothing about whether it has the format.
+//
+// It sees only the reduced row: a tripwire, not an accuracy test.  A column
+// that is NaN throughout survives the max, and so does +inf, but a scattered
+// NaN survives only where the runtime's max propagates it -- IEEE maxNum,
+// which CUDA's fmaxf follows, drops it -- and a wrong answer that stays
+// finite passes.  The answer check (wrongAnswerReason) sees a different
+// graph, the accuracy matmul, and cannot stand in.
+//
+// The reason, when any of the `count` values at `data`, in format `f`, is
+// NaN or infinite; empty when none is.  `who` names what returned the row
+// ("this provider"), `culprit` what computed it, as the subject after the
+// colon ("it"), and `where` the point of the ladder, with its preposition
+// ("at 1024-wide layers").
+inline std::string nonFiniteReason(const void *data, size_t count, RowFormat f, const char *who,
+                                   const char *culprit, const std::string &where)
+{
+  // Every exponent bit set is an infinity or a NaN in all three widths.  Read
+  // as bits, so no floating-point mode can compile the test away.
+  const unsigned char *p = static_cast<const unsigned char *>(data);
+  size_t bad = 0;
+  if (f == RowFormat::Fp32)
+  {
+    for (size_t i = 0; i < count; i++)
+    {
+      uint32_t x;
+      std::memcpy(&x, p + 4 * i, 4);
+      bad += (x & 0x7f800000u) == 0x7f800000u;
+    }
+  }
+  else
+  {
+    const uint16_t exp = (f == RowFormat::Fp16) ? 0x7c00u : 0x7f80u;
+    for (size_t i = 0; i < count; i++)
+    {
+      uint16_t h;
+      std::memcpy(&h, p + 2 * i, 2);
+      bad += (h & exp) == exp;
+    }
+  }
+  if (bad == 0)
+    return std::string();
+  const std::string n = std::to_string(count);
+  return std::string(who) + " returned NaN or infinity " + where + " (" +
+         (bad == count ? "all " + n : std::to_string(bad) + " of the " + n) +
+         " values of the row the graph reduces to), and every value in this graph stays far inside its "
+         "type's range: " +
+         culprit + " computed something other than this graph, so its timing is withheld";
 }
 
 } // namespace xpupeak

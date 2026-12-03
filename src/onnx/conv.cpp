@@ -402,8 +402,8 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           break;
         }
         // The compile cap, checked before paying for the build
-        // (onnxPredictCreateUs); the first size always builds.
-        const double predictedCreateUs = onnxPredictCreateUs(
+        // (mlPredictCreateUs); the first size always builds.
+        const double predictedCreateUs = xpupeak::mlPredictCreateUs(
             prevCreateUs, prevPrevCreateUs, /*confirming=*/strikes > 0);
         if (sp > kMinSpatial && prevCreateUs > 0.0 &&
             predictedCreateUs > kOnnxMaxCreateUs)
@@ -483,7 +483,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
         unsigned int iters = pickIters(per_iter_us, kSizeBudgetUs,
                                        forceIters ? specifiedIters : 0,
-                                       kOnnxMaxIters);
+                                       xpupeak::kMlMaxIters);
         // The probe was one whole pass; when the budget affords only one, it
         // already is the measurement.
         double mean_us = (iters > 1) ? timeRuns(rt, c, iters) : per_iter_us;

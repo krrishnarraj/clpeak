@@ -408,14 +408,14 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         if (D > ln.startDim && ln.prevCreateUs > 0.0)
         {
           const double predictedUs =
-              litertPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, ln.strikes > 0);
-          if (predictedUs > kLitertMaxChainCreateUs)
+              xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, ln.strikes > 0);
+          if (predictedUs > xpupeak::kMlMaxChainCreateUs)
           {
             XPUPEAK_VLOG("litert-gemm[%s/%s]: %lld-wide %s predicted create %.1f s (prev %.1f s%s) > "
                          "%.1f s, stopping\n",
                          dev.displayName.c_str(), label, (long long)D, form.c_str(), predictedUs / 1.0e6,
                          ln.prevCreateUs / 1.0e6, ln.strikes > 0 ? ", after a size that did not gain" : "",
-                         kLitertMaxChainCreateUs / 1.0e6);
+                         xpupeak::kMlMaxChainCreateUs / 1.0e6);
             race.drop(f);
             continue;
           }
@@ -587,11 +587,11 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         // A size that compiled past the cap anyway is kept, and ends this
         // form's climb.  The first may exceed it once: its time seeds the
         // prediction.
-        else if (race.runs(f) && D != ln.startDim && cu > kLitertMaxChainCreateUs)
+        else if (race.runs(f) && D != ln.startDim && cu > xpupeak::kMlMaxChainCreateUs)
         {
           XPUPEAK_VLOG("litert-gemm[%s/%s]: %s create %.1f s > %.1f s at %lld-wide layers, stopping\n",
-                       dev.displayName.c_str(), label, form.c_str(), cu / 1.0e6, kLitertMaxChainCreateUs / 1.0e6,
-                       (long long)D);
+                       dev.displayName.c_str(), label, form.c_str(), cu / 1.0e6,
+                       xpupeak::kMlMaxChainCreateUs / 1.0e6, (long long)D);
           race.drop(f);
         }
         ln.prevPrevCreateUs = ln.prevCreateUs;

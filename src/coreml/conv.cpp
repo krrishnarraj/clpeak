@@ -176,7 +176,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
                        runCapUs / 1.0e6);
           break;
         }
-        if (sp > kMinSpatial && prevCreateUs > 0.0 && prevCreateUs * 4.0 > kCoremlMaxCreateUs)
+        if (sp > kMinSpatial && prevCreateUs > 0.0 && prevCreateUs * 4.0 > xpupeak::kMlMaxCreateUs)
           break;
 
         std::string err;
@@ -297,13 +297,13 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
                        dev.displayName.c_str(), row.c_str(), (long long)sp, m.probeUs / 1.0e6, runCapUs / 1.0e6);
           break;
         }
-        if (prevCreateUs > 0.0 && createUs > kCoremlCreateGrowthFloor &&
-            createUs > prevCreateUs * kCoremlCreateGrowthFactor)
+        if (prevCreateUs > 0.0 && createUs > xpupeak::kMlCreateGrowthFloor &&
+            createUs > prevCreateUs * xpupeak::kMlCreateGrowthFactor)
         {
           prevCreateUs = createUs;
           break;
         }
-        if (sp != kMinSpatial && createUs > kCoremlMaxCreateUs)
+        if (sp != kMinSpatial && createUs > xpupeak::kMlMaxCreateUs)
         {
           prevCreateUs = createUs;
           break;

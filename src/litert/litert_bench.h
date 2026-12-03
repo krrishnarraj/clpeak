@@ -11,7 +11,7 @@
 //               different event from run two.  A run of a second or more
 //               is its own warm-up (warmAndProbe, include/common/common.h).
 //   2. probe    exactly one timed inference, to size the batch.
-//   3. timed    pickIters(probe, budget, forced, kLitertMaxIters) inferences;
+//   3. timed    pickIters(probe, budget, forced, kMlMaxIters) inferences;
 //               when the budget affords only one, the probe already is the
 //               measurement.
 //
@@ -22,6 +22,7 @@
 // a one-second budget into ten.  `syncEach` waits after every run instead,
 // for the latency rows, where a result read back is the unit of work.
 
+#include <common/answer_check.h>
 #include <litert/litert_peak.h>
 #include "litert_model.h"
 #include "litert_session.h"
@@ -76,7 +77,7 @@ struct LitertMeasurement
 
 inline LitertMeasurement litertMeasure(LitertSession &s, unsigned warmupCount, unsigned budgetUs,
                                        bool forceIters, unsigned forced,
-                                       unsigned maxIters = kLitertMaxIters, bool syncEach = false)
+                                       unsigned maxIters = xpupeak::kMlMaxIters, bool syncEach = false)
 {
   LitertMeasurement m;
   m.probeUs = warmAndProbe([&](unsigned n) { return s.timeRuns(n, m.error, syncEach); }, warmupCount);
@@ -111,17 +112,12 @@ inline bool litertBindScalar(LitertSession &s, const LitertPlan &p, std::string 
   return s.writeInput(0, v.data(), v.size(), error);
 }
 
-// What the timed runs computed, read once they are over: a NaN or an
-// infinity in the row the graph reduces to (output 0, of type `t`)
-// withholds the timing as an error, the ONNX backend's rule
-// (onnxNonFiniteReason, src/onnx/onnx_session.cpp).  Nothing in these
-// graphs can overflow -- the gemm chains keep each layer's magnitude and the
-// block's largest value sits 31x under fp16's -- so either one says the
-// accelerator computed something other than the graph; the answer check
-// (wrongAnswer) sees a different graph, the accuracy matmul, and cannot
-// stand in.  Only the reduced row is read, so a wrong but finite answer
-// passes: a tripwire, not an accuracy test.  Integer rows hold no NaN and
-// are not read.  Empty when the row is finite or cannot be read.
+// What the timed runs computed, read once they are over: the row the graph
+// reduces to (output 0, of type `t`), under xpupeak::nonFiniteReason
+// (include/common/answer_check.h), naming the accelerator.  The gemm chains
+// keep each layer's magnitude and the block's largest value sits 31x under
+// fp16's, which the rule rests on.  Integer rows hold no NaN and are not
+// read.  Empty when the row is finite or cannot be read.
 inline std::string litertNonFiniteReason(LitertSession &s, xpupeak_tflite::TfType t,
                                          const std::string &where)
 {
@@ -133,34 +129,10 @@ inline std::string litertNonFiniteReason(LitertSession &s, xpupeak_tflite::TfTyp
   const size_t es = (t == TfType::F32) ? 4 : 2;
   if (!s.outputBytes(0, raw, err) || raw.empty() || raw.size() % es != 0)
     return std::string();
-  // Every exponent bit set is an infinity or a NaN; read as bits, so no
-  // floating-point mode can compile the test away.
-  const uint16_t exp16 = (t == TfType::F16) ? 0x7c00u : 0x7f80u;
-  const size_t n = raw.size() / es;
-  size_t bad = 0;
-  for (size_t i = 0; i < n; i++)
-  {
-    if (es == 4)
-    {
-      uint32_t x;
-      std::memcpy(&x, &raw[4 * i], 4);
-      bad += (x & 0x7f800000u) == 0x7f800000u;
-    }
-    else
-    {
-      uint16_t h;
-      std::memcpy(&h, &raw[2 * i], 2);
-      bad += (h & exp16) == exp16;
-    }
-  }
-  if (bad == 0)
-    return std::string();
-  const std::string count = std::to_string(n);
-  return "the accelerator returned NaN or infinity " + where + " (" +
-         (bad == n ? "all " + count : std::to_string(bad) + " of the " + count) +
-         " values of the row the graph reduces to), and every value in this graph stays far "
-         "inside its type's range: it computed something other than this graph, so its timing "
-         "is withheld";
+  const xpupeak::RowFormat f = (t == TfType::F32)   ? xpupeak::RowFormat::Fp32
+                               : (t == TfType::F16) ? xpupeak::RowFormat::Fp16
+                                                    : xpupeak::RowFormat::Bf16;
+  return xpupeak::nonFiniteReason(raw.data(), raw.size() / es, f, "the accelerator", "it", where);
 }
 
 // Whether a profiled tag names a kernel that multiplies -- an operator or

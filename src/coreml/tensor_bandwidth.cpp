@@ -85,10 +85,10 @@ Result measure(const coreml_device_info_t &dev, int spec, int64_t d, unsigned wa
     r.status = ResultStatus::Unsupported;
     return r;
   }
-  if (createUs > kCoremlMaxCreateUs)
+  if (createUs > xpupeak::kMlMaxCreateUs)
   {
     r.error = "model creation took " + std::to_string((long long)(createUs / 1.0e6)) +
-              " s, exceeds " + std::to_string((long long)(kCoremlMaxCreateUs / 1.0e6)) +
+              " s, exceeds " + std::to_string((long long)(xpupeak::kMlMaxCreateUs / 1.0e6)) +
               " s compilation budget";
     r.status = ResultStatus::Unsupported;
     return r;
