@@ -24,7 +24,8 @@ float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
 // per MAD_16, x = x*x + c, building a dependency chain the compiler cannot
 // hoist or vectorize away.  One MAD_16 = 16 fma = 32 flops per lane.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 //
 // Total ops/WI is width-invariant: for vector width W we run baseIters/W
 // outer iterations, each doing 32*W flops, so total = baseIters*32 flops/WI.
@@ -40,7 +41,7 @@ float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
 // Alchemist halves a three-source mad whose operands are not all distinct, so
 // x = x*x + c reports half rate there -- which is most of what this backend
 // runs on.  Full rationale, and why the integer families use a third shape
-// instead: the MAD chain block in include/common/common.h.
+// instead: the MAD chain block in include/common/kernel_constants.h.
 //
 // N is 4 at width 1, 2 at width 2 and 1 above, where the vector itself
 // supplies the parallelism; live values per lane stay at ~5 either way.
@@ -54,7 +55,7 @@ float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
 // the conflict, and a uniform b caps that at one half of a mad; and these
 // loops are pinned rolled (#pragma unroll 1), so at 16 a trip the counter is
 // a tenth of the instructions issued.  The MAD chain block in
-// include/common/common.h has the measurements.  It races rather than
+// include/common/kernel_constants.h has the measurements.  It races rather than
 // replacing the second shape because, in its place on Intel's CPU runtime
 // (Threadripper 3955WX), it read float2/float4 at 291/701 GFLOPS against
 // 783/1546 and cost double2 and half2-half8 30-54%, while lifting float16 and

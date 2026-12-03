@@ -1,5 +1,5 @@
 #include <common/inventory.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 #include <common/device_text.h>
 #include <common/hardware_link.h>
 #include <common/json_writer.h>

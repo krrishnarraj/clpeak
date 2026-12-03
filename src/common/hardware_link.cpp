@@ -1,5 +1,5 @@
 #include <common/hardware_link.h>
-#include <common/common.h>      // XPUPEAK_VLOG
+#include <common/diagnostics.h> // XPUPEAK_VLOG
 #include <common/host_info.h>   // probeHost
 #include <common/options.h>     // backendFromName, backendInfo
 #include <common/run_checkpoint.h>  // the run's evidence key
@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>

@@ -10,7 +10,8 @@ using xpupeak_bf16 = __hip_bfloat16;
 using xpupeak_bf16 = hip_bfloat16;
 #endif
 
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 // c is seeded through bf16 once and never updated, so it stays
 // bf16-representable without a per-iteration round trip.
 #define MAD_4(x, c)   x = fmaf(x, x, c); x = fmaf(x, x, c); x = fmaf(x, x, c); x = fmaf(x, x, c);

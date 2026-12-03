@@ -18,9 +18,10 @@
 // per-thread op budget is identical and the two readings are comparable.
 //
 // Why two shapes, and why the integer families elsewhere in XpuPeak use a third
-// one instead: the MAD chain block in include/common/common.h.  Apple GPUs are
-// not the reason this exists -- they run the squaring chain at full rate -- but
-// racing costs nothing here and keeps every backend on the same footing.
+// one instead: the MAD chain block in include/common/kernel_constants.h.
+// Apple GPUs are not the reason this exists -- they run the squaring chain at
+// full rate -- but racing costs nothing here and keeps every backend on the
+// same footing.
 //
 // N is 4 at vector width 1, 2 at width 2 and 1 from width 4 up, where the
 // vector already supplies the instruction-level parallelism.  Live values per

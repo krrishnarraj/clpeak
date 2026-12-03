@@ -1,7 +1,8 @@
 MSTRINGIFY(
 
 // Avoiding auto-vectorize by using vector-width locked dependent code.
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 
 \n#undef MAD_4
 \n#undef MAD_16

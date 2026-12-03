@@ -2,7 +2,7 @@
 
 #include <common/run_host.h>
 #include <common/backend_registry.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 #include <common/console_mute.h>
 #include <common/coreml_cache.h>
 #include <common/hardware_link.h>
@@ -12,6 +12,7 @@
 #include <common/peak.h>
 #include <common/run_checkpoint.h>
 #include <common/run_log.h>
+#include <common/run_cancel.h>
 #include <common/run_resume.h>
 #include <common/thermal.h>
 #include <version.h>

@@ -116,7 +116,8 @@ which `EmbedMetalKernels.cmake` prepends to every embedded source (
 `runComputeKernel` times both and reports the faster; a variant with a null
 `altKernelName` races nothing.  Apple GPUs prefer the squaring chain at every
 width, so this changes no Apple number -- it is here so every backend behaves
-the same.  Why two shapes: the MAD chain block in `include/common/common.h`.
+the same.  Why two shapes: the MAD chain block in
+`include/common/kernel_constants.h`.
 
 ## When You Change This Directory
 

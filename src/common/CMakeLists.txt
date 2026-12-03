@@ -1,10 +1,13 @@
 add_library(peak_common STATIC
     peak.cpp
-    common.cpp
+    calibration.cpp
     console_mute.cpp
     device_text.cpp
+    diagnostics.cpp
     dynlib.cpp
     hardware_link.cpp
+    host_resources.cpp
+    kernel_constants.cpp
     path_scrub.cpp
     inventory.cpp
     logger.cpp
@@ -16,6 +19,7 @@ add_library(peak_common STATIC
     keep_awake.cpp
     run_checkpoint.cpp
     run_compare.cpp
+    run_cancel.cpp
     run_document.cpp
     run_log.cpp
     run_host.cpp

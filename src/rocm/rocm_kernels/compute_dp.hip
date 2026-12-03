@@ -6,7 +6,8 @@
 // variant does 512 flops/thread and the numbers are directly comparable. HIP
 // vector types have no operators, so the chain is built component-wise via fma.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 
 // ---- scalar: double ------------------------------------------------------
 #define MAD_4(x, c)  x = fma(x, x, c); x = fma(x, x, c); x = fma(x, x, c); x = fma(x, x, c);

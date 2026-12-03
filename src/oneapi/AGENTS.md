@@ -105,7 +105,7 @@ Gates:
   dependent on the loop — but the dependency may not cost an extra instruction
   either: an op beside the work is throughput the per-WI budget does not
   credit, and the reading comes out deflated instead. Chain-shape rules live in
-  the MAD chain block in `include/common/common.h`.
+  the MAD chain block in `include/common/kernel_constants.h`.
 - **Vector-width sweeps keep ops/WI constant** by running `baseIters/W`
   outer iterations for width `W` (the uniform-b shape: `baseIters/(W*D)` trips
   of `D` `MAD_16`s, `D` = 8 for fp32/fp16, 1 at width 16 and for fp64), so the
@@ -200,7 +200,7 @@ sub-group widths; across a family's vector widths that race is a
 backend runs on Intel GPUs, where the squaring chain alone reports half rate
 on Alchemist.
 Each shape needs its own SYCL kernel-name type.  Why: the MAD chain block in
-`include/common/common.h`.
+`include/common/kernel_constants.h`.
 
 ## When You Change This Directory
 

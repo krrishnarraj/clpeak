@@ -101,7 +101,8 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
 
       // The Vulkan backend's walk shapes, raced and the fastest reported --
       // why, and why none can flatter the result: the image-bandwidth block
-      // in include/common/common.h.  A block larger than the image is skipped.
+      // in include/common/kernel_constants.h.  A block larger than the image is
+      // skipped.
       struct Shape { const char *label; cl_int walk; uint64_t tileW, tileH; };
       const Shape shapes[] = {
         { "row",       0, imgW, 1 },

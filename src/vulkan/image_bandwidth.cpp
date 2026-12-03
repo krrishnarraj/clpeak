@@ -19,7 +19,7 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 //
 // Four walk shapes are raced and the fastest reported -- why, and why none of
 // them can flatter the result: the image-bandwidth block in
-// include/common/common.h.
+// include/common/kernel_constants.h.
 
 int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
 {

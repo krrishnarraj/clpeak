@@ -3,7 +3,10 @@
 
 // How the ML runtimes bound a rung: the cap on a timed batch's iterations,
 // the caps on building a session, and the prediction of the next size's
-// build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share.
+// build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share --
+// with the warm-up before a rung's probe (warmAndProbe), when a falling
+// ladder stops (ladderDropEnds), the cap on one run on a GPU (gpuRunCapUs)
+// and whether a matmul ladder times a scout first (mlLadderScouts).
 //
 // Session creation -- writing, compiling and loading a model -- is capped,
 // not budgeted.  On a CPU or a GPU it is milliseconds of packing and shader
@@ -14,6 +17,9 @@
 // stops after a size whose compile went past it anyway -- keeping that
 // size's reading.  The first size is always built: its time seeds the
 // prediction.
+
+#include <common/benchmark_enums.h>
+#include <common/calibration.h>
 
 namespace xpupeak
 {
@@ -99,5 +105,86 @@ inline double mlPredictCreateUs(double prevUs, double prevPrevUs, bool confirmin
 }
 
 } // namespace xpupeak
+
+// A run this long is its own warm-up.  An ML runtime's rung warms its graph
+// before the probe that sizes the timed batch: one run for the runtime's
+// lazy compilation, then --warmup more for clocks and caches.  At the top of
+// a ladder one run is seconds of unbroken load -- a Galaxy S24's CPU takes
+// 28 s per run of a 4096-wide fp32 chain, and four such runs for one reading
+// heat the phone until the reading falls -- where a clock ramp takes
+// milliseconds.
+constexpr double kSelfWarmingRunUs = 1.0e6;
+
+// Warm a graph and return its probe: one timed run, in microseconds, <= 0 if
+// a run failed.  `run(n)` runs the graph n times and returns the mean per
+// run, <= 0 on failure.  The first run is never timed: runtimes compile on
+// it.  When it lasted kSelfWarmingRunUs the probe follows at once, and a
+// probe that lasts as long stands -- the warm-up would only have repeated
+// it.  A shorter probe says the first run was mostly compilation, and the
+// warm-up goes ahead with the probe counted as one of its runs.
+template <class RunN>
+double warmAndProbe(RunN &&run, unsigned int warmup)
+{
+  const double first = run(1);
+  if (first <= 0.0)
+    return first;
+  if (first >= kSelfWarmingRunUs)
+  {
+    const double probe = run(1);
+    if (probe <= 0.0 || probe >= kSelfWarmingRunUs || warmup == 0)
+      return probe;
+    warmup--;
+  }
+  if (warmup > 0 && run(warmup) <= 0.0)
+    return -1.0;
+  return run(1);
+}
+
+// When an ML runtime's ladder stops climbing at a size that fell: below
+// kLadderDropShare of the row's best, with one run of the next size
+// predicted at kLadderDropRunUs or more.  A ladder grants one size without
+// gain past the best, because a dip the next size recovers from is
+// ordinary -- QNN's int8 matmul reads 3.98, 3.66, 13.2 TOPS across
+// 2048..8192; Core ML's CPU depthwise convolution 28, 19, 35.  Where the
+// next size is cheap it keeps that chance.  Where one run of it is seconds
+// of every core, as on a phone, it is heat spent on a falling ladder: on a
+// Galaxy S24's CPU two such sizes, predicted at 12.6 and 12.8 s a run, read
+// 0.32x and 0.40x of their rows' best.
+constexpr double kLadderDropShare = 0.90;
+constexpr double kLadderDropRunUs = 8.0e6;
+
+inline bool ladderDropEnds(double rate, double best, double nextRunUs)
+{
+  return rate < best * kLadderDropShare && nextRunUs >= kLadderDropRunUs;
+}
+
+// The longest one run of an ML runtime's graph -- an ONNX Runtime Run, a
+// LiteRT invoke, a Core ML prediction -- may be predicted to take on a device
+// of `type`, in microseconds, or 0 where nothing bounds it.  A runtime can
+// hand a GPU a whole graph as one submission, and a driver resets a GPU one
+// submission holds too long: ONNX Runtime's WebGPU provider submits every
+// sixteen dispatches, so a 4096-wide fp32 chain goes to a Galaxy S24's
+// Adreno 750 as 7.4 s of work and the device is reset 2.8 s in.  On a GPU
+// the bound is --max-time-ml-gpu (DEFAULT_ML_GPU_TARGET_TIME_US), which the
+// ML backends carry in cfg.targetTimeUs -- nothing else there reads it.
+// Only on a GPU: those watchdogs guard a device that also drives a display,
+// and an NPU drives none.
+inline double gpuRunCapUs(DeviceType type, const benchmark_config_t &cfg)
+{
+  return type == DeviceType::Gpu ? (double)cfg.targetTimeUs : 0.0;
+}
+
+// Whether an ML runtime's matmul ladder on a device of `type` times a scout
+// -- a chain an eighth of its first size's work -- before that size.  The
+// scout's rate predicts the first size for the caps on one run and one
+// multiply, and a row too slow for the first size starts at the scout's
+// instead: on a mid-range phone's CPU LiteRT's int16x8 runs a 1024-wide
+// chain at 38 s a run, five times for one reading without a scout.  Not on
+// an NPU, where a scout is one more compile and no format has come near the
+// caps at the first size.
+inline bool mlLadderScouts(DeviceType type)
+{
+  return type != DeviceType::Accelerator && type != DeviceType::Npu;
+}
 
 #endif // XPUPEAK_ML_LADDER_H

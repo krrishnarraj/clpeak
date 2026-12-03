@@ -7,19 +7,20 @@ No backend-specific includes live here.
 
 - Looking for the Peak base class? → `peak.h`
 - Looking for benchmark enums? → `benchmark_enums.h`
-- Looking for benchmark constants + calibration? → `common.h`
+- Looking for the constants kernels share (per-work-item budgets, the MAD chain and image-walk rules)? → `kernel_constants.h`
+- Looking for calibration (time budgets, `pickIters()`, `benchmark_config_t`)? → `calibration.h`
 - Looking for CLI options struct? → `options.h`
 - Looking for result output format? → `run_document.h` (model) / `docs/format-v4.md` (schema)
 - Looking for the format's words — data types, dim keys, vendors, processor and package kinds, families? → `vocabulary.h`
 - Looking for logger interface? → `logger.h` (base) / `logger_text.h` (shared text formatter)
-- Emitting a diagnostic? → `XPUPEAK_LOG(Error|Warning|Info|Debug, fmt, …)` and `XPUPEAK_VLOG(…)` (= Debug, gated) in `common.h`; a backend with its logger in hand can call `log->note()` / `log->log()` instead. The run-level store and sidecar are `run_log.h`
+- Emitting a diagnostic? → `XPUPEAK_LOG(Error|Warning|Info|Debug, fmt, …)` and `XPUPEAK_VLOG(…)` (= Debug, gated) in `diagnostics.h`; a backend with its logger in hand can call `log->note()` / `log->log()` instead. The run-level store and sidecar are `run_log.h`
 - Looking for device inventory structs? → `inventory.h` (and the listing's hardware: `linkInventory()`, `resolveProcessorSelectors()` for `--devices gpu0`)
 - A processor's peaks, headlines, measure keys -- or two runs side by side? → `measures.h` (the measure engine and the headline catalog, embedded from `app/assets/measures.json`) and `run_compare.h` (pairing, verdicts, method changed, reading by reading); the app's Dart engine and compare (`app/lib/src/model/measures.dart`, `compare.dart`) answer alike, rule for rule
 - Linking devices to processors, or asking which processor a device is a view of? → `hardware_link.h`: what a backend fills at `beginDevice()` is its `DeviceDescription`'s `identity` (in the one form `uuidText()` / `luidText()` / `pciBusText()` / `registryText()` write) and `facts`
 - Describing a device, or showing one? → see *What a backend describes at beginDevice()* below; `device_info.h` (the description), `device_text.h` (the presenter)
 - Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
 - Classifying or documenting a test? → see *What a backend authors at beginTest()* below
-- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `float_formats.h`, `form_race.h`, `ml_ladder.h` and `common.h`'s ladder helpers
+- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `float_formats.h`, `form_race.h` and `ml_ladder.h`
 
 ## What a backend describes at `beginDevice()`
 
@@ -293,7 +294,7 @@ sit beside the code named here.
   tests measure that crossing on purpose.
 - **A timed rung has three phases** (`coremlMeasure()`, `litertMeasure()`,
   inline in each ONNX test): an untimed warm-up of one run plus `--warmup`
-  (`warmAndProbe()`, `common.h`: runtimes compile on the first run, and a run
+  (`warmAndProbe()`, `ml_ladder.h`: runtimes compile on the first run, and a run
   of a second or more is its own warm-up), one timed probe that sizes the
   batch, then `pickIters(probe, budget, forced, …)` runs capped at 500
   (`kMlMaxIters`, `ml_ladder.h`).  When the budget affords one run, the
@@ -396,7 +397,12 @@ sit beside the code named here.
 |------|---------|
 | `peak.h` | `Peak` abstract base class + gating — every backend implements this |
 | `benchmark_enums.h` | `Benchmark`, `Category`, `DeviceType` enums, `categoryOf()` |
-| `common.h` | OS macros, tuning constants, `benchmark_config_t`, `pickIters()` calibration, the diagnostics route (`LogLevel`, `logMessage()`, `XPUPEAK_LOG` / `XPUPEAK_VLOG`, `LogSink`) |
+| `common.h` | The umbrella every backend includes (through `peak.h`): the OS and standard headers, and `kernel_constants.h`, `calibration.h`, `ml_ladder.h`, `host_resources.h`, `json_writer.h`, `diagnostics.h`, `run_cancel.h`. In this directory and `src/common/` only `peak.h` includes it; every other file includes the header it needs |
+| `kernel_constants.h` | What every backend's kernels share: the per-work-item op and byte budgets kernel sources hard-code (`FETCH_PER_WI`, `COMPUTE_*_WORK_PER_WI`, `COOPMAT_*`), the image-walk and MAD chain rules with their measurements, `MAX_ALT_CHAIN_RATIO`, `MAX_WG_SIZE`, `targetGlobalThreads()`, and `populate()` (incompressible buffer content) |
+| `calibration.h` | The default time budgets (`DEFAULT_TARGET_TIME_US`, `DEFAULT_ML_GPU_TARGET_TIME_US`, `DEFAULT_CPU_TARGET_TIME_US`), `pickIters()` (a timed batch sized to a budget), and `benchmark_config_t` with `forDevice()` (the per-device knobs, the global-bandwidth working set among them) |
+| `host_resources.h` | `xpupeak::systemMemoryBytes()`, `memoryBudget()` -- every byte ceiling a test sizes to -- and `openFileDescriptors()` |
+| `diagnostics.h` | The diagnostics route: `LogLevel`, `logMessage()` / `logf()`, `XPUPEAK_LOG` / `XPUPEAK_VLOG`, `LogSink`, the verbose flag, `stderrWrite()` |
+| `run_cancel.h` | `xpupeak::requestCancel()` / `cancelRequested()` / `resetCancel()` -- cooperative cancellation, observed in `Peak::isAllowed()` and the backends' device loops |
 | `options.h` | `CliOptions` struct + `parseCliOptions()` / `parseCliOptionsNoExit()` declarations -- `--devices` processor ids kept apart in `deviceProcessors` until the run resolves them, `--summary`, `--annotate`'s `annotations`; `setProgramName()` / `programName()`, the name messages give the program (the one the CLI was started as, `xpupeak` when embedded) |
 | `run_document.h` | `RunDocument`/`DeviceResult`/`TestResult`/`MetricResult` + `TestShape` + JSON save/load. The one dump format: the run's `system`, `conditions` and `annotations`, its `packages` and `processors` (with `HardwareFacts`), and per device its `processor`, `link`, `software`, `facts`, `evidence` and `properties`, written by the one device writer (`writeDeviceJson()`, `deviceFromDescription()`) a listing shares; per test `benchmark`, `dims` and `revision`, per reading `dims` and a `benchmark` override; `ext` kept whole on the contract objects |
 | `device_info.h` | `DeviceDescription` -- one device as its backend describes it, for its listing and its run alike -- with `SoftwareInfo`, `DeviceProp` and `DeviceIdentity` |
@@ -414,13 +420,13 @@ sit beside the code named here.
 | `run_log.h` | `RunLog` — one run's diagnostic stream: the process's `LogSink`, the document's `log`, the `<output>.log` sidecar, the size cap |
 | `run_checkpoint.h` | `RunCheckpoint` — what a run has finished, kept as `<output>.partial.json` (an `xpupeak/run-partial` document + `progress`, with the part in flight's `resumed` record) and rewritten as each Benchmark, device and backend finishes, and before the run waits at a boundary between readings, so a run that dies, or is cancelled, can be continued |
 | `run_resume.h` | `--resume`: `loadResumePlan` / `resumeOptions` / `seedResume`, which the run (`run_host.h`) calls in that order to continue a run from its checkpoint (named by its own path or the result's) into the same document, then `RunCheckpoint::partRecord` for the part's `resumed` record |
-| `json_writer.h` | `JsonWriter` — the one streaming JSON emitter (pretty / one-line records / compact) behind the document, the inventory and the sidecar |
+| `json_writer.h` | `JsonWriter` — the one streaming JSON emitter (pretty / one-line records / compact) behind the document, the inventory and the sidecar; `jsonEscape()` |
 | `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream`, each device's header its card's rows (`deviceRows()`), + the `--compare` note beside each row (CLI); `printRunSummary()` (`--summary`) and `printRunCompare()` (`--compare`'s report), the run's text reports once it is saved |
 | `inventory.h` | `InventoryDevice` (a `DeviceDescription`, and once linked its `processor` and `link`), `BackendInventory` (its devices flat, `warnings`, `notes`), `inventoryDeviceResult()` (a listed device as a run's), `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, by processor, in the presenter's words) |
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
 | `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp`. Also the read-back of a rate row's own reduced row: `nonFiniteReason()`, the bit test for NaN and infinity and the reason it withholds a timing with, each backend naming its unit |
 | `float_formats.h` | The narrow formats the ONNX Runtime, Core ML and LiteRT models store, to and from fp32 bit for bit: fp16 (`floatToHalf()` / `halfToFloat()`, the hardware's on AArch64, with `floatToHalfBits()` / `halfBitsToFloat()` the definition and `halfConversionsAgree()` the check), bfloat16, float8 E4M3FN and E5M2. One rounding everywhere: nearest-even, subnormals kept, float8 saturating at its largest finite value. Also `hash32()`, the integer mix the operand values come from |
-| `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two) |
+| `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two); `warmAndProbe()` (a rung's warm-up and probe), `ladderDropEnds()`, `gpuRunCapUs()` and `mlLadderScouts()` |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver. No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it). `dynBind()` resolves one entry point of a loader's X-macro list into its function pointer, collecting the required ones it lacks |
 | `runtime_library.h` | `xpupeak::RuntimeLibrary` -- the library a runtime a person can choose is loaded from (ONNX Runtime, LiteRT, WebGPU): the choice, fixed by the first library that loads, with a later one `pending()` until the next start; a chosen file opened by its absolute path alone, else the backend's default search (`open()`), and why an attempt failed. `macLibrarySearch()`, the macOS places a library name is tried in. Each backend keeps its own search list, symbol table, version probe and mutex |
 | `backend_registry.h` | `BackendEntry` and `backendRegistry()`: every backend in this build, sorted by `Backend` -- the one list both hosts iterate; an entry's `configure` sets the run's options for the runtime the backend loads, its `runtimeStatus` writes that runtime's state for the app's settings |

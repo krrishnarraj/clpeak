@@ -9,7 +9,10 @@
 #include <sstream>
 #include <string>
 
-#include <common/common.h>  // jsonEscape
+// Escape a string for embedding in a JSON string literal (quotes, backslash,
+// \n \r \t, and \u%04x for remaining control chars).  Shared by the result
+// dump and the device-inventory JSON emitters.  Defined in json.cpp.
+std::string jsonEscape(const std::string &s);
 
 // ── Streaming JSON emitter ─────────────────────────────────────────────────
 //

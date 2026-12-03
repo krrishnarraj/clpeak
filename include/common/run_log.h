@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include <common/common.h>
+#include <common/diagnostics.h>
 #include <common/run_document.h>
 
 class logger;

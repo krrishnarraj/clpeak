@@ -33,7 +33,7 @@ struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
 // and ONNX Runtime's CPU EP 1.01, 1.02, 1.27, 1.49 across 1024..8192 -- and a
 // ladder stopped at the first flat step reports a third of the device.  The
 // grace is withheld only from a size that fell where the next one would cost
-// seconds a run (ladderDropEnds, include/common/common.h).  A slow device
+// seconds a run (ladderDropEnds, include/common/ml_ladder.h).  A slow device
 // plateaus early and pays for fewer compiles.
 constexpr double kOnnxPlateauGain = 1.10;
 constexpr int kOnnxPlateauStrikes = 2;

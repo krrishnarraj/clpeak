@@ -1,5 +1,5 @@
 #include <common/run_resume.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 #include <common/host_info.h>
 #include <common/logger.h>
 #include <common/run_checkpoint.h>

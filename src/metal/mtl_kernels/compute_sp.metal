@@ -2,7 +2,8 @@
 // compute_sp.cu: x = x*x + c with c a per-thread loop invariant, 16 outer
 // iters * 128 FMAs * 2 ops = 4096 ops/thread = COMPUTE_FP_WORK_PER_WI.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 // This kernel is where that shape was measured -- the ping-pong form it
 // replaced ran the 8-wide variant at half rate on Apple GPUs.
 

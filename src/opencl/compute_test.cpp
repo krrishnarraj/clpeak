@@ -206,8 +206,8 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
 
     // Which width the compiler built a kernel at.  On Intel GPUs the preferred
     // multiple is the SIMD width it chose, and the chain shapes' rates depend
-    // on it (the MAD chain block in include/common/common.h), so the --verbose
-    // race line carries it.
+    // on it (the MAD chain block in include/common/kernel_constants.h), so the
+    // --verbose race line carries it.
     cl::Device device = queue.getInfo<CL_QUEUE_DEVICE>();
     auto simdHint = [&](cl::Kernel &k) -> size_t
     {

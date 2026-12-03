@@ -2,7 +2,8 @@
 // (x = x*x + c) so the compiler can't hoist invariants and each MAD depends
 // on the previous.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 //
 // Distinct hardware path from __dp4a: this is the shader-core IMAD pipe used by ordinary `int`
 // arithmetic.  Reported in GOPS.

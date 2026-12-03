@@ -11,7 +11,7 @@
 //
 // Each generator mirrors the exact chain shapes, vector widths, and per-WI
 // operation / byte counts of XpuPeak's Vulkan and OpenCL kernels (see the MAD
-// chain and image-bandwidth blocks in include/common/common.h and
+// chain and image-bandwidth blocks in include/common/kernel_constants.h and
 // src/vulkan/shaders/mad_chain.glsl, dp4a_chain.glsl).
 // ---------------------------------------------------------------------------
 

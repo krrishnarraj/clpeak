@@ -1,5 +1,5 @@
 #include <common/coreml_cache.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 
 #import <Foundation/Foundation.h>
 

@@ -1,5 +1,5 @@
 #include <common/run_document.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 #include <common/json.h>
 #include <common/json_writer.h>
 #include <common/options.h>

@@ -9,7 +9,7 @@
 //               spare: the Neural Engine finishes specialising on the first
 //               prediction, so run one is a different event from run two.
 //               A prediction of a second or more is its own warm-up
-//               (warmAndProbe, include/common/common.h).
+//               (warmAndProbe, include/common/ml_ladder.h).
 //   2. probe    exactly one timed prediction, to size the batch.
 //   3. timed    pickIters(probe, budget, forced, kMlMaxIters) predictions;
 //               when the budget affords only one, the probe already is the

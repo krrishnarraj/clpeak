@@ -14,7 +14,8 @@
 // hit 21.1 TFLOPS, matching the half2 packed peak.  Both chains share one
 // invariant c, so the ILP is unchanged at 3 live values instead of 4.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 //
 // Op accounting matches compute_hp.cu prior version: 4096 fp16 ops/thread
 // either way.  hp scalar = 64 outer * 16 FMAs * 2 chains * 2 ops; hp2 =

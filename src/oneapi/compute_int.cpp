@@ -16,7 +16,8 @@ float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
 
 // Integer MAD macros: shape mirrors compute_int32.hip exactly.  The alternating
 // read/write builds a dependency chain so the loop can't be hoisted.
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 // One IMAD_16 = 16 mul-adds = 32 int ops per lane.  Width-invariant total:
 // width W runs baseIters/W iters * 32*W ops = baseIters*32 ops/WI.
 // baseIters=128 -> 4096 (COMPUTE_FP_WORK_PER_WI, matches ROCm int32).
@@ -30,7 +31,7 @@ float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
 // quadratic, which the affine shape the FP families use is not.  That matters
 // here and not there: an integer affine recurrence folds legally, because
 // integer multiply and add really are associative and distributive.  Full
-// rationale in the MAD chain block in include/common/common.h.
+// rationale in the MAD chain block in include/common/kernel_constants.h.
 //
 // N is 4 at width 1 and 2 above; rotating needs two accumulators minimum to
 // stay quadratic.  Both shapes issue 16 chain instructions per outer

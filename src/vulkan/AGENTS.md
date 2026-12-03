@@ -155,7 +155,7 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   is pushed on purpose: a compile-time bound lets the driver unroll the whole
   run, and a fully unrolled run is both what a shader compiler chokes on and what
   it can fold into a closed form.  `COOPMAT_MMA_PER_TRIP` in
-  `include/common/common.h` must stay equal to `CM_MMA_PER_TRIP` in
+  `include/common/kernel_constants.h` must stay equal to `CM_MMA_PER_TRIP` in
   `shaders/coopmat_chain.glsl`.  Every coopmat shader's push block is
   `{A, trips, spread}`, matching `CoopPush` in `coopmat.cpp`; `spread` stays 0
   and exists so no compiler can treat a tile as one value (why: the header).
@@ -173,8 +173,8 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   `raceHalfSubgroup`, and `runComputeKernel` then times the `_alt` module at
   half the pinned subgroup width too, where the device offers it.  It emits
   the fastest reading; `--verbose` prints them all.  Why the shapes and the
-  widths: the MAD chain block in `include/common/common.h`, and the two other
-  headers' own comments.
+  widths: the MAD chain block in `include/common/kernel_constants.h`, and the
+  two other headers' own comments.
 - `runComputeKernel` pins every pipeline it builds to a subgroup width: the
   desc's `requiredSubgroupSize`, or the width the device reports when that is
   0.  Left to choose, Intel's Windows driver compiles compute shaders at

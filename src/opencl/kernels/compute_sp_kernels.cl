@@ -3,7 +3,7 @@ MSTRINGIFY(
 // Avoiding auto-vectorize by using vector-width locked dependent code
 
 // Chain shape (x = x*x + c, c loop-invariant, store x never c) and the reasons
-// behind it: see the MAD chain block in include/common/common.h.
+// behind it: see the MAD chain block in include/common/kernel_constants.h.
 
 // The MAD is written as a plain contracted expression rather than the mad()
 // builtin.  Both request the same thing under the -cl-mad-enable we always

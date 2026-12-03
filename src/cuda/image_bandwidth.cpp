@@ -97,7 +97,7 @@ int CudaPeak::runImageBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
 
   // Two walk orders are raced and the faster reported -- why, and why neither
   // can flatter the result: the image-bandwidth block in
-  // include/common/common.h.
+  // include/common/kernel_constants.h.
   auto timeWalk = [&](int w_) {
     walk = w_;
     return runKernel(dev, k.fn, numBlocks, blockSize, args,

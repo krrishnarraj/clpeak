@@ -25,7 +25,7 @@ layout(push_constant) uniform PushConstants {
 
 // Compiled twice -- squaring chain and affine chain -- and raced against
 // each other at run time.  See mad_chain.glsl, and the MAD chain block in
-// include/common/common.h for the rules both shapes obey.
+// include/common/kernel_constants.h for the rules both shapes obey.
 //
 // The inner loop is MAD_128, not MAD_16, matching compute_bf16_v*: the fp16
 // round-trip below runs once per accumulator per round, and at MAD_16 that

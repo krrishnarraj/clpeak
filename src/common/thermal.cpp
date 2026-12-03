@@ -1,5 +1,6 @@
 #include <common/thermal.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
+#include <common/run_cancel.h>
 
 #include <algorithm>
 #include <atomic>

@@ -90,8 +90,9 @@
 #ifndef COOPMAT_CHAIN_GLSL
 #define COOPMAT_CHAIN_GLSL
 
-// Must match COOPMAT_MMA_PER_TRIP in include/common/common.h, which is what
-// the host divides the MulAdd budget by to get the trip count it pushes.
+// Must match COOPMAT_MMA_PER_TRIP in include/common/kernel_constants.h, which
+// is what the host divides the MulAdd budget by to get the trip count it
+// pushes.
 #define CM_MMA_PER_TRIP 16
 
 #define CM_TA  coopmat<CM_AB,  gl_ScopeSubgroup, M, K, gl_MatrixUseA>

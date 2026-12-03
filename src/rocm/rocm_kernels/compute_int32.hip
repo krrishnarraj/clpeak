@@ -6,7 +6,8 @@
 // variant does 4096 ops/thread and the numbers are directly comparable. HIP
 // vector types have no operators, so the chain is built component-wise.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 
 // ---- scalar: int ---------------------------------------------------------
 #define MAD_4(x, c)  x = x * x + c; x = x * x + c; x = x * x + c; x = x * x + c;

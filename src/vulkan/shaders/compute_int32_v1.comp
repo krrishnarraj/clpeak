@@ -16,7 +16,7 @@ layout(push_constant) uniform PushConstants {
 
 // Compiled twice -- squaring chain and affine chain -- and raced against
 // each other at run time.  See mad_chain.glsl, and the MAD chain block in
-// include/common/common.h for the rules both shapes obey.
+// include/common/kernel_constants.h for the rules both shapes obey.
 #define MAD_CHAIN_INTEGER
 #define MAD_OP(d, m1, m2, ad)  d = (m1 * m2) + ad;
 #define MAD_CHAINS 4

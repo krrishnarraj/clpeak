@@ -9,7 +9,7 @@
 //               spare: XNNPACK packs weights and the GPU accelerator finishes
 //               compiling and uploading on the first run, so run one is a
 //               different event from run two.  A run of a second or more
-//               is its own warm-up (warmAndProbe, include/common/common.h).
+//               is its own warm-up (warmAndProbe, include/common/ml_ladder.h).
 //   2. probe    exactly one timed inference, to size the batch.
 //   3. timed    pickIters(probe, budget, forced, kMlMaxIters) inferences;
 //               when the budget affords only one, the probe already is the

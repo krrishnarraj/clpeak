@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 #include <common/run_document.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 
 namespace xpupeak { struct CompareBaseline; }   // run_compare.h
 

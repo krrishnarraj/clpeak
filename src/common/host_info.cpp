@@ -1,5 +1,5 @@
 #include <common/host_info.h>
-#include <common/common.h>
+#include <common/host_resources.h>
 #include <common/json.h>
 #include <common/vocabulary.h>
 

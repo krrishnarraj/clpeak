@@ -9,7 +9,8 @@
 // carry no arithmetic operators, so the MAD chain is built component-wise via
 // fmaf.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 
 // ---- scalar: float -------------------------------------------------------
 #define MAD_4(x, c)  x = fmaf(x, x, c); x = fmaf(x, x, c); x = fmaf(x, x, c); x = fmaf(x, x, c);

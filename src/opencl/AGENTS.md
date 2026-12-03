@@ -118,7 +118,7 @@ comparable.  Per loop
 trip, the fp32/fp16 squaring kernels run 128 (`MAD_128`, but 16 at width 16),
 mixed precision runs 128 in both shapes (`AF*_128`), and everything else 16.
 Full rationale: `mad_chain.cl` and the MAD chain block in
-`include/common/common.h`.
+`include/common/kernel_constants.h`.
 
 ## When You Change This Directory
 

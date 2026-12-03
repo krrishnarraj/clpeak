@@ -47,7 +47,7 @@ MSTRINGIFY(
 // 3955WX read fp32 at widths 1-2 at 1.92-2.06 TFLOPS pinned against
 // 1.52-1.63, and fp64 and fp16 slower.  So both are raced wherever 16 is
 // offered.  The measurements are in the MAD chain block of
-// include/common/common.h.
+// include/common/kernel_constants.h.
 //
 // RT* (rotating, x_k = x_k * x_(k+1) + c) is the integer families' second
 // shape, and the reason they differ is not stylistic.  The affine form is
@@ -107,7 +107,7 @@ MSTRINGIFY(
 // instruction rather than tracking each other.
 //
 // Live values per lane stay at ~5 in both shapes, which is what the MAD chain
-// rules in include/common/common.h require.
+// rules in include/common/kernel_constants.h require.
 //
 // The chain is a plain contracted expression rather than fma()/mad() for the
 // reason compute_sp_kernels.cl gives: some OpenCL frontends treat the builtin

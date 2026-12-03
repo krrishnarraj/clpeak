@@ -1,5 +1,6 @@
 #include <common/screen_hold.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
+#include <common/run_cancel.h>
 #include <common/run_log.h>
 
 #include <atomic>

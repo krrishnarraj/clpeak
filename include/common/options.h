@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 #include <common/benchmark_enums.h>  // Backend, Benchmark, Category
-#include <common/common.h>           // DEFAULT_TARGET_TIME_US
+#include <common/calibration.h>      // DEFAULT_TARGET_TIME_US
 #include <common/run_document.h>     // Invocation
 
 // One backend as the command line and the result document know it.  The

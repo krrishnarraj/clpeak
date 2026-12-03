@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <common/benchmark_enums.h>
-#include <common/common.h>     // xpupeak::LogLevel
+#include <common/diagnostics.h>  // xpupeak::LogLevel
 #include <common/device_info.h>     // DeviceDescription, SoftwareInfo, DeviceProp
 #include <common/hardware_facts.h>  // HardwareFacts, DeviceEvidence, PackageInfo, ProcessorInfo
 #include <common/host_info.h>  // SystemInfo, RunConditions

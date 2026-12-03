@@ -4,7 +4,8 @@
 // Two parallel chains (x0, x1) sharing one invariant c -- the scalar __hfma
 // pipe is latency-bound at a single chain.
 //
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 
 #define MAD_4(x, c)  x = __hfma(x, x, c); x = __hfma(x, x, c); x = __hfma(x, x, c); x = __hfma(x, x, c);
 #define MAD_16(x, c) MAD_4(x, c) MAD_4(x, c) MAD_4(x, c) MAD_4(x, c)

@@ -1,5 +1,5 @@
 #include <common/keep_awake.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 
 #if defined(_WIN32)
 #define XPUPEAK_KEEP_AWAKE_WINDOWS 1

@@ -1,6 +1,7 @@
 #include <common/logger.h>
 #include <common/hardware_link.h>   // evidenceFrom
 #include <common/options.h>   // benchmarkFlag
+#include <common/run_cancel.h>
 #include <common/run_checkpoint.h>
 #include <common/run_compare.h>  // the --compare baseline
 #include <common/run_log.h>

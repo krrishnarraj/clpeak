@@ -25,7 +25,7 @@ layout(push_constant) uniform PushConstants {
 
 // Compiled twice -- squaring chain and affine chain -- and raced against
 // each other at run time.  See mad_chain.glsl, and the MAD chain block in
-// include/common/common.h for the rules both shapes obey.
+// include/common/kernel_constants.h for the rules both shapes obey.
 // Standard per-width chain counts, despite the fp16 round-trip below running
 // once per accumulator.  Forcing one chain to even up the conversion count
 // cost an RTX 5060 10.6% on mp2 (15726 -> 14061 GFLOPS), because NVIDIA's

@@ -8,7 +8,8 @@ MSTRINGIFY(
 \n#endif
 
 // Plain contracted expression instead of mad() -- see compute_sp_kernels.cl.
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see the MAD chain block in
+// include/common/kernel_constants.h.
 
 \n#undef MAD_4
 \n#undef MAD_16

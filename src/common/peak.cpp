@@ -1,5 +1,6 @@
 #include <common/peak.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
+#include <common/run_cancel.h>
 #include <common/options.h>
 #include <common/run_checkpoint.h>
 

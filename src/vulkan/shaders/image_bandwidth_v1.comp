@@ -8,7 +8,7 @@
 // is a runtime descriptor the shader compiler cannot fold away the filter and
 // address-mode resolution -- the texture unit does it per request.  NVIDIA does
 // not care; Mali and llvmpipe cap far below their DRAM roof for it.  See the
-// image-bandwidth block in include/common/common.h.
+// image-bandwidth block in include/common/kernel_constants.h.
 //
 // Bytes = IMAGE_FETCH_PER_WI * 4 * sizeof(float) * globalWIs.
 

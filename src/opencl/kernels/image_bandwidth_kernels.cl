@@ -8,13 +8,14 @@ MSTRINGIFY(
 //
 // The walk shapes are the Vulkan backend's (shaders/image_bandwidth_v1.comp),
 // raced by the host -- see the image-bandwidth block in
-// include/common/common.h.  walk == 0 is the plain row-major sweep, giving
-// consecutive work-items texels consecutive along x; walk == 1 transposes the
-// whole image, giving them texels consecutive along y.  walk == 2 covers the
-// image in TW x TH blocks, walked row-major and row-major within a block,
-// handing each run of TW*TH consecutive work-items a 2D block, which is what
-// a driver-swizzled image wants.  Every shape covers each pixel exactly once,
-// so the byte count is identical and the rates are directly comparable.
+// include/common/kernel_constants.h.  walk == 0 is the plain row-major sweep,
+// giving consecutive work-items texels consecutive along x; walk == 1
+// transposes the whole image, giving them texels consecutive along y.
+// walk == 2 covers the image in TW x TH blocks, walked row-major and
+// row-major within a block, handing each run of TW*TH consecutive work-items
+// a 2D block, which is what a driver-swizzled image wants.  Every shape
+// covers each pixel exactly once, so the byte count is identical and the
+// rates are directly comparable.
 //
 // The extent and the block are powers of two, passed as log2, so every
 // coordinate is a shift and a mask.  A divide or modulo by a run-time value is
