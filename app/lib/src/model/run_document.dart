@@ -33,9 +33,7 @@ class TestResult {
 
   bool get hasInfo => description.isNotEmpty;
 
-  /// Whether any reading is documented — the breakdown reserves its glyph
-  /// column per test, so the meters of undocumented rows stay aligned with
-  /// the documented ones.
+  /// Whether any reading carries a description of its own.
   bool get hasMetricNotes => metrics.any((m) => m.description.isNotEmpty);
 
   /// Readings that produced a measurement.

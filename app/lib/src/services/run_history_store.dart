@@ -673,7 +673,8 @@ class RunHistoryStore {
   }
 }
 
-/// Where a saved run came from.
+/// Where a saved run came from (origins.json).  A run with no entry there
+/// is neither, and only History's All lists it.
 enum RunOrigin {
   /// Measured by this app, on this device.
   measured,

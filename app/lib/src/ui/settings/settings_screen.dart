@@ -28,7 +28,9 @@ import '../common/kit.dart';
 /// enumeration and run is a new engine process, so a change applies to the
 /// next one ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's and
 /// WebGPU's libraries work the same way; WebGPU's section shows only in a
-/// build with that backend.  Plugin libraries stay live.
+/// build with that backend.  Plugin libraries stay live.  Nothing relaunches
+/// the app to apply a change: a process that has loaded every backend's
+/// runtime is slow and visible to quit.
 ///
 /// The verbose switch is how a problem on a phone reaches a maintainer: with
 /// it on, the saved document carries the backends' debug output, the device

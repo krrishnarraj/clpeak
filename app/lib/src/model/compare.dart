@@ -18,6 +18,10 @@
 ///   M1 Pro's GPU and an RTX 5060 through Vulkan, then through OpenCL
 ///   ([PairCompare.backends]).
 ///
+/// The two backend views, [PairCompare.backends] and [BackendCompare], are
+/// the app's alone -- `--compare` prints neither -- and add no rule: they
+/// judge the measure engine's per-backend bests as a pair's.
+///
 /// Processors pair by kind, then by model ([processorModel]), and a person
 /// may pair them otherwise ([RunCompare.withPair]).  Where the two values
 /// set side by side are readings of one backend's test at two revisions, a

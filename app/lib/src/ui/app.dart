@@ -50,7 +50,9 @@ class XpuPeakApp extends StatelessWidget {
 /// survives switching.  What a screen pushes -- a saved run's results, a
 /// compare, a custom run -- opens over them inside the content: beside the
 /// sidebar on desktop; over the bottom bar on a phone, where back returns.
-/// Choosing a destination closes what was pushed.
+/// Choosing a destination closes what was pushed.  Dialogs open on the root
+/// navigator, over the whole frame.  Runs start from the dashboard alone:
+/// the sidebar has no run actions.
 class XpuPeakShell extends StatefulWidget {
   const XpuPeakShell({super.key});
 

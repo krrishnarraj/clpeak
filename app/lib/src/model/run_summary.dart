@@ -48,7 +48,7 @@ class RunSummary {
     this.processors = const [],
   });
 
-  final String id; // also the XML base name
+  final String id; // also the base name of the run's files
   final DateTime startedAt;
   final int durationMs;
   final List<String> devices;

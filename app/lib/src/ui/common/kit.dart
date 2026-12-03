@@ -1602,6 +1602,11 @@ class CSearchField extends StatelessWidget {
 // ── Data display ───────────────────────────────────────────────────────────
 
 /// A flat fraction bar with round ends, never indeterminate.
+///
+/// None stands beside a reading: the results print the number alone.  One
+/// that does draws the reading's size against the largest in its test,
+/// whichever direction is better -- scaled by which reading is best, a
+/// latency test's shortest time would draw as the longest bar.
 class CMeter extends StatelessWidget {
   const CMeter({super.key, required this.fraction, required this.color});
 
