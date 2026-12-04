@@ -316,10 +316,10 @@ private:
 // v1/v2/v4 matching the OpenCL kernels); they share the output buffer and
 // descriptor set but each has its own SPIR-V module and metric row.  If
 // variants == nullptr, runComputeKernel falls back to the single-variant
-// (metricLabel + spirv + spirvSize) fields.
+// (metricDims + spirv + spirvSize) fields.  A row's id is spelled from its
+// own dims (reading_id.h): `x4`, `fp16 acc_fp16`.
 struct vk_compute_variant_t
 {
-  const char *label;         // column + result metric, e.g. "mp", "mp2", "mp4"
   const uint32_t *spirv;
   size_t spirvSize;
   const char *description;   // what this one reading means (nullptr = undocumented)
@@ -342,7 +342,6 @@ struct vk_compute_desc_t
 {
   // Reporting.  The test's id and title are its family's (the Benchmark
   // admitted around the runner), never the desc's.
-  const char *metricLabel;   // used when variants==nullptr
   const char *unit;          // "flops" / "ops"
 
   // One or two plain-language sentences on what the test measures; travels to

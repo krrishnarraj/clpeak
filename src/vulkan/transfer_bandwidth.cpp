@@ -2,6 +2,7 @@
 
 #include <vulkan/vk_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <chrono>
 #include <vector>
@@ -48,16 +49,18 @@ int vkPeak::runTransferBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   // driver mapped for the device to reach directly, which is what the other
   // backends' pinned buffers are, so the readings say `memory: pinned` as
   // theirs do.
-  struct Row { const char *metric; const char *note; dim::Direction direction; };
-  const Row h2d = {"h2d", "Host to device.", dim::Direction::H2d};
-  const Row d2h = {"d2h", "Device to host.", dim::Direction::D2h};
+  struct Row { const char *note; dim::Direction direction; };
+  const Row h2d = {"Host to device.", dim::Direction::H2d};
+  const Row d2h = {"Device to host.", dim::Direction::D2h};
   auto rowDims = [](const Row &r) -> Dims
   { return {{Dim::Direction, r.direction}, {Dim::Memory, dim::Memory::Pinned}}; };
+  // Both pinned, so each id is its direction.
+  auto rowId = [&](const Row &r) { return xpupeak::readingId(rowDims(r), {Dim::Direction}); };
   // A setup failure measures neither direction, and each still gets its row.
   auto skipBoth = [&](const char *reason)
   {
     for (const Row *r : {&h2d, &d2h})
-      test.skip(r->metric, ResultStatus::Error, reason, r->note, rowDims(*r));
+      test.skip(rowId(*r), ResultStatus::Error, reason, r->note, rowDims(*r));
   };
   // What setup made until then is freed on the way out, by the ScopeExit
   // beside each object.
@@ -225,12 +228,12 @@ int vkPeak::runTransferBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   {
     if (us <= 0.0f)
     {
-      test.skip(r.metric, ResultStatus::Error,
+      test.skip(rowId(r), ResultStatus::Error,
                  "vkQueueSubmit/WaitIdle failed or timer returned zero", r.note, rowDims(r));
       return;
     }
     float bps = (float)bytes / us * 1e6f;
-    test.emit(r.metric, bps, r.note, rowDims(r));
+    test.emit(rowId(r), bps, r.note, rowDims(r));
   };
 
   reportCopy(h2d, runCopy(hostBuf, devBuf));

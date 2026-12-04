@@ -2,6 +2,7 @@
 
 #include <vulkan/vk_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <chrono>
 
@@ -49,27 +50,25 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
                (unsigned long long)(numItems * sizeof(float) >> 20),
                (unsigned long long)(dev.info.heapSize >> 20));
 
-  struct GBVar { const char *label; const uint32_t *spv; size_t sz; uint32_t width; };
+  struct GBVar { const uint32_t *spv; size_t sz; uint32_t width; };
   const GBVar variants[] = {
-    {"float ",  vk_shaders::global_bandwidth_v1, vk_shaders::global_bandwidth_v1_size, 1},
+    {vk_shaders::global_bandwidth_v1, vk_shaders::global_bandwidth_v1_size, 1},
 #ifdef VK_HAS_GLOBAL_BANDWIDTH_V2
-    {"float2",  vk_shaders::global_bandwidth_v2, vk_shaders::global_bandwidth_v2_size, 2},
+    {vk_shaders::global_bandwidth_v2, vk_shaders::global_bandwidth_v2_size, 2},
 #endif
 #ifdef VK_HAS_GLOBAL_BANDWIDTH_V4
-    {"float4",  vk_shaders::global_bandwidth_v4, vk_shaders::global_bandwidth_v4_size, 4},
+    {vk_shaders::global_bandwidth_v4, vk_shaders::global_bandwidth_v4_size, 4},
 #endif
   };
+  // Each width's id is its dims' words (`x4`).
+  auto idOf = [](const GBVar &v) { return xpupeak::readingId({{Dim::Width, v.width}}, {Dim::Width}); };
 
   // A setup failure measures no width, and every one still gets its row.
   auto skipEveryWidth = [&](const char *reason)
   {
     for (const auto &v : variants)
-    {
-      std::string key(v.label);
-      while (!key.empty() && key.back() == ' ') key.pop_back();
-      test.skip(key, ResultStatus::Error, reason, vkWidthNote(v.width),
+      test.skip(idOf(v), ResultStatus::Error, reason, vkWidthNote(v.width),
                 {{Dim::Width, v.width}});
-    }
   };
   // What setup made until then is freed on the way out, by the ScopeExit
   // beside each object.
@@ -247,9 +246,7 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
     VkPipeline pipe;
     if (!dev.createComputePipeline(v.spv, v.sz, dsLayout, pipeLayout, pipe))
     {
-      std::string key(v.label);
-      while (!key.empty() && key.back() == ' ') key.pop_back();
-      test.skip(key, ResultStatus::Error, "Pipeline creation failed",
+      test.skip(idOf(v), ResultStatus::Error, "Pipeline creation failed",
                 vkWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
@@ -259,8 +256,7 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
     if (variantGroups == 0) variantGroups = 1;
     float timed = runKernel(dev, pipe, pipeLayout, descSet, variantGroups,
                             cfg.targetTimeUs, forceIters ? specifiedIters : 0, true);
-    std::string key(v.label);
-    while (!key.empty() && key.back() == ' ') key.pop_back();
+    const std::string key = idOf(v);
     if (timed <= 0.0f)
     {
       test.skip(key, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",

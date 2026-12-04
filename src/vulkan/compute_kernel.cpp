@@ -3,6 +3,7 @@
 #include <vulkan/vk_peak.h>
 #include <common/common.h>
 #include <common/form_race.h>
+#include <common/reading_id.h>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -54,7 +55,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   // single-variant benchmarks materialize a one-entry list.
   struct Variant
   {
-    const char *label;
+    std::string label;
     const uint32_t *spirv;
     size_t spirvSize;
     const char *description;
@@ -62,11 +63,19 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
     const uint32_t *altSpirv;
     size_t altSpirvSize;
   };
+  // A row's id is its own dims' words: a vector width or a chain count
+  // (`x4`), a coopmat row's data type and unusual accumulator (`fp16
+  // acc_fp16`).
+  auto idOf = [&](const Dims &dims) {
+    return xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc,
+                                     xpupeak::Dim::Width, xpupeak::Dim::Chains},
+                              openFamily());
+  };
   std::vector<Variant> variants;
   if (d.variants && d.numVariants > 0)
   {
     for (uint32_t i = 0; i < d.numVariants; i++)
-      variants.push_back({d.variants[i].label, d.variants[i].spirv,
+      variants.push_back({idOf(d.variants[i].dims), d.variants[i].spirv,
                           d.variants[i].spirvSize, d.variants[i].description,
                           d.variants[i].dims,
                           d.variants[i].altSpirv, d.variants[i].altSpirvSize});
@@ -75,7 +84,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   {
     // Single-variant tests: one reading, documented by d.metricDescription.
     // Coopmat uses this path once per data type, all into the same test.
-    variants.push_back({d.metricLabel, d.spirv, d.spirvSize,
+    variants.push_back({idOf(d.metricDims), d.spirv, d.spirvSize,
                         d.metricDescription, d.metricDims,
                         d.altSpirv, d.altSpirvSize});
   }
@@ -350,7 +359,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   for (const auto &v : variants)
   {
     bool built = false;
-    float timed = timeShape(v.label, v.spirv, v.spirvSize, subgroup, &built);
+    float timed = timeShape(v.label.c_str(), v.spirv, v.spirvSize, subgroup, &built);
     if (!built)
     {
       // A caller with another shape to offer -- coopmat's next tile -- takes
@@ -380,7 +389,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
         if (!widthRace.runs(f == 1))
           continue;
         bool altBuilt = false;
-        float altTimed = timeShape(v.label, v.altSpirv, v.altSpirvSize,
+        float altTimed = timeShape(v.label.c_str(), v.altSpirv, v.altSpirvSize,
                                    altWidth[f], &altBuilt);
         if (altBuilt && altTimed > 0.0f)
           altValue[f] = toValue(altTimed);
@@ -403,7 +412,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
           alts += reading;
         }
         XPUPEAK_VLOG("%s %s: first shape %.1f, alt shape %s %s\n",
-                     openFamily(), v.label, value, alts.c_str(), d.unit);
+                     openFamily(), v.label.c_str(), value, alts.c_str(), d.unit);
       }
       // The fold guard first, so a reading it rejects cannot decide the race.
       const double first = value;
@@ -414,7 +423,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
         {
           XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
                        "compiler fold\n",
-                       openFamily(), v.label, altValue[f] / first);
+                       openFamily(), v.label.c_str(), altValue[f] / first);
           raced[f] = 0.0;
         }
         else if (altValue[f] > value)
@@ -425,7 +434,7 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
         widthRace.dropTrailing(raced);
         if (!widthRace.runs(false) || !widthRace.runs(true))
           XPUPEAK_VLOG("%s %s: alt shape at subgroup %u trails by %.1fx -- "
-                       "dropped from here\n", openFamily(), v.label,
+                       "dropped from here\n", openFamily(), v.label.c_str(),
                        widthRace.runs(true) ? subgroup : halfSubgroup,
                        widthRace.runs(true) ? altValue[1] / altValue[0]
                                             : altValue[0] / altValue[1]);

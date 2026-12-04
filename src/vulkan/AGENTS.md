@@ -78,8 +78,8 @@ See `include/common/AGENTS.md` § Test documentation.  Vulkan specifics:
   `vk_compute_variant_t::description` (one reading); `runComputeKernel()`
   forwards both on every path, skips included.
 - `vkWidthNote()` (`vk_peak.h`) is the shared wording for the
-  `float`/`float2`/`float4` readings.
-- **`int8_dp`/`int8_dp2`/`int8_dp4` are NOT a width sweep** — one, two and four
+  `x1`/`x2`/`x4` width readings.
+- **int8_dp's `x1`/`x2`/`x4` are NOT a width sweep** — one, two and four
   *independent dot-product chains*.  They carry their own notes; do not unify
   them onto `vkWidthNote()`, and their axis is "chains in flight", not "vector
   width".
@@ -116,9 +116,10 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   path, skips included, and sets the compute families' `revision`.
 - Vector tests carry their data type on the test and `width` per reading;
   `bfloat16-compute` is `{dtype: bf16, acc: fp32}` (fp32 chains between bf16
-  roundings), and the int8_dp rows are `chains`.
+  roundings), and the int8_dp rows are `chains`; `runComputeKernel()` spells
+  each reading's id from them (`x4`).
 - `matrix-compute@cooperative matrix`: each block's `metricDims` say `dtype`, and `acc: fp16` on the
-  f16acc row; `bindCoopTile` adds the `tile` that ran ("16x16x16"), and a row
+  `fp16 acc_fp16` row, whose id `coopRowId()` spells from them; `bindCoopTile` adds the `tile` that ran ("16x16x16"), and a row
   that raced subgroup widths names the winner as `form` ("subgroup_16").
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `direction` and `memory: pinned` (the

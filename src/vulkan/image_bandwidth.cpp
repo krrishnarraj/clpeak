@@ -2,6 +2,7 @@
 
 #include <vulkan/vk_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <cstddef>
 
@@ -35,13 +36,14 @@ int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The image is RGBA32F, so one fetch returns a whole pixel: four 32-bit
-  // values, hence the metric name -- a pixel format, not a vector width.
+  // values, hence the reading's id -- a pixel format, not a vector width.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
   const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
   // The test's one reading, for a failure that leaves it unmeasured --
   // in setup as much as in the dispatch.
   auto skipReading = [&](const char *reason)
-  { test.skip("float4", ResultStatus::Error, reason, fetchNote, fetchDims); };
+  { test.skip(fetchId, ResultStatus::Error, reason, fetchNote, fetchDims); };
   // What setup made until then is freed on the way out, by the ScopeExit
   // beside each object.
   auto fail = [&](const char *reason)
@@ -361,7 +363,7 @@ int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   if (best <= 0.0f)
     skipReading("vkQueueSubmit/WaitIdle failed");
   else
-    test.emit("float4", best, fetchNote, fetchDims);
+    test.emit(fetchId, best, fetchNote, fetchDims);
 
   return 0;
 }

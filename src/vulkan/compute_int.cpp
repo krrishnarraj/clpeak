@@ -15,14 +15,14 @@ using xpupeak::Dim; using xpupeak::DType;
 int vkPeak::runComputeInt32(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   static const vk_compute_variant_t variants[] = {
-    { "int",   vk_shaders::compute_int32_v1, vk_shaders::compute_int32_v1_size, vkWidthNote(1),
+    { vk_shaders::compute_int32_v1, vk_shaders::compute_int32_v1_size, vkWidthNote(1),
       {{Dim::Width, 1}}, VK_ALT_SHADER(compute_int32_v1) },
 #ifdef VK_HAS_COMPUTE_INT32_V2
-    { "int2",  vk_shaders::compute_int32_v2, vk_shaders::compute_int32_v2_size, vkWidthNote(2),
+    { vk_shaders::compute_int32_v2, vk_shaders::compute_int32_v2_size, vkWidthNote(2),
       {{Dim::Width, 2}}, VK_ALT_SHADER(compute_int32_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_INT32_V4
-    { "int4",  vk_shaders::compute_int32_v4, vk_shaders::compute_int32_v4_size, vkWidthNote(4),
+    { vk_shaders::compute_int32_v4, vk_shaders::compute_int32_v4_size, vkWidthNote(4),
       {{Dim::Width, 4}}, VK_ALT_SHADER(compute_int32_v4) },
 #endif
   };
@@ -50,16 +50,16 @@ int vkPeak::runComputeInt8DP(VulkanDevice &dev, benchmark_config_t &cfg)
   // is raced in both of shaders/dp4a_chain.glsl's shapes, the second at two
   // subgroup widths too.  So each row is `chains`, never `width`.
   static const vk_compute_variant_t variants[] = {
-    { "int8_dp",  vk_shaders::compute_int8_dp_v1, vk_shaders::compute_int8_dp_v1_size,
+    { vk_shaders::compute_int8_dp_v1, vk_shaders::compute_int8_dp_v1_size,
       "One dependent chain of dot products.",
       {{Dim::Chains, 1}}, VK_ALT_SHADER(compute_int8_dp_v1) },
 #ifdef VK_HAS_COMPUTE_INT8_DP_V2
-    { "int8_dp2", vk_shaders::compute_int8_dp_v2, vk_shaders::compute_int8_dp_v2_size,
+    { vk_shaders::compute_int8_dp_v2, vk_shaders::compute_int8_dp_v2_size,
       "2 independent chains.",
       {{Dim::Chains, 2}}, VK_ALT_SHADER(compute_int8_dp_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_INT8_DP_V4
-    { "int8_dp4", vk_shaders::compute_int8_dp_v4, vk_shaders::compute_int8_dp_v4_size,
+    { vk_shaders::compute_int8_dp_v4, vk_shaders::compute_int8_dp_v4_size,
       "4 independent chains.",
       {{Dim::Chains, 4}}, VK_ALT_SHADER(compute_int8_dp_v4) },
 #endif
