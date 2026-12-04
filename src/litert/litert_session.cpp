@@ -546,6 +546,35 @@ bool addOpaque(const LitertRuntime &rt, LiteRtOptions options, const char *ident
 // dispatch there, under half a percent of a millisecond's run.
 constexpr unsigned kWebGpuRunsPerRead = 64;
 
+// Map a compiled GPU model's tensor buffer requirements to its concrete GPU
+// API.  OpenCL (with CL/GL interop) advertises OpenCL memory alongside GL
+// buffers, so OpenCL and the other dedicated GPU memory types take precedence
+// over GL; pure OpenGL / GLES delegates advertise only GL buffers.
+std::string gpuBackendFromRequirements(const LitertRuntime &rt, LiteRtTensorBufferRequirements req)
+{
+  int nTypes = 0;
+  if (rt.api.LiteRtGetNumTensorBufferRequirementsSupportedBufferTypes(req, &nTypes) != kLiteRtStatusOk)
+    return std::string();
+  bool hasGl = false;
+  for (int i = 0; i < nTypes; i++)
+  {
+    LiteRtTensorBufferType bt = kLiteRtTensorBufferTypeUnknown;
+    if (rt.api.LiteRtGetTensorBufferRequirementsSupportedTensorBufferType(req, i, &bt) != kLiteRtStatusOk)
+      continue;
+    if (IsMetalMemory(bt))
+      return "Metal";
+    if (IsWebGpuMemory(bt))
+      return "WebGPU";
+    if (IsVulkanMemory(bt))
+      return "Vulkan";
+    if (IsOpenClMemory(bt))
+      return "OpenCL";
+    if (bt == kLiteRtTensorBufferTypeGlBuffer || bt == kLiteRtTensorBufferTypeGlTexture)
+      hasGl = true;
+  }
+  return hasGl ? "OpenGL" : std::string();
+}
+
 } // namespace
 
 bool litertPrepareEnvironment(const LitertRuntime &rt, LitertAccel accel, std::string &error)
@@ -819,6 +848,9 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
               : rt.api.LiteRtGetCompiledModelOutputBufferRequirements(s->compiled_, 0, idx, &req);
     if (st != kLiteRtStatusOk || !req)
       return fail("LiteRT could not report a buffer requirement", st);
+
+    if (dev.accel == LitertAccel::Gpu && s->gpuBackend_.empty())
+      s->gpuBackend_ = gpuBackendFromRequirements(rt, req);
 
     LiteRtTensorBuffer buf = nullptr;
     st = rt.api.LiteRtCreateManagedTensorBufferFromRequirements(s->env_, &type, req, &buf);

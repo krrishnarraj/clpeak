@@ -265,25 +265,30 @@ void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
   litertSetNpuResolvedDir(dir.string());
 }
 
-// The GPU accelerator library that registered, from what LiteRT logged
-// while the environment came up ("Dynamically loaded GPU accelerator
-// (libLiteRtMetalAccelerator.dylib) registered.") -- or, from a model's
-// creation, the API it fell back to: since 2.3.0 the OpenCL accelerator
-// runs on OpenGL ES where there is no OpenCL ("OpenCL not supported on this
-// platform. Using OpenGL instead.", ml_drift_cl_gl_accelerator.cc).
-std::string gpuBackendFrom(const std::string &log)
+// Whether LiteRT loaded its OpenCL / ClGl GPU accelerator into this process.
+// Used only before probing an ABI 1.0.0 (LiteRT 2.2.0) runtime, where that
+// accelerator crashes inside strlen if no OpenCL library is loadable.
+bool openClGpuAcceleratorLoaded(const LitertRuntime &rt)
 {
-  if (log.find("Using OpenGL instead") != std::string::npos)
-    return "OpenGL";
-  if (log.find("MetalAccelerator") != std::string::npos)
-    return "Metal";
-  if (log.find("OpenClAccelerator") != std::string::npos || log.find("ClGlAccelerator") != std::string::npos)
-    return "OpenCL";
-  if (log.find("WebGpuAccelerator") != std::string::npos)
-    return "WebGPU";
-  if (log.find("VulkanAccelerator") != std::string::npos)
-    return "Vulkan";
-  return std::string();
+#if defined(_WIN32)
+  const char *const kNames[] = {"libLiteRtClGlAccelerator.dll", "libLiteRtOpenClAccelerator.dll"};
+#elif defined(__APPLE__)
+  const char *const kNames[] = {"libLiteRtClGlAccelerator.dylib", "libLiteRtOpenClAccelerator.dylib"};
+#else
+  const char *const kNames[] = {"libLiteRtClGlAccelerator.so", "libLiteRtOpenClAccelerator.so"};
+#endif
+  for (const char *name : kNames)
+  {
+    if (clpeak::dynIsLoaded({name}))
+      return true;
+    if (!rt.libraryDir.empty())
+    {
+      const std::string full = (std::filesystem::path(rt.libraryDir) / name).string();
+      if (clpeak::dynIsLoaded({full.c_str()}))
+        return true;
+    }
+  }
+  return false;
 }
 
 // The usable-device list, probed once per runtime and NPU directory.  The
@@ -301,10 +306,9 @@ std::string g_devNpuDir;
 std::vector<litert_device_info_t> g_devs;
 std::vector<std::pair<litert_device_info_t, std::string>> g_skipped;
 
-// One tiny fp32 graph on the accelerator.  Its creation log is what names
-// the GPU backend, so it is returned too.
-bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string &reason,
-                std::string &log)
+// One tiny fp32 graph on the accelerator.  For GPU accelerators, records the
+// concrete backend API from the compiled session's tensor buffer requirements.
+bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string &reason)
 {
   const LitertPlan plan = litertPlanFor(LitertFormat::Fp32, dev.accel);
   std::string err;
@@ -314,7 +318,6 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
     reason = err;
     return false;
   }
-  log = litertEnvironmentLog(dev.accel) + s->creationLog;
   if (!s->onDevice())
   {
     reason = "the accelerator loaded but took no operation of a one-node graph (" +
@@ -327,6 +330,8 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
     reason = "a one-node graph did not run: " + err;
     return false;
   }
+  if (dev.accel == LitertAccel::Gpu && !s->gpuBackend().empty())
+    dev.vendor = s->gpuBackend();
   return true;
 }
 
@@ -375,14 +380,14 @@ std::vector<litert_device_info_t> litertUsableDevices(
       {
         dev.vendor = vendors.front()->vendor;
         dev.displayName = vendors.front()->display;
-        std::string reason, log;
+        std::string reason;
 #if defined(__ANDROID__)
         // With one vendor's shims they are the ones LiteRT will open.
         if (vendors.size() == 1)
           reason = npuShimLoadFailure(litertNpuDir(), *vendors.front());
-        const bool ok = reason.empty() && probeAccel(rt, dev, reason, log);
+        const bool ok = reason.empty() && probeAccel(rt, dev, reason);
 #else
-        const bool ok = probeAccel(rt, dev, reason, log);
+        const bool ok = probeAccel(rt, dev, reason);
 #endif
         // Which shim LiteRT actually loaded, from its own log line.
         const std::string envLog = litertEnvironmentLog(LitertAccel::Npu);
@@ -407,50 +412,43 @@ std::vector<litert_device_info_t> litertUsableDevices(
     }
 
     // GPU: the accelerator library beside the runtime, whichever API it is
-    // built on.  The environment comes up first, on its own: which library
-    // registered is in its log, and LiteRT 2.2.0's OpenCL one dereferences
-    // a null (strlen inside libLiteRtClGlAccelerator) when it compiles a
-    // model on a machine with no OpenCL library at all -- an emulator, a
-    // box without a driver -- rather than declining.  So when that is the
-    // accelerator of such a runtime, an OpenCL library has to be loadable
-    // before a model is sent to it.  2.3.0's (ABI 1.1.0) runs on OpenGL ES
-    // there instead, and the probe's log names the API that answered.
+    // built on.  The environment comes up first, on its own: LiteRT 2.2.0's
+    // OpenCL accelerator dereferences a null (strlen inside
+    // libLiteRtClGlAccelerator) when it compiles a model on a machine with no
+    // OpenCL library at all rather than declining.  So when that library is
+    // loaded in an ABI 1.0.0 runtime, an OpenCL library has to be loadable
+    // before a model is sent to it.  After probing, the compiled session's
+    // tensor buffer requirements identify the concrete GPU API.
     {
       litert_device_info_t dev;
       dev.accel = LitertAccel::Gpu;
       dev.typeStr = "GPU";
       dev.deviceType = DeviceType::Gpu;
       dev.displayName = "GPU via LiteRT";
-      std::string reason, log;
+      std::string reason;
       bool ok = litertPrepareEnvironment(rt, dev.accel, reason);
-      if (ok)
+      if (ok && !rt.abi11 && openClGpuAcceleratorLoaded(rt))
       {
-        dev.vendor = gpuBackendFrom(litertEnvironmentLog(dev.accel));
-        if (dev.vendor == "OpenCL" && !rt.abi11)
-        {
-          void *cl = clpeak::dynOpen({
+        void *cl = clpeak::dynOpen({
 #if defined(__ANDROID__)
-              "libOpenCL.so", "libOpenCL-pixel.so", "libOpenCL-car.so",
+            "libOpenCL.so", "libOpenCL-pixel.so", "libOpenCL-car.so",
 #elif defined(_WIN32)
-              "OpenCL.dll",
+            "OpenCL.dll",
 #else
-              "libOpenCL.so.1", "libOpenCL.so",
+            "libOpenCL.so.1", "libOpenCL.so",
 #endif
-          });
-          if (!cl)
-          {
-            ok = false;
-            reason = "LiteRT's GPU accelerator here is the OpenCL one and no OpenCL library can be "
-                     "loaded; this LiteRT's accelerator crashes rather than declining in that case "
-                     "(2.3.0 runs on OpenGL ES instead), so no model is sent to it";
-          }
-          // The handle is kept: the accelerator dlopens the same library.
+        });
+        if (!cl)
+        {
+          ok = false;
+          reason = "LiteRT's GPU accelerator here is the OpenCL one and no OpenCL library can be "
+                   "loaded; this LiteRT's accelerator crashes rather than declining in that case "
+                   "(2.3.0 runs on OpenGL ES instead), so no model is sent to it";
         }
+        // The handle is kept: the accelerator dlopens the same library.
       }
-      if (ok && probeAccel(rt, dev, reason, log))
+      if (ok && probeAccel(rt, dev, reason))
       {
-        if (const std::string probed = gpuBackendFrom(log); !probed.empty())
-          dev.vendor = probed;
         if (!dev.vendor.empty())
           dev.displayName += " (" + dev.vendor + ")";
         g_devs.push_back(dev);
@@ -466,8 +464,8 @@ std::vector<litert_device_info_t> litertUsableDevices(
       dev.typeStr = "CPU";
       dev.deviceType = DeviceType::Cpu;
       dev.displayName = "CPU via LiteRT (XNNPACK)";
-      std::string reason, log;
-      if (probeAccel(rt, dev, reason, log))
+      std::string reason;
+      if (probeAccel(rt, dev, reason))
         g_devs.push_back(dev);
       else
         g_skipped.emplace_back(dev, reason);

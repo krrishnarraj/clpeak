@@ -116,6 +116,11 @@ public:
   // the run log); the last few lines are what a refusal reason quotes.
   std::string creationLog;
 
+  // GPU API reported by the compiled delegate's tensor buffer requirements
+  // ("OpenCL", "OpenGL", "WebGPU", "Metal", "Vulkan"), or empty when no
+  // tensor uses a GPU buffer type.
+  const std::string &gpuBackend() const { return gpuBackend_; }
+
 private:
   LitertSession() = default;
   const LitertRuntime *rt_ = nullptr;
@@ -128,6 +133,7 @@ private:
   std::vector<size_t> inputBytes_, outputBytes_;
   bool fullyAccelerated_ = true;
   std::string took_;   // partitionWords: what a compiler plugin took, when not all
+  std::string gpuBackend_;
   bool profile_ = false;
   bool holdsEnv_ = false;
   bool ran_ = false;
