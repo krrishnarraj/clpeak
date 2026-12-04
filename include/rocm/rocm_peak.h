@@ -216,7 +216,6 @@ public:
   int runWmma(RocmDevice &dev, benchmark_config_t &cfg);
   int runRocwmma(RocmDevice &dev, benchmark_config_t &cfg);
   int runMfma(RocmDevice &dev, benchmark_config_t &cfg);
-  int runSparseMfma(RocmDevice &dev, benchmark_config_t &cfg);
   int runRocblas(RocmDevice &dev, benchmark_config_t &cfg);
   int runHipblasLt(RocmDevice &dev, benchmark_config_t &cfg);
   int runGlobalBandwidth(RocmDevice &dev, benchmark_config_t &cfg);

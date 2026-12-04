@@ -88,7 +88,9 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
      xpupeak::DType::Int8},
   };
 
-  const bool rdna = isRdnaWmmaFamily(archBaseOf(dev.info.archName));
+  // An arch without WMMA (CDNA, RDNA1/2) opens no test: CDNA's engine is MFMA.
+  if (!isRdnaWmmaFamily(archBaseOf(dev.info.archName)))
+    return 0;
 
   // WMMA builtins are wave32 (_w32). HIP defaults to wave32 on RDNA; if a part
   // is compiled wave64 the _w32 builtin layout would not match, so restrict to
@@ -124,13 +126,6 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
   {
     const WmmaEntry &me = fpEntries[e];
 
-    if (!rdna)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA is an RDNA3+/RDNA4 (gfx11/gfx12) matrix-core feature; "
-                "absent on this architecture", unitOpts(me));
-      continue;
-    }
     if (!wave32)
     {
       test.skip(me.label, ResultStatus::Unsupported,
@@ -187,13 +182,6 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
   {
     const WmmaEntry &me = intEntries[e];
 
-    if (!rdna)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA is an RDNA3+/RDNA4 (gfx11/gfx12) matrix-core feature; "
-                "absent on this architecture", unitOpts(me));
-      continue;
-    }
     if (!wave32)
     {
       test.skip(me.label, ResultStatus::Unsupported,

@@ -17,8 +17,7 @@ ROCm headers. Built as `peak_rocm` static library.
 - Looking for int compute benchmarks? → `compute_int.cpp`
 - Looking for raw WMMA matrix-core peak benchmarks (RDNA3/4, native `__builtin_amdgcn_wmma_*`)? → `wmma.cpp` + `rocm_kernels/wmma_*.hip`
 - Looking for rocWMMA matrix benchmarks (library path)? → `rocwmma.cpp`
-- Looking for raw MFMA matrix-core peak benchmarks (CDNA, incl. scaled-MFMA mxfp4)? → `mfma.cpp` + `rocm_kernels/mfma_*.hip`
-- Looking for 2:4 structured-sparse MFMA peak benchmarks? → `sparse_mfma.cpp` + `rocm_kernels/smfmac_*.hip`
+- Looking for raw MFMA matrix-core peak benchmarks (CDNA, incl. scaled-MFMA mxfp4 and 2:4 structured-sparse SMFMAC)? → `mfma.cpp` + `rocm_kernels/mfma_*.hip`, `rocm_kernels/smfmac_*.hip`
 - Looking for rocBLAS GEMM benchmarks? → `rocblas.cpp`
 - Looking for hipBLASLt FP8 GEMM benchmarks? → `hipblaslt_gemm.cpp`
 - Looking for bandwidth benchmarks? → `global_bandwidth.cpp`, `local_bandwidth.cpp`, `image_bandwidth.cpp`, `transfer_bandwidth.cpp`
@@ -37,8 +36,7 @@ ROCm headers. Built as `peak_rocm` static library.
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt8DP` |
 | `wmma.cpp` | `runWmma` — native RDNA3/4 (gfx11/gfx12) WMMA matrix-core peak (fp16/bf16/fp8 e4m3+e5m2/int8) via `__builtin_amdgcn_wmma_*`; wave32, arch-gated, degrades to Unsupported on missing builtin (fp8 is gfx12-only) |
 | `rocwmma.cpp` | `runRocwmma` — raw rocWMMA matrix-engine benchmark (library path) |
-| `mfma.cpp` | `runMfma` — raw MFMA matrix-core peak (CDNA, fp16/bf16/int8/fp8/mxfp4) via `__builtin_amdgcn_mfma_*` |
-| `sparse_mfma.cpp` | `runSparseMfma` — 2:4 structured-sparse MFMA peak (fp16/bf16/int8/fp8) via `__builtin_amdgcn_smfmac_*` |
+| `mfma.cpp` | `runMfma` — raw MFMA matrix-core peak (CDNA, fp16/bf16/int8/fp8/mxfp4) via `__builtin_amdgcn_mfma_*`, and its 2:4 structured-sparse rows (fp16/bf16/int8/fp8) via `__builtin_amdgcn_smfmac_*` |
 | `rocblas.cpp` | `runRocblas` — rocBLAS GEMM peak; FP category fp32/fp64/fp16/bf16 (flops), INT category int8 (ops) |
 | `hipblaslt_gemm.cpp` | `runHipblasLt` — hipBLASLt GEMM peak: fp8 e4m3/e5m2 fnuz + mxfp4 (block-scaled, gated by `XPUPEAK_HIPBLASLT_HAS_FP4`) |
 | `global_bandwidth.cpp` | `runGlobalBandwidth` |
@@ -79,17 +77,21 @@ See `include/common/AGENTS.md` § Test documentation.  ROCm specifics:
 - `rocm_compute_desc_t::description` (test) and
   `rocm_compute_variant_t::description` (one reading); `runComputeKernel()`
   forwards both on every path, skips included.
-- The matrix-core runners (`wmma.cpp`, `mfma.cpp`, `sparse_mfma.cpp`) walk
-  `WmmaEntry` / `MfmaEntry` / `SparseEntry` tables, so the description is a
+- The matrix-core runners (`wmma.cpp`, `mfma.cpp`) walk
+  `WmmaEntry` / `MfmaEntry` tables, so the description is a
   field on the entry.  Add one whenever you add an entry — it is the
   *reading's* note now, carried on every emit and skip by `unitOpts()`.
-- **Each of those three tables is ONE test**, not one per entry: `matrix-compute@WMMA`,
-  `matrix-compute@MFMA`, `matrix-compute@SMFMAC`.  The entry's `label` is the data type; the variant
+- **Each of those two tables is ONE test**, not one per entry: `matrix-compute@WMMA`,
+  `matrix-compute@MFMA`.  The entry's `label` is the data type (a sparse
+  MFMA row's is its dims' words, `fp16 2:4`); the variant
   and description are constants at a single `beginTest` above the loop.
   Opening it inside the loop instead would close and reopen the test per
-  reading, which the CLI renders as a column that widens down the page.  The three stay separate from one
+  reading, which the CLI renders as a column that widens down the page.  The two stay separate from one
   another because they are different instructions on different hardware (RDNA
-  vs CDNA), not different formats on one unit.  `en.isInt` drives the `ops`
+  vs CDNA), not different formats on one unit, and an arch opens only the
+  one its engine is: `isRdnaWmmaFamily()` / `isCdnaFamily()` are checked
+  before `beginTest`, so a Radeon shows no MFMA test and an Instinct no WMMA
+  one.  `en.isInt` drives the `ops`
   unit override that lets the integer entry share the test.
 - `rocmWidthNote()` (`rocm_peak.h`) covers `float`/`float2`/`float4`,
   `half` and `int`/`int2`/`int4`.  `half2` is one packed instruction, not a
@@ -108,9 +110,10 @@ See `include/common/AGENTS.md` § `dims`.  ROCm specifics:
   `rocm_compute_variant_t::dims`, as CUDA's: vector tests carry their data
   type on the test, `width` or (int8-dot) `chains` per reading, and
   `bfloat16-compute` is `{dtype: bf16, acc: fp32}`.
-- `WmmaEntry`, `MfmaEntry` and `SparseEntry` carry each row's `dtype`;
-  `unitOpts()` adds its `tile` from M x N x K (`rocmTile()`) on every path.
-  `matrix-compute@SMFMAC` is `{sparsity: 2:4}` on the test.  An "fp8" row is E4M3 in the
+- `WmmaEntry` and `MfmaEntry` carry each row's `dtype`;
+  `unitOpts()` adds its `tile` from M x N x K (`rocmTile()`) on every path,
+  and on a sparse MFMA row (`MfmaEntry::sparse`) `{sparsity: 2:4}`, with K
+  the dense-equivalent depth.  An "fp8" row is E4M3 in the
   arch's encoding (`rocmFp8Format()`): `fp8_e4m3fnuz` on gfx94x, `fp8_e4m3`
   on gfx950 and RDNA4.
 - `matrix-compute@rocWMMA` is `impl` rocwmma: a way to the same matrix-compute rows.

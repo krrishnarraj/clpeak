@@ -252,11 +252,12 @@ int RocmPeak::runAll()
       runComputeInt32(dev, cfg);
     if (auto run = admit(Benchmark::ComputeInt8DP))
       runComputeInt8DP(dev, cfg);
-    // One flag, every matrix-core path: native WMMA (RDNA) or MFMA + sparse
-    // MFMA (CDNA) -- the arch decides which of those two exists -- plus the
-    // rocWMMA library over the same silicon.  One admission for the group,
-    // which is finished only once every path has run; each later path still
-    // asks isAllowed, which carries the cancel request.
+    // One flag, every matrix-core path: native WMMA (RDNA) or MFMA, dense and
+    // sparse (CDNA) -- the arch decides which of those two exists, and the
+    // other opens no test -- plus the rocWMMA library over the same silicon.
+    // One admission for the group, which is finished only once every path has
+    // run; each later path still asks isAllowed, which carries the cancel
+    // request.
     if (auto run = admit(Benchmark::MatrixCompute))
     {
       runWmma(dev, cfg);
@@ -264,8 +265,6 @@ int RocmPeak::runAll()
         runRocwmma(dev, cfg);
       if (isAllowed(Benchmark::MatrixCompute))
         runMfma(dev, cfg);
-      if (isAllowed(Benchmark::MatrixCompute))
-        runSparseMfma(dev, cfg);
     }
     if (auto run = admit(Benchmark::Gemm))
     {

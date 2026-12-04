@@ -253,8 +253,8 @@ backends.  OpenCL's integer-compute `int8` is an 8-wide int32 vector, not
 the data type; `int8_dp2` is a second *chain*, not a wider vector.
 
 Where a test reports a value by a non-obvious convention, the description is
-the place to say so — ROCm's `matrix-compute@SMFMAC` counts its sparse work as
-dense-equivalent, and its test description says that.
+the place to say so — ROCm's `matrix-compute@MFMA` counts its sparse
+readings' work as dense-equivalent, and its test description says that.
 
 `src/cpu/latency.cpp` (`memory-latency`) is the worked example of both levels.
 
