@@ -23,6 +23,7 @@
 #include <common/common.h>
 #include <common/options.h>
 #include <common/inventory.h>
+#include <common/reading_id.h>
 
 #include <algorithm>
 #include <vector>

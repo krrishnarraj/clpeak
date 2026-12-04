@@ -12,13 +12,13 @@ using xpupeak::Dim; using xpupeak::DType;
 int MetalPeak::runComputeSP(MetalDevice &dev, benchmark_config_t &cfg)
 {
     static const mtl_compute_variant_t variants[] = {
-        { "float ", "compute_sp",  mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(1),
+        { "compute_sp",  mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(1),
           "compute_sp_alt", nullptr, {{Dim::Width, 1}} },
-        { "float2", "compute_sp2", mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(2),
+        { "compute_sp2", mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(2),
           "compute_sp2_alt", nullptr, {{Dim::Width, 2}} },
-        { "float4", "compute_sp4", mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(4),
+        { "compute_sp4", mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(4),
           "compute_sp4_alt", nullptr, {{Dim::Width, 4}} },
-        { "float8", "compute_sp8", mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(8),
+        { "compute_sp8", mtl_kernels::compute_sp_src, mtl_kernels::compute_sp_name, mtlWidthNote(8),
           nullptr, nullptr, {{Dim::Width, 8}} },
     };
     float A = 1.3f;
@@ -45,13 +45,13 @@ int MetalPeak::runComputeSP(MetalDevice &dev, benchmark_config_t &cfg)
 int MetalPeak::runComputeHP(MetalDevice &dev, benchmark_config_t &cfg)
 {
     static const mtl_compute_variant_t variants[] = {
-        { "half ", "compute_hp",  mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(1),
+        { "compute_hp",  mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(1),
           "compute_hp_alt", nullptr, {{Dim::Width, 1}} },
-        { "half2", "compute_hp2", mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(2),
+        { "compute_hp2", mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(2),
           "compute_hp2_alt", nullptr, {{Dim::Width, 2}} },
-        { "half4", "compute_hp4", mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(4),
+        { "compute_hp4", mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(4),
           "compute_hp4_alt", nullptr, {{Dim::Width, 4}} },
-        { "half8", "compute_hp8", mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(8),
+        { "compute_hp8", mtl_kernels::compute_hp_src, mtl_kernels::compute_hp_name, mtlWidthNote(8),
           nullptr, nullptr, {{Dim::Width, 8}} },
     };
     float A = 1.3f;
@@ -77,11 +77,11 @@ int MetalPeak::runComputeHP(MetalDevice &dev, benchmark_config_t &cfg)
 int MetalPeak::runComputeMP(MetalDevice &dev, benchmark_config_t &cfg)
 {
     static const mtl_compute_variant_t variants[] = {
-        { "mp ", "compute_mp",  mtl_kernels::compute_mp_src, mtl_kernels::compute_mp_name, mtlWidthNote(1),
+        { "compute_mp",  mtl_kernels::compute_mp_src, mtl_kernels::compute_mp_name, mtlWidthNote(1),
           nullptr, nullptr, {{Dim::Width, 1}} },
-        { "mp2", "compute_mp2", mtl_kernels::compute_mp_src, mtl_kernels::compute_mp_name, mtlWidthNote(2),
+        { "compute_mp2", mtl_kernels::compute_mp_src, mtl_kernels::compute_mp_name, mtlWidthNote(2),
           nullptr, nullptr, {{Dim::Width, 2}} },
-        { "mp4", "compute_mp4", mtl_kernels::compute_mp_src, mtl_kernels::compute_mp_name, mtlWidthNote(4),
+        { "compute_mp4", mtl_kernels::compute_mp_src, mtl_kernels::compute_mp_name, mtlWidthNote(4),
           nullptr, nullptr, {{Dim::Width, 4}} },
     };
     float A = 1.3f;

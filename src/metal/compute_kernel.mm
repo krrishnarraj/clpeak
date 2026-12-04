@@ -82,36 +82,34 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
     spec.revision = d.revision;
     auto test = currentDeviceScope->beginTest(spec);
 
-    struct Variant { const char *label; const char *kernelName; const char *src;
+    struct Variant { std::string label; const char *kernelName; const char *src;
                      const char *srcName; const char *description;
                      const char *altKernelName; const char *skipMsg; Dims dims; };
+    // A row's id is its own dims' words: a vector width (`x4`), a matrix
+    // row's data type (`bf16`).
+    auto idOf = [&](const Dims &dims) {
+        using xpupeak::Dim;
+        return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc, Dim::Width, Dim::Chains},
+                                  openFamily());
+    };
     std::vector<Variant> variants;
     if (d.variants && d.numVariants > 0)
         for (uint32_t i = 0; i < d.numVariants; i++)
-            variants.push_back({d.variants[i].label, d.variants[i].kernelName,
+            variants.push_back({idOf(d.variants[i].dims), d.variants[i].kernelName,
                                 d.variants[i].src,   d.variants[i].srcName,
                                 d.variants[i].description,
                                 d.variants[i].altKernelName,
                                 d.variants[i].skipMsg,
                                 d.variants[i].dims});
     else
-        variants.push_back({d.metricLabel, d.kernelName, d.src, d.srcName, nullptr,
+        variants.push_back({idOf(d.dims), d.kernelName, d.src, d.srcName, nullptr,
                             nullptr, nullptr, {}});
-
-    // Labels carry right-padding for stdout column alignment; the metric tag
-    // stored in the dump (and shown in the GUI) must be the clean label.
-    auto metricTag = [](const char *label) {
-        std::string s(label);
-        while (!s.empty() && s.back() == ' ')
-            s.pop_back();
-        return s;
-    };
     auto note = [](const char *text) { return text ? std::string(text) : std::string(); };
 
     if (d.skip)
     {
         for (const auto &v : variants)
-            test.skip(metricTag(v.label), ResultStatus::Unsupported,
+            test.skip(v.label, ResultStatus::Unsupported,
                       d.skipMsg ? d.skipMsg : "Skipped", note(v.description), v.dims);
         return 0;
     }
@@ -130,7 +128,7 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
     if (!outBuf)
     {
         for (const auto &v : variants)
-            test.skip(metricTag(v.label), ResultStatus::Error,
+            test.skip(v.label, ResultStatus::Error,
                       "Failed to allocate output buffer", note(v.description), v.dims);
         return -1;
     }
@@ -145,7 +143,7 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
         // unavailable section.
         if (v.skipMsg)
         {
-            test.skip(metricTag(v.label), ResultStatus::Unsupported, v.skipMsg,
+            test.skip(v.label, ResultStatus::Unsupported, v.skipMsg,
                       note(v.description), v.dims);
             continue;
         }
@@ -153,7 +151,7 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
         id<MTLComputePipelineState> pso = mtlGetPipeline(dev, v.src, v.srcName, v.kernelName);
         if (!pso)
         {
-            test.skip(metricTag(v.label), ResultStatus::Error, "Kernel compile failed",
+            test.skip(v.label, ResultStatus::Error, "Kernel compile failed",
                       note(v.description), v.dims);
             continue;
         }
@@ -181,19 +179,19 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
                     float altValue = (float)((double)totalThreads * (double)d.workPerWI
                                              * 1e6 / altUs);
                     XPUPEAK_VLOG("%s %s: squaring chain %.1f, alt chain %.1f %s\n",
-                                 openFamily(), metricTag(v.label).c_str(), value,
+                                 openFamily(), v.label.c_str(), value,
                                  altValue, d.unit);
                     if (altValue > value * MAX_ALT_CHAIN_RATIO)
                         XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
                                      "compiler fold\n", openFamily(),
-                                     metricTag(v.label).c_str(), altValue / value);
+                                     v.label.c_str(), altValue / value);
                     else if (altValue > value)
                         value = altValue;
                 }
             }
         }
 
-        test.emit(metricTag(v.label), value, note(v.description).c_str(), v.dims);
+        test.emit(v.label, value, note(v.description).c_str(), v.dims);
     }
 
     return 0;

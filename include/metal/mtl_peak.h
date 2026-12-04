@@ -56,7 +56,6 @@ public:
 // Variant of one compute-peak kernel (matches the Vulkan / CUDA shape).
 struct mtl_compute_variant_t
 {
-  const char *label;
   const char *kernelName;          // function name inside the .metal source
   const char *src;                 // .metal source text (may be shared by sibling variants)
   const char *srcName;
@@ -75,7 +74,7 @@ struct mtl_compute_variant_t
 
   // This reading's coordinates over the test's (include/common/AGENTS.md
   // § dims): its vector width, a matrix row's data type.  Carried on every
-  // path, skips included.
+  // path, skips included, and its id spelled from them (`x4`, `bf16`).
   Dims dims;
 };
 
@@ -100,8 +99,7 @@ struct mtl_compute_desc_t
   // What varies across the variants: "vector width", "data type".  Optional.
   const char *axis;
 
-  // Single-variant fallback.
-  const char *metricLabel;
+  // Single-variant fallback: the test's one reading, its id its data type.
   const char *kernelName;
   const char *src;
   const char *srcName;

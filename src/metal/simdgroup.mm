@@ -18,7 +18,7 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
     // bf16 arrived with Apple9 (M3); fp16 has been there since Apple7 (M1).
     // Not static: the gate is a runtime property of the device.
     const mtl_compute_variant_t variants[] = {
-        { "fp16", "simdgroup_matrix_fp16",
+        { "simdgroup_matrix_fp16",
           mtl_kernels::simdgroup_matrix_fp16_src,
           mtl_kernels::simdgroup_matrix_fp16_name,
           "fp16 inputs, fp32 accumulator.",
@@ -28,7 +28,7 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
               : "simdgroup_matrix requires Apple7 (M1) or newer",
           {{Dim::Dtype, DType::Fp16}} },
 
-        { "bf16", "simdgroup_matrix_bf16",
+        { "simdgroup_matrix_bf16",
           mtl_kernels::simdgroup_matrix_bf16_src,
           mtl_kernels::simdgroup_matrix_bf16_name,
           "bf16 inputs, fp32 accumulator.  Needs M3 or newer.",

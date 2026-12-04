@@ -72,7 +72,7 @@ See `include/common/AGENTS.md` § Test documentation.  Metal specifics:
   worked example: fp16 and bf16 are one test, and an M1 (no bf16) skips that
   one reading instead of losing the test.
 - `mtlWidthNote()` (`mtl_internal.h`) is the shared wording for the
-  `float`/`float2`/`float4`/… readings.
+  `x1`/`x2`/`x4`/… width readings.
 - The `V` tables in `global_bandwidth.mm` / `local_bandwidth.mm` /
   `image_bandwidth.mm` carry their notes as a struct field.
 
