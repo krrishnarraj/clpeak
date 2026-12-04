@@ -2,6 +2,7 @@
 
 #include <cuda/cuda_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <chrono>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
@@ -23,13 +24,16 @@ int CudaPeak::runTransferBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   const char *d2hNote = "GPU to host.";
   const Dims h2dDims = {{Dim::Direction, dim::Direction::H2d}};
   const Dims d2hDims = {{Dim::Direction, dim::Direction::D2h}};
+  // The test holds `memory: pinned`, so each id is its direction.
+  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
+  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
 
   CUdeviceptr dBuf = 0;
   if (cuMemAlloc(&dBuf, bytes) != CUDA_SUCCESS)
   {
-    test.skip("h2d_pinned", ResultStatus::Error, "Failed to allocate device buffer", h2dNote,
+    test.skip(h2dId, ResultStatus::Error, "Failed to allocate device buffer", h2dNote,
               h2dDims);
-    test.skip("d2h_pinned", ResultStatus::Error, "Failed to allocate device buffer", d2hNote,
+    test.skip(d2hId, ResultStatus::Error, "Failed to allocate device buffer", d2hNote,
               d2hDims);
     return -1;
   }
@@ -37,9 +41,9 @@ int CudaPeak::runTransferBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   if (cuMemAllocHost(&hPinned, bytes) != CUDA_SUCCESS)
   {
     cuMemFree(dBuf);
-    test.skip("h2d_pinned", ResultStatus::Error, "Failed to allocate pinned host buffer", h2dNote,
+    test.skip(h2dId, ResultStatus::Error, "Failed to allocate pinned host buffer", h2dNote,
               h2dDims);
-    test.skip("d2h_pinned", ResultStatus::Error, "Failed to allocate pinned host buffer", d2hNote,
+    test.skip(d2hId, ResultStatus::Error, "Failed to allocate pinned host buffer", d2hNote,
               d2hDims);
     return -1;
   }
@@ -96,11 +100,11 @@ int CudaPeak::runTransferBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
 
   float usH2D = timeXfer(true);
   float bpsH2D = (float)bytes / usH2D * 1e6f;
-  test.emit("h2d_pinned", bpsH2D, h2dNote, h2dDims);
+  test.emit(h2dId, bpsH2D, h2dNote, h2dDims);
 
   float usD2H = timeXfer(false);
   float bpsD2H = (float)bytes / usD2H * 1e6f;
-  test.emit("d2h_pinned", bpsD2H, d2hNote, d2hDims);
+  test.emit(d2hId, bpsD2H, d2hNote, d2hDims);
 
   cuMemFreeHost(hPinned);
   cuMemFree(dBuf);

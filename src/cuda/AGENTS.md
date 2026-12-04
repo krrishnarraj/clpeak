@@ -73,10 +73,10 @@ See `include/common/AGENTS.md` § Test documentation.  CUDA specifics:
 - `cuda_compute_desc_t::description` (test) and
   `cuda_compute_variant_t::description` (one reading); `runComputeKernel()`
   forwards both on every path, skips included.
-- `cudaWidthNote()` (`cuda_peak.h`) covers `half` and the
-  `float`/`float2`/`float4` bandwidth sweeps; packed `half2` carries its own
-  note.
-- **`int8_dp`/`dp2`/`dp4`/`dp8` are NOT widths** — one, two, four and eight
+- `cudaWidthNote()` (`cuda_peak.h`) covers fp16's `x1` and the
+  `x1`/`x2`/`x4` bandwidth sweeps; fp16's packed `x2` (`half2`) carries its
+  own note.
+- **The int8 dot product's `x1`/`x2`/`x4`/`x8` are NOT widths** — one, two, four and eight
   *independent chains* (see `compute_int8_dp.cu`).  They carry their own notes,
   and their axis is "chains in flight".
 - **Every tensor-core row is one reading of ONE test** (`matrix-compute@WMMA / mma.sync`), not a test
@@ -84,12 +84,15 @@ See `include/common/AGENTS.md` § Test documentation.  CUDA specifics:
   into it via `cuda_compute_desc_t::scope`; the block's prose goes on
   `metricDescription`
   and the exact instruction ends it in parentheses (`(mma.sync m16n8k32)`),
-  since the metric label is the data type alone.  The integer rows carry `metricUnit = "ops"` — that override is what makes a
+  since the reading's id is the data type, its accumulator and sparsity
+  alone (`int8 16x8x32`, the second int8 tile, names its `tile` too:
+  `metricNamesTile`).  The integer rows carry `metricUnit = "ops"` — that override is what makes a
   `wmma_int` twin unnecessary.
 - `gemm@cuBLASLt` is likewise one test; `blasOpts()` attaches
   the note and integer rows carry their own unit.
-- `cuda_blas.cpp` threads a `note` next to `label` through `runVariantAB` /
-  `runVariant` / `runVariantFp4`.
+- `cuda_blas.cpp` threads a `note` next to each row's dims, from which
+  `rowId()` spells its id, through `runVariantAB` / `runVariant` /
+  `runVariantFp4`.
 
 ## Reading dims
 
@@ -103,10 +106,10 @@ See `include/common/AGENTS.md` § `dims`.  CUDA specifics:
   `bfloat16-compute` is `{dtype: bf16, acc: fp32}`, and the int8-dot rows are
   `chains`.
 - `matrix-compute@WMMA / mma.sync`: each block's `metricDims` say `dtype`, `acc` where it is fp16 (the
-  f16acc rows), `sparsity`, and `tile`, the instruction's M x N x K
+  `acc_fp16` rows), `sparsity`, and `tile`, the instruction's M x N x K
   (mma.sync m16n8k32 is "16x8x32").  `fp4_e2m1` is plain E2M1 with no block
-  scale, `mxf4_e2m1` and `nvf4_e2m1` are `mxfp4` and `nvfp4`, and `int8 k32`
-  is int8 at another `tile`.
+  scale, `mxfp4` and `nvfp4` are block-scaled, and `int8 16x8x32` is int8
+  at another `tile`.
 - `gemm@cuBLASLt` is `impl` cublaslt, and each row's dims sit beside its note
   at the `runVariant` / `runVariantAB` / `runVariantFp4` call.  fp16 is
   `{acc: fp16}` (CUBLAS_COMPUTE_16F); `fp8_e5m2` is E5M2 x E4M3, so

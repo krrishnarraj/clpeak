@@ -26,7 +26,6 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
     uint64_t globalThreads = (uint64_t)numGroups * tgSize;
 
     struct V {
-        const char       *label;
         const char       *kname;
         MTLPixelFormat    fmt;
         uint32_t          bytesPerPixel;
@@ -34,22 +33,24 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
         dim::PixelFormat  px;     // the reading's pixel_format, an identity dim
     };
     const V vs[] = {
-        { "rgba32f", "image_bandwidth",       MTLPixelFormatRGBA32Float, 16,
+        { "image_bandwidth",       MTLPixelFormatRGBA32Float, 16,
           "Four fp32 channels, 16 bytes per pixel.", dim::PixelFormat::Rgba32f },
-        { "rgba16f", "image_bandwidth_half4", MTLPixelFormatRGBA16Float, 8,
+        { "image_bandwidth_half4", MTLPixelFormatRGBA16Float, 8,
           "Four fp16 channels, 8 bytes per pixel.", dim::PixelFormat::Rgba16f },
-        { "rgba8",   "image_bandwidth",       MTLPixelFormatRGBA8Unorm,  4,
+        {   "image_bandwidth",       MTLPixelFormatRGBA8Unorm,  4,
           "Four 8-bit unorm channels, 4 bytes per pixel.", dim::PixelFormat::Rgba8 },
-        { "r32f",    "image_bandwidth_r32f",  MTLPixelFormatR32Float,    4,
+        {    "image_bandwidth_r32f",  MTLPixelFormatR32Float,    4,
           "One fp32 channel, 4 bytes per pixel.", dim::PixelFormat::R32f },
     };
+    // Each row's id is its pixel format's word (`rgba32f`).
+    auto idOf = [](const V &v) { return xpupeak::readingId({{Dim::PixelFormat, v.px}}, {Dim::PixelFormat}); };
 
     id<MTLBuffer> outBuf = [dev.impl->device newBufferWithLength:globalThreads * sizeof(float)
                                                          options:MTLResourceStorageModeShared];
     if (!outBuf)
     {
         for (const auto &v : vs)
-            test.skip(v.label, ResultStatus::Error, "Output buffer alloc failed", v.note,
+            test.skip(idOf(v), ResultStatus::Error, "Output buffer alloc failed", v.note,
                       {{Dim::PixelFormat, v.px}});
         return -1;
     }
@@ -67,7 +68,7 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
         id<MTLTexture> tex = [dev.impl->device newTextureWithDescriptor:td];
         if (!tex)
         {
-            test.skip(v.label, ResultStatus::Error, "Texture alloc failed", v.note,
+            test.skip(idOf(v), ResultStatus::Error, "Texture alloc failed", v.note,
                       {{Dim::PixelFormat, v.px}});
             continue;
         }
@@ -90,7 +91,7 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
             mtl_kernels::image_bandwidth_src,
             mtl_kernels::image_bandwidth_name, v.kname);
         if (!pso) {
-            test.skip(v.label, ResultStatus::Error, "Kernel compile failed", v.note,
+            test.skip(idOf(v), ResultStatus::Error, "Kernel compile failed", v.note,
                       {{Dim::PixelFormat, v.px}});
             continue;
         }
@@ -160,8 +161,8 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
         float rowBps = (float)bytes / us * 1e6f;
         float colBps = colUs > 0.0f ? (float)bytes / colUs * 1e6f : 0.0f;
         XPUPEAK_VLOG("image-memory-bandwidth %s: row-major %.1f, column-major %.1f B/s\n",
-                     v.label, rowBps, colBps);
-        test.emit(v.label, std::max(rowBps, colBps), v.note,
+                     idOf(v).c_str(), rowBps, colBps);
+        test.emit(idOf(v), std::max(rowBps, colBps), v.note,
                   {{Dim::PixelFormat, v.px}});
     }
 
@@ -193,7 +194,6 @@ int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
     globalThreads = (uint64_t)numGroups * tgSize;
 
     struct V {
-        const char       *label;
         const char       *kname;
         MTLPixelFormat    fmt;
         uint32_t          bytesPerPixel;
@@ -201,18 +201,20 @@ int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
         dim::PixelFormat  px;     // the reading's pixel_format, an identity dim
     };
     const V vs[] = {
-        { "rgba8",   "texture_sample_rgba8",   MTLPixelFormatRGBA8Unorm,  4,
+        {   "texture_sample_rgba8",   MTLPixelFormatRGBA8Unorm,  4,
           "Four 8-bit unorm channels, 4 bytes per texel.", dim::PixelFormat::Rgba8 },
-        { "rgba16f", "texture_sample_rgba16f", MTLPixelFormatRGBA16Float, 8,
+        { "texture_sample_rgba16f", MTLPixelFormatRGBA16Float, 8,
           "Four fp16 channels, 8 bytes per texel.", dim::PixelFormat::Rgba16f },
     };
+    // Each row's id is its pixel format's word (`rgba32f`).
+    auto idOf = [](const V &v) { return xpupeak::readingId({{Dim::PixelFormat, v.px}}, {Dim::PixelFormat}); };
 
     id<MTLBuffer> outBuf = [dev.impl->device newBufferWithLength:globalThreads * sizeof(float)
                                                          options:MTLResourceStorageModeShared];
     if (!outBuf)
     {
         for (const auto &v : vs)
-            test.skip(v.label, ResultStatus::Error, "Output buffer alloc failed", v.note,
+            test.skip(idOf(v), ResultStatus::Error, "Output buffer alloc failed", v.note,
                       {{Dim::PixelFormat, v.px}});
         return -1;
     }
@@ -230,7 +232,7 @@ int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
         id<MTLTexture> tex = [dev.impl->device newTextureWithDescriptor:td];
         if (!tex)
         {
-            test.skip(v.label, ResultStatus::Error, "Texture alloc failed", v.note,
+            test.skip(idOf(v), ResultStatus::Error, "Texture alloc failed", v.note,
                       {{Dim::PixelFormat, v.px}});
             continue;
         }
@@ -251,7 +253,7 @@ int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
             mtl_kernels::texture_sample_src,
             mtl_kernels::texture_sample_name, v.kname);
         if (!pso) {
-            test.skip(v.label, ResultStatus::Error, "Kernel compile failed", v.note,
+            test.skip(idOf(v), ResultStatus::Error, "Kernel compile failed", v.note,
                       {{Dim::PixelFormat, v.px}});
             continue;
         }
@@ -298,7 +300,7 @@ int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
         float us = (float)(gpuTimedUs / iters);
         uint64_t samples = (uint64_t)SAMPLES_PER_WI * globalThreads;
         float texels = (float)samples / us * 1e6f;   // samples/us -> samples/s
-        test.emit(v.label, texels, v.note,
+        test.emit(idOf(v), texels, v.note,
                   {{Dim::PixelFormat, v.px}});
     }
 

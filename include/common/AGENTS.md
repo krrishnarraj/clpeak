@@ -102,9 +102,9 @@ Rules that span every backend:
 
 - **Authored where measured.** On the `TestSpec`, the `emit()` / `skip()`
   call, or the table the loop walks — the variant tables of the ML backends,
-  a runner's descriptor — never in a mapping table somewhere else. The same
-  label means different things in different backends: OpenCL's
-  integer-compute `int8` is `{width: 8}` on an int32 test, Vulkan's
+  a runner's descriptor — never in a mapping table somewhere else. A
+  reading's id is spelled from them (`readingId()`), never they from it:
+  OpenCL's integer-compute `x8` is `{width: 8}` on an int32 test, Vulkan's
   cooperative-matrix `int8` is `{dtype: int8}`.
 - **Every identity dim that is not at its default.** Two readings compare
   when their family, quantity and non-default identity dims match, so a
@@ -130,7 +130,7 @@ Rules that span every backend:
 ### `shape` — homogeneous or heterogeneous
 
 `TestShape::Homogeneous` means the readings are interchangeable variants of one
-measurement — `float` / `float2` / `float4`, `int8_dp` chain depths — so the
+measurement — vector widths `x1` / `x2` / `x4`, int8 dot-product chain depths — so the
 best of them is the test's answer and the GUI shows that one number.
 `TestShape::Heterogeneous` means each reading is its own measurement — nine
 GEMM datatypes, L1/L2/L3/DRAM, h2d vs d2h, ST vs MT — so the GUI shows them all
@@ -248,13 +248,13 @@ alongside the rest of the per-test data — a field on the descriptor struct
 or a parameter (`clPeak::runComputeTest`) — so the runner forwards them on
 every path, skips included.  A phrase shared by several readings gets one
 helper per backend (`mtlWidthNote()`, `vkWidthNote()`, …), never a
-cross-backend table: the same label means different things in different
-backends.  OpenCL's integer-compute `int8` is an 8-wide int32 vector, not
-the data type; `int8_dp2` is a second *chain*, not a wider vector.
+cross-backend table: the same id means different things in different
+tests.  OpenCL's integer-compute `x8` is an 8-wide int32 vector; the int8
+dot product's `x2` is a second *chain*, not a wider vector.
 
 Where a test reports a value by a non-obvious convention, the description is
-the place to say so — ROCm's `matrix-compute@SMFMAC` counts its sparse work as
-dense-equivalent, and its test description says that.
+the place to say so — ROCm's `matrix-compute@MFMA` counts its sparse
+readings' work as dense-equivalent, and its test description says that.
 
 `src/cpu/latency.cpp` (`memory-latency`) is the worked example of both levels.
 
@@ -427,6 +427,7 @@ sit beside the code named here.
 | `run_compare.h` | Two runs side by side: `CompareRun`, `pairProcessors()` / `processorModel()`, `RunCompare::of()` (`PairCompare`: headlines, keys both have, one side's alone, devices reading by reading), `Verdict` / `judge()`, `measureKeyOrder()`; `ReadingBaseline` and `loadCompareBaseline()`, the `--compare` baseline every backend's logger shares |
 | `hardware_link.h` | The linker: `linkHardware()` (the run, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `parseProcessorId()` |
 | `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: flag, title, category, method, data type, accumulator rule) and `TestFacet`, processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
+| `reading_id.h` | `readingId()` -- a reading's id, spelled from its dims in one fixed order, the keys that tell it apart in its test named by the call site (`fp16 acc_fp16`, `L1 ST`, `silu 8mb`); an accumulator at its family's default names nothing -- and `formatWord()`, a data type's word, or the word the ML backends share for a mixed format (`int8_weight`, `int4_lut`, `int8_qdq`, `int16x8`, `int8_kv`) |
 | `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix |
 | `json.h` | Minimal JSON DOM parser (the writers stream text), and `jsonSerialize()`, which writes a parsed value back: what keeps an `ext` whole |
 | `path_scrub.h` | `scrubPaths()` / `scrubArgv()`: a path without the user's or the install's name in it, for every log entry and a shared file's argv (docs/format-v4.md § Never recorded) |

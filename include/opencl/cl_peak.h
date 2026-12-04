@@ -97,15 +97,15 @@ public:
     // (logger::TestSpec::description), and `dims` what all its readings
     // share (logger::TestSpec::dims: the family's data type); the per-width
     // readings are documented by clWidthNote() (clChainNote() for int8_dp)
-    // inside the helper, which gives each its `width` (`chains`).  A
+    // inside the helper, which gives each its `width` (`chains`) and spells
+    // its id from them (`x4`).  A
     // non-empty `buildError` says `prog` failed to build where it should
     // have, and every reading becomes that error.
     int runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
                        const std::string &buildError,
                        device_info_t &devInfo, benchmark_config_t &cfg,
                        Benchmark which,
-                       const std::string &kernelPrefix,
-                       const std::string &typeName, const std::string &unit,
+                       const std::string &kernelPrefix, const std::string &unit,
                        const std::string &description, const Dims &dims,
                        unsigned int workPerWI, unsigned int wgsPerCU,
                        size_t elemSize);

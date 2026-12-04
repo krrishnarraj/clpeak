@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
 
@@ -47,11 +48,10 @@ int RocmPeak::runGlobalBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   if (hipMalloc(&inBuf, numItems * sizeof(float)) != hipSuccess ||
       hipMalloc(&outBuf, numItems * sizeof(float)) != hipSuccess)
   {
-    const char *labels[] = {"float", "float2", "float4"};
     const uint32_t widths[] = {1, 2, 4};
     for (int i = 0; i < 3; i++)
-      test.skip(labels[i], ResultStatus::Error, "Failed to allocate buffers",
-                rocmWidthNote(widths[i]), {{Dim::Width, widths[i]}});
+      test.skip(xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width}), ResultStatus::Error,
+                "Failed to allocate buffers", rocmWidthNote(widths[i]), {{Dim::Width, widths[i]}});
     if (inBuf)
       (void)hipFree(inBuf);
     if (outBuf)
@@ -66,11 +66,10 @@ int RocmPeak::runGlobalBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   delete[] hInput;
   if (copyStatus != hipSuccess)
   {
-    const char *labels[] = {"float", "float2", "float4"};
     const uint32_t widths[] = {1, 2, 4};
     for (int i = 0; i < 3; i++)
-      test.skip(labels[i], ResultStatus::Error, "Failed to upload input buffer",
-                rocmWidthNote(widths[i]), {{Dim::Width, widths[i]}});
+      test.skip(xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width}), ResultStatus::Error,
+                "Failed to upload input buffer", rocmWidthNote(widths[i]), {{Dim::Width, widths[i]}});
     (void)hipFree(inBuf);
     (void)hipFree(outBuf);
     return -1;
@@ -78,21 +77,19 @@ int RocmPeak::runGlobalBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
 
   struct Variant
   {
-    const char *label;
     const char *kernelName;
     uint32_t width;
   };
   static const Variant variants[] = {
-      {"float   ", "global_bandwidth_v1", 1},
-      {"float2  ", "global_bandwidth_v2", 2},
-      {"float4  ", "global_bandwidth_v4", 4},
+      {"global_bandwidth_v1", 1},
+      {"global_bandwidth_v2", 2},
+      {"global_bandwidth_v4", 4},
   };
 
   for (const auto &v : variants)
   {
-    std::string key(v.label);
-    while (!key.empty() && key.back() == ' ')
-      key.pop_back();
+    // Each width's id is its dims' words (`x4`).
+    const std::string key = xpupeak::readingId({{Dim::Width, v.width}}, {Dim::Width});
 
     RocmKernel k = dev.getKernel(rocm_kernels::global_bandwidth, v.kernelName);
     if (!k)

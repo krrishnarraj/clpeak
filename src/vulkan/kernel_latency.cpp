@@ -2,6 +2,7 @@
 
 #include <vulkan/vk_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <cstdio>
 #include <chrono>
@@ -42,11 +43,13 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   const char *roundtripNote = "Host submit to completion seen by the host.";
   const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
   const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
   // A setup failure measures neither, and each still gets its row.
   auto skipBoth = [&](const char *reason)
   {
-    test.skip("dispatch", ResultStatus::Error, reason, dispatchNote, dispatchDims);
-    test.skip("roundtrip", ResultStatus::Error, reason, roundtripNote, roundtripDims);
+    test.skip(dispatchId, ResultStatus::Error, reason, dispatchNote, dispatchDims);
+    test.skip(roundtripId, ResultStatus::Error, reason, roundtripNote, roundtripDims);
   };
   // What setup made until then is freed on the way out, by the ScopeExit
   // beside each object.
@@ -287,28 +290,28 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
 
   if (submitFailed)
   {
-    test.skip("dispatch", ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
+    test.skip(dispatchId, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
               dispatchNote, dispatchDims);
   }
   else if (dispatchSamples > 0)
   {
     float dispatchUs = (float)(totalDispatchUs / dispatchSamples);
-    test.emit("dispatch", (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
+    test.emit(dispatchId, (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
   }
   else
   {
-    test.skip("dispatch", ResultStatus::Unsupported,
+    test.skip(dispatchId, ResultStatus::Unsupported,
                "Needs VK_EXT_calibrated_timestamps", dispatchNote, dispatchDims);
   }
   if (submitFailed)
   {
-    test.skip("roundtrip", ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
+    test.skip(roundtripId, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
               roundtripNote, roundtripDims);
   }
   else
   {
     double avgRoundtripUs = totalRoundtripUs / static_cast<double>(iters);
-    test.emit("roundtrip", (float)(avgRoundtripUs * 1e-6), roundtripNote, roundtripDims);
+    test.emit(roundtripId, (float)(avgRoundtripUs * 1e-6), roundtripNote, roundtripDims);
   }
 
   return 0;

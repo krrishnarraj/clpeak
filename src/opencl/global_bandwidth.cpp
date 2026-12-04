@@ -1,4 +1,5 @@
 #include <opencl/cl_peak.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
 
@@ -43,7 +44,10 @@ int clPeak::runGlobalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, d
                (unsigned long long)(devInfo.globalMemCacheSize >> 20));
 
   const int widths[] = {1, 2, 4, 8, 16};
-  const char *labels[] = {"float", "float2", "float4", "float8", "float16"};
+  // Each width's id is its dims' words (`x4`).
+  std::string labels[5];
+  for (int i = 0; i < 5; i++)
+    labels[i] = xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width});
   // Each width gets exactly one reading.  The sweep records them in order, so
   // `w` is also the first width with no reading yet: a failure outside the
   // sweep (the staging copy, the buffers, the kernels) skips only the widths
@@ -133,7 +137,7 @@ int clPeak::runGlobalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, d
         // every backend measures the same thing; if it does, the shape has to be
         // ported to the other five instead.
         XPUPEAK_VLOG("global-memory-bandwidth %s: local-offset %.1f, global-offset %.1f B/s\n",
-                     labels[w],
+                     labels[w].c_str(),
                      ((float)movedFloats * sizeof(float)) / timed_lo * 1e6f,
                      ((float)movedFloats * sizeof(float)) / timed_go * 1e6f);
 

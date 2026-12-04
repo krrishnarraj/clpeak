@@ -30,15 +30,15 @@ build time and the SYCL runtime JITs it on first launch.
 | `oneapi_peak.cpp` | `OneapiPeak`: ctor, `runAll()`, `runKernel()`, `enumerate()`, `enumerateDevices()`; `oneapiDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
 | `oneapi_device.cpp` | `OneapiDevice::init()` — sets up `sycl::queue`, populates `oneapi_device_info_t` (vendor, CUs, sub-group sizes, fp16/fp64/bf16/XMX flags) |
 | `compute_kernel.cpp` | Shared helpers (`pickComputeBlocks`, `computeFlops`) reused by `compute_float.cpp` / `compute_int.cpp` |
-| `compute_float.cpp` | `runComputeSP`/`HP`/`DP` (vector-width sweep `{1,2,4,8,16}` via `sycl::vec<T,W>`+`fma`, e.g. `float/float2/.../float16`), `runComputeMP`/`runComputeBF16` (scalar) |
-| `compute_int.cpp` | `runComputeInt32` (width sweep `int/int2/.../int16`). No int8 dot-product test — see Gotchas |
-| `joint_matrix.cpp` | `runJointMatrix` — XMX matrix engine via `sycl::ext::oneapi::matrix` (gated by `XPUPEAK_ONEAPI_HAS_JOINT_MATRIX`). The row list is **derived from the device's `matrix_combinations` table**, not hardcoded: one row per advertised (A, B, accumulator) type triple and tile shape. `XPUPEAK_JM_SHAPES` is the compiled (M,N) set — joint_matrix needs the tile at compile time — and an advertised shape outside it records an `Unsupported` row naming the shape. Row names come from `jmBaseName()`: bare dtype (`joint_matrix_bf16`, `_fp16`, `_tf32`, `_int8`) for the first tile of each dtype, `_MxNxK` suffix for any further tile of the same dtype. Each tile is timed as its one-mad-a-trip chain on filled tiles and on spread ones (`runJmVariant`'s `SPREAD`), and as sixteen-product blocks (`joint_matrix_block.cpp`) on one accumulator and, where four fit `JM_FOUR_ACC_BYTES_PER_LANE`, on four; the fastest is reported and named in the note |
+| `compute_float.cpp` | `runComputeSP`/`HP`/`DP` (vector-width sweep `{1,2,4,8,16}` via `sycl::vec<T,W>`+`fma`, readings `x1` … `x16`), `runComputeMP`/`runComputeBF16` (scalar) |
+| `compute_int.cpp` | `runComputeInt32` (width sweep `x1` … `x16`). No int8 dot-product test — see Gotchas |
+| `joint_matrix.cpp` | `runJointMatrix` — XMX matrix engine via `sycl::ext::oneapi::matrix` (gated by `XPUPEAK_ONEAPI_HAS_JOINT_MATRIX`). The row list is **derived from the device's `matrix_combinations` table**, not hardcoded: one row per advertised (A, B, accumulator) type triple and tile shape. `XPUPEAK_JM_SHAPES` is the compiled (M,N) set — joint_matrix needs the tile at compile time — and an advertised shape outside it records an `Unsupported` row naming the shape. A row's id is spelled from its dims (`finalizeTiles()`): the data type and an accumulator off its usual one (`bf16`, `int8`) for the first tile of each, the tile added for any further one (`bf16 32x32x16`); a mixed-sign int8 pair, whose dims are int8's, keeps `jmBaseName()`'s stem (`s8u8`, `u8s8`, `u8u8`). Each tile is timed as its one-mad-a-trip chain on filled tiles and on spread ones (`runJmVariant`'s `SPREAD`), and as sixteen-product blocks (`joint_matrix_block.cpp`) on one accumulator and, where four fit `JM_FOUR_ACC_BYTES_PER_LANE`, on four; the fastest is reported and named in the note |
 | `joint_matrix_block.cpp` | `runJmBlock` — one tile as Vulkan coopmat's sixteen-product block (four A × four B tiles a trip) on one accumulator or four, the shapes `runJointMatrix` races against its chain. A file of its own so its kernels build as a device image apart from the chain's, and a driver that cannot build them cannot take the chain's reading down too — see its header comment |
 | `joint_matrix_spread.h` | `jmSpread()` — the per-lane refill every joint_matrix kernel runs its A/B tiles through, behind a `spread` kernel argument the host leaves 0, so IGC cannot hold a tile as one value and re-copy it before every DPAS — see its header comment |
 | `onemkl.cpp` | `runOnemkl` — oneMKL GEMM peak; fp32/fp64/fp16/bf16/int8 (fp32/fp64/fp16/bf16 flops, int8 ops). Gated by `XPUPEAK_ONEAPI_HAS_ONEMKL`. Each dtype runs in its **own private context + queue + buffers** so one that faults the driver (fp64 → sticky `CL_OUT_OF_RESOURCES`) can't poison the others or the shared `dev.stream`; each reports its own pass/fail. fp16, bf16 and int8 race **forms** — overload × layout (NN, NT, TN, TT): fp16 out vs fp32 out, `gemm_bias` s8×u8 vs `gemm` s8×s8 — on a short probe each, after an untimed warm-up that builds the kernel, and time the fastest over the 5 s budget, naming it in the reading's note |
-| `global_bandwidth.cpp` | `runGlobalBandwidth` (float/float2/float4) |
-| `local_bandwidth.cpp` | `runLocalBandwidth` (float/float2/float4 via `local_accessor`) |
-| `image_bandwidth.cpp` | `runImageBandwidth` (float4 via `sycl::image<2>`) |
+| `global_bandwidth.cpp` | `runGlobalBandwidth` (fp32 widths `x1`/`x2`/`x4`) |
+| `local_bandwidth.cpp` | `runLocalBandwidth` (fp32 widths `x1`/`x2`/`x4` via `local_accessor`) |
+| `image_bandwidth.cpp` | `runImageBandwidth` (`rgba32f` via `sycl::image<2>`) |
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` (H2D / D2H via `queue.memcpy` on USM-host pinned memory) |
 | `kernel_latency.cpp` | `runKernelLatency` (empty kernel submit + `queue.wait_and_throw()`) |
 
@@ -154,7 +154,8 @@ See `include/common/AGENTS.md` § Test documentation.  oneAPI specifics:
   and tile shape, so a row documents the shape it actually ran.  All of them
   land in ONE test (`matrix-compute@joint_matrix`); integer rows carry their own `ops` unit.  The readings are discovered from what the device
   advertises, so the set of them is itself a description of the hardware.
-- `onemkl.cpp` threads a `note` next to `label` through `measure()`, likewise
+- `onemkl.cpp` threads a `note` next to each row's id (spelled from its
+  dims) through `measure()`, likewise
   into one `gemm@oneMKL`.
 
 ## Reading dims
@@ -163,7 +164,7 @@ See `include/common/AGENTS.md` § `dims`.  oneAPI specifics:
 
 - Vector tests carry their data type on the test's `TestSpec` and `width`
   per reading, off the template parameter in `runFpWidth` / `runIntWidth`
-  beside the note.  `integer-compute`'s `int8` and `int16` are widths of
+  beside the note.  `integer-compute`'s `x8` and `x16` are widths of
   int32; `bfloat16-compute` is `{dtype: bf16, acc: fp32}`.
 - `matrix-compute@joint_matrix`: `jmDims()` reads a row's dims off the combination it ran:
   A's type as `dtype`, B's as `weights` where the two differ, the

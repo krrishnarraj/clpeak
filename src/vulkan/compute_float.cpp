@@ -14,14 +14,14 @@ using xpupeak::Dim; using xpupeak::DType;
 int vkPeak::runComputeSP(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   static const vk_compute_variant_t variants[] = {
-    { "float",  vk_shaders::compute_sp_v1, vk_shaders::compute_sp_v1_size, vkWidthNote(1),
+    { vk_shaders::compute_sp_v1, vk_shaders::compute_sp_v1_size, vkWidthNote(1),
       {{Dim::Width, 1}}, VK_ALT_SHADER(compute_sp_v1) },
 #ifdef VK_HAS_COMPUTE_SP_V2
-    { "float2", vk_shaders::compute_sp_v2, vk_shaders::compute_sp_v2_size, vkWidthNote(2),
+    { vk_shaders::compute_sp_v2, vk_shaders::compute_sp_v2_size, vkWidthNote(2),
       {{Dim::Width, 2}}, VK_ALT_SHADER(compute_sp_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_SP_V4
-    { "float4", vk_shaders::compute_sp_v4, vk_shaders::compute_sp_v4_size, vkWidthNote(4),
+    { vk_shaders::compute_sp_v4, vk_shaders::compute_sp_v4_size, vkWidthNote(4),
       {{Dim::Width, 4}}, VK_ALT_SHADER(compute_sp_v4) },
 #endif
   };
@@ -47,14 +47,14 @@ int vkPeak::runComputeSP(VulkanDevice &dev, benchmark_config_t &cfg)
 int vkPeak::runComputeHP(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   static const vk_compute_variant_t variants[] = {
-    { "half",   vk_shaders::compute_hp_v1, vk_shaders::compute_hp_v1_size, vkWidthNote(1),
+    { vk_shaders::compute_hp_v1, vk_shaders::compute_hp_v1_size, vkWidthNote(1),
       {{Dim::Width, 1}}, VK_ALT_SHADER(compute_hp_v1) },
 #ifdef VK_HAS_COMPUTE_HP_V2
-    { "half2",  vk_shaders::compute_hp_v2, vk_shaders::compute_hp_v2_size, vkWidthNote(2),
+    { vk_shaders::compute_hp_v2, vk_shaders::compute_hp_v2_size, vkWidthNote(2),
       {{Dim::Width, 2}}, VK_ALT_SHADER(compute_hp_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_HP_V4
-    { "half4",  vk_shaders::compute_hp_v4, vk_shaders::compute_hp_v4_size, vkWidthNote(4),
+    { vk_shaders::compute_hp_v4, vk_shaders::compute_hp_v4_size, vkWidthNote(4),
       {{Dim::Width, 4}}, VK_ALT_SHADER(compute_hp_v4) },
 #endif
   };
@@ -82,14 +82,14 @@ int vkPeak::runComputeHP(VulkanDevice &dev, benchmark_config_t &cfg)
 int vkPeak::runComputeDP(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   static const vk_compute_variant_t variants[] = {
-    { "double",  vk_shaders::compute_dp_v1, vk_shaders::compute_dp_v1_size, vkWidthNote(1),
+    { vk_shaders::compute_dp_v1, vk_shaders::compute_dp_v1_size, vkWidthNote(1),
       {{Dim::Width, 1}}, VK_ALT_SHADER(compute_dp_v1) },
 #ifdef VK_HAS_COMPUTE_DP_V2
-    { "double2", vk_shaders::compute_dp_v2, vk_shaders::compute_dp_v2_size, vkWidthNote(2),
+    { vk_shaders::compute_dp_v2, vk_shaders::compute_dp_v2_size, vkWidthNote(2),
       {{Dim::Width, 2}}, VK_ALT_SHADER(compute_dp_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_DP_V4
-    { "double4", vk_shaders::compute_dp_v4, vk_shaders::compute_dp_v4_size, vkWidthNote(4),
+    { vk_shaders::compute_dp_v4, vk_shaders::compute_dp_v4_size, vkWidthNote(4),
       {{Dim::Width, 4}}, VK_ALT_SHADER(compute_dp_v4) },
 #endif
   };
@@ -120,14 +120,14 @@ int vkPeak::runComputeMP(VulkanDevice &dev, benchmark_config_t &cfg)
   // accumulators are fp32 at every width (compute_mp_v*.comp), so on NVIDIA
   // all three are FFMA, bounded by the FP32 rate.
   static const vk_compute_variant_t variants[] = {
-    { "mp",  vk_shaders::compute_mp_v1, vk_shaders::compute_mp_v1_size, vkWidthNote(1),
+    { vk_shaders::compute_mp_v1, vk_shaders::compute_mp_v1_size, vkWidthNote(1),
       {{Dim::Width, 1}}, VK_ALT_SHADER(compute_mp_v1) },
 #ifdef VK_HAS_COMPUTE_MP_V2
-    { "mp2", vk_shaders::compute_mp_v2, vk_shaders::compute_mp_v2_size, vkWidthNote(2),
+    { vk_shaders::compute_mp_v2, vk_shaders::compute_mp_v2_size, vkWidthNote(2),
       {{Dim::Width, 2}}, VK_ALT_SHADER(compute_mp_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_MP_V4
-    { "mp4", vk_shaders::compute_mp_v4, vk_shaders::compute_mp_v4_size, vkWidthNote(4),
+    { vk_shaders::compute_mp_v4, vk_shaders::compute_mp_v4_size, vkWidthNote(4),
       {{Dim::Width, 4}}, VK_ALT_SHADER(compute_mp_v4) },
 #endif
   };
@@ -159,14 +159,14 @@ int vkPeak::runComputeBF16(VulkanDevice &dev, benchmark_config_t &cfg)
   // v1 / v2 / v4: same packing story as MP.  NVIDIA shader-core BF16
   // peaks at bf16vec2 via BMMA2-style packed multiply.
   static const vk_compute_variant_t variants[] = {
-    { "bf16",  vk_shaders::compute_bf16_v1, vk_shaders::compute_bf16_v1_size, vkWidthNote(1),
+    { vk_shaders::compute_bf16_v1, vk_shaders::compute_bf16_v1_size, vkWidthNote(1),
       {{Dim::Width, 1}}, VK_ALT_SHADER(compute_bf16_v1) },
 #ifdef VK_HAS_COMPUTE_BF16_V2
-    { "bf16_2", vk_shaders::compute_bf16_v2, vk_shaders::compute_bf16_v2_size, vkWidthNote(2),
+    { vk_shaders::compute_bf16_v2, vk_shaders::compute_bf16_v2_size, vkWidthNote(2),
       {{Dim::Width, 2}}, VK_ALT_SHADER(compute_bf16_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_BF16_V4
-    { "bf16_4", vk_shaders::compute_bf16_v4, vk_shaders::compute_bf16_v4_size, vkWidthNote(4),
+    { vk_shaders::compute_bf16_v4, vk_shaders::compute_bf16_v4_size, vkWidthNote(4),
       {{Dim::Width, 4}}, VK_ALT_SHADER(compute_bf16_v4) },
 #endif
   };

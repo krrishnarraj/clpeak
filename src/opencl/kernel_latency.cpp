@@ -1,4 +1,5 @@
 #include <opencl/cl_peak.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <chrono>
 
@@ -62,6 +63,8 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
   const char *roundtripNote = "Host submit to completion seen by the host.";
   const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
   const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
 
   try
   {
@@ -120,7 +123,7 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
 
     // Nanoseconds per event-timer unit (the comment above this function).
     if (lastQueued <= firstQueued)
-      test.skip("dispatch", ResultStatus::Error,
+      test.skip(dispatchId, ResultStatus::Error,
                 "The event timer did not advance across the launches", dispatchNote,
                 dispatchDims);
     else
@@ -134,17 +137,17 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
                    "%.0f apart, %.0f-%.0f ns of host clock, %u launches)\n",
                    tickNs, ticks, lo, hi, launches);
       float dispatchUs = (float)(totalDispatchTicks * tickNs / 1000.0 / iters);
-      test.emit("dispatch", (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
+      test.emit(dispatchId, (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
     }
 
     float roundtripUs = (float)(totalRoundtripUs / iters);
-    test.emit("roundtrip", (float)(roundtripUs * 1e-6), roundtripNote, roundtripDims);
+    test.emit(roundtripId, (float)(roundtripUs * 1e-6), roundtripNote, roundtripDims);
   }
   catch (cl::Error &error)
   {
     std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-    test.skip("dispatch", ResultStatus::Error, reason, dispatchNote, dispatchDims);
-    test.skip("roundtrip", ResultStatus::Error, reason, roundtripNote, roundtripDims);
+    test.skip(dispatchId, ResultStatus::Error, reason, dispatchNote, dispatchDims);
+    test.skip(roundtripId, ResultStatus::Error, reason, roundtripNote, roundtripDims);
     return -1;
   }
 

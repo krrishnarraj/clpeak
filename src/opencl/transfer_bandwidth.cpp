@@ -1,5 +1,6 @@
 #include <opencl/cl_peak.h>
 #include <opencl/cl_utils.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -70,19 +71,21 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
   float *pageable = nullptr;
   bool pinned = true;
 
-  struct Row { const char *id; const char *note; Dims dims; };
+  // A row's id is its direction and memory (`h2d pinned`, `h2d pageable`):
+  // which memory a run gets is the driver's, so the test does not hold it.
+  struct Row { std::string id; const char *note; Dims dims; };
   auto rows = [&](dim::Direction direction) -> Row
   {
     const bool h2d = direction == dim::Direction::H2d;
-    return {pinned ? (h2d ? "h2d_pinned" : "d2h_pinned")
-                   : (h2d ? "h2d_pageable" : "d2h_pageable"),
+    const Dims dims = {{Dim::Direction, direction},
+                       {Dim::Memory, pinned ? dim::Memory::Pinned : dim::Memory::Pageable}};
+    return {xpupeak::readingId(dims, {Dim::Direction, Dim::Memory}),
             pinned ? (h2d ? "Host to device." : "Device to host.")
                    : (h2d ? "Host to device, from pageable memory: the driver would not "
                             "map a pinned buffer."
                           : "Device to host, into pageable memory: the driver would not "
                             "map a pinned buffer."),
-            {{Dim::Direction, direction},
-             {Dim::Memory, pinned ? dim::Memory::Pinned : dim::Memory::Pageable}}};
+            dims};
   };
   // Each direction gets exactly one reading.  They are recorded in order, so
   // `d` is also the first direction with no reading yet: a failure outside the

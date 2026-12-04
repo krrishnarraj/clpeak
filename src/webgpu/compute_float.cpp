@@ -23,10 +23,9 @@ const char *const kContractedFirst[2] = {"a*b + c", "fma()"};
 // One vector width's variant: both chain shapes, in the spelling the family
 // starts from and in the other.  `make(width, alt, useFma)` writes one shader.
 template <typename Make>
-wgpu_compute_variant_t raceVariant(const char *label, uint32_t width,
-                                   bool fmaFirst, Make make)
+wgpu_compute_variant_t raceVariant(uint32_t width, bool fmaFirst, Make make)
 {
-  wgpu_compute_variant_t v{label, make(width, false, fmaFirst),
+  wgpu_compute_variant_t v{make(width, false, fmaFirst),
                            wgpuWidthNote(width), {{Dim::Width, width}},
                            make(width, true, fmaFirst)};
   v.otherWgsl = make(width, false, !fmaFirst);
@@ -51,9 +50,9 @@ int WebgpuPeak::runComputeSP(WebgpuDevice &dev, benchmark_config_t &cfg)
   auto make = [](uint32_t w, bool alt, bool fma)
   { return wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F32, w, alt, fma); };
   d.variants = {
-    raceVariant("float", 1, true, make),
-    raceVariant("float2", 2, true, make),
-    raceVariant("float4", 4, true, make),
+    raceVariant(1, true, make),
+    raceVariant(2, true, make),
+    raceVariant(4, true, make),
   };
   d.workPerWI = COMPUTE_FP_WORK_PER_WI;
   d.elemSize = sizeof(float);
@@ -77,9 +76,9 @@ int WebgpuPeak::runComputeHP(WebgpuDevice &dev, benchmark_config_t &cfg)
   auto make = [](uint32_t w, bool alt, bool fma)
   { return wgpu_shaders::makeComputeFpWgsl(wgpu_shaders::ScalarType::F16, w, alt, fma); };
   d.variants = {
-    raceVariant("half", 1, false, make),
-    raceVariant("half2", 2, false, make),
-    raceVariant("half4", 4, false, make),
+    raceVariant(1, false, make),
+    raceVariant(2, false, make),
+    raceVariant(4, false, make),
   };
   d.workPerWI = COMPUTE_FP_WORK_PER_WI;
   d.elemSize = sizeof(float);
@@ -106,9 +105,9 @@ int WebgpuPeak::runComputeMP(WebgpuDevice &dev, benchmark_config_t &cfg)
   auto make = [](uint32_t w, bool alt, bool fma)
   { return wgpu_shaders::makeComputeMpWgsl(w, alt, fma); };
   d.variants = {
-    raceVariant("mp", 1, true, make),
-    raceVariant("mp2", 2, true, make),
-    raceVariant("mp4", 4, true, make),
+    raceVariant(1, true, make),
+    raceVariant(2, true, make),
+    raceVariant(4, true, make),
   };
   d.workPerWI = COMPUTE_FP_WORK_PER_WI;
   d.elemSize = sizeof(float);

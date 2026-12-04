@@ -3,6 +3,7 @@
 #include "webgpu_runtime.h"
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <chrono>
 
@@ -50,6 +51,9 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   const char *d2hNote = "Device to host.";
   const Dims h2dDims = {{Dim::Direction, dim::Direction::H2d}, {Dim::Memory, dim::Memory::Pinned}};
   const Dims d2hDims = {{Dim::Direction, dim::Direction::D2h}, {Dim::Memory, dim::Memory::Pinned}};
+  // Both pinned, so each id is its direction.
+  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
+  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
 
   WGPUBuffer devBuf = dev.createBuffer(
       bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
@@ -57,8 +61,8 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   {
     log->note("Failed to allocate WebGPU device transfer buffer\n");
     // A setup failure measures neither direction, and each still gets its row.
-    test.skip("h2d", ResultStatus::Error, "Device buffer alloc failed", h2dNote, h2dDims);
-    test.skip("d2h", ResultStatus::Error, "Device buffer alloc failed", d2hNote, d2hDims);
+    test.skip(h2dId, ResultStatus::Error, "Device buffer alloc failed", h2dNote, h2dDims);
+    test.skip(d2hId, ResultStatus::Error, "Device buffer alloc failed", d2hNote, d2hDims);
     return -1;
   }
 
@@ -103,7 +107,7 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     return totalUs / static_cast<float>(iters);
   };
 
-  auto reportCopy = [&](const char *metric, const char *note, const Dims &dims, float us)
+  auto reportCopy = [&](const std::string &metric, const char *note, const Dims &dims, float us)
   {
     if (us <= 0.0f)
     {
@@ -122,7 +126,7 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
         /*mappedAtCreation=*/true);
     if (!h2dBuf)
     {
-      test.skip("h2d", ResultStatus::Error, "Staging buffer alloc failed", h2dNote, h2dDims);
+      test.skip(h2dId, ResultStatus::Error, "Staging buffer alloc failed", h2dNote, h2dDims);
     }
     else
     {
@@ -130,13 +134,13 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
       if (!mapped)
       {
         rt.api.wgpuBufferUnmap(h2dBuf);
-        test.skip("h2d", ResultStatus::Error, "Staging buffer mapping failed", h2dNote, h2dDims);
+        test.skip(h2dId, ResultStatus::Error, "Staging buffer mapping failed", h2dNote, h2dDims);
       }
       else
       {
         populate(static_cast<float *>(mapped), bytes / sizeof(float));
         rt.api.wgpuBufferUnmap(h2dBuf);
-        reportCopy("h2d", h2dNote, h2dDims, runCopy(h2dBuf, devBuf));
+        reportCopy(h2dId, h2dNote, h2dDims, runCopy(h2dBuf, devBuf));
       }
       rt.api.wgpuBufferDestroy(h2dBuf);
       rt.api.wgpuBufferRelease(h2dBuf);
@@ -149,11 +153,11 @@ int WebgpuPeak::runTransferBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
         bytes, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     if (!d2hBuf)
     {
-      test.skip("d2h", ResultStatus::Error, "Readback buffer alloc failed", d2hNote, d2hDims);
+      test.skip(d2hId, ResultStatus::Error, "Readback buffer alloc failed", d2hNote, d2hDims);
     }
     else
     {
-      reportCopy("d2h", d2hNote, d2hDims, runCopy(devBuf, d2hBuf));
+      reportCopy(d2hId, d2hNote, d2hDims, runCopy(devBuf, d2hBuf));
       rt.api.wgpuBufferDestroy(d2hBuf);
       rt.api.wgpuBufferRelease(d2hBuf);
     }

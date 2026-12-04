@@ -39,7 +39,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp16 inputs, fp32 accumulator (WMMA 16x16x16).  "
                             "GeForce runs it at half rate; see f16acc.";
       d.unit = "flops";
-      d.metricLabel = "fp16";
       d.metricDims = {{Dim::Dtype, DType::Fp16}, {Dim::Tile, "16x16x16"}};
       d.kernelName = "wmma_fp16";
       d.blob = &cuda_kernels::wmma_fp16;
@@ -62,7 +61,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.scope = &test;
       d.metricDescription = "fp16 inputs and accumulator (mma.sync m16n8k16).";
       d.unit = "flops";
-      d.metricLabel = "fp16 f16acc";
       d.metricDims = {{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}, {Dim::Tile, "16x8x16"}};
       d.kernelName = "wmma_fp16_f16";
       d.blob = &cuda_kernels::wmma_fp16_f16;
@@ -83,7 +81,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.scope = &test;
       d.metricDescription = "bf16 inputs, fp32 accumulator (WMMA 16x16x16).";
       d.unit = "flops";
-      d.metricLabel = "bf16";
       d.metricDims = {{Dim::Dtype, DType::Bf16}, {Dim::Tile, "16x16x16"}};
       d.kernelName = "wmma_bf16";
       d.blob = &cuda_kernels::wmma_bf16;
@@ -107,7 +104,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp32 inputs rounded to tf32, fp32 accumulator "
                             "(mma.sync m16n8k8).";
       d.unit = "flops";
-      d.metricLabel = "tf32";
       d.metricDims = {{Dim::Dtype, DType::Tf32}, {Dim::Tile, "16x8x8"}};
       d.kernelName = "wmma_tf32";
       d.blob = &cuda_kernels::wmma_tf32;
@@ -129,7 +125,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp64 inputs and accumulator (WMMA 8x8x4).  Full "
                             "rate on datacenter parts only.";
       d.unit = "flops";
-      d.metricLabel = "fp64";
       d.metricDims = {{Dim::Dtype, DType::Fp64}, {Dim::Tile, "8x8x4"}};
       d.kernelName = "wmma_fp64";
       d.blob = &cuda_kernels::wmma_fp64;
@@ -152,7 +147,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
                             "m16n8k32).  GeForce runs it at half rate; see "
                             "f16acc.";
       d.unit = "flops";
-      d.metricLabel = "fp8_e4m3";
       d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Tile, "16x8x32"}};
       d.kernelName = "wmma_fp8_e4m3";
       d.blob = &cuda_kernels::wmma_fp8_e4m3;
@@ -174,7 +168,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp8 E5M2 inputs (more range, less precision), "
                             "fp32 accumulator (mma.sync m16n8k32).";
       d.unit = "flops";
-      d.metricLabel = "fp8_e5m2";
       d.metricDims = {{Dim::Dtype, DType::Fp8E5m2}, {Dim::Tile, "16x8x32"}};
       d.kernelName = "wmma_fp8_e5m2";
       d.blob = &cuda_kernels::wmma_fp8_e5m2;
@@ -198,7 +191,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp8 E4M3 inputs, fp16 accumulator (mma.sync "
                             "m16n8k32).";
       d.unit = "flops";
-      d.metricLabel = "fp8_e4m3 f16acc";
       d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Acc, DType::Fp16},
                       {Dim::Tile, "16x8x32"}};
       d.kernelName = "wmma_fp8_f16";
@@ -221,7 +213,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp8 E4M3 inputs, fp32 accumulator, 2:4 structured "
                             "sparsity (mma.sp m16n8k64).";
       d.unit = "flops";
-      d.metricLabel = "fp8_e4m3 2:4";
       d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Sparsity, dim::Sparsity::S2_4},
                       {Dim::Tile, "16x8x64"}};
       d.kernelName = "wmma_fp8_sparse";
@@ -247,7 +238,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp8 E4M3 inputs, fp16 accumulator, 2:4 structured "
                             "sparsity (mma.sp m16n8k64).";
       d.unit = "flops";
-      d.metricLabel = "fp8_e4m3 2:4 f16acc";
       d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Acc, DType::Fp16},
                       {Dim::Sparsity, dim::Sparsity::S2_4}, {Dim::Tile, "16x8x64"}};
       d.kernelName = "wmma_fp8_sparse_f16";
@@ -271,7 +261,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
                             "m16n8k32).  sm_120+ only, not datacenter "
                             "Blackwell.";
       d.unit = "flops";
-      d.metricLabel = "fp4_e2m1";
       d.metricDims = {{Dim::Dtype, DType::Fp4E2m1}, {Dim::Tile, "16x8x32"}};
       d.kernelName = "wmma_fp4_e2m1";
       d.blob = &cuda_kernels::wmma_fp4_e2m1;
@@ -293,7 +282,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp4 E2M1 inputs, one shared scale per 32 values "
                             "(OCP MX, mma.sync m16n8k64).";
       d.unit = "flops";
-      d.metricLabel = "mxf4_e2m1";
       d.metricDims = {{Dim::Dtype, DType::Mxfp4}, {Dim::Tile, "16x8x64"}};
       d.kernelName = "wmma_mxf4_e2m1";
       d.blob = &cuda_kernels::wmma_mxf4_e2m1;
@@ -315,7 +303,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp4 E2M1 inputs, one shared scale per 16 values "
                             "(NVFP4, mma.sync m16n8k64).";
       d.unit = "flops";
-      d.metricLabel = "nvf4_e2m1";
       d.metricDims = {{Dim::Dtype, DType::Nvfp4}, {Dim::Tile, "16x8x64"}};
       d.kernelName = "wmma_nvf4_e2m1";
       d.blob = &cuda_kernels::wmma_nvf4_e2m1;
@@ -337,7 +324,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp4 E2M1 inputs, one scale per 32 values, 2:4 "
                             "structured sparsity (OCP MX, mma.sp m16n8k128).";
       d.unit = "flops";
-      d.metricLabel = "mxf4_e2m1 2:4";
       d.metricDims = {{Dim::Dtype, DType::Mxfp4}, {Dim::Sparsity, dim::Sparsity::S2_4},
                       {Dim::Tile, "16x8x128"}};
       d.kernelName = "wmma_mxf4_sparse";
@@ -360,7 +346,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
       d.metricDescription = "fp4 E2M1 inputs, one scale per 16 values, 2:4 "
                             "structured sparsity (NVFP4, mma.sp m16n8k128).";
       d.unit = "flops";
-      d.metricLabel = "nvf4_e2m1 2:4";
       d.metricDims = {{Dim::Dtype, DType::Nvfp4}, {Dim::Sparsity, dim::Sparsity::S2_4},
                       {Dim::Tile, "16x8x128"}};
       d.kernelName = "wmma_nvf4_sparse";
@@ -386,7 +371,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
     d.scope = &test;
     d.metricDescription = "int8 inputs, int32 accumulator (WMMA 16x16x16).";
     d.unit = "ops";
-    d.metricLabel = "int8";
     d.metricDims = {{Dim::Dtype, DType::Int8}, {Dim::Tile, "16x16x16"}};
     d.metricUnit = "ops";
     d.kernelName = "wmma_int8";
@@ -409,8 +393,8 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
     d.metricDescription = "int8 inputs, int32 accumulator (mma.sync "
                           "m16n8k32).";
     d.unit = "ops";
-    d.metricLabel = "int8 k32";
     d.metricDims = {{Dim::Dtype, DType::Int8}, {Dim::Tile, "16x8x32"}};
+    d.metricNamesTile = true;   // beside the WMMA int8 row above
     d.metricUnit = "ops";
     d.kernelName = "wmma_int8_k32";
     d.blob = &cuda_kernels::wmma_int8_k32;
@@ -434,7 +418,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
     d.metricDescription = "int8 inputs, int32 accumulator, 2:4 structured "
                           "sparsity (mma.sp m16n8k64).";
     d.unit = "ops";
-    d.metricLabel = "int8 2:4";
     d.metricDims = {{Dim::Dtype, DType::Int8}, {Dim::Sparsity, dim::Sparsity::S2_4},
                     {Dim::Tile, "16x8x64"}};
     d.metricUnit = "ops";
@@ -459,7 +442,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
                           "m8n8k32).  Turing through Ada only (later parts "
                           "emulate it).";
     d.unit = "ops";
-    d.metricLabel = "int4";
     d.metricDims = {{Dim::Dtype, DType::Int4}, {Dim::Tile, "8x8x32"}};
     d.metricUnit = "ops";
     d.kernelName = "wmma_int4";

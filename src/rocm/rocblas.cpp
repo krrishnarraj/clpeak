@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <string>
 
@@ -140,6 +141,12 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}};
   const Dims bf16Dims = {{Dim::Dtype, DType::Bf16}};
   const Dims int8Dims = {{Dim::Dtype, DType::Int8}};
+  // Each row's id is its data type (`bf16`).
+  const std::string fp32Id = xpupeak::readingId(fp32Dims, {Dim::Dtype, Dim::Acc});
+  const std::string fp64Id = xpupeak::readingId(fp64Dims, {Dim::Dtype, Dim::Acc});
+  const std::string fp16Id = xpupeak::readingId(fp16Dims, {Dim::Dtype, Dim::Acc});
+  const std::string bf16Id = xpupeak::readingId(bf16Dims, {Dim::Dtype, Dim::Acc});
+  const std::string int8Id = xpupeak::readingId(int8Dims, {Dim::Dtype, Dim::Acc});
 
   logger::TestSpec spec{"flops",
                         "Peak GEMM rate through AMD's rocBLAS library, on a large square "
@@ -162,15 +169,15 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   };
 
 #ifndef XPUPEAK_ROCM_HAS_ROCBLAS
-  test.skip("fp32", ResultStatus::Unsupported, "rocBLAS not found at configure time",
+  test.skip(fp32Id, ResultStatus::Unsupported, "rocBLAS not found at configure time",
             blasOpts(fp32Note, fp32Dims));
-  test.skip("fp64", ResultStatus::Unsupported, "rocBLAS not found at configure time",
+  test.skip(fp64Id, ResultStatus::Unsupported, "rocBLAS not found at configure time",
             blasOpts(fp64Note, fp64Dims));
-  test.skip("fp16", ResultStatus::Unsupported, "rocBLAS not found at configure time",
+  test.skip(fp16Id, ResultStatus::Unsupported, "rocBLAS not found at configure time",
             blasOpts(fp16Note, fp16Dims));
-  test.skip("bf16", ResultStatus::Unsupported, "rocBLAS not found at configure time",
+  test.skip(bf16Id, ResultStatus::Unsupported, "rocBLAS not found at configure time",
             blasOpts(bf16Note, bf16Dims));
-  test.skip("int8", ResultStatus::Unsupported, "rocBLAS not found at configure time",
+  test.skip(int8Id, ResultStatus::Unsupported, "rocBLAS not found at configure time",
             intOpts(int8Note, int8Dims));
   return 0;
 #else
@@ -185,11 +192,11 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   const size_t cBytes = (size_t)M * N * sizeof(double);
 
   auto skipPhase = [&](ResultStatus status, const char *msg) {
-    test.skip("fp32", status, msg, blasOpts(fp32Note, fp32Dims));
-    test.skip("fp64", status, msg, blasOpts(fp64Note, fp64Dims));
-    test.skip("fp16", status, msg, blasOpts(fp16Note, fp16Dims));
-    test.skip("bf16", status, msg, blasOpts(bf16Note, bf16Dims));
-    test.skip("int8", status, msg, intOpts(int8Note, int8Dims));
+    test.skip(fp32Id, status, msg, blasOpts(fp32Note, fp32Dims));
+    test.skip(fp64Id, status, msg, blasOpts(fp64Note, fp64Dims));
+    test.skip(fp16Id, status, msg, blasOpts(fp16Note, fp16Dims));
+    test.skip(bf16Id, status, msg, blasOpts(bf16Note, bf16Dims));
+    test.skip(int8Id, status, msg, intOpts(int8Note, int8Dims));
   };
 
   // rocBLAS is an optional runtime dependency (not part of the HIP runtime).
@@ -224,7 +231,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   }
   (void)rocblas_set_stream(handle, dev.stream);
 
-  auto runTimed = [&](const char *label, const char *note, const Dims &dims, auto gemmFn) {
+  auto runTimed = [&](const std::string &label, const char *note, const Dims &dims, auto gemmFn) {
     const unsigned int warm = warmupCount > 0 ? warmupCount : 2;
     double probeUs = timeRocblas(dev.stream, gemmFn, warm);
     if (probeUs <= 0.0)
@@ -245,7 +252,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
 
   {
     const float alpha32 = 1.0f, beta32 = 0.0f;
-    runTimed("fp32", fp32Note, fp32Dims, [&]() {
+    runTimed(fp32Id, fp32Note, fp32Dims, [&]() {
       return rocblas_sgemm(handle, rocblas_operation_none, rocblas_operation_none,
                            M, N, K, &alpha32,
                            (const float *)dA, M,
@@ -255,7 +262,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     });
 
     const double alpha64 = 1.0, beta64 = 0.0;
-    runTimed("fp64", fp64Note, fp64Dims, [&]() {
+    runTimed(fp64Id, fp64Note, fp64Dims, [&]() {
       return rocblas_dgemm(handle, rocblas_operation_none, rocblas_operation_none,
                            M, N, K, &alpha64,
                            (const double *)dA, M,
@@ -270,7 +277,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     const float alphaf = 1.0f, betaf = 0.0f;
     if (dev.info.fp16Supported)
     {
-      runTimed("fp16", fp16Note, fp16Dims, [&]() {
+      runTimed(fp16Id, fp16Note, fp16Dims, [&]() {
         return rocblas_gemm_ex(handle, rocblas_operation_none, rocblas_operation_none,
                                M, N, K, &alphaf,
                                dA, rocblas_datatype_f16_r, M,
@@ -284,13 +291,13 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     }
     else
     {
-      test.skip("fp16", ResultStatus::Unsupported, "fp16 not supported by this ROCm device",
+      test.skip(fp16Id, ResultStatus::Unsupported, "fp16 not supported by this ROCm device",
                 blasOpts(fp16Note, fp16Dims));
     }
 
     if (dev.info.bf16Supported)
     {
-      runTimed("bf16", bf16Note, bf16Dims, [&]() {
+      runTimed(bf16Id, bf16Note, bf16Dims, [&]() {
         return rocblas_gemm_ex(handle, rocblas_operation_none, rocblas_operation_none,
                                M, N, K, &alphaf,
                                dA, rocblas_datatype_bf16_r, M,
@@ -304,7 +311,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     }
     else
     {
-      test.skip("bf16", ResultStatus::Unsupported, "bf16 not supported by this ROCm device",
+      test.skip(bf16Id, ResultStatus::Unsupported, "bf16 not supported by this ROCm device",
                 blasOpts(bf16Note, bf16Dims));
     }
   }
@@ -328,7 +335,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     // The launch status is returned synchronously, so an unsupported type combo
     // (rocblas_status_not_implemented) is distinguishable from a runtime error
     // here -- report it as Unsupported rather than Error.
-    auto int8Wrapper = [&](const char *label, const char *note, const Dims &dims, auto fn) {
+    auto int8Wrapper = [&](const std::string &label, const char *note, const Dims &dims, auto fn) {
       const unsigned int warm = warmupCount > 0 ? warmupCount : 2;
       double probeUs = timeRocblas(dev.stream, fn, warm);
       if (probeUs <= 0.0)
@@ -347,11 +354,11 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
       test.emit(label, (float)(flops * 1.0e6 / meanUs), intOpts(note, dims));
     };
     if (int8Gemm() != rocblas_status_success)
-      test.skip("int8", ResultStatus::Unsupported,
+      test.skip(int8Id, ResultStatus::Unsupported,
                 std::string("int8 GEMM not supported on ") + dev.info.archName, intOpts(int8Note,
                             int8Dims));
     else
-      int8Wrapper("int8", int8Note, int8Dims, int8Gemm);
+      int8Wrapper(int8Id, int8Note, int8Dims, int8Gemm);
   }
 
   (void)rocblas_destroy_handle(handle);

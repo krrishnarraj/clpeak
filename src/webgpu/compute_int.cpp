@@ -20,13 +20,13 @@ int WebgpuPeak::runComputeInt32(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.axis = "vector width";
   d.dims = {{Dim::Dtype, DType::Int32}};
   d.variants = {
-    {"int",  wgpu_shaders::makeComputeInt32Wgsl(1, false),
+    {wgpu_shaders::makeComputeInt32Wgsl(1, false),
      wgpuWidthNote(1), {{Dim::Width, 1}},
      wgpu_shaders::makeComputeInt32Wgsl(1, true)},
-    {"int2", wgpu_shaders::makeComputeInt32Wgsl(2, false),
+    {wgpu_shaders::makeComputeInt32Wgsl(2, false),
      wgpuWidthNote(2), {{Dim::Width, 2}},
      wgpu_shaders::makeComputeInt32Wgsl(2, true)},
-    {"int4", wgpu_shaders::makeComputeInt32Wgsl(4, false),
+    {wgpu_shaders::makeComputeInt32Wgsl(4, false),
      wgpuWidthNote(4), {{Dim::Width, 4}},
      wgpu_shaders::makeComputeInt32Wgsl(4, true)},
   };
@@ -62,13 +62,13 @@ int WebgpuPeak::runComputeInt8DP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.axis = "chains in flight";
   d.dims = {{Dim::Dtype, DType::Int8}};
   d.variants = {
-    {"int8_dp",  wgpu_shaders::makeComputeInt8DpWgsl(1, false),
+    {wgpu_shaders::makeComputeInt8DpWgsl(1, false),
      "One dependent chain of dot products.", {{Dim::Chains, 1}},
      wgpu_shaders::makeComputeInt8DpWgsl(1, true)},
-    {"int8_dp2", wgpu_shaders::makeComputeInt8DpWgsl(2, false),
+    {wgpu_shaders::makeComputeInt8DpWgsl(2, false),
      "2 independent chains.", {{Dim::Chains, 2}},
      wgpu_shaders::makeComputeInt8DpWgsl(2, true)},
-    {"int8_dp4", wgpu_shaders::makeComputeInt8DpWgsl(4, false),
+    {wgpu_shaders::makeComputeInt8DpWgsl(4, false),
      "4 independent chains.", {{Dim::Chains, 4}},
      wgpu_shaders::makeComputeInt8DpWgsl(4, true)},
   };

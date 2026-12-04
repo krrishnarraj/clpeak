@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 
@@ -21,15 +22,18 @@ int RocmPeak::runRocwmma(RocmDevice &dev, benchmark_config_t &cfg)
   // Each row's coordinates, on every emit and skip path.
   const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}, {Dim::Tile, "16x16x16"}};
   const Dims int8Dims = {{Dim::Dtype, DType::Int8}, {Dim::Tile, "16x16x32"}};
+  // Each row's id is its data type.
+  const std::string fp16Id = xpupeak::readingId(fp16Dims, {Dim::Dtype});
+  const std::string int8Id = xpupeak::readingId(int8Dims, {Dim::Dtype});
 
 #ifndef XPUPEAK_ROCM_HAS_ROCWMMA
   {
     logger::EmitOptions o; o.description = "fp16 inputs, fp32 accumulator (rocWMMA 16x16x16).";
     o.dims = fp16Dims;
-    test.skip("fp16", ResultStatus::Unsupported, "rocWMMA headers not found at configure time", o);
+    test.skip(fp16Id, ResultStatus::Unsupported, "rocWMMA headers not found at configure time", o);
     logger::EmitOptions oi; oi.description = "int8 inputs, int32 accumulator (rocWMMA 16x16x32)."; oi.unit = "ops";
     oi.dims = int8Dims;
-    test.skip("int8", ResultStatus::Unsupported, "rocWMMA headers not found at configure time", oi);
+    test.skip(int8Id, ResultStatus::Unsupported, "rocWMMA headers not found at configure time", oi);
   }
   return 0;
 #else
@@ -37,7 +41,7 @@ int RocmPeak::runRocwmma(RocmDevice &dev, benchmark_config_t &cfg)
   // accepted at build time (probed in EmbedRocmKernels.cmake), so the kernels'
   // bundles are the list -- a GPU without a slice is one rocWMMA lacks.
   // Helper to run one rocWMMA variant
-  auto runOne = [&](const char *metric, const char *note, const char *kernelName,
+  auto runOne = [&](const std::string &metric, const char *kernelName,
                     const rocm_kernels::Blob &blob, uint32_t K, size_t elemBytes,
                     logger::EmitOptions opts) {
     const uint32_t waveSize = dev.info.warpSize > 0 ? (uint32_t)dev.info.warpSize : 64;
@@ -93,12 +97,12 @@ int RocmPeak::runRocwmma(RocmDevice &dev, benchmark_config_t &cfg)
   {
     logger::EmitOptions o; o.description = "fp16 inputs, fp32 accumulator (rocWMMA 16x16x16).";
     o.dims = fp16Dims;
-    runOne("fp16", "fp16", "rocwmma_fp16", rocm_kernels::rocwmma_fp16, 16u, sizeof(float), o);
+    runOne(fp16Id, "rocwmma_fp16", rocm_kernels::rocwmma_fp16, 16u, sizeof(float), o);
   }
   {
     logger::EmitOptions o; o.description = "int8 inputs, int32 accumulator (rocWMMA 16x16x32)."; o.unit = "ops";
     o.dims = int8Dims;
-    runOne("int8", "int8", "rocwmma_int8", rocm_kernels::rocwmma_int8, 32u, sizeof(int), o);
+    runOne(int8Id, "rocwmma_int8", rocm_kernels::rocwmma_int8, 32u, sizeof(int), o);
   }
   return 0;
 #endif

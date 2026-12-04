@@ -2,6 +2,7 @@
 
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 #include <algorithm>
 #include <chrono>
@@ -62,6 +63,12 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}};
   const Dims bf16Dims = {{Dim::Dtype, DType::Bf16}};
   const Dims int8Dims = {{Dim::Dtype, DType::Int8}};
+  // Each row's id is its data type (`bf16`).
+  const std::string fp32Id = xpupeak::readingId(fp32Dims, {Dim::Dtype, Dim::Acc});
+  const std::string fp64Id = xpupeak::readingId(fp64Dims, {Dim::Dtype, Dim::Acc});
+  const std::string fp16Id = xpupeak::readingId(fp16Dims, {Dim::Dtype, Dim::Acc});
+  const std::string bf16Id = xpupeak::readingId(bf16Dims, {Dim::Dtype, Dim::Acc});
+  const std::string int8Id = xpupeak::readingId(int8Dims, {Dim::Dtype, Dim::Acc});
 
   logger::TestSpec spec{"flops",
                         "Peak GEMM rate through Intel's oneMKL library, on a large square problem.",
@@ -85,15 +92,15 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   };
 
 #ifndef XPUPEAK_ONEAPI_HAS_ONEMKL
-  test.skip("fp32", ResultStatus::Unsupported, "oneMKL not found at configure time",
+  test.skip(fp32Id, ResultStatus::Unsupported, "oneMKL not found at configure time",
             mklOpts(fp32Note, fp32Dims));
-  test.skip("fp64", ResultStatus::Unsupported, "oneMKL not found at configure time",
+  test.skip(fp64Id, ResultStatus::Unsupported, "oneMKL not found at configure time",
             mklOpts(fp64Note, fp64Dims));
-  test.skip("fp16", ResultStatus::Unsupported, "oneMKL not found at configure time",
+  test.skip(fp16Id, ResultStatus::Unsupported, "oneMKL not found at configure time",
             mklOpts(fp16Note, fp16Dims));
-  test.skip("bf16", ResultStatus::Unsupported, "oneMKL not found at configure time",
+  test.skip(bf16Id, ResultStatus::Unsupported, "oneMKL not found at configure time",
             mklOpts(bf16Note, bf16Dims));
-  test.skip("int8", ResultStatus::Unsupported, "oneMKL not found at configure time",
+  test.skip(int8Id, ResultStatus::Unsupported, "oneMKL not found at configure time",
             intOpts(int8Note, int8Dims));
   return 0;
 #else
@@ -276,7 +283,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
       }
   };
 
-  measure("fp32", D,
+  measure(fp32Id.c_str(), D,
           {{"NN", [](sycl::queue &q, void *dA, void *dB, void *dC, void *, std::int64_t n) {
              mkl::blas::column_major::gemm(
                q, transpose::nontrans, transpose::nontrans, n, n, n, 1.0f,
@@ -285,7 +292,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
           mklOpts(fp32Note, fp32Dims));
 
   if (dev.info.fp64Supported)
-    measure("fp64", fp64Dim,
+    measure(fp64Id.c_str(), fp64Dim,
             {{"NN", [](sycl::queue &q, void *dA, void *dB, void *dC, void *, std::int64_t n) {
                mkl::blas::column_major::gemm(
                  q, transpose::nontrans, transpose::nontrans, n, n, n, 1.0,
@@ -293,7 +300,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
              }}},
             mklOpts(fp64Note, fp64Dims));
   else
-    test.skip("fp64", ResultStatus::Unsupported, "fp64 not supported by this oneAPI device",
+    test.skip(fp64Id, ResultStatus::Unsupported, "fp64 not supported by this oneAPI device",
               mklOpts(fp64Note, fp64Dims));
 
   // fp16 writes its result either as fp16 or as fp32.  That catalog lists no
@@ -319,10 +326,10 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
         q, ta, tb, n, n, n, 1.0f,
         (const sycl::half *)dA, n, (const sycl::half *)dB, n, 0.0f, (float *)dC, n);
     });
-    measure("fp16", D, forms, mklOpts(fp16Note, fp16Dims));
+    measure(fp16Id.c_str(), D, forms, mklOpts(fp16Note, fp16Dims));
   }
   else
-    test.skip("fp16", ResultStatus::Unsupported, "fp16 not supported by this oneAPI device",
+    test.skip(fp16Id, ResultStatus::Unsupported, "fp16 not supported by this oneAPI device",
               mklOpts(fp16Note, fp16Dims));
 
   // BF16: bf16 inputs, fp32 output + accumulate (HPA) -- the dtype combo the
@@ -339,13 +346,13 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
         q, ta, tb, n, n, n, 1.0f,
         (const bfloat16 *)dA, n, (const bfloat16 *)dB, n, 0.0f, (float *)dC, n);
     });
-    measure("bf16", D, forms, mklOpts(bf16Note, bf16Dims));
+    measure(bf16Id.c_str(), D, forms, mklOpts(bf16Note, bf16Dims));
   }
   else
-    test.skip("bf16", ResultStatus::Unsupported, "bf16 not supported by this oneAPI device",
+    test.skip(bf16Id, ResultStatus::Unsupported, "bf16 not supported by this oneAPI device",
               mklOpts(bf16Note, bf16Dims));
 #else
-  test.skip("bf16", ResultStatus::Unsupported,
+  test.skip(bf16Id, ResultStatus::Unsupported,
             "SYCL bfloat16 header not available in this oneAPI toolchain", mklOpts(bf16Note,
                                                                                    bf16Dims));
 #endif
@@ -357,7 +364,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   // 8993) the two read alike and the layout decided it: 11.6-11.8 TOPS NN,
   // 37.4-37.6 TN.
   if (!dev.info.xmxSupported)
-    test.skip("int8", ResultStatus::Unsupported,
+    test.skip(int8Id, ResultStatus::Unsupported,
               "int8 GEMM requires Intel XMX (Arc/PVC/Battlemage)", intOpts(int8Note, int8Dims));
   else
   {
@@ -378,7 +385,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
         q, ta, tb, n, n, n, 1.0f,
         (const std::int8_t *)dA, n, (const std::int8_t *)dB, n, 0.0f, (std::int32_t *)dC, n);
     });
-    measure("int8", D, forms, intOpts(int8Note, int8Dims));
+    measure(int8Id.c_str(), D, forms, intOpts(int8Note, int8Dims));
   }
 
   return 0;

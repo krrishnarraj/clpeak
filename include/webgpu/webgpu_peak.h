@@ -145,12 +145,12 @@ private:
 
 struct wgpu_compute_variant_t
 {
-  const char *label;
   std::string wgsl;
   const char *description;
   // This reading's coordinates, beside the note that says the same in words:
   // `{{Dim::Width, 4}}` for a vector width, `{{Dim::Chains, 4}}` for int8_dp's
-  // independent chains.  The test's own (its data type) are the desc's `dims`.
+  // independent chains -- and its id, which the runner spells from them
+  // (`x4`).  The test's own (its data type) are the desc's `dims`.
   Dims dims;
   std::string altWgsl;
   // The same two shapes with the multiply-add spelled the other way, for a

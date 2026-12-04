@@ -2,6 +2,7 @@
 
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 
 using xpupeak::Dim;
@@ -77,8 +78,10 @@ int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   // check.
   if (!dev.info.localMemDedicated)
   {
-    test.skipAll({"float", "float2", "float4"}, ResultStatus::Unsupported,
-                 "Device has no dedicated local memory (SYCL local_mem_type is global)");
+    for (int w : {1, 2, 4})
+      test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), ResultStatus::Unsupported,
+                "Device has no dedicated local memory (SYCL local_mem_type is global)",
+                oneapiWidthNote(w), {{Dim::Width, w}});
     return 0;
   }
 
@@ -89,20 +92,19 @@ int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   float *outBuf = sycl::malloc_device<float>(globalThreads, dev.stream);
   if (!outBuf)
   {
-    test.skip("float",  ResultStatus::Error, "Buffer alloc failed", oneapiWidthNote(1),
-              {{Dim::Width, 1}});
-    test.skip("float2", ResultStatus::Error, "Buffer alloc failed", oneapiWidthNote(2),
-              {{Dim::Width, 2}});
-    test.skip("float4", ResultStatus::Error, "Buffer alloc failed", oneapiWidthNote(4),
-              {{Dim::Width, 4}});
+    for (int w : {1, 2, 4})
+      test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), ResultStatus::Error,
+                "Buffer alloc failed", oneapiWidthNote(w), {{Dim::Width, w}});
     return -1;
   }
 
-  struct V { const char *key; int W; };
-  const V vs[] = { {"float", 1}, {"float2", 2}, {"float4", 4} };
+  struct V { int W; };
+  const V vs[] = { {1}, {2}, {4} };
 
   for (const auto &v : vs)
   {
+    // Each width's id is its dims' words (`x4`).
+    const std::string key = xpupeak::readingId({{Dim::Width, v.W}}, {Dim::Width});
     float us = (v.W == 1)
       ? runLocalVariant<1>(*this, dev, outBuf, numBlocks, blockSize, cfg.targetTimeUs, forceIters ? specifiedIters : 0)
       : (v.W == 2)
@@ -110,12 +112,12 @@ int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
         : runLocalVariant<4>(*this, dev, outBuf, numBlocks, blockSize, cfg.targetTimeUs, forceIters ? specifiedIters : 0);
     if (us <= 0.0f)
     {
-      test.skip(v.key, ResultStatus::Error, "kernel launch failed",
+      test.skip(key, ResultStatus::Error, "kernel launch failed",
                 oneapiWidthNote(v.W), {{Dim::Width, v.W}});
       continue;
     }
     uint64_t bytes = (uint64_t)LMEM_REPS * 2 * v.W * sizeof(float) * globalThreads;
-    test.emit(v.key, (float)bytes / us * 1e6f, oneapiWidthNote(v.W), {{Dim::Width, v.W}});
+    test.emit(key, (float)bytes / us * 1e6f, oneapiWidthNote(v.W), {{Dim::Width, v.W}});
   }
 
   sycl::free(outBuf, dev.stream);

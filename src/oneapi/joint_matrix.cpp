@@ -2,6 +2,7 @@
 
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 
 #include <algorithm>
@@ -173,7 +174,7 @@ struct JmTile {
   uint32_t    M = 0, N = 0, K = 0;
   bool        advertised = true;  // false => placeholder for a canonical row
                                   // this device does not offer at all
-  std::string metric;             // "joint_matrix_bf16", "joint_matrix_bf16_32x32x16"
+  std::string metric;             // its reading id: "bf16", "bf16 32x32x16", "u8u8"
   std::string shape;              // "8x8x16"
   std::string label;              // "bf16xbf16+fp32"
 
@@ -187,10 +188,11 @@ static uint32_t resolveDim(size_t fixed, size_t maxv)
   return (uint32_t)(fixed != 0 ? fixed : maxv);
 }
 
-// Row-name stem for an (A,B) type pair.  A same-type FP pair gets the bare
-// dtype (bf16/fp16/tf32) and signed8 x signed8 keeps the historical "int8",
-// so rows that already exist keep their names and saved baselines still line
-// up.  Every other pair spells out both operands: "u8u8", "s8u8", "u8s8".
+// Row stem for an (A,B) type pair, which orders the rows and groups a pair's
+// tiles: a same-type FP pair is its data type (bf16/fp16/tf32), signed8 x
+// signed8 "int8", and every other pair spells out both operands: "u8u8",
+// "s8u8", "u8s8" -- the id of a row whose dims cannot tell it apart
+// (finalizeTiles).
 static std::string jmBaseName(syclex::matrix_type at, syclex::matrix_type bt)
 {
   using mt = syclex::matrix_type;
@@ -392,6 +394,11 @@ static void finalizeTiles(std::vector<JmTile> &tiles)
     return a.volume() < b.volume();
   });
 
+  using mt = syclex::matrix_type;
+  std::vector<std::string> ids;   // the rows named so far
+  auto taken = [&](const std::string &id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+  };
   for (size_t i = 0; i < tiles.size(); i++)
   {
     JmTile &t = tiles[i];
@@ -399,16 +406,30 @@ static void finalizeTiles(std::vector<JmTile> &tiles)
       t.shape = std::to_string(t.M) + "x" + std::to_string(t.N) + "x" + std::to_string(t.K);
     t.label = std::string(mtShort(t.at)) + "x" + mtShort(t.bt) + "+" + mtShort(t.ct);
 
-    // Bare stem for the first tile of each stem, MxNxK suffix for any further
-    // tile of the same stem — Alchemist advertises bf16 at both 8x8x16 and
-    // 32x32x16, and the two need distinct row names.
+    // A row's id is its dims' words: its data type, its accumulator where
+    // that is not the usual one (`fp16 acc_fp16`), and its tile where an
+    // earlier row already has those -- Alchemist advertises bf16 at both
+    // 8x8x16 and 32x32x16 (`bf16`, `bf16 32x32x16`).  Smallest tile first, so
+    // the bare id goes to the same tile on every run.
     //
-    // No "joint_matrix_" prefix: the test is called joint_matrix, so every
-    // reading repeating it said nothing.  The prefix went when the fp and int
-    // halves became one test.
-    const std::string base = jmBaseName(t.at, t.bt);
-    const bool dup = (i > 0) && jmBaseName(tiles[i - 1].at, tiles[i - 1].bt) == base;
-    t.metric = base + (dup ? " " + t.shape : "");
+    // 8-bit operands of mixed signs have int8's dims (jmDims), so no word of
+    // theirs tells them from the signed pair: such a row keeps its stem
+    // (`u8u8`, `s8u8`, `u8s8`), as does any row whose dims' words an earlier
+    // row already took.
+    const Dims dims = jmDims(t);
+    const bool mixedSigns = jmByte(t.at) && jmByte(t.bt) &&
+                            !(t.at == mt::sint8 && t.bt == mt::sint8);
+    std::string id = xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc});
+    if (taken(id))
+      id = xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc, Dim::Tile});
+    if (mixedSigns || taken(id))
+    {
+      id = jmBaseName(t.at, t.bt);
+      if (taken(id))
+        id += " " + t.shape;
+    }
+    t.metric = id;
+    ids.push_back(id);
   }
 }
 
@@ -607,12 +628,14 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
   const char *int8Note = "int8 inputs, int32 accumulator.";
 
   auto skipEverything = [&](ResultStatus status, const char *reason) {
-    test.skip("bf16", status, reason, "", {{Dim::Dtype, DType::Bf16}});
-    test.skip("fp16", status, reason, "", {{Dim::Dtype, DType::Fp16}});
-    test.skip("tf32", status, reason, "", {{Dim::Dtype, DType::Tf32}});
+    for (DType t : {DType::Bf16, DType::Fp16, DType::Tf32})
+    {
+      const Dims dims = {{Dim::Dtype, t}};
+      test.skip(xpupeak::readingId(dims, {Dim::Dtype}), status, reason, "", dims);
+    }
     logger::EmitOptions o; o.description = int8Note; o.unit = "ops";
     o.dims = {{Dim::Dtype, DType::Int8}};
-    test.skip("int8", status, reason, o);
+    test.skip(xpupeak::readingId(o.dims, {Dim::Dtype}), status, reason, o);
   };
 
 #ifndef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX

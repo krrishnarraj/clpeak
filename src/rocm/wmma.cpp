@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim;
 #include <string>
@@ -25,7 +26,6 @@ constexpr uint64_t kWmmaPerWave = kWmmaIters * kWmmaAcc;
 
 struct WmmaEntry
 {
-  const char *label;    // reading id within the family test
   const char *unit;     // "flops" or "ops"
   const rocm_kernels::Blob *blob;
   const char *kernelName;
@@ -57,23 +57,23 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
 {
 
   static const WmmaEntry fpEntries[] = {
-    {"fp16", "flops",
+    {"flops",
      &rocm_kernels::wmma_fp16, "wmma_fp16",
      16, 16, 16, false,
      "fp16 inputs, fp32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Fp16},
-    {"bf16", "flops",
+    {"flops",
      &rocm_kernels::wmma_bf16, "wmma_bf16",
      16, 16, 16, false,
      "bf16 inputs, fp32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Bf16},
-    {"fp8_e4m3", "flops",
+    {"flops",
      &rocm_kernels::wmma_fp8, "wmma_fp8_e4m3",
      16, 16, 16, false,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
      "(WMMA 16x16x16).  RDNA4 only.",
      xpupeak::DType::Fp8E4m3},
-    {"fp8_e5m2", "flops",
+    {"flops",
      &rocm_kernels::wmma_fp8, "wmma_fp8_e5m2",
      16, 16, 16, false,
      "fp8 E5M2 inputs (more range, less precision), fp32 accumulator "
@@ -81,14 +81,16 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
      xpupeak::DType::Fp8E5m2},
   };
   static const WmmaEntry intEntries[] = {
-    {"int8", "ops",
+    {"ops",
      &rocm_kernels::wmma_int8, "wmma_int8",
      16, 16, 16, true,
      "int8 inputs, int32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Int8},
   };
 
-  const bool rdna = isRdnaWmmaFamily(archBaseOf(dev.info.archName));
+  // An arch without WMMA (CDNA, RDNA1/2) opens no test: CDNA's engine is MFMA.
+  if (!isRdnaWmmaFamily(archBaseOf(dev.info.archName)))
+    return 0;
 
   // WMMA builtins are wave32 (_w32). HIP defaults to wave32 on RDNA; if a part
   // is compiled wave64 the _w32 builtin layout would not match, so restrict to
@@ -112,6 +114,11 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     return o;
   };
 
+  // A row's id is its data type, in the vocabulary's words.
+  auto labelOf = [&](const WmmaEntry &en) {
+    return xpupeak::readingId(unitOpts(en).dims, {Dim::Dtype});
+  };
+
   // One scope for the whole family -- all data types in one test.
   logger::TestSpec spec{"flops",
                         "Peak rate of the RDNA3 and RDNA4 matrix cores (WMMA, wave32), with no "
@@ -124,16 +131,9 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
   {
     const WmmaEntry &me = fpEntries[e];
 
-    if (!rdna)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA is an RDNA3+/RDNA4 (gfx11/gfx12) matrix-core feature; "
-                "absent on this architecture", unitOpts(me));
-      continue;
-    }
     if (!wave32)
     {
-      test.skip(me.label, ResultStatus::Unsupported,
+      test.skip(labelOf(me), ResultStatus::Unsupported,
                 "WMMA peak measured only in wave32 mode on this build", unitOpts(me));
       continue;
     }
@@ -144,7 +144,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
                                  "WMMA instruction for this datatype not available on this GPU");
     if (!k)
     {
-      test.skip(me.label, k.status, k.reason, unitOpts(me));
+      test.skip(labelOf(me), k.status, k.reason, unitOpts(me));
       continue;
     }
 
@@ -159,7 +159,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     void *outBuf = nullptr;
     if (hipMalloc(&outBuf, (uint64_t)numBlocks * bytesPerBlock) != hipSuccess)
     {
-      test.skip(me.label, ResultStatus::Error,
+      test.skip(labelOf(me), ResultStatus::Error,
                 "Failed to allocate output buffer", unitOpts(me));
       continue;
     }
@@ -170,7 +170,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     if (us <= 0.0f)
     {
       (void)hipFree(outBuf);
-      test.skip(me.label, ResultStatus::Error,
+      test.skip(labelOf(me), ResultStatus::Error,
                 "kernel launch failed", unitOpts(me));
       continue;
     }
@@ -179,7 +179,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     const double ops = (double)numBlocks * (double)kWmmaPerWave *
                        2.0 * (double)me.M * (double)me.N * (double)me.K;
     float value = (float)(ops * 1.0e6 / us);
-    test.emit(me.label, value, unitOpts(me));
+    test.emit(labelOf(me), value, unitOpts(me));
 
     (void)hipFree(outBuf);
   }
@@ -187,16 +187,9 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
   {
     const WmmaEntry &me = intEntries[e];
 
-    if (!rdna)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA is an RDNA3+/RDNA4 (gfx11/gfx12) matrix-core feature; "
-                "absent on this architecture", unitOpts(me));
-      continue;
-    }
     if (!wave32)
     {
-      test.skip(me.label, ResultStatus::Unsupported,
+      test.skip(labelOf(me), ResultStatus::Unsupported,
                 "WMMA peak measured only in wave32 mode on this build", unitOpts(me));
       continue;
     }
@@ -205,7 +198,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
                                  "WMMA instruction for this datatype not available on this GPU");
     if (!k)
     {
-      test.skip(me.label, k.status, k.reason, unitOpts(me));
+      test.skip(labelOf(me), k.status, k.reason, unitOpts(me));
       continue;
     }
 
@@ -220,7 +213,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     void *outBuf = nullptr;
     if (hipMalloc(&outBuf, (uint64_t)numBlocks * bytesPerBlock) != hipSuccess)
     {
-      test.skip(me.label, ResultStatus::Error,
+      test.skip(labelOf(me), ResultStatus::Error,
                 "Failed to allocate output buffer", unitOpts(me));
       continue;
     }
@@ -231,7 +224,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     if (us <= 0.0f)
     {
       (void)hipFree(outBuf);
-      test.skip(me.label, ResultStatus::Error,
+      test.skip(labelOf(me), ResultStatus::Error,
                 "kernel launch failed", unitOpts(me));
       continue;
     }
@@ -239,7 +232,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
     const double ops = (double)numBlocks * (double)kWmmaPerWave *
                        2.0 * (double)me.M * (double)me.N * (double)me.K;
     float value = (float)(ops * 1.0e6 / us);
-    test.emit(me.label, value, unitOpts(me));
+    test.emit(labelOf(me), value, unitOpts(me));
 
     (void)hipFree(outBuf);
   }

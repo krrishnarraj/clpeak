@@ -245,17 +245,17 @@
           "description": "Peak fp32 multiply-add throughput.",
           "metrics": [
             {
-              "id": "float",
+              "id": "x1",
               "dims": {"width": 1},
               "value": 4.98e+12
             },
             {
-              "id": "float2",
+              "id": "x2",
               "dims": {"width": 2},
               "value": 5.12e+12
             },
             {
-              "id": "float4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 5.21e+12
             }
@@ -275,12 +275,12 @@
           "description": "Peak fp16 multiply-add throughput.",
           "metrics": [
             {
-              "id": "half",
+              "id": "x1",
               "dims": {"width": 1},
               "value": 5.02e+12
             },
             {
-              "id": "half4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 5.3e+12
             }
@@ -364,12 +364,12 @@
           "description": "Device-memory read bandwidth.",
           "metrics": [
             {
-              "id": "float",
+              "id": "x1",
               "dims": {"width": 1},
               "value": 1.82e+11
             },
             {
-              "id": "float4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 1.94e+11
             }
@@ -427,7 +427,7 @@
           "description": "Peak fp32 multiply-add throughput.",
           "metrics": [
             {
-              "id": "float4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 5.05e+12
             }
@@ -452,7 +452,7 @@
               "value": 3.6e+12
             },
             {
-              "id": "fp16 f16acc",
+              "id": "fp16 acc_fp16",
               "dims": {"dtype": "fp16", "acc": "fp16", "form": "sg32"},
               "value": 3.92e+12
             }
@@ -471,7 +471,7 @@
           "description": "Device-memory read bandwidth.",
           "metrics": [
             {
-              "id": "float4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 1.97e+11
             }
@@ -508,7 +508,7 @@
           "description": "Peak fp32 multiply-add throughput.",
           "metrics": [
             {
-              "id": "float4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 4.9e+12
             }
@@ -528,12 +528,12 @@
           "description": "Peak int32 multiply-add throughput.",
           "metrics": [
             {
-              "id": "int",
+              "id": "x1",
               "dims": {"width": 1},
               "value": 1.25e+12
             },
             {
-              "id": "int4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 1.31e+12
             }
@@ -552,7 +552,7 @@
           "description": "Device-memory read bandwidth.",
           "metrics": [
             {
-              "id": "float4",
+              "id": "x4",
               "dims": {"width": 4},
               "value": 1.85e+11
             }

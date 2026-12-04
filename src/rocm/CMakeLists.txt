@@ -11,7 +11,6 @@ add_library(peak_rocm STATIC
     wmma.cpp
     rocwmma.cpp
     mfma.cpp
-    sparse_mfma.cpp
     rocblas.cpp
     hipblaslt_gemm.cpp
     global_bandwidth.cpp

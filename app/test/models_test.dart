@@ -373,8 +373,8 @@ void main() {
       final doc = RunDocument();
       final metal = doc.runFor('Metal', 'Metal', 'M1');
       metal.openTest(header())
-        ..metrics.add(const MetricResult(id: 'float', value: 100))
-        ..metrics.add(const MetricResult(id: 'float2', value: 120));
+        ..metrics.add(const MetricResult(id: 'x1', value: 100))
+        ..metrics.add(const MetricResult(id: 'x2', value: 120));
       metal
           .openTest(header(
               id: 'global-memory-bandwidth',
@@ -384,7 +384,7 @@ void main() {
                   symbol: 'B/s',
                   quantity: Quantity.bytesPerSecond)))
           .metrics
-          .add(const MetricResult(id: 'float', value: 200));
+          .add(const MetricResult(id: 'x1', value: 200));
       doc
           .runFor('CPU', 'CPU', 'M1')
           .openTest(header())
@@ -440,7 +440,7 @@ void main() {
           axis: 'data type'));
       t.metrics.addAll(const [
         MetricResult(id: 'fp32', value: 14.87),
-        MetricResult(id: 'nvf4_e2m1', value: 300.43),
+        MetricResult(id: 'nvfp4', value: 300.43),
       ]);
       expect(t.collapsible, isFalse);
     });
@@ -489,7 +489,7 @@ void main() {
     test('an undocumented test offers no info', () {
       final doc = RunDocument();
       final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header());
-      t.metrics.add(const MetricResult(id: 'float', value: 100));
+      t.metrics.add(const MetricResult(id: 'x1', value: 100));
       expect(t.hasInfo, isFalse);
       expect(t.hasMetricNotes, isFalse);
     });
@@ -514,7 +514,7 @@ void main() {
     test('all-skipped tests partition into unsupported', () {
       final doc = RunDocument();
       final run = doc.runFor('Metal', 'Metal', 'M1');
-      run.openTest(header()).metrics.add(const MetricResult(id: 'float', value: 100));
+      run.openTest(header()).metrics.add(const MetricResult(id: 'x1', value: 100));
       run
           .openTest(header(
               id: 'double-precision-compute', title: 'Double-precision compute'))
@@ -539,7 +539,7 @@ void main() {
           shape: TestShape.heterogeneous))
         ..metrics.add(const MetricResult(id: 'fp32', value: 14.87))
         ..metrics.add(const MetricResult(
-            id: 'mxf4_e2m1',
+            id: 'mxfp4',
             status: ResultStatus.unsupported,
             reason: 'requires Blackwell'));
       // A test that measured nothing at all.
@@ -553,7 +553,7 @@ void main() {
       expect(items, hasLength(2));
       // The whole-test one is named by the test alone.
       expect(items.map((i) => i.title),
-          ['GEMM › mxf4_e2m1', 'Matrix compute']);
+          ['GEMM › mxfp4', 'Matrix compute']);
       // The measured test still shows up top with only its measurement.
       final gemm = run.categories.single.tests.first;
       expect(gemm.okMetrics.map((m) => m.id), ['fp32']);
@@ -671,11 +671,11 @@ void main() {
       doc.runFor('Vulkan', 'Vulkan', 'Apple M1 Pro', 0)
           .openTest(header())
           .metrics
-          .add(const MetricResult(id: 'float', value: 100));
+          .add(const MetricResult(id: 'x1', value: 100));
       doc.runFor('Vulkan', 'Vulkan', 'Apple M1 Pro', 1)
           .openTest(header())
           .metrics
-          .add(const MetricResult(id: 'float', value: 90));
+          .add(const MetricResult(id: 'x1', value: 90));
 
       expect(doc.runs, hasLength(2));
       expect(doc.runs.map((r) => r.index), [0, 1]);

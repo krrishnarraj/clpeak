@@ -1,4 +1,5 @@
 #include <opencl/cl_peak.h>
+#include <common/reading_id.h>
 #include <algorithm>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
@@ -23,13 +24,14 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
   auto test = currentDeviceScope->beginTest(spec);
 
   // The image is RGBA float, so one fetch returns a whole pixel: four 32-bit
-  // values, hence the metric name -- a pixel format, not a vector width.
+  // values, hence the reading's id -- a pixel format, not a vector width.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
   const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
 
   if (!devInfo.imageSupported)
   {
-    test.skip("float4", ResultStatus::Unsupported,
+    test.skip(fetchId, ResultStatus::Unsupported,
                "Device has no image support", fetchNote, fetchDims);
     return 0;
   }
@@ -130,14 +132,14 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
         bps = std::max(bps, shapeBps);
       }
 
-      test.emit("float4", bps, fetchNote, fetchDims);
+      test.emit(fetchId, bps, fetchNote, fetchDims);
     }
     ///////////////////////////////////////////////////////////////////////////
   }
   catch (cl::Error &error)
   {
     std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-    test.skip("float4", ResultStatus::Error, reason, fetchNote, fetchDims);
+    test.skip(fetchId, ResultStatus::Error, reason, fetchNote, fetchDims);
     return -1;
   }
 
