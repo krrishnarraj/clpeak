@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim;
 
@@ -19,31 +20,26 @@ int RocmPeak::runLocalBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   void *outBuf = nullptr;
   if (hipMalloc(&outBuf, globalThreads * sizeof(float)) != hipSuccess)
   {
-    test.skip("float", ResultStatus::Error, "Buffer alloc failed", rocmWidthNote(1),
-              {{Dim::Width, 1}});
-    test.skip("float2", ResultStatus::Error, "Buffer alloc failed", rocmWidthNote(2),
-              {{Dim::Width, 2}});
-    test.skip("float4", ResultStatus::Error, "Buffer alloc failed", rocmWidthNote(4),
-              {{Dim::Width, 4}});
+    for (uint32_t width : {1u, 2u, 4u})
+      test.skip(xpupeak::readingId({{Dim::Width, width}}, {Dim::Width}), ResultStatus::Error,
+                "Buffer alloc failed", rocmWidthNote(width), {{Dim::Width, width}});
     return -1;
   }
 
   struct V
   {
-    const char *label;
     const char *kname;
     uint32_t width;
   };
   const V vs[] = {
-      {"float  ", "local_bandwidth_v1", 1},
-      {"float2 ", "local_bandwidth_v2", 2},
-      {"float4 ", "local_bandwidth_v4", 4},
+      {"local_bandwidth_v1", 1},
+      {"local_bandwidth_v2", 2},
+      {"local_bandwidth_v4", 4},
   };
   for (const auto &v : vs)
   {
-    std::string key(v.label);
-    while (!key.empty() && key.back() == ' ')
-      key.pop_back();
+    // Each width's id is its dims' words (`x4`).
+    const std::string key = xpupeak::readingId({{Dim::Width, v.width}}, {Dim::Width});
 
     RocmKernel k = dev.getKernel(rocm_kernels::local_bandwidth, v.kname);
     if (!k)

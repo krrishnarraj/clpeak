@@ -12,6 +12,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <common/dynlib.h>   // must stay at file scope (defines namespace xpupeak)
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
@@ -197,22 +198,27 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   const Dims e4m3Dims = {{Dim::Dtype, DType::Fp8E4m3Fnuz}};
   const Dims e5m2Dims = {{Dim::Dtype, DType::Fp8E5m2Fnuz}, {Dim::Weights, DType::Fp8E4m3Fnuz}};
   const Dims mxf4Dims = {{Dim::Dtype, DType::Mxfp4}};
+  // Each row's id is its data type (`fp8_e4m3fnuz`); e5m2's weights are
+  // another fp8 encoding, which its dims say (`fp8_e5m2fnuz`).
+  const std::string e4m3Id = xpupeak::readingId(e4m3Dims, {Dim::Dtype, Dim::Acc});
+  const std::string e5m2Id = xpupeak::readingId(e5m2Dims, {Dim::Dtype, Dim::Acc});
+  const std::string mxf4Id = xpupeak::readingId(mxf4Dims, {Dim::Dtype, Dim::Acc});
 
 #ifndef XPUPEAK_ROCM_HAS_HIPBLASLT
-  test.skip("fp8_e4m3", ResultStatus::Unsupported, "hipBLASLt not found at configure time",
+  test.skip(e4m3Id, ResultStatus::Unsupported, "hipBLASLt not found at configure time",
             e4m3Note, e4m3Dims);
-  test.skip("fp8_e5m2", ResultStatus::Unsupported, "hipBLASLt not found at configure time",
+  test.skip(e5m2Id, ResultStatus::Unsupported, "hipBLASLt not found at configure time",
             e5m2Note, e5m2Dims);
-  test.skip("mxf4_e2m1", ResultStatus::Unsupported, "hipBLASLt not found at configure time",
+  test.skip(mxf4Id, ResultStatus::Unsupported, "hipBLASLt not found at configure time",
             mxf4Note, mxf4Dims);
   return 0;
 #else
   // hipBLASLt is an optional runtime dependency (not part of the HIP runtime).
   if (!g_hlt.load())
   {
-    test.skip("fp8_e4m3", ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped",
+    test.skip(e4m3Id, ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped",
               e4m3Note, e4m3Dims);
-    test.skip("fp8_e5m2", ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped",
+    test.skip(e5m2Id, ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped",
               e5m2Note, e5m2Dims);
     return 0;
   }
@@ -233,9 +239,9 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
       hipMalloc(&dC, cBytes)  != hipSuccess ||
       hipMalloc(&dWS, wsBytes) != hipSuccess)
   {
-    test.skip("fp8_e4m3", ResultStatus::Error, "Failed to allocate GEMM buffers", e4m3Note,
+    test.skip(e4m3Id, ResultStatus::Error, "Failed to allocate GEMM buffers", e4m3Note,
               e4m3Dims);
-    test.skip("fp8_e5m2", ResultStatus::Error, "Failed to allocate GEMM buffers", e5m2Note,
+    test.skip(e5m2Id, ResultStatus::Error, "Failed to allocate GEMM buffers", e5m2Note,
               e5m2Dims);
     if (dA) (void)hipFree(dA);
     if (dB) (void)hipFree(dB);
@@ -251,8 +257,8 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   hipblasLtHandle_t lt = nullptr;
   if (hipblasLtCreate(&lt) != HIPBLAS_STATUS_SUCCESS)
   {
-    test.skip("fp8_e4m3", ResultStatus::Error, "hipblasLtCreate failed", e4m3Note, e4m3Dims);
-    test.skip("fp8_e5m2", ResultStatus::Error, "hipblasLtCreate failed", e5m2Note, e5m2Dims);
+    test.skip(e4m3Id, ResultStatus::Error, "hipblasLtCreate failed", e4m3Note, e4m3Dims);
+    test.skip(e5m2Id, ResultStatus::Error, "hipblasLtCreate failed", e5m2Note, e5m2Dims);
     (void)hipFree(dA); (void)hipFree(dB); (void)hipFree(dC); (void)hipFree(dWS);
     return -1;
   }
@@ -261,7 +267,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
 
   // TN layout (op(A)=T, op(B)=N) keeps K contiguous for both operands, matching
   // the fp8 MFMA load pattern -- same choice as the cuBLASLt fp8 path.
-  auto runVariant = [&](const char *label, const char *note, const Dims &dims,
+  auto runVariant = [&](const std::string &label, const char *note, const Dims &dims,
                         hipDataType aType, hipDataType bType)
   {
     hipblasLtMatmulDesc_t opDesc = nullptr;
@@ -367,8 +373,8 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   // gfx942 fp8 is the fnuz encoding. E4M3 x E4M3 is the canonical path;
   // E5M2 x E4M3 measures a path that includes an E5M2 input (same hardware
   // rate -- any asymmetry is library algo coverage, mirroring cuda_blas.cpp).
-  runVariant("fp8_e4m3", e4m3Note, e4m3Dims, HIP_R_8F_E4M3_FNUZ, HIP_R_8F_E4M3_FNUZ);
-  runVariant("fp8_e5m2", e5m2Note, e5m2Dims, HIP_R_8F_E5M2_FNUZ, HIP_R_8F_E4M3_FNUZ);
+  runVariant(e4m3Id, e4m3Note, e4m3Dims, HIP_R_8F_E4M3_FNUZ, HIP_R_8F_E4M3_FNUZ);
+  runVariant(e5m2Id, e5m2Note, e5m2Dims, HIP_R_8F_E5M2_FNUZ, HIP_R_8F_E4M3_FNUZ);
 
 #if defined(XPUPEAK_HIPBLASLT_HAS_FP4)
   // mxfp4: block-scaled 4-bit GEMM (OCP MX, 32-element UE8M0 scales) on gfx950 /
@@ -383,7 +389,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
     if (hipMalloc(&dSA, scaleABytes) != hipSuccess ||
         hipMalloc(&dSB, scaleBBytes) != hipSuccess)
     {
-      test.skip("mxf4_e2m1", ResultStatus::Error, "scale buffer alloc failed", mxf4Note, mxf4Dims);
+      test.skip(mxf4Id, ResultStatus::Error, "scale buffer alloc failed", mxf4Note, mxf4Dims);
       if (dSA) (void)hipFree(dSA);
       if (dSB) (void)hipFree(dSB);
     }
@@ -400,7 +406,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
                  hipblasLtMatrixLayoutCreate(&Cdesc, HIP_R_16BF, M, N, M) == HIPBLAS_STATUS_SUCCESS);
       if (!ok)
       {
-        test.skip("mxf4_e2m1", ResultStatus::Error, "descriptor create failed", mxf4Note, mxf4Dims);
+        test.skip(mxf4Id, ResultStatus::Error, "descriptor create failed", mxf4Note, mxf4Dims);
       }
       else
       {
@@ -432,7 +438,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
 
         if (hs != HIPBLAS_STATUS_SUCCESS || returnedResults == 0)
         {
-          test.skip("mxf4_e2m1", ResultStatus::Unsupported,
+          test.skip(mxf4Id, ResultStatus::Unsupported,
                     std::string("no mxfp4 GEMM algorithm for this device (") + dev.info.archName + ")",
                     mxf4Note, mxf4Dims);
         }
@@ -450,7 +456,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
           }
           if (bestIdx < 0)
           {
-            test.skip("mxf4_e2m1", ResultStatus::Error, "all candidate algos failed", mxf4Note,
+            test.skip(mxf4Id, ResultStatus::Error, "all candidate algos failed", mxf4Note,
                       mxf4Dims);
           }
           else
@@ -461,7 +467,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
                 &heurs[bestIdx].algo, dWS, wsBytes, warm);
             if (probeUs <= 0.0)
             {
-              test.skip("mxf4_e2m1", ResultStatus::Error, "timing probe failed", mxf4Note,
+              test.skip(mxf4Id, ResultStatus::Error, "timing probe failed", mxf4Note,
                         mxf4Dims);
             }
             else
@@ -471,10 +477,10 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
                   &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
                   &heurs[bestIdx].algo, dWS, wsBytes, iters);
               if (meanUs <= 0.0)
-                test.skip("mxf4_e2m1", ResultStatus::Error, "hipBLASLt GEMM failed", mxf4Note,
+                test.skip(mxf4Id, ResultStatus::Error, "hipBLASLt GEMM failed", mxf4Note,
                           mxf4Dims);
               else
-                test.emit("mxf4_e2m1", (float)(flops * 1.0e6 / meanUs), mxf4Note, mxf4Dims);
+                test.emit(mxf4Id, (float)(flops * 1.0e6 / meanUs), mxf4Note, mxf4Dims);
             }
           }
         }
@@ -488,7 +494,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
     }
   }
 #else
-  test.skip("mxf4_e2m1", ResultStatus::Unsupported,
+  test.skip(mxf4Id, ResultStatus::Unsupported,
             "block-scaled FP4 GEMM API not in this hipBLASLt (needs gfx950 / recent ROCm)",
             mxf4Note, mxf4Dims);
 #endif // XPUPEAK_HIPBLASLT_HAS_FP4

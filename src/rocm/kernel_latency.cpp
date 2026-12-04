@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <chrono>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
@@ -22,12 +23,14 @@ int RocmPeak::runKernelLatency(RocmDevice &dev, benchmark_config_t &cfg)
   const char *roundtripNote = "Host submit to completion seen by the host.";
   const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
   const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
 
   RocmKernel k = dev.getKernel(rocm_kernels::kernel_latency, "kernel_latency_noop");
   if (!k)
   {
-    test.skip("dispatch", k.status, k.reason, dispatchNote, dispatchDims);
-    test.skip("roundtrip", k.status, k.reason, roundtripNote, roundtripDims);
+    test.skip(dispatchId, k.status, k.reason, dispatchNote, dispatchDims);
+    test.skip(roundtripId, k.status, k.reason, roundtripNote, roundtripDims);
     return -1;
   }
   hipFunction_t fn = k.fn;
@@ -56,16 +59,16 @@ int RocmPeak::runKernelLatency(RocmDevice &dev, benchmark_config_t &cfg)
     }
   }
 
-  test.skip("dispatch", ResultStatus::Unsupported,
+  test.skip(dispatchId, ResultStatus::Unsupported,
             "Not measurable via HIP runtime/module API", dispatchNote, dispatchDims);
   if (submitFailed)
   {
-    test.skip("roundtrip", ResultStatus::Error,
+    test.skip(roundtripId, ResultStatus::Error,
               "hipModuleLaunchKernel/hipStreamSynchronize failed", roundtripNote, roundtripDims);
   }
   else
   {
-    test.emit("roundtrip", (float)(totalRoundtripUs / iters * 1e-6), roundtripNote, roundtripDims);
+    test.emit(roundtripId, (float)(totalRoundtripUs / iters * 1e-6), roundtripNote, roundtripDims);
   }
 
   return 0;

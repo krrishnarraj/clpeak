@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 #include <string>
@@ -43,9 +44,6 @@ constexpr uint64_t kMfmaPerWave = kMfmaIters * kMfmaAcc;
 
 struct MfmaEntry
 {
-  // Reading id within the family test.  nullptr on a sparse row, whose id is
-  // its dims' words (`fp16 2:4`).
-  const char *label;
   const rocm_kernels::Blob *blob;
   const char *kernelName;
   uint32_t M, N, K;     // K is dense-equivalent on a sparse row: the op count
@@ -55,8 +53,9 @@ struct MfmaEntry
   // Why a CDNA part the kernel's arch group leaves out has no slice of it.
   const char *notBuilt;
   // The reading's data type; its tile is M x N x K above, and every row
-  // accumulates in the usual type (fp32, int32), so says no `acc`.  "fp8" is
+  // accumulates in the usual type (fp32, int32), so says no `acc`.  fp8 is
   // E4M3 in the arch's encoding: FNUZ on CDNA3, OCP on CDNA4 (rocmFp8Format).
+  // A row's id is its dims' words: `fp16`, `fp8_e4m3fnuz`, `int8 2:4`.
   DType dtype;
 };
 
@@ -84,44 +83,44 @@ int RocmPeak::runMfma(RocmDevice &dev, benchmark_config_t &cfg)
 {
   // Each data type's sparse row beside its dense one.
   static const MfmaEntry entries[] = {
-    {"fp16", &rocm_kernels::mfma_fp16, "mfma_fp16",
+    {&rocm_kernels::mfma_fp16, "mfma_fp16",
      16, 16, 16, false, false,
      "fp16 inputs, fp32 accumulator (MFMA 16x16x16).",
      kDenseMissing, DType::Fp16},
-    {nullptr, &rocm_kernels::smfmac_fp16, "smfmac_fp16",
+    {&rocm_kernels::smfmac_fp16, "smfmac_fp16",
      16, 16, 32, false, true,
      "fp16 inputs, fp32 accumulator, 2:4 structured sparsity (SMFMAC 16x16x32).  "
      "CDNA3 and newer.",
      kSparseMissing, DType::Fp16},
-    {"bf16", &rocm_kernels::mfma_bf16, "mfma_bf16",
+    {&rocm_kernels::mfma_bf16, "mfma_bf16",
      16, 16, 16, false, false,
      "bf16 inputs, fp32 accumulator (MFMA 16x16x16).  CDNA2 and newer.",
      kDenseMissing, DType::Bf16},
-    {nullptr, &rocm_kernels::smfmac_bf16, "smfmac_bf16",
+    {&rocm_kernels::smfmac_bf16, "smfmac_bf16",
      16, 16, 32, false, true,
      "bf16 inputs, fp32 accumulator, 2:4 structured sparsity (SMFMAC 16x16x32).  "
      "CDNA3 and newer.",
      kSparseMissing, DType::Bf16},
-    {"fp8", &rocm_kernels::mfma_fp8, "mfma_fp8",
+    {&rocm_kernels::mfma_fp8, "mfma_fp8",
      16, 16, 32, false, false,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
      "(MFMA 16x16x32).  CDNA3 and newer.",
      kDenseMissing, DType::Fp8E4m3},
-    {nullptr, &rocm_kernels::smfmac_fp8, "smfmac_fp8",
+    {&rocm_kernels::smfmac_fp8, "smfmac_fp8",
      16, 16, 64, false, true,
      "fp8 E4M3 inputs, fp32 accumulator, 2:4 structured sparsity "
      "(SMFMAC 16x16x64).  CDNA3 and newer.",
      kSparseMissing, DType::Fp8E4m3},
-    {"mxfp4", &rocm_kernels::mfma_mxfp4, "mfma_mxfp4",
+    {&rocm_kernels::mfma_mxfp4, "mfma_mxfp4",
      16, 16, 128, false, false,
      "fp4 E2M1 inputs, one shared scale per 32 values, OCP MX (scaled MFMA "
      "16x16x128).  CDNA4 only.",
      kDenseMissing, DType::Mxfp4},
-    {"int8", &rocm_kernels::mfma_int8, "mfma_int8",
+    {&rocm_kernels::mfma_int8, "mfma_int8",
      16, 16, 32, true, false,
      "int8 inputs, int32 accumulator (MFMA 16x16x32).  CDNA3 and newer.",
      kDenseMissing, DType::Int8},
-    {nullptr, &rocm_kernels::smfmac_int8, "smfmac_int8",
+    {&rocm_kernels::smfmac_int8, "smfmac_int8",
      16, 16, 64, true, true,
      "int8 inputs, int32 accumulator, 2:4 structured sparsity (SMFMAC 16x16x64).  "
      "CDNA3 and newer.",
@@ -151,12 +150,9 @@ int RocmPeak::runMfma(RocmDevice &dev, benchmark_config_t &cfg)
       o.dims.set({Dim::Sparsity, dim::Sparsity::S2_4});
     return o;
   };
-  // A sparse row's id is its data type and sparsity, in the vocabulary's words.
-  auto labelOf = [&](const MfmaEntry &en) -> std::string {
-    if (en.label)
-      return en.label;
-    return std::string(xpupeak::toString(rocmFp8Format(en.dtype, archBase))) + " " +
-           dim::toString(dim::Sparsity::S2_4);
+  // A row's id is its data type and sparsity, in the vocabulary's words.
+  auto labelOf = [&](const MfmaEntry &en) {
+    return xpupeak::readingId(unitOpts(en).dims, {Dim::Dtype, Dim::Sparsity});
   };
 
   // One scope for the whole family -- all data types, dense and sparse, in one

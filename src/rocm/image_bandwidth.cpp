@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
@@ -17,9 +18,10 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   auto test = currentDeviceScope->beginTest(spec);
 
   // RGBA float image, so one fetch returns a whole pixel: four 32-bit values,
-  // hence the metric name.
+  // hence the reading's id -- a pixel format.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
   const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
 
   const int imgW = 4096, imgH = 4096;
   const uint32_t blockSize = 256;
@@ -36,7 +38,7 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
     // hardware, so the array allocation legitimately fails -- this is a
     // device capability gap, not a benchmark error. (The OpenCL backend
     // reports the same device as "Device has no image support".)
-    test.skip("float4", ResultStatus::Unsupported,
+    test.skip(fetchId, ResultStatus::Unsupported,
                "Device has no image/texture support", fetchNote, fetchDims);
     return 0;
   }
@@ -53,7 +55,7 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
     if (copyStatus != hipSuccess)
     {
       (void)hipFreeArray(arr);
-      test.skip("float4", ResultStatus::Error,
+      test.skip(fetchId, ResultStatus::Error,
                "Image upload failed", fetchNote, fetchDims);
       return -1;
     }
@@ -74,7 +76,7 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   if (hipCreateTextureObject(&tex, &rd, &td, nullptr) != hipSuccess)
   {
     (void)hipFreeArray(arr);
-    test.skip("float4", ResultStatus::Error,
+    test.skip(fetchId, ResultStatus::Error,
                "Texture object create failed", fetchNote, fetchDims);
     return -1;
   }
@@ -84,7 +86,7 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   {
     (void)hipDestroyTextureObject(tex);
     (void)hipFreeArray(arr);
-    test.skip("float4", ResultStatus::Error,
+    test.skip(fetchId, ResultStatus::Error,
                "Output buffer alloc failed", fetchNote, fetchDims);
     return -1;
   }
@@ -98,7 +100,7 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
     (void)hipFree(outBuf);
     (void)hipDestroyTextureObject(tex);
     (void)hipFreeArray(arr);
-    test.skip("float4", k.status, k.reason, fetchNote, fetchDims);
+    test.skip(fetchId, k.status, k.reason, fetchNote, fetchDims);
     return k.status == ResultStatus::Unsupported ? 0 : -1;
   }
   hipFunction_t fn = k.fn;
@@ -124,9 +126,9 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
                rowBps, colBps);
 
   if (rowBps <= 0.0f && colBps <= 0.0f)
-    test.skip("float4", ResultStatus::Error, "kernel launch failed", fetchNote, fetchDims);
+    test.skip(fetchId, ResultStatus::Error, "kernel launch failed", fetchNote, fetchDims);
   else
-    test.emit("float4", std::max(rowBps, colBps), fetchNote, fetchDims);
+    test.emit(fetchId, std::max(rowBps, colBps), fetchNote, fetchDims);
 
   (void)hipFree(outBuf);
   (void)hipDestroyTextureObject(tex);

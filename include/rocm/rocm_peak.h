@@ -131,13 +131,13 @@ static inline std::string rocmTile(uint32_t M, uint32_t N, uint32_t K)
 
 struct rocm_compute_variant_t
 {
-  const char *label;
   const char *kernelName;
   const rocm_kernels::Blob *blob;
   const char *description;   // what this one reading means (nullptr = undocumented)
 
   // This reading's coordinates over the test's (include/common/AGENTS.md
-  // § dims): a vector width, a chain count.  Carried on every path.
+  // § dims): a vector width, a chain count.  Carried on every path, and its
+  // id spelled from them (`x4`).
   Dims dims;
 };
 
@@ -159,7 +159,6 @@ struct rocm_compute_desc_t
   // What varies across the readings: "vector width", "data type".  Optional.
   const char *axis;
 
-  const char *metricLabel;
   Dims        metricDims;        // single-variant path: its reading's coordinates
   const char *kernelName;
   const rocm_kernels::Blob *blob;

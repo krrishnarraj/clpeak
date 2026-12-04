@@ -1,6 +1,7 @@
 #ifdef ENABLE_ROCM
 
 #include <rocm/rocm_peak.h>
+#include <common/reading_id.h>
 #include <string>
 #include <vector>
 
@@ -16,22 +17,28 @@ int RocmPeak::runComputeKernel(RocmDevice &dev, benchmark_config_t &cfg,
 
   struct Variant
   {
-    const char *label;
+    std::string label;
     const char *kernelName;
     const rocm_kernels::Blob *blob;
     const char *description;
     Dims dims;
   };
+  // A row's id is its own dims' words: a vector width or a chain count (`x4`).
+  auto idOf = [&](const Dims &dims) {
+    using xpupeak::Dim;
+    return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc, Dim::Width, Dim::Chains},
+                              openFamily());
+  };
   std::vector<Variant> variants;
   if (d.variants && d.numVariants > 0)
     for (uint32_t i = 0; i < d.numVariants; i++)
-      variants.push_back({d.variants[i].label, d.variants[i].kernelName,
+      variants.push_back({idOf(d.variants[i].dims), d.variants[i].kernelName,
                           d.variants[i].blob, d.variants[i].description,
                           d.variants[i].dims});
   else
-    // Single-variant tests: the metric name restates the title, so the
+    // Single-variant tests: the reading restates the title, so the
     // test-level description covers it.
-    variants.push_back({d.metricLabel, d.kernelName, d.blob, nullptr, d.metricDims});
+    variants.push_back({idOf(d.metricDims), d.kernelName, d.blob, nullptr, d.metricDims});
 
   auto note = [](const char *text) { return text ? std::string(text) : std::string(); };
 

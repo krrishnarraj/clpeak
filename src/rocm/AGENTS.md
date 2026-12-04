@@ -82,8 +82,9 @@ See `include/common/AGENTS.md` § Test documentation.  ROCm specifics:
   field on the entry.  Add one whenever you add an entry — it is the
   *reading's* note now, carried on every emit and skip by `unitOpts()`.
 - **Each of those two tables is ONE test**, not one per entry: `matrix-compute@WMMA`,
-  `matrix-compute@MFMA`.  The entry's `label` is the data type (a sparse
-  MFMA row's is its dims' words, `fp16 2:4`); the variant
+  `matrix-compute@MFMA`.  A row's id is spelled from the entry's dims
+  (`labelOf()`: the data type, and a sparse MFMA row's sparsity,
+  `fp16 2:4`); the variant
   and description are constants at a single `beginTest` above the loop.
   Opening it inside the loop instead would close and reopen the test per
   reading, which the CLI renders as a column that widens down the page.  The two stay separate from one
@@ -93,14 +94,14 @@ See `include/common/AGENTS.md` § Test documentation.  ROCm specifics:
   before `beginTest`, so a Radeon shows no MFMA test and an Instinct no WMMA
   one.  `en.isInt` drives the `ops`
   unit override that lets the integer entry share the test.
-- `rocmWidthNote()` (`rocm_peak.h`) covers `float`/`float2`/`float4`,
-  `half` and `int`/`int2`/`int4`.  `half2` is one packed instruction, not a
-  vector, and carries its own note.
-- **`int8_dp`/`dp2`/`dp4`/`dp8` are NOT widths** — one, two, four and eight
-  *independent chains*.  They carry their own notes.
+- `rocmWidthNote()` (`rocm_peak.h`) covers the fp32, fp64 and int32
+  widths `x1`/`x2`/`x4` and fp16's `x1`.  fp16's `x2` is one packed
+  instruction, not a vector, and carries its own note.
+- **The int8 dot product's `x1`/`x2`/`x4`/`x8` are NOT widths** — one, two,
+  four and eight *independent chains*.  They carry their own notes.
 - `gemm@rocBLAS` and `matrix-compute@rocWMMA` are each one test, with the integer reading carrying its own unit.
-- `rocblas.cpp` and `hipblaslt_gemm.cpp` thread a `note` next to `label`
-  through `runTimed` / `runVariant`.
+- `rocblas.cpp` and `hipblaslt_gemm.cpp` thread a `note` next to each
+  row's id (spelled from its dims) through `runTimed` / `runVariant`.
 
 ## Reading dims
 

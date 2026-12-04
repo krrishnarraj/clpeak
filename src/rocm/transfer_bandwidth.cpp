@@ -2,6 +2,7 @@
 
 #include <rocm/rocm_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
 
@@ -23,13 +24,16 @@ int RocmPeak::runTransferBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   const char *d2hNote = "GPU to host.";
   const Dims h2dDims = {{Dim::Direction, dim::Direction::H2d}};
   const Dims d2hDims = {{Dim::Direction, dim::Direction::D2h}};
+  // The test holds `memory: pinned`, so each id is its direction.
+  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
+  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
 
   void *dBuf = nullptr;
   if (hipMalloc(&dBuf, bytes) != hipSuccess)
   {
-    test.skip("h2d_pinned", ResultStatus::Error, "Failed to allocate device buffer", h2dNote,
+    test.skip(h2dId, ResultStatus::Error, "Failed to allocate device buffer", h2dNote,
               h2dDims);
-    test.skip("d2h_pinned", ResultStatus::Error, "Failed to allocate device buffer", d2hNote,
+    test.skip(d2hId, ResultStatus::Error, "Failed to allocate device buffer", d2hNote,
               d2hDims);
     return -1;
   }
@@ -37,9 +41,9 @@ int RocmPeak::runTransferBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   if (hipHostMalloc(&hPinned, bytes) != hipSuccess)
   {
     (void)hipFree(dBuf);
-    test.skip("h2d_pinned", ResultStatus::Error, "Failed to allocate pinned host buffer", h2dNote,
+    test.skip(h2dId, ResultStatus::Error, "Failed to allocate pinned host buffer", h2dNote,
               h2dDims);
-    test.skip("d2h_pinned", ResultStatus::Error, "Failed to allocate pinned host buffer", d2hNote,
+    test.skip(d2hId, ResultStatus::Error, "Failed to allocate pinned host buffer", d2hNote,
               d2hDims);
     return -1;
   }
@@ -102,15 +106,15 @@ int RocmPeak::runTransferBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
 
   float usH2D = timeXfer(true);
   if (usH2D > 0.0f)
-    test.emit("h2d_pinned", (float)bytes / usH2D * 1e6f, h2dNote, h2dDims);
+    test.emit(h2dId, (float)bytes / usH2D * 1e6f, h2dNote, h2dDims);
   else
-    test.skip("h2d_pinned", ResultStatus::Error, "transfer failed", h2dNote, h2dDims);
+    test.skip(h2dId, ResultStatus::Error, "transfer failed", h2dNote, h2dDims);
 
   float usD2H = timeXfer(false);
   if (usD2H > 0.0f)
-    test.emit("d2h_pinned", (float)bytes / usD2H * 1e6f, d2hNote, d2hDims);
+    test.emit(d2hId, (float)bytes / usD2H * 1e6f, d2hNote, d2hDims);
   else
-    test.skip("d2h_pinned", ResultStatus::Error, "transfer failed", d2hNote, d2hDims);
+    test.skip(d2hId, ResultStatus::Error, "transfer failed", d2hNote, d2hDims);
 
   (void)hipHostFree(hPinned);
   (void)hipFree(dBuf);
