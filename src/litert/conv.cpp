@@ -21,6 +21,8 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -55,7 +57,6 @@ uint64_t maxRungBytes() { return xpupeak::memoryBudget(2ull << 30); }
 struct Format
 {
   LitertFormat f;
-  const char *label;
   const char *note;
 };
 
@@ -64,22 +65,21 @@ struct Shape
   int64_t kernel;
   int64_t stride;
   bool depthwise;
-  const char *label;
-  xpupeak::dim::Layer layer;   // the reading's `layer`, beside its label
+  xpupeak::dim::Layer layer;   // the reading's `layer`, which names it
   const char *note;
 };
 
 // A row's first sentence is its shape's words and then its format's.
 const Format kFormats[] = {
-    {LitertFormat::Fp32, "fp32", "full 32-bit precision"},
-    {LitertFormat::Fp16, "fp16", "16-bit weights and arithmetic"},
-    {LitertFormat::Int8Qdq, "int8", "full-integer int8 with per-channel weights"},
+    {LitertFormat::Fp32, "full 32-bit precision"},
+    {LitertFormat::Fp16, "16-bit weights and arithmetic"},
+    {LitertFormat::Int8Qdq, "full-integer int8 with per-channel weights"},
 };
 
 const Shape kShapes[] = {
-    {3, 2, false, "conv3x3s2", xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
-    {1, 1, false, "conv1x1", xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
-    {3, 1, true, "depthwise3x3", xpupeak::dim::Layer::Depthwise3x3, "Depthwise 3x3 (each channel on its own)"},
+    {3, 2, false, xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
+    {1, 1, false, xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
+    {3, 1, true, xpupeak::dim::Layer::Depthwise3x3, "Depthwise 3x3 (each channel on its own)"},
 };
 
 double convFlops(const Shape &v, int64_t spatial)
@@ -165,11 +165,11 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
     {
       if (xpupeak::cancelRequested())
         break;
-      const std::string row = std::string(fmt.label) + "_" + v.label;
       logger::EmitOptions o;
       o.description = std::string(v.note) + ", " + fmt.note + ".";
       o.dims = litertFormatDims(fmt.f, plan);
       o.dims.set({xpupeak::Dim::Layer, v.layer});
+      const std::string row = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Layer});
       if (plan.integerOps)
         o.unit = "ops";
       if (!plan.applies)

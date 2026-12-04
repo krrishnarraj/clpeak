@@ -178,7 +178,7 @@ void main() {
           'int8-dot-product-compute|ops');
       expect(_keyOf(laptop, 'CPU', 'memory-latency', 'DRAM x8'),
           'memory-latency|seconds|in_flight=8|level=dram');
-      expect(_keyOf(laptop, 'CoreML', 'transformer-block.prefill', 'fp16_prefill_s512'),
+      expect(_keyOf(laptop, 'CoreML', 'transformer-block.prefill', 'fp16 s512'),
           'transformer-block|flops|context=512|dtype=fp16|phase=prefill');
 
       expect(_keyOf(desktop, 'CUDA', 'matrix-compute@WMMA / mma.sync', 'nvfp4 2:4'),

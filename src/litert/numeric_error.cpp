@@ -29,6 +29,8 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -515,10 +517,11 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
   {
     if (xpupeak::cancelRequested())
       break;
-    const char *label = litertFormatLabel(v.f);
     const LitertPlan plan = litertPlanFor(v.f, dev.accel);
-    // The gemm row's coordinates: the format this accuracy is the price of.
+    // The gemm row's coordinates and id: the format this accuracy is the
+    // price of.
     const Dims dims = litertFormatDims(v.f, plan);
+    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     // The row reads FULLY_CONNECTED with the GPU's 8-bit kernels disallowed,
     // in the inputs and outputs the format answers right with (resolveIo).
     const LitertForm form = resolveIo(rt, dev, v.f, LitertForm());
@@ -526,7 +529,7 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
     std::string note = v.note;
     if (c.ppm < 0.0 && !c.wrong())
     {
-      test.skip(label, c.status, c.error, note, dims);
+      test.skip(id, c.status, c.error, note, dims);
       continue;
     }
     // One sentence after the format's: an integer format the accelerator
@@ -568,10 +571,10 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
     // it, beside the rate rows it withheld.
     if (c.wrong())
     {
-      test.skip(label, ResultStatus::Error, wrongRowReason(c), note, dims);
+      test.skip(id, ResultStatus::Error, wrongRowReason(c), note, dims);
       continue;
     }
-    test.emit(label, (float)c.ppm, note.c_str(), dims);
+    test.emit(id, (float)c.ppm, note.c_str(), dims);
   }
 
   test.end();

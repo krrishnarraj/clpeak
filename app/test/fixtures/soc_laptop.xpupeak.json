@@ -817,7 +817,7 @@
               "value": 1.06e+13
             },
             {
-              "id": "int8",
+              "id": "int8_qdq",
               "dims": {"dtype": "int8", "quant": "qdq"},
               "status": "unsupported",
               "reason": "int8 activations run faster only on A17 Pro, M4 and later",
@@ -839,12 +839,12 @@
           "description": "2-D convolution through Core ML.",
           "metrics": [
             {
-              "id": "fp16_conv3x3s2",
+              "id": "fp16 conv3x3s2",
               "dims": {"dtype": "fp16", "layer": "conv3x3s2"},
               "value": 7.9e+12
             },
             {
-              "id": "fp16_conv1x1",
+              "id": "fp16 conv1x1",
               "dims": {"dtype": "fp16", "layer": "conv1x1"},
               "value": 8.6e+12
             }
@@ -863,7 +863,7 @@
           "description": "One decoder block over a 512-token prompt.",
           "metrics": [
             {
-              "id": "fp16_prefill_s512",
+              "id": "fp16 s512",
               "dims": {"dtype": "fp16", "phase": "prefill", "context": 512},
               "value": 5.4e+12
             }

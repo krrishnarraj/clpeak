@@ -234,8 +234,8 @@ XpuPeak stops running those.
 
 - **Gate**: `decodeFence()` in `src/litert/block.cpp`.
 - **Withheld**: on the GPU device, `transformer-block.decode`
-  `fp16_composite_kv2048` and `transformer-block.latency`
-  `fp16_composite_decode_kv*`.  Its prefill rows run.
+  `fp16 acc_fp16 kv2048 sdpa` and `transformer-block.latency`
+  `fp16 acc_fp16 decode kv* sdpa`.  Its prefill rows run.
 - **Fault**: the graph reader `CHECK`-fails `CanReadValue(node_input_index)`
   (`object_reader.cc`) on a `STABLEHLO_COMPOSITE` whose operand is a constant
   tensor, which decode's K/V cache is.

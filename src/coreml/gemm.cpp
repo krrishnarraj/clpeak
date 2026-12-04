@@ -57,6 +57,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -185,12 +187,13 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     logger::EmitOptions o;
     o.description = v.note;
     o.dims = coremlWeightDims(v.w);
+    const std::string id = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     if (isInt)
       o.unit = "ops";
 
     if (coremlSpecForWeight(v.w) > spec)
     {
-      test.skip(label, ResultStatus::Unsupported,
+      test.skip(id, ResultStatus::Unsupported,
                 "needs " + coremlOsForSpec(coremlSpecForWeight(v.w)) +
                     " (model specification " + std::to_string(coremlSpecForWeight(v.w)) +
                     "); this OS accepts " + std::to_string(spec),
@@ -208,7 +211,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     {
       const int read = answerCheck(dev, v.w).read;
       XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[read == 1].c_str());
-      test.skip(label, ResultStatus::Error, wrongWhy[read == 1], o);
+      test.skip(id, ResultStatus::Error, wrongWhy[read == 1], o);
       continue;
     }
 
@@ -539,10 +542,10 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                                  !wrongWhy[!bestTransposed].empty()) +
                       ln.offDeviceNote + ln.glueNote + ".";
       o.dims.set({xpupeak::Dim::ProblemSize, bestDim});
-      test.emit(label, (float)best, o);
+      test.emit(id, (float)best, o);
     }
     else
-      test.skip(label, errStatus, firstErr.empty() ? "no size could be measured" : firstErr, o);
+      test.skip(id, errStatus, firstErr.empty() ? "no size could be measured" : firstErr, o);
   }
 
   test.end();

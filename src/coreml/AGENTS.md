@@ -205,16 +205,18 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   off), and the numeric-error row shows what each unit did.
 - **gemm** adds `problem_size`, the layer width it peaked at; the layout
   race's winner stays in the description.
-- **conv**: `dtype` and `layer` beside each table row's label (the file's
-  own `DType` is the table row: qualify `xpupeak::DType`).
+- **conv**: `dtype` and `layer`, which name the row (the file's own
+  `DType` is the table row: qualify `xpupeak::DType`).
 - **The block**: the format's dims, `kv: int8` for `int8_kv`, `phase`,
   `context` (the prompt's tokens or the cache's) and `form` -- `sdpa` where
   the OS has the fused op and the row does not spell attention out,
-  `explicit` otherwise (`pointDims`).
+  `explicit` otherwise (`pointDims`).  `fp16` and `fp16_explicit` name
+  their form (`fp16 s512 sdpa`, `fp16 s512 explicit`); below spec 9 both
+  are `explicit`, and their dims and ids are equal.
 - **The rest**: activation `{op, working_set}`, tensor_bw `{working_set}`,
-  transfer `direction`, dispatch `workload` -- `model_create` for this
-  backend's creation row (ONNX's and LiteRT's `session_create` rows too),
-  and `small_matmul` with the `problem_size` the planner first sent the unit.
+  transfer `direction`, dispatch `workload` -- `model_create` for the
+  creation row, as in ONNX and LiteRT, and `small_matmul` with the
+  `problem_size` the planner first sent the unit.
 - **`revision` is 2** for `gemm` (the sixteen-layer chain),
   `convolution` (the 3x3 at stride 2), `transformer-block.prefill` and
   `transformer-block.latency` (the prompt through a seed), and

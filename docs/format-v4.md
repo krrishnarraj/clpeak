@@ -709,12 +709,12 @@ blocks of 32; Core ML's is `quant: channel`, and LiteRT's, dynamic-range
 quantization, `{dtype: fp32, weights: int8, quant: channel}`); `int4_lut` →
 `{dtype: fp16, weights: int4, quant: lut}`; `int8_qdq` → `{dtype: int8,
 quant: qdq}`; `int16x8` → `{dtype: int16, weights: int8, quant: qdq}`;
-`fp16_acc32` → `{dtype: fp16, acc: fp32}`, against the LiteRT GPU's `fp16`
-`{dtype: fp16, acc: fp16}`; `int8_qdq_conv1x1` → `{dtype: int8, quant: qdq,
-form: conv1x1}`; `int8_kv` →
+the LiteRT GPU's `fp16 acc_fp16` → `{dtype: fp16, acc: fp16}`, against its
+`fp16` with the usual fp32 accumulator; `int8_qdq conv1x1` → `{dtype: int8,
+quant: qdq, form: conv1x1}`; `int8_kv` →
 `{dtype: fp16, kv: int8}`; `float ST` → `{scope: core}`; `fdiv fp64 MT` →
 `{dtype: fp64, op: fdiv}`; `DRAM x8` → `{level: dram, in_flight: 8}`;
-`fp16_decode_kv2048` → `{dtype: fp16, phase: decode, context: 2048}`.
+`fp16 decode kv2048` → `{dtype: fp16, phase: decode, context: 2048}`.
 
 ### Families
 
@@ -1259,7 +1259,7 @@ identity. The defaults matter only for a file edited by hand.
   `memory-latency|seconds|in_flight=8|level=dram|scope=core`.
 - `int8_qdq`, in OPS, `{dtype: int8, quant: qdq}`:
   `gemm|ops|dtype=int8|quant=qdq`.
-- `fp16_decode_kv2048` `{dtype: fp16, phase: decode, context: 2048}`:
+- The decode test's `fp16 kv2048` `{dtype: fp16, phase: decode, context: 2048}`:
   `transformer-block|bytes_per_second|context=2048|dtype=fp16|phase=decode`.
 
 Two readings with one key measured the same thing, whatever backend, device

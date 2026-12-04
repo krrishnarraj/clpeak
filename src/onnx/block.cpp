@@ -29,6 +29,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <chrono>
 #include <map>
@@ -240,6 +242,15 @@ namespace
     d.set({Dim::Context, context});
     d.set({Dim::Form, "explicit"});
     return d;
+  }
+
+  // One reading's id (reading_id.h): its format and context, and its
+  // phase in the test that holds both, the latency one.  Every row spells
+  // attention the same way, so its form tells none apart.
+  std::string pointId(const Dims &d, bool latency)
+  {
+    return latency ? xpupeak::readingId(d, {Dim::Dtype, Dim::Acc, Dim::Phase, Dim::Context})
+                   : xpupeak::readingId(d, {Dim::Dtype, Dim::Acc, Dim::Context});
   }
 
   // Why a variant cannot be sent to this provider at all, or empty.
@@ -901,11 +912,11 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     for (int64_t sseq : promptsFor(vv))
     {
       const std::string prov = prefillProvenance(vv, vvr, sseq);
-      const std::string metric = std::string(vv.label) + "_s" + std::to_string(sseq);
       logger::EmitOptions o;
       o.description = std::string(vv.note) + "  A " + std::to_string(sseq) +
                       "-token prompt" + prov + ".";
       o.dims = pointDims(vv, dim::Phase::Prefill, sseq);
+      const std::string metric = pointId(o.dims, false);
       if (vv.unit)
         o.unit = vv.unit;
       if (!vvr.usable)
@@ -1290,7 +1301,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       if (xpupeak::cancelRequested()) break;
       const Variant &v = kVariants[vi];
       VariantResult &vr = results[vi];
-      const std::string metric = std::string(v.label) + "_kv" + std::to_string(kDecodeKv);
+      const std::string metric = pointId(pointDims(v, dim::Phase::Decode, kDecodeKv), false);
       uint64_t wBytes = weightBytes(v);
       uint64_t kvB = kvBytes(v, kDecodeKv);
       // fp32 tensors on a provider proven to hold them at half width move
@@ -1418,11 +1429,11 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // Prefill latency (s512)
       if (!v.decodeOnly)
       {
-        const std::string metric = std::string(v.label) + "_prefill_s" + std::to_string(kPrefillSeq);
         const std::string note = std::string(v.note) + "  One pass over a " +
                                  std::to_string(kPrefillSeq) + "-token prompt" +
                                  prefillProvenance(v, vr, kPrefillSeq) + ".";
         const Dims dims = pointDims(v, dim::Phase::Prefill, kPrefillSeq);
+        const std::string metric = pointId(dims, true);
         if (!vr.usable && !vr.skipReason.empty()) { test.skip(metric, vr.skipStatus, vr.skipReason, note, dims); }
         else
         {
@@ -1460,10 +1471,10 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // Decode ladder for latency
       for (int64_t kv : contextsFor(v))
       {
-        const std::string metric = std::string(v.label) + "_decode_kv" + std::to_string(kv);
         const std::string note = std::string(v.note) + "  One token with " +
                                  std::to_string(kv) + " tokens of context" + prov + ".";
         const Dims dims = pointDims(v, dim::Phase::Decode, kv);
+        const std::string metric = pointId(dims, true);
         if (!vr.usable && !vr.skipReason.empty()) { test.skip(metric, vr.skipStatus, vr.skipReason, note, dims); continue; }
         // As for the prompt: a context the decode test answered keeps its
         // answer, and only the lengths it does not measure are timed here.

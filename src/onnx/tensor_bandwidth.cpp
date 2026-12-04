@@ -49,6 +49,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -317,6 +319,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // The rung's working set, named as its label is: the weight bytes,
     // whichever width streams them.
     const Dims dims{{xpupeak::Dim::WorkingSet, (uint64_t)s.dim * (uint64_t)s.dim * 2ull}};
+    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::WorkingSet});
     Result r = measure(rt, ep, s.dim, dtype, warmupCount, forceIters,
                        specifiedIters);
     if (r.us <= 0.0)
@@ -330,7 +333,7 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                      ep.providerKey.c_str(), s.label, r.error.c_str());
         break;
       }
-      test.skip(s.label, r.status, r.error.empty() ? "run failed" : r.error,
+      test.skip(id, r.status, r.error.empty() ? "run failed" : r.error,
                 note, dims);
       continue;
     }
@@ -341,14 +344,14 @@ int OnnxPeak::runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // The transfer is lost inside the cost of asking; no honest rate to
       // report, and reporting the raw one would be a submission benchmark
       // wearing a bandwidth label.
-      test.skip(s.label, ResultStatus::Error,
+      test.skip(id, ResultStatus::Error,
                 "too small to measure against this provider's dispatch cost",
                 note, dims);
       continue;
     }
     const double bytes = (double)s.dim * (double)s.dim * 2.0;
     const double bps  = bytes / (netUs * 1.0e-6);
-    test.emit(s.label, (float)bps, note.c_str(), dims);
+    test.emit(id, (float)bps, note.c_str(), dims);
 
     stillFalling = (prevBps <= 0.0) || (bps < prevBps * kFallingRatio);
     prevBps = bps;

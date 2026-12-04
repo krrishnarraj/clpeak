@@ -36,6 +36,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 #include <cstring>
 #include <string>
 #include <vector>
@@ -147,8 +149,11 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   using xpupeak::Dim;
   namespace dim = xpupeak::dim;
   const Dims h2dDims{{Dim::Direction, dim::Direction::H2d}};
+  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
   const Dims rtDims{{Dim::Direction, dim::Direction::Roundtrip}};
+  const std::string rtId = xpupeak::readingId(rtDims, {Dim::Direction});
   const Dims d2hDims{{Dim::Direction, dim::Direction::D2h}};
+  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
   std::string h2dNote = "Host to device: the input-fed matmul less the resident one, at the largest size";
   std::string d2hNote =
       "Device to host: returning the whole result less returning one row of it, at the largest size";
@@ -222,14 +227,14 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   d2hNote += ".";
 
   if (lastH2dBps > 0.0)
-    test.emit("h2d", (float)lastH2dBps, h2dNote.c_str(), h2dDims);
+    test.emit(h2dId, (float)lastH2dBps, h2dNote.c_str(), h2dDims);
   else if (firstRows > 0)
-    test.skip("h2d", ResultStatus::Error,
+    test.skip(h2dId, ResultStatus::Error,
               "handing the input over cost no more than holding it resident, so no copy "
               "could be measured",
               h2dNote, h2dDims);
   else
-    test.skip("h2d", errStatus, firstErr.empty() ? "unsupported" : firstErr, h2dNote, h2dDims);
+    test.skip(h2dId, errStatus, firstErr.empty() ? "unsupported" : firstErr, h2dNote, h2dDims);
 
   if (firstRows > 0 && !xpupeak::cancelRequested())
   {
@@ -240,15 +245,15 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
                  dev.displayName.c_str(), rt.us, firstToDeviceUs, firstResidentUs);
     if (rt.us <= 0.0)
     {
-      test.skip("roundtrip", rt.status, rt.error.empty() ? "run failed" : rt.error, rtNote, rtDims);
-      test.skip("d2h", ResultStatus::Error, "the round trip it is derived from could not be measured", d2hNote, d2hDims);
+      test.skip(rtId, rt.status, rt.error.empty() ? "run failed" : rt.error, rtNote, rtDims);
+      test.skip(d2hId, ResultStatus::Error, "the round trip it is derived from could not be measured", d2hNote, d2hDims);
     }
     else
     {
       if (rt.us > firstResidentUs)
-        test.emit("roundtrip", (float)((double)(inBytes + outBytes) / ((rt.us - firstResidentUs) * 1.0e-6)), rtNote.c_str(), rtDims);
+        test.emit(rtId, (float)((double)(inBytes + outBytes) / ((rt.us - firstResidentUs) * 1.0e-6)), rtNote.c_str(), rtDims);
       else
-        test.skip("roundtrip", ResultStatus::Error,
+        test.skip(rtId, ResultStatus::Error,
                   "moving the tensors cost no more than keeping them resident", rtNote, rtDims);
 
       // Does returning the result copy anything?  Core ML can hand an
@@ -281,20 +286,20 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
           d2hBps = (double)((uint64_t)lastRows * kN * 2) / (d2hLast * 1.0e-6);
       }
       if (copies && d2hBps > 0.0)
-        test.emit("d2h", (float)d2hBps, d2hNote.c_str(), d2hDims);
+        test.emit(d2hId, (float)d2hBps, d2hNote.c_str(), d2hDims);
       else if (!copies)
-        test.skip("d2h", ResultStatus::Unsupported,
+        test.skip(d2hId, ResultStatus::Unsupported,
                   "the result is handed back without a copy -- the time did not grow with its size",
                   d2hNote, d2hDims);
       else
-        test.skip("d2h", ResultStatus::Error,
+        test.skip(d2hId, ResultStatus::Error,
                   "returning the result cost no more than keeping it on device", d2hNote, d2hDims);
     }
   }
   else
   {
-    test.skip("roundtrip", errStatus, firstErr.empty() ? "no usable size" : firstErr, rtNote, rtDims);
-    test.skip("d2h", errStatus, firstErr.empty() ? "no usable size" : firstErr, d2hNote, d2hDims);
+    test.skip(rtId, errStatus, firstErr.empty() ? "no usable size" : firstErr, rtNote, rtDims);
+    test.skip(d2hId, errStatus, firstErr.empty() ? "no usable size" : firstErr, d2hNote, d2hDims);
   }
 
   test.end();

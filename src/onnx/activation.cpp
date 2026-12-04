@@ -48,6 +48,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -486,11 +488,11 @@ int OnnxPeak::runActivation(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const Size &sz = kSizes[si];
       const uint64_t bytes = sz.bytes;
       const int64_t rows = (int64_t)(bytes / ((uint64_t)kCols * es));
-      const std::string metric = std::string(v.label) + "_" + sz.label;
       const std::string note = std::string(v.note) + ", over " +
                                std::to_string(bytes >> 20) +
                                " MB of activations." + widthNote;
       const Dims dims{{xpupeak::Dim::Op, v.op}, {xpupeak::Dim::WorkingSet, bytes}};
+      const std::string metric = xpupeak::readingId(dims, {xpupeak::Dim::Op, xpupeak::Dim::WorkingSet});
 
       if (onnxHeldBytes(ep, bytes, (uint64_t)v.intermediates * bytes) >
           maxHeldBytes())

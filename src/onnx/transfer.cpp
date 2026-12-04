@@ -18,6 +18,8 @@
 #include "onnx_model.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <common/console_mute.h>
 
 #include <chrono>
@@ -258,8 +260,11 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   using xpupeak::Dim;
   namespace dim = xpupeak::dim;
   const Dims h2dDims{{Dim::Direction, dim::Direction::H2d}};
+  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
   const Dims rtDims{{Dim::Direction, dim::Direction::Roundtrip}};
+  const std::string rtId = xpupeak::readingId(rtDims, {Dim::Direction});
   const Dims d2hDims{{Dim::Direction, dim::Direction::D2h}};
+  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
 
   const std::string h2dNote =
       "Host to device: a tensor in, one row of it back.  Reported at the "
@@ -271,11 +276,11 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       "by pointer and no copy takes place";
 
   if (lastBps > 0.0 && transfers)
-    test.emit("h2d", (float)lastBps, h2dNote.c_str(), h2dDims);
+    test.emit(h2dId, (float)lastBps, h2dNote.c_str(), h2dDims);
   else if (lastBps > 0.0)
-    test.skip("h2d", ResultStatus::Unsupported, sharedNote, h2dNote, h2dDims);
+    test.skip(h2dId, ResultStatus::Unsupported, sharedNote, h2dNote, h2dDims);
   else
-    test.skip("h2d", errStatus, firstErr.empty() ? "unsupported" : firstErr,
+    test.skip(h2dId, errStatus, firstErr.empty() ? "unsupported" : firstErr,
               h2dNote, h2dDims);
 
   // ---- Round trip: one measurement, at the smallest rung.
@@ -311,17 +316,17 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
                    ep.providerKey.c_str(),
                    (long long)((rtElems * 2) >> 20), bps);
-      test.emit("roundtrip", (float)bps, rtNote.c_str(), rtDims);
+      test.emit(rtId, (float)bps, rtNote.c_str(), rtDims);
     }
     else
     {
-      test.skip("roundtrip", r.status,
+      test.skip(rtId, r.status,
                 r.error.empty() ? "run failed" : r.error, rtNote, rtDims);
     }
   }
   else
   {
-    test.skip("roundtrip", ResultStatus::Error, "no usable size", rtNote, rtDims);
+    test.skip(rtId, ResultStatus::Error, "no usable size", rtNote, rtDims);
   }
 
   // ---- Trip back, by difference ------------------------------------------
@@ -337,7 +342,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
 
   if (!transfers)
   {
-    test.skip("d2h", ResultStatus::Unsupported, sharedNote, d2hNote, d2hDims);
+    test.skip(d2hId, ResultStatus::Unsupported, sharedNote, d2hNote, d2hDims);
   }
   else
   {
@@ -354,12 +359,12 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     }
 
     if (computeUs > 0.0 && roundUs > computeUs)
-      test.emit("d2h",
+      test.emit(d2hId,
                 (float)((double)rtElems * 2.0 /
                         ((roundUs - computeUs) * 1.0e-6)),
                 d2hNote.c_str(), d2hDims);
     else if (roundUs <= 0.0)
-      test.skip("d2h", ResultStatus::Error,
+      test.skip(d2hId, ResultStatus::Error,
                 "the round trip it is derived from could not be measured",
                 d2hNote, d2hDims);
     else if (computeUs <= 0.0)
@@ -367,13 +372,13 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       // on the CoreML provider because Core ML costs the one-row gather at
       // half the plan and places it on the CPU, which is itself the return
       // journey: the round trip cannot be separated into its halves there.
-      test.skip("d2h", compute.status,
+      test.skip(d2hId, compute.status,
                 "the graph that keeps its result on the device could not be measured, so "
                 "the return trip cannot be separated from the round trip: " +
                     (compute.error.empty() ? std::string("run failed") : compute.error),
                 d2hNote, d2hDims);
     else
-      test.skip("d2h", ResultStatus::Error,
+      test.skip(d2hId, ResultStatus::Error,
                 "returning the result cost no more than keeping it on device",
                 d2hNote, d2hDims);
   }
