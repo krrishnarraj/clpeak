@@ -1,6 +1,7 @@
 #include <opencl/cl_peak.h>
 #include <common/common.h>
 #include <common/form_race.h>
+#include <common/reading_id.h>
 #include <cstdio>
 #include <string>
 
@@ -14,8 +15,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
                            const std::string &buildError,
                            device_info_t &devInfo, benchmark_config_t &cfg,
                            Benchmark which,
-                           const std::string &kernelPrefix, const std::string &typeName,
-                           const std::string &unit, const std::string &description,
+                           const std::string &kernelPrefix, const std::string &unit, const std::string &description,
                            const Dims &dims, unsigned int workPerWI,
                            unsigned int wgsPerCU, size_t elemSize)
 {
@@ -23,18 +23,10 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
   if (!run)
     return 0;
 
-  // Vector width suffixes and display labels
+  // Vector width suffixes
   const int widths[] = {1, 2, 4, 8, 16};
   const char *suffixes[] = {"_v1", "_v2", "_v4", "_v8", "_v16"};
 
-  // Build display names: "float", "float2", ... or "int", "int2", ...
-  std::string labels[5];
-  for (int w = 0; w < 5; w++)
-  {
-    labels[w] = typeName;
-    if (widths[w] > 1)
-      labels[w] += std::to_string(widths[w]);
-  }
   // int8_dp's widths are independent chains, not vectors (see its kernels):
   // its rows are `chains`, as the Vulkan backend's are, and every other
   // family's `width`.
@@ -45,6 +37,10 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
   auto rowDims = [&](int w) -> Dims {
     return {{chains ? Dim::Chains : Dim::Width, widths[w]}};
   };
+  // Each row's id is its dims' words: `x1` ... `x16`.
+  std::string labels[5];
+  for (int w = 0; w < 5; w++)
+    labels[w] = xpupeak::readingId(rowDims(w), {Dim::Width, Dim::Chains});
 
   // Every test routed through here is one kernel at five vector widths, or
   // int8_dp's five chain counts.

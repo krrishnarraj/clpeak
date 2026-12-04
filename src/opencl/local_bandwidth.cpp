@@ -1,4 +1,5 @@
 #include <opencl/cl_peak.h>
+#include <common/reading_id.h>
 
 using xpupeak::Dim;
 
@@ -53,7 +54,10 @@ int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
   auto test = currentDeviceScope->beginTest(spec);
 
   const int widths[] = {1, 2, 4, 8};
-  const char *labels[] = {"float", "float2", "float4", "float8"};
+  // Each width's id is its dims' words (`x4`).
+  std::string labels[4];
+  for (int i = 0; i < 4; i++)
+    labels[i] = xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width});
 
   // CL_DEVICE_LOCAL_MEM_TYPE == CL_GLOBAL: the device has no scratchpad and the
   // runtime carves __local out of ordinary global memory -- every CPU runtime,

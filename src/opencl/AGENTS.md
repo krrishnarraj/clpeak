@@ -72,10 +72,11 @@ See `include/common/AGENTS.md` § Test documentation.  OpenCL specifics:
   which also classifies every test it drives as homogeneous — a "vector
   width" sweep, or int8_dp's "chains in flight" — that is all it ever runs.
 - `clWidthNote()` (`cl_peak.h`) is the shared wording for the
-  `float`/`float2`/…/`float16` readings, used by the compute helper and the
+  `x1`/`x2`/…/`x16` width readings, used by the compute helper and the
   global/local bandwidth tests.
 - `transfer-bandwidth` reports the same two readings as the CUDA/ROCm/oneAPI
-  backends -- `h2d_pinned` / `d2h_pinned` -- so the four are directly
+  backends -- `h2d pinned` / `d2h pinned`, their memory named because a
+  pageable pair may stand in for them -- so the four are directly
   comparable on one machine.
 
 ## Reading dims
@@ -85,11 +86,12 @@ See `include/common/AGENTS.md` § `dims`.  OpenCL specifics:
 - `runComputeTest()` takes the test's `dims` -- its family's data type -- at
   each call in `runAll()`, and gives each reading its `width`, or int8_dp's
   `chains`: its v2..v16 are independent chains (`clChainNote()`), as
-  Vulkan's are.  The integer families are int32, int24 (mad24), int8 and
-  int16; integer-compute's `int8` is an 8-wide int32 vector.
+  Vulkan's are.  Each reading's id is spelled from those (`x1` … `x16`).
+  The integer families are int32, int24 (mad24), int8 and int16;
+  integer-compute's `x8` is an 8-wide int32 vector.
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `direction` and `memory`.  A driver that
-  will not map the pinned buffer gets `h2d_pageable` / `d2h_pageable` rows,
+  will not map the pinned buffer gets `h2d pageable` / `d2h pageable` rows,
   `memory: pageable`.  Latency: `op`, on the skips of a device with no
   profiling queue too.
 - `skipAll()` records no dims, so it stays only where the readings differ in

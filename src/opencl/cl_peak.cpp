@@ -3,6 +3,7 @@
 #include <common/inventory.h>
 #include <common/options.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -451,13 +452,14 @@ int clPeak::runAll()
 
         // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
         // Each family's data type rides on its test; its accumulator is the
-        // family's own (vocabulary.h), so none says one.  Note "int8" below
-        // is an 8-wide int32 vector -- the dims, not the labels, say which.
+        // family's own (vocabulary.h), so none says one.  Each reading is a
+        // vector width (`x8`, an 8-wide vector of the test's type) or, for
+        // int8_dp, a chain count.
         using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
         runComputeTest(queue, prog(Benchmark::ComputeSP),
                        buildError(Benchmark::ComputeSP),
                        devInfo, cfg, Benchmark::ComputeSP,
-                       "compute_sp", "float", "flops",
+                       "compute_sp", "flops",
                        "Peak fp32 arithmetic rate of the device's ALUs, with no memory "
                        "traffic.", {{Dim::Dtype, DType::Fp32}},
                        COMPUTE_FP_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_float));
@@ -465,7 +467,7 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeHP),
                        buildError(Benchmark::ComputeHP),
                        devInfo, cfg, Benchmark::ComputeHP,
-                       "compute_hp", "half", "flops",
+                       "compute_hp", "flops",
                        "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
                        {{Dim::Dtype, DType::Fp16}},
                        COMPUTE_FP_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_half));
@@ -473,7 +475,7 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeDP),
                        buildError(Benchmark::ComputeDP),
                        devInfo, cfg, Benchmark::ComputeDP,
-                       "compute_dp", "double", "flops",
+                       "compute_dp", "flops",
                        "Peak fp64 arithmetic rate.", {{Dim::Dtype, DType::Fp64}},
                        COMPUTE_FP_WORK_PER_WI, cfg.computeDPWgsPerCU, sizeof(cl_double));
 
@@ -481,7 +483,7 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeMP),
                        buildError(Benchmark::ComputeMP),
                        devInfo, cfg, Benchmark::ComputeMP,
-                       "compute_mp", "mp", "flops",
+                       "compute_mp", "flops",
                        "Peak rate of fp16 multiplies accumulated in fp32, "
                        "without the matrix engine.", {{Dim::Dtype, DType::Fp16}},
                        COMPUTE_FP_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_float));
@@ -489,7 +491,7 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeInt),
                        buildError(Benchmark::ComputeInt),
                        devInfo, cfg, Benchmark::ComputeInt,
-                       "compute_integer", "int", "ops",
+                       "compute_integer", "ops",
                        "Peak 32-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int32}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_int));
 
@@ -497,7 +499,7 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeIntFast),
                        buildError(Benchmark::ComputeIntFast),
                        devInfo, cfg, Benchmark::ComputeIntFast,
-                       "compute_intfast", "int", "ops",
+                       "compute_intfast", "ops",
                        "Peak rate of mad24, the integer multiply-add on 24-bit "
                        "operands.", {{Dim::Dtype, DType::Int24}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_int));
@@ -505,14 +507,14 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeChar),
                        buildError(Benchmark::ComputeChar),
                        devInfo, cfg, Benchmark::ComputeChar,
-                       "compute_char", "char", "ops",
+                       "compute_char", "ops",
                        "Peak 8-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int8}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_char));
 
         runComputeTest(queue, prog(Benchmark::ComputeShort),
                        buildError(Benchmark::ComputeShort),
                        devInfo, cfg, Benchmark::ComputeShort,
-                       "compute_short", "short", "ops",
+                       "compute_short", "ops",
                        "Peak 16-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int16}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_short));
 
@@ -520,7 +522,7 @@ int clPeak::runAll()
         runComputeTest(queue, prog(Benchmark::ComputeInt8DP),
                        buildError(Benchmark::ComputeInt8DP),
                        devInfo, cfg, Benchmark::ComputeInt8DP,
-                       "compute_int8_dp", "int8_dp", "ops",
+                       "compute_int8_dp", "ops",
                        "Peak rate of the 4-way int8 dot-product instruction, "
                        "without the matrix engine.", {{Dim::Dtype, DType::Int8}},
                        COMPUTE_INT8_DP_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_int));
@@ -542,12 +544,14 @@ int clPeak::runAll()
           auto test = deviceScope.beginTest(spec);
           // One skip each, not skipAll: `op` is what tells the two apart,
           // and a skipped reading still says which measurement is missing.
-          test.skip("dispatch", ResultStatus::Unsupported, "No profiling queue support",
-                    "Host submit to kernel start, one way.",
-                    {{Dim::Op, dim::Op::Dispatch}});
-          test.skip("roundtrip", ResultStatus::Unsupported, "No profiling queue support",
-                    "Host submit to completion seen by the host.",
-                    {{Dim::Op, dim::Op::Roundtrip}});
+          const Dims dispatchDims = {{Dim::Op, dim::Op::Dispatch}};
+          const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+          test.skip(xpupeak::readingId(dispatchDims, {Dim::Op}), ResultStatus::Unsupported,
+                    "No profiling queue support", "Host submit to kernel start, one way.",
+                    dispatchDims);
+          test.skip(xpupeak::readingId(roundtripDims, {Dim::Op}), ResultStatus::Unsupported,
+                    "No profiling queue support", "Host submit to completion seen by the host.",
+                    roundtripDims);
         }
 
         currentDeviceScope = nullptr;
