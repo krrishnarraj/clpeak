@@ -156,9 +156,9 @@ void main() {
           'single-precision-compute|flops');
       // An ISA is variant too; one core is not the default scope.
       expect(
-          _keyOf(laptop, 'CPU', 'single-precision-compute@NEON', 'float ST'),
+          _keyOf(laptop, 'CPU', 'single-precision-compute@NEON', 'ST'),
           'single-precision-compute|flops|scope=core');
-      expect(_keyOf(laptop, 'CPU', 'single-precision-compute@NEON', 'float MT'),
+      expect(_keyOf(laptop, 'CPU', 'single-precision-compute@NEON', 'MT'),
           'single-precision-compute|flops');
       // A matrix family has no type of its own; fp32 is fp16's usual
       // accumulator, so only an fp16 one is keyed.
@@ -174,7 +174,7 @@ void main() {
       expect(_keyOf(laptop, 'ONNX', 'gemm', 'int8_qdq'),
           'gemm|ops|dtype=int8|quant=qdq');
       expect(
-          _keyOf(laptop, 'CPU', 'int8-dot-product-compute@NEON', 'int8_dp MT'),
+          _keyOf(laptop, 'CPU', 'int8-dot-product-compute@NEON', 'MT'),
           'int8-dot-product-compute|ops');
       expect(_keyOf(laptop, 'CPU', 'memory-latency', 'DRAM x8'),
           'memory-latency|seconds|in_flight=8|level=dram');
@@ -186,7 +186,7 @@ void main() {
       expect(_keyOf(desktop, 'CUDA', 'transfer-bandwidth', 'h2d'),
           'transfer-bandwidth|bytes_per_second|direction=h2d|memory=pinned');
       // Its own family, whose type is int16.
-      expect(_keyOf(desktop, 'CPU', 'int16-dot-product-compute@AVX2', 'int16_dp MT'),
+      expect(_keyOf(desktop, 'CPU', 'int16-dot-product-compute@AVX2', 'MT'),
           'int16-dot-product-compute|ops');
     });
 
@@ -321,7 +321,7 @@ void main() {
       expect(_headline(m, 'cpu0', 'peak-float'),
           (2.3e12, 'CPU', 'gemm@Accelerate', 'fp32'));
       expect(_headline(m, 'cpu0', 'peak-integer'),
-          (3.4e12, 'CPU', 'int8-dot-product-compute@NEON', 'int8_dp MT'));
+          (3.4e12, 'CPU', 'int8-dot-product-compute@NEON', 'MT'));
       expect(_headline(m, 'cpu0', 'peak-memory-bandwidth'),
           (1.18e11, 'CPU', 'global-memory-bandwidth', 'read'));
       // The GPU's: fp16 ALUs on Metal, int32 on OpenCL, and Vulkan's read.
@@ -344,7 +344,7 @@ void main() {
     test('the desktop', () {
       final m = RunMeasures.of(_fixture('desktop_two_packages'));
       expect(_headline(m, 'cpu0', 'peak-float'),
-          (2.05e12, 'CPU', 'single-precision-compute@AVX2+FMA', 'float MT'));
+          (2.05e12, 'CPU', 'single-precision-compute@AVX2+FMA', 'MT'));
       // ONNX Runtime's int8 GEMM beats the CPU backend's own dot products.
       expect(_headline(m, 'cpu0', 'peak-integer'),
           (4.4e12, 'ONNX', 'gemm', 'int8_qdq'));

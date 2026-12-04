@@ -23,8 +23,7 @@ int CpuPeak::runStringScan(benchmark_config_t &cfg)
                        "byte -- what memchr, strlen and every text search do.  The "
                        "data fits in L1 cache, so this is the scanning machinery, "
                        "not memory speed."},
-               "byte_scan", kernelMenu().strscan,
-               "no SIMD byte-scan kernel for this CPU", cfg);
+               kernelMenu().strscan, "no SIMD byte-scan kernel for this CPU", cfg);
   return 0;
 }
 
@@ -34,8 +33,7 @@ int CpuPeak::runUtf8Validate(benchmark_config_t &cfg)
                        "How fast the CPU checks that text is well-formed UTF-8 -- "
                        "the first thing every parser, browser and web server does to "
                        "incoming text.  Also run on L1-resident data."},
-               "utf8", kernelMenu().utf8,
-               "no SIMD table-lookup (PSHUFB/TBL) kernel for this CPU", cfg);
+               kernelMenu().utf8, "no SIMD table-lookup (PSHUFB/TBL) kernel for this CPU", cfg);
   return 0;
 }
 

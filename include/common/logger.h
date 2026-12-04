@@ -220,7 +220,7 @@ public:
 
   struct EmitOptions {
     // What this one reading means, for readers who don't already know the
-    // metric name ("DRAM x8", "float MT").  Authored where the reading is
+    // metric name ("DRAM x8", "fp64 fdiv MT").  Authored where the reading is
     // emitted, so a variant's note sits with the code that measures it.
     std::string description;
 

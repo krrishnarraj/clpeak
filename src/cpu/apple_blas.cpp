@@ -27,6 +27,7 @@
 
 #include <cpu/cpu_peak.h>
 #include <common/common.h>
+#include "compute_common.h"
 
 #include <Accelerate/Accelerate.h>
 
@@ -163,25 +164,34 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
     const char *spNote = "Best 32-bit result over a sweep of matrix sizes; the "
                          "coprocessor is fastest at one particular size.";
     const char *dpNote = "Best 64-bit result over the same size sweep.";
-    // Each reading names its data type, and the size it was best at.
+    // Each reading's dims name its data type, and the size it was best at.  A
+    // sweep's peak is named by its data type alone, since the size it peaked
+    // at is the machine's (`fp32`); the large-N row by its size as well
+    // (`fp32 n8192`).
+    const Dims spDims{{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, sp.peakN}};
+    const Dims dpDims{{Dim::Dtype, DType::Fp64}, {Dim::ProblemSize, dp.peakN}};
+    const Dims spFailed{{Dim::Dtype, DType::Fp32}};
+    const Dims dpFailed{{Dim::Dtype, DType::Fp64}};
     if (sp.peakFlops > 0.0)
-      test.emit("sgemm", (float)sp.peakFlops, spNote,
-                {{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, sp.peakN}});
+      test.emit(cpuReadingId(*this, spDims, {Dim::Dtype}), (float)sp.peakFlops, spNote, spDims);
     else
-      test.skip("sgemm", ResultStatus::Error, "sgemm sweep failed", spNote,
-                {{Dim::Dtype, DType::Fp32}});
+      test.skip(cpuReadingId(*this, spFailed, {Dim::Dtype}), ResultStatus::Error,
+                "sgemm sweep failed", spNote, spFailed);
     // Large-N sustained row only when the 8k size actually ran (RAM-gated).
     if (sp.largestN >= 8192)
-      test.emit("sgemm 8k", (float)sp.largestFlops,
+    {
+      const Dims large{{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, sp.largestN}};
+      test.emit(cpuReadingId(*this, large, {Dim::Dtype, Dim::ProblemSize}),
+                (float)sp.largestFlops,
                 "The 32-bit rate on 8192x8192 matrices -- what large, realistic "
                 "problems actually sustain.",
-                {{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, sp.largestN}});
+                large);
+    }
     if (dp.peakFlops > 0.0)
-      test.emit("dgemm", (float)dp.peakFlops, dpNote,
-                {{Dim::Dtype, DType::Fp64}, {Dim::ProblemSize, dp.peakN}});
+      test.emit(cpuReadingId(*this, dpDims, {Dim::Dtype}), (float)dp.peakFlops, dpNote, dpDims);
     else
-      test.skip("dgemm", ResultStatus::Error, "dgemm sweep failed", dpNote,
-                {{Dim::Dtype, DType::Fp64}});
+      test.skip(cpuReadingId(*this, dpFailed, {Dim::Dtype}), ResultStatus::Error,
+                "dgemm sweep failed", dpNote, dpFailed);
   }
 
   // ---- BNNS matmul: fp16 / bf16 (+ int8 unsupported row) ----
@@ -198,6 +208,11 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
                            "chips with no bf16 hardware the library emulates it, "
                            "and the rate falls accordingly.";
     const char *int8Note = "8-bit whole-number inputs.";
+
+    // Each reading is named by its data type: `fp16`, `bf16`, `int8`.
+    auto idOf = [&](const Dims &d) { return cpuReadingId(*this, d, {Dim::Dtype}); };
+    const Dims fp16Type{{Dim::Dtype, DType::Fp16}};
+    const Dims bf16Type{{Dim::Dtype, DType::Bf16}};
 
     if (__builtin_available(macOS 13.0, iOS 16.0, *))
     {
@@ -236,27 +251,31 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
 
       const SweepResult fp16 = runBnns(BNNSDataTypeFloat16, 2, "bnns fp16");
       if (fp16.peakFlops > 0.0)
-        test.emit("fp16", (float)fp16.peakFlops, fp16Note,
-                  {{Dim::Dtype, DType::Fp16}, {Dim::ProblemSize, fp16.peakN}});
+      {
+        const Dims d{{Dim::Dtype, DType::Fp16}, {Dim::ProblemSize, fp16.peakN}};
+        test.emit(idOf(d), (float)fp16.peakFlops, fp16Note, d);
+      }
       else
-        test.skip("fp16", ResultStatus::Unsupported, "BNNSMatMul rejected fp16 operands",
-                  fp16Note, {{Dim::Dtype, DType::Fp16}});
+        test.skip(idOf(fp16Type), ResultStatus::Unsupported, "BNNSMatMul rejected fp16 operands",
+                  fp16Note, fp16Type);
 
       const SweepResult bf16 = runBnns(BNNSDataTypeBFloat16, 2, "bnns bf16");
       if (bf16.peakFlops > 0.0)
-        test.emit("bf16", (float)bf16.peakFlops, bf16Note,
-                  {{Dim::Dtype, DType::Bf16}, {Dim::ProblemSize, bf16.peakN}});
+      {
+        const Dims d{{Dim::Dtype, DType::Bf16}, {Dim::ProblemSize, bf16.peakN}};
+        test.emit(idOf(d), (float)bf16.peakFlops, bf16Note, d);
+      }
       else
-        test.skip("bf16", ResultStatus::Unsupported, "BNNSMatMul rejected bf16 operands",
-                  bf16Note, {{Dim::Dtype, DType::Bf16}});
+        test.skip(idOf(bf16Type), ResultStatus::Unsupported, "BNNSMatMul rejected bf16 operands",
+                  bf16Note, bf16Type);
 #pragma clang diagnostic pop
     }
     else
     {
-      test.skip("fp16", ResultStatus::Unsupported,
-                "BNNSMatMul needs macOS 13 / iOS 16", fp16Note, {{Dim::Dtype, DType::Fp16}});
-      test.skip("bf16", ResultStatus::Unsupported,
-                "BNNSMatMul needs macOS 13 / iOS 16", bf16Note, {{Dim::Dtype, DType::Bf16}});
+      test.skip(idOf(fp16Type), ResultStatus::Unsupported,
+                "BNNSMatMul needs macOS 13 / iOS 16", fp16Note, fp16Type);
+      test.skip(idOf(bf16Type), ResultStatus::Unsupported,
+                "BNNSMatMul needs macOS 13 / iOS 16", bf16Note, bf16Type);
     }
 
     // In the ops it would have been measured in, not the test's flops.
@@ -264,7 +283,7 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
     int8Opts.description = int8Note;
     int8Opts.unit        = "ops";
     int8Opts.dims        = {{Dim::Dtype, DType::Int8}};
-    test.skip("int8", ResultStatus::Unsupported,
+    test.skip(idOf(int8Opts.dims), ResultStatus::Unsupported,
               "BNNS exposes no int8 GEMM (quantized inference layers only)", int8Opts);
   }
 

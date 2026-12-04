@@ -132,8 +132,8 @@ Abbreviated; the values are illustrative.
           "dims": {"isa": "neon", "simd_bits": 128},
           "…": "…",
           "metrics": [
-            { "id": "float ST", "dims": {"scope": "core"}, "value": 1.03e11 },
-            { "id": "float MT", "value": 8.6e11 }
+            { "id": "ST", "dims": {"scope": "core"}, "value": 1.03e11 },
+            { "id": "MT", "value": 8.6e11 }
           ]
         }
       ]
@@ -713,7 +713,7 @@ quant: qdq}`; `int16x8` → `{dtype: int16, weights: int8, quant: qdq}`;
 `fp16_acc32` → `{dtype: fp16, acc: fp32}`, against the LiteRT GPU's `fp16`
 `{dtype: fp16, acc: fp16}`; `int8_qdq_conv1x1` → `{dtype: int8, quant: qdq,
 form: conv1x1}`; `int8_kv` →
-`{dtype: fp16, kv: int8}`; `float ST` → `{scope: core}`; `fdiv fp64 MT` →
+`{dtype: fp16, kv: int8}`; `ST` → `{scope: core}`; `fp64 fdiv MT` →
 `{dtype: fp64, op: fdiv}`; `DRAM x8` → `{level: dram, in_flight: 8}`;
 `fp16_decode_kv2048` → `{dtype: fp16, phase: decode, context: 2048}`.
 
@@ -1249,8 +1249,8 @@ identity. The defaults matter only for a file edited by hand.
 - `fp8_e4m3 2:4` `{dtype: fp8_e4m3, sparsity: "2:4"}`:
   `matrix-compute|flops|dtype=fp8_e4m3|sparsity=2:4`.
 - The CPU's `single-precision-compute@NEON`, whose test has `{isa: neon,
-  simd_bits: 128}` (fp32 is its family's): `float ST` `{scope: core}` is
-  `single-precision-compute|flops|scope=core`, and `float MT` is
+  simd_bits: 128}` (fp32 is its family's): `ST` `{scope: core}` is
+  `single-precision-compute|flops|scope=core`, and `MT` is
   `single-precision-compute|flops`. The ISA is variant, so a CPU's NEON and
   SVE variants reach the same keys, and the better is the CPU's.
 - Mixed precision's `x1` `{width: 1}`: `mixed-precision-compute|flops` (its

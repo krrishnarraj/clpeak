@@ -55,7 +55,7 @@ List<String> _run({bool leftScreen = false}) => [
       _entry(0.2, '  Device 0: Qualcomm CPU (part 0x002)'),
       _entry(1.0, '    Integer divide compute',
           test: 'integer-divide-compute'),
-      _entry(4.0, '      u64 ST : 899 MOPS', test: 'integer-divide-compute'),
+      _entry(4.0, '      ST : 899 MOPS', test: 'integer-divide-compute'),
       if (leftScreen)
         _entry(5.0,
             'the app left the screen: the run holds at its next reading until '
@@ -104,7 +104,7 @@ Map<String, dynamic> _checkpoint({String version = _version}) => {
               'quantity': 'ops',
               'unit': 'OPS',
               'metrics': [
-                {'id': 'u64 ST', 'value': 899000000.0},
+                {'id': 'ST', 'value': 899000000.0},
               ],
             },
           ],

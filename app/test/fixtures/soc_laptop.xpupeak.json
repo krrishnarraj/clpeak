@@ -599,12 +599,12 @@
           "description": "Peak fp32 FMA throughput.",
           "metrics": [
             {
-              "id": "float ST",
+              "id": "ST",
               "dims": {"scope": "core"},
               "value": 1.03e+11
             },
             {
-              "id": "float MT",
+              "id": "MT",
               "value": 8.6e+11
             }
           ]
@@ -624,12 +624,12 @@
           "description": "Peak fp64 FMA throughput.",
           "metrics": [
             {
-              "id": "double ST",
+              "id": "ST",
               "dims": {"scope": "core"},
               "value": 5.15e+10
             },
             {
-              "id": "double MT",
+              "id": "MT",
               "value": 4.3e+11
             }
           ]
@@ -649,12 +649,12 @@
           "description": "Packed int8 dot products (SDOT).",
           "metrics": [
             {
-              "id": "int8_dp ST",
+              "id": "ST",
               "dims": {"dtype": "int8", "scope": "core"},
               "value": 4.1e+11
             },
             {
-              "id": "int8_dp MT",
+              "id": "MT",
               "dims": {"dtype": "int8"},
               "value": 3.4e+12
             }
@@ -772,12 +772,12 @@
           "description": "AES-128 in CTR mode through the AES instructions.",
           "metrics": [
             {
-              "id": "aes128 ST",
+              "id": "ST",
               "dims": {"scope": "core"},
               "value": 6.9e+09
             },
             {
-              "id": "aes128 MT",
+              "id": "MT",
               "value": 4.8e+10
             }
           ]

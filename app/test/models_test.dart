@@ -274,7 +274,7 @@ void main() {
         'backend': 'CPU',
         'test': 'single-precision-compute',
         'variant': 'AVX2+FMA',
-        'metric': 'float MT',
+        'metric': 'MT',
         'value': 900.0,
       });
       expect((e as MetricEvent).testKey, 'single-precision-compute@AVX2+FMA');
@@ -474,7 +474,7 @@ void main() {
             id: 'DRAM x8',
             value: 16.15,
             description: 'Eight independent chases at once.'),
-        MetricResult(id: 'TLB miss', value: 16.28),
+        MetricResult(id: 'page_stride', value: 16.28),
       ]);
 
       expect(t.hasInfo, isTrue);
@@ -613,7 +613,7 @@ void main() {
                 'description': 'Peak arithmetic speed.',
                 'metrics': [
                   {
-                    'id': 'float ST',
+                    'id': 'ST',
                     'value': 251.0,
                     'description': 'One core.'
                   },
