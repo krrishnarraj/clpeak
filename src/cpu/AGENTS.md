@@ -2,10 +2,11 @@
 
 `CpuPeak`: a plain-C++ / `std::thread` backend that benchmarks the host CPU.
 No external dependencies (only a threading library). Built as the `peak_cpu`
-static library with aggressive flags (`-O3 -ffast-math`; `/O2 /fp:fast` on
-MSVC) so the kernels reach CPU peak. The compute/read kernels are compiled once
-**per feature TU** (each with its own `-m`/`-arch` flags) and selected at
-runtime — see the ISA strategy below.
+static library at `-O3` (`/O2` on MSVC). The compute/read kernels are compiled
+once **per feature TU** (each with its own `-m`/`-arch` flags, and with
+`-ffast-math` / `/fp:fast` so they reach CPU peak -- only the TUs, never the
+rest of the library, whose `std::isfinite()` checks it would fold away) and
+selected at runtime — see the ISA strategy below.
 
 The CPU is modelled as a single device (index 0). The GPU mental model maps
 across: SIMD lane ↔ work-item, thread/core ↔ work-group, cache hierarchy ↔

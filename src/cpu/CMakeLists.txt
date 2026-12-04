@@ -86,21 +86,28 @@ else()
     set(_xpupeak_gnuflag "")
 endif()
 
-# ISA-neutral optimization (FMA contraction etc.) for everything in the backend.
+# Optimization flags, in two sets.  XPUPEAK_CPU_OPT goes on everything in the
+# backend: GCC/clang keep -O3 (a step above the default -O2).  XPUPEAK_CPU_FAST_MATH
+# (-ffast-math, /fp:fast) goes on the per-ISA feature TUs only, which hold the
+# compute kernels that need it.  It stays out of peak_cpu, the orchestration
+# code: fast-math implies finite-math-only, which folds the std::isfinite() in
+# json_writer.h to true -- a NaN or infinity would be written as a number, not
+# null -- and draws -Wnan-infinity-disabled.  The TUs include none of that.
 # For MSVC, /O2 is intentionally omitted here: CMake injects it automatically via
 # CMAKE_CXX_FLAGS_RELEASE for Release builds, and adding it explicitly would
 # conflict with /RTC1 (runtime checks) that MSVC's Debug config injects -- the
-# two flags are mutually exclusive.  Only /fp:fast needs explicit addition since
-# CMake never sets it on its own.  GCC/clang keep -O3 (a step above the default
-# -O2) plus -ffast-math.
+# two flags are mutually exclusive.  /fp:fast needs explicit addition since
+# CMake never sets it on its own.
 if(MSVC)
-    set(XPUPEAK_CPU_OPT /fp:fast)
+    set(XPUPEAK_CPU_OPT "")
     if(NOT _xpupeak_real_msvc)
         # clang-cl: lift CMake's /O2 (-O2) to -O3 like the GNU-driver builds.
         list(APPEND XPUPEAK_CPU_OPT /clang:-O3)
     endif()
+    set(XPUPEAK_CPU_FAST_MATH /fp:fast)
 else()
-    set(XPUPEAK_CPU_OPT -O3 -ffast-math)
+    set(XPUPEAK_CPU_OPT -O3)
+    set(XPUPEAK_CPU_FAST_MATH -ffast-math)
 endif()
 target_compile_options(peak_cpu PRIVATE ${XPUPEAK_CPU_OPT})
 
@@ -146,7 +153,7 @@ function(xpupeak_add_isa_tu tag)
     target_include_directories(${_t} PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/../../include ${CMAKE_CURRENT_LIST_DIR})
     target_compile_definitions(${_t} PRIVATE ENABLE_CPU XPUPEAK_ISA_TAG=${tag} ${XPUPEAK_CPU_TU_DEFS})
-    target_compile_options(${_t} PRIVATE ${XPUPEAK_CPU_OPT} ${XPUPEAK_CPU_NO_LTO} ${ARGN})
+    target_compile_options(${_t} PRIVATE ${XPUPEAK_CPU_OPT} ${XPUPEAK_CPU_FAST_MATH} ${XPUPEAK_CPU_NO_LTO} ${ARGN})
     set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     target_link_libraries(peak_cpu PRIVATE ${_t})
     target_compile_definitions(peak_cpu PRIVATE XPUPEAK_TU_${tag}=1)
