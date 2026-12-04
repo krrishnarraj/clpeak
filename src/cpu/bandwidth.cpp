@@ -55,21 +55,24 @@ static inline uint64_t readBufferChecksum(const float *p, size_t M, uint64_t ite
 }
 
 // ---------------------------------------------------------------------------
-// Cache bandwidth: read-only streaming.  1T uses one resident working set.
-// MT keeps private levels resident per thread, but splits shared levels across
-// all threads so the aggregate working set remains inside the target cache.
+// Cache bandwidth: streaming reads out of every level, then writes into and
+// copies within L1, all one test.  1T uses one resident working set.  MT keeps
+// private levels resident per thread, but splits shared levels across all
+// threads so the aggregate working set remains inside the target cache.
 // ---------------------------------------------------------------------------
 int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 {
   logger::TestSpec spec{"bps",
                         "How many bytes per second the CPU can read out of each "
                         "cache, from the tiny fast one next to the core to the big "
-                        "slow one shared by all of them.  Each reading uses a working "
-                        "set sized to stay inside the cache it names.",
-                        TestShape::Heterogeneous, "cache level"};
-  // Every reading reads; each names its level, and a single-thread one its
+                        "slow one shared by all of them, and write into and copy "
+                        "within the nearest one.  Each reading uses a working set "
+                        "sized to stay inside the cache it names.  Cores have fewer "
+                        "paths out to memory than in, so a write usually lands below "
+                        "the matching read.",
+                        TestShape::Heterogeneous, "cache level, operation"};
+  // Every reading names its operation and level, and a single-thread one its
   // scope.
-  spec.dims = {{Dim::Op, dim::Op::Read}};
   auto test = currentDeviceScope->beginTest(spec);
 
   const int maxT = pool->maxThreads();
@@ -202,8 +205,9 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   for (int i = 0; i < 3; i++)
   {
     const Level &lvl = levels[i];
-    const Dims stDims{{Dim::Level, lvl.where}, {Dim::Scope, dim::Scope::Core}};
-    const Dims mtDims{{Dim::Level, lvl.where}};
+    const Dims stDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read},
+                      {Dim::Scope, dim::Scope::Core}};
+    const Dims mtDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}};
     if (gap[i])
     {
       test.skip(std::string(lvl.name) + " ST", ResultStatus::Unsupported, gap[i], lvl.stNote,
@@ -253,11 +257,6 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     keep ^= s;
   (void)keep;
 
-  // Close the read test BEFORE opening the write/copy one: LoggerText buffers
-  // metric rows until TestEnd, and a nested TestBegin clears that buffer --
-  // overlapping TestScopes silently drop the first test's rows.
-  test.end();
-
   // ---- L1 write / copy: the store-port side of the story ------------------
   // The read rows above measure the load ports; write and copy expose the
   // store-port width and the load:store split (e.g. NVIDIA Olympus is 4 load
@@ -266,16 +265,6 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   // libc memset/memcpy: those switch to non-temporal stores above a size
   // threshold and would bypass the very cache under test.
   {
-    logger::TestSpec wspec{"bps",
-                           "How many bytes per second a core can write into its "
-                           "nearest cache, and copy within it.  Cores have fewer "
-                           "paths out to memory than in, so writing usually lands "
-                           "below the matching read row.",
-                           TestShape::Heterogeneous, "operation"};
-    // The same family as the read test above, with no variant to tell it
-    // apart: this open reopens that test, which keeps its own header.  So
-    // every reading names its level itself rather than through the test.
-    auto wtest = currentDeviceScope->beginTest(wspec);
     const char *wStNote = "One thread storing new values into its own L1.";
     const char *wMtNote = "Every core storing into its own L1 at the same time.";
     const char *cStNote = "One thread copying inside L1 -- one read plus one write "
@@ -290,10 +279,10 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 
     if (gap[0])
     {
-      wtest.skip("write ST", ResultStatus::Unsupported, gap[0], wStNote, wSt);
-      wtest.skip("write MT", ResultStatus::Unsupported, gap[0], wMtNote, wMt);
-      wtest.skip("copy ST", ResultStatus::Unsupported, gap[0], cStNote, cSt);
-      wtest.skip("copy MT", ResultStatus::Unsupported, gap[0], cMtNote, cMt);
+      test.skip("write ST", ResultStatus::Unsupported, gap[0], wStNote, wSt);
+      test.skip("write MT", ResultStatus::Unsupported, gap[0], wMtNote, wMt);
+      test.skip("copy ST", ResultStatus::Unsupported, gap[0], cStNote, cSt);
+      test.skip("copy MT", ResultStatus::Unsupported, gap[0], cMtNote, cMt);
       return 0;
     }
 
@@ -339,25 +328,25 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     double ps1  = runWorkload(1, writeBody(wFloatsST), cfg.targetTimeUs, forced);
     double bpsN = runWorkload(maxT, writeBody(wFloats), cfg.targetTimeUs, forced, &wBytes);
     if (ps1 > 0)
-      wtest.emit("write ST", (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote, wSt);
+      test.emit("write ST", (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote, wSt);
     else
-      wtest.skip("write ST", ResultStatus::Error, "write failed", wStNote, wSt);
+      test.skip("write ST", ResultStatus::Error, "write failed", wStNote, wSt);
     if (bpsN > 0)
-      wtest.emit("write MT", (float)bpsN, wMtNote, wMt);
+      test.emit("write MT", (float)bpsN, wMtNote, wMt);
     else
-      wtest.skip("write MT", ResultStatus::Error, "write failed", wMtNote, wMt);
+      test.skip("write MT", ResultStatus::Error, "write failed", wMtNote, wMt);
 
     ps1  = runWorkload(1, copyBody(wFloatsST), cfg.targetTimeUs, forced);
     bpsN = runWorkload(maxT, copyBody(wFloats), cfg.targetTimeUs, forced, &cBytes);
     if (ps1 > 0)
-      wtest.emit("copy ST", (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote,
-                 cSt);
+      test.emit("copy ST", (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote,
+                cSt);
     else
-      wtest.skip("copy ST", ResultStatus::Error, "copy failed", cStNote, cSt);
+      test.skip("copy ST", ResultStatus::Error, "copy failed", cStNote, cSt);
     if (bpsN > 0)
-      wtest.emit("copy MT", (float)bpsN, cMtNote, cMt);
+      test.emit("copy MT", (float)bpsN, cMtNote, cMt);
     else
-      wtest.skip("copy MT", ResultStatus::Error, "copy failed", cMtNote, cMt);
+      test.skip("copy MT", ResultStatus::Error, "copy failed", cMtNote, cMt);
   }
   return 0;
 }
