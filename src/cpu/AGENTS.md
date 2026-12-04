@@ -54,15 +54,15 @@ local memory, DRAM ↔ global memory.
 | `cpu_tu_registry.h` | `XPUPEAK_TU_REGISTRY(X)` X-macro: the single list of feature-TU tags, driving the accessor declarations in `cpu_dispatch.cpp` |
 | `cpu_kernels_tu.cpp` | Thin TU (`#include cpu_kernels_impl.h` + export `xpupeak_table_<tag>()`), compiled once per ISA by `CMakeLists.txt` |
 | `cpu_dispatch.cpp` | Runtime feature probe (x86 CPUID+XGETBV / ARM HWCAP / Apple sysctl / Windows-ARM64 registry), the `kernels()` merge, and `kernelMenu()` with its canonical per-slot ISA labels -- each push names its ISA as an `IsaTag`, label plus `isa` and `simd_bits` -- reaching each TU through `TU(tag)` (an empty table when CMake didn't build it) |
-| `compute_common.h` | `emitCompute()` — runs a chain `ST` and `MT`, emits both, racing a variant's spellings in each reading when it has several and naming the winner in the note; `emitVariants()` — every ISA variant of one `kernelMenu()` slot as its own test, told apart by `variant`; `emitFamily()` — several slots as one test per ISA; `unsupportedReason()` — a skip blames the CPU only when the CPU lacks the feature, else names the build, OS or XpuPeak gap. The `ST`/`MT` reading notes are authored ONCE here — never repeat them at a call site. `emitVariants` also sets the shape (homogeneous: the MT reading is the chip's real peak for that kernel), so call sites do not. The runners author the dims every compute test shares: the ISA's on each test (`setIsaDims`), `scope: core` on each ST reading, `form` on a race's winner; a family row adds its own (`FamilyRow::dims`), and `withDims()` puts a test's on its spec |
+| `compute_common.h` | `cpuReadingId()` — a reading's id, spelled by `readingId()` (see *Metrics*); `emitCompute()` — runs a chain `ST` and `MT`, emits both, racing a variant's spellings in each reading when it has several and naming the winner in the note; `emitVariants()` — every ISA variant of one `kernelMenu()` slot as its own test, told apart by `variant`; `emitFamily()` — several slots as one test per ISA; `unsupportedReason()` — a skip blames the CPU only when the CPU lacks the feature, else names the build, OS or XpuPeak gap. The `ST`/`MT` reading notes are authored ONCE here — never repeat them at a call site. `emitVariants` also sets the shape (homogeneous: the MT reading is the chip's real peak for that kernel), so call sites do not. The runners author the dims every compute test shares: the ISA's on each test (`setIsaDims`), `scope: core` on each ST reading, `form` on a race's winner; a family row adds its own (`FamilyRow::dims`), and `withDims()` puts a test's on its spec |
 | `compute_float.cpp` | `runComputeSP/DP/HP/BF16/MP/FP8DP/DivSqrt` (fp8 dot is arm64-only) |
 | `compute_int.cpp` | `runComputeInt32`/`Int8DP`/`Int16DP` (int16 is x86-only) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
 | `crypto.cpp` | `runCryptoAes/Sha256/Sha512/Crc32c` — `Category::Crypto` in GB/s, own `--crypto` flag |
 | `string.cpp` | `runStringScan` / `runUtf8Validate` — `Category::String` in GB/s, own `--string` flag |
 | `cpu_matrix.cpp` | `runCpuMatrix` — AMX / SMMLA / BFMMLA / SME under `Benchmark::MatrixCompute` (`--matrix-compute`) |
 | `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep + `BNNSMatMul` fp16/bf16. **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally |
-| `bandwidth.cpp` | `runDramBandwidth` (STREAM read/copy/triad) + `runCacheBandwidth` (one `cache-bandwidth` test: per-level read, ST+MT, and the L1 write/copy rows that expose the store-port width, each reading naming its `op` and `level`; `mtSlices` sizes each MT thread for its own core) |
-| `latency.cpp` | `runMemoryLatency` — random pointer-chase per cache level, plus the `DRAM linear`, MLP (`DRAM x8`/`x32`) and TLB-miss rows |
+| `bandwidth.cpp` | `runDramBandwidth` (STREAM read/copy/triad) + `runCacheBandwidth` (one `cache-bandwidth` test: per-level read, ST+MT, and the L1 write/copy rows that expose the store-port width, each reading naming its `op` and `level` (`read L2 MT`, `write L1 ST`); `mtSlices` sizes each MT thread for its own core) |
+| `latency.cpp` | `runMemoryLatency` — random pointer-chase per cache level, plus the `DRAM linear`, MLP (`DRAM x8`/`x32`) and TLB-miss (`page_stride`) rows |
 | `microarch.cpp` | `runAtomics`, `runBranchPenalty`, `runStoreForward` (seconds-per-op cost probes) and `runSmtScaling` (flops at 1 thread/core vs all logical threads, for the full fp32 chain and its one-accumulator `fp32lat` twin, paired by ISA label) |
 
 ## Build
@@ -233,11 +233,24 @@ target file's comments before changing a kernel.
 
 Compute and cache-bandwidth tests emit an `ST` (one thread, pinned to the
 fastest core) and an `MT` (one thread per usable logical core) variant —
-labelled `ST`/`MT` rather than literal thread counts, so results compare across
+named `ST`/`MT` rather than literal thread counts, so results compare across
 machines with different core counts. `MT` is what the cores do together: the
 threads claim work from a shared counter, so a fast core does more of it, and
 the clock stops when the counter runs dry (`runWorkload`). DRAM bandwidth emits
 `read`/`copy`/`triad`; memory latency is `ST` only.
+
+A reading's id is spelled from its dims, never typed beside them:
+`cpuReadingId()` (`compute_common.h`) hands `readingId()`
+(`include/common/reading_id.h`) the keys that tell a test's readings apart,
+the same on every machine, and the scope at both its values. One kernel's
+pair is `ST` and `MT`; divide/sqrt names `{dtype, op}` (`fp64 fdiv MT`), the
+matrix engine and the libraries `{dtype}` (`bf16 ST`, `fp32`, and
+Accelerate's large-N `fp32 n8192`), cache bandwidth `{op, level}` (`read L1
+ST`), memory latency `{level, pattern, in_flight}` (`DRAM x8`,
+`page_stride`). A test whose kernel the host lacks holds one skip, named by
+its format (`bf16`) or, with none, its family (`aes`). The
+micro-architecture rows keep their words, which no dim spells
+(`uncontended ST`, `predicted`, `st->ld ST`, `1T/core 1 chain`).
 
 Crypto and string tests report B/s with unit `bps` and their category passed
 explicitly in the `TestSpec`. The divide/sqrt rows are flops counting one op
@@ -261,7 +274,8 @@ portable C++ only measures loop overhead) and a **carry-less multiply**
 - If you add a new ISA capability gate → set it in `cpu_device.cpp::detectIsa()`
   and document it under `cpu_device_info_t`.
 - If you add a menu push → give it an `IsaTag` (label, `isa`, width); a test
-  or a reading → author its dims, and `scope: core` where one thread ran it.
+  or a reading → author its dims, and `scope: core` where one thread ran it,
+  and spell its id from them (`cpuReadingId()`).
 - If the probe gains a feature bit → append its word to `xpupeak::CpuFeature`
   (`include/common/vocabulary.h`, `src/common/vocabulary.cpp` and the spec's
   table, in a commit of its own) and to `commonFacts()`'s list.

@@ -734,12 +734,12 @@
           "description": "Peak fp32 FMA throughput.",
           "metrics": [
             {
-              "id": "float ST",
+              "id": "ST",
               "dims": {"scope": "core"},
               "value": 1.37e+11
             },
             {
-              "id": "float MT",
+              "id": "MT",
               "value": 2.05e+12
             }
           ]
@@ -759,12 +759,12 @@
           "description": "Peak fp32 FMA throughput.",
           "metrics": [
             {
-              "id": "float ST",
+              "id": "ST",
               "dims": {"scope": "core"},
               "value": 3.4e+10
             },
             {
-              "id": "float MT",
+              "id": "MT",
               "value": 5.2e+11
             }
           ]
@@ -784,7 +784,7 @@
           "description": "Peak fp64 FMA throughput.",
           "metrics": [
             {
-              "id": "double MT",
+              "id": "MT",
               "value": 1.02e+12
             }
           ]
@@ -804,12 +804,12 @@
           "description": "Packed 8-bit integer dot products (VPMADDUBSW).",
           "metrics": [
             {
-              "id": "int8_dp ST",
+              "id": "ST",
               "dims": {"dtype": "int8", "scope": "core"},
               "value": 2.6e+11
             },
             {
-              "id": "int8_dp MT",
+              "id": "MT",
               "dims": {"dtype": "int8"},
               "value": 3.9e+12
             }
@@ -830,7 +830,7 @@
           "description": "Packed 16-bit integer dot products (VPMADDWD).",
           "metrics": [
             {
-              "id": "int16_dp MT",
+              "id": "MT",
               "dims": {"dtype": "int16"},
               "value": 1.95e+12
             }
@@ -908,7 +908,7 @@
           "description": "SHA-256 compression through the SHA extensions.",
           "metrics": [
             {
-              "id": "sha256 MT",
+              "id": "MT",
               "value": 3.1e+10
             }
           ]

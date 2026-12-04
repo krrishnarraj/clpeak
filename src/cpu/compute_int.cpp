@@ -14,7 +14,7 @@ int CpuPeak::runComputeInt32(benchmark_config_t &cfg)
                                 "Peak speed on 32-bit whole numbers -- the arithmetic behind "
                                 "array indexing, hashing, compression and address math."},
                                {{Dim::Dtype, DType::Int32}}),
-               "int", kernelMenu().int32, "no SIMD int32 path for this CPU", cfg);
+               kernelMenu().int32, "no SIMD int32 path for this CPU", cfg);
   return 0;
 }
 
@@ -32,8 +32,7 @@ namespace {
 std::vector<FamilyRow> int8DotRows()
 {
   return {
-      { "int8_dp",
-        "Four 8-bit products summed in one instruction -- the workhorse of "
+      { "Four 8-bit products summed in one instruction -- the workhorse of "
         "quantized (compressed) neural networks running on the CPU.",
         "no int8 dot instruction on this CPU",
         &xpupeak_cpu::kernelMenu().int8dp, nullptr,
@@ -48,8 +47,7 @@ std::vector<FamilyRow> int16DotRows()
   // VPDPWSSD is in every VNNI CPU since Cascade Lake; AVX-VNNI-INT16 adds the
   // mixed-sign forms on Diamond Rapids / Nova Lake.
   rows.push_back(
-      { "int16_dp",
-        "Two 16-bit products summed in one instruction -- the wider cousin, "
+      { "Two 16-bit products summed in one instruction -- the wider cousin, "
         "for work where 8 bits loses too much accuracy.",
         "no int16 dot instruction on this CPU",
         &xpupeak_cpu::kernelMenu().int16dp, nullptr,
@@ -73,7 +71,7 @@ const logger::TestSpec kInt16DotSpec = {"ops",
 
 int CpuPeak::runComputeInt8DP(benchmark_config_t &cfg)
 {
-  emitFamily(*this, kInt8DotSpec, int8DotRows(), cfg);
+  emitFamily(*this, kInt8DotSpec, int8DotRows(), {}, cfg);
   return 0;
 }
 
@@ -81,7 +79,7 @@ int CpuPeak::runComputeInt16DP(benchmark_config_t &cfg)
 {
   const std::vector<FamilyRow> rows = int16DotRows();
   if (!rows.empty())
-    emitFamily(*this, kInt16DotSpec, rows, cfg);
+    emitFamily(*this, kInt16DotSpec, rows, {}, cfg);
   return 0;
 }
 
@@ -104,10 +102,10 @@ int CpuPeak::runComputeIntDiv(benchmark_config_t &cfg)
                {Dim::SimdBits, 8 * (int)sizeof(void *)}};
   auto test = currentDeviceScope->beginTest(spec);
   if (v.fn)
-    emitCompute(*this, test, "u64", v, cfg);
+    emitCompute(*this, test, {}, v, cfg);
   else
-    test.skip("u64 ST", ResultStatus::Unsupported, "no integer divide kernel", "",
-              {{Dim::Scope, dim::Scope::Core}});
+    test.skip(cpuReadingId(*this, {}, {}, dim::Scope::Core), ResultStatus::Unsupported,
+              "no integer divide kernel", "", {{Dim::Scope, dim::Scope::Core}});
   return 0;
 }
 

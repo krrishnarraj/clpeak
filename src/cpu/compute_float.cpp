@@ -18,7 +18,7 @@ int CpuPeak::runComputeSP(benchmark_config_t &cfg)
                        "ordinary float type most programs use.  The data stays in "
                        "registers, so only the CPU's vector units limit the rate."},
                         {{Dim::Dtype, DType::Fp32}}),
-               "float", kernelMenu().fp32, "no SIMD fp32 path for this CPU", cfg);
+               kernelMenu().fp32, "no SIMD fp32 path for this CPU", cfg);
   return 0;
 }
 
@@ -28,7 +28,7 @@ int CpuPeak::runComputeDP(benchmark_config_t &cfg)
                        "Peak arithmetic speed on 64-bit fractional numbers, the "
                        "high-accuracy type scientific and engineering code relies on."},
                         {{Dim::Dtype, DType::Fp64}}),
-               "double", kernelMenu().fp64, "no SIMD fp64 path for this CPU", cfg);
+               kernelMenu().fp64, "no SIMD fp64 path for this CPU", cfg);
   return 0;
 }
 
@@ -39,7 +39,7 @@ int CpuPeak::runComputeHP(benchmark_config_t &cfg)
                        "size of a normal float, and common in graphics and AI.  Needs "
                        "real 16-bit instructions, not conversion to 32-bit and back."},
                         {{Dim::Dtype, DType::Fp16}}),
-               "half", kernelMenu().fp16, "no native fp16 arithmetic on this CPU", cfg);
+               kernelMenu().fp16, "no native fp16 arithmetic on this CPU", cfg);
   return 0;
 }
 
@@ -50,7 +50,7 @@ int CpuPeak::runComputeBF16(benchmark_config_t &cfg)
                        "multiplies pairs of 16-bit AI-format numbers and adds the "
                        "results into a 32-bit running total."},
                         {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}}),
-               "bf16", kernelMenu().bf16, "no bf16 dot instruction on this CPU", cfg);
+               kernelMenu().bf16, "no bf16 dot instruction on this CPU", cfg);
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   // Native full-rate bf16 vector FMA is AVX10.2-only (x86 exclusive) -- a
   // genuinely different peak from the bf16 dot above (real bf16 multiply-add, no
@@ -67,7 +67,7 @@ int CpuPeak::runComputeBF16(benchmark_config_t &cfg)
                                    "instruction."},
                                   {{Dim::Dtype, DType::Bf16}});
   fma.variant = "AVX10.2";
-  emitVariants(*this, fma, "bf16_fma", kernelMenu().bf16fma,
+  emitVariants(*this, fma, kernelMenu().bf16fma,
                "no native bf16 vector FMA (AVX10.2) on this CPU", cfg);
 #endif
   return 0;
@@ -89,20 +89,20 @@ int CpuPeak::runComputeDivSqrt(benchmark_config_t &cfg)
               "multiply-add pipeline, so these land far below the compute rows "
               "-- and the gap between CPU generations here is much larger.",
               TestShape::Heterogeneous, "operation"},
-             {{ "fdiv fp32", "Division on 32-bit floats.",
+             {{ "Division on 32-bit floats.",
                 "no SIMD fp32 divide path for this CPU", &kernelMenu().div32, nullptr,
                 {{Dim::Dtype, DType::Fp32}, {Dim::Op, dim::Op::Fdiv}} },
-              { "fdiv fp64", "Division on 64-bit floats, usually around half "
-                             "the 32-bit rate.",
+              { "Division on 64-bit floats, usually around half "
+                "the 32-bit rate.",
                 "no SIMD fp64 divide path for this CPU", &kernelMenu().div64, nullptr,
                 {{Dim::Dtype, DType::Fp64}, {Dim::Op, dim::Op::Fdiv}} },
-              { "fsqrt fp32", "Square root on 32-bit floats.",
+              { "Square root on 32-bit floats.",
                 "no SIMD fp32 sqrt path for this CPU", &kernelMenu().sqrt32, nullptr,
                 {{Dim::Dtype, DType::Fp32}, {Dim::Op, dim::Op::Fsqrt}} },
-              { "fsqrt fp64", "Square root on 64-bit floats.",
+              { "Square root on 64-bit floats.",
                 "no SIMD fp64 sqrt path for this CPU", &kernelMenu().sqrt64, nullptr,
                 {{Dim::Dtype, DType::Fp64}, {Dim::Op, dim::Op::Fsqrt}} }},
-             cfg);
+             {Dim::Dtype, Dim::Op}, cfg);
   return 0;
 }
 
@@ -114,7 +114,7 @@ int CpuPeak::runComputeMP(benchmark_config_t &cfg)
                        "pattern AI code uses, done in one instruction with no "
                        "conversion step."},
                         {{Dim::Dtype, DType::Fp16}}),
-               "mp", kernelMenu().mp, "no conversion-free fp16xfp16+fp32 widening FMA on this CPU", cfg);
+               kernelMenu().mp, "no conversion-free fp16xfp16+fp32 widening FMA on this CPU", cfg);
   return 0;
 }
 
@@ -131,7 +131,7 @@ int CpuPeak::runComputeFP8DP(benchmark_config_t &cfg)
                        "number format a CPU can multiply directly.  Only the newest "
                        "Arm cores have the instruction."},
                         {{Dim::Dtype, DType::Fp8E5m2}}),
-               "fp8_dp", kernelMenu().fp8dp, "no fp8 dot instruction (FEAT_FP8DOT4) on this CPU", cfg);
+               kernelMenu().fp8dp, "no fp8 dot instruction (FEAT_FP8DOT4) on this CPU", cfg);
 #else
   (void)cfg;
 #endif

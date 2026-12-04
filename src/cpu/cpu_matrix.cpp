@@ -27,8 +27,7 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
       TestShape::Heterogeneous, "data type"};
 
   std::vector<FamilyRow> rows = {
-        { "bf16",
-          "bfloat16 -- the AI-oriented 16-bit format, and the one every matrix "
+        { "bfloat16 -- the AI-oriented 16-bit format, and the one every matrix "
           "engine supports first.",
           "no CPU bf16 matrix engine (AMX / BFMMLA / SME) on this CPU",
           &kernelMenu().mat_fp, nullptr,
@@ -41,8 +40,7 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
     // SME widening FMOPA (Apple M4+, Oryon Gen 3).  Skip the row elsewhere
     // (armv7 / unknown arch), where no fp16 tile engine can exist.
     rows.push_back(
-        { "fp16",
-          "Ordinary half precision, which keeps more digits than bf16 over a "
+        { "Ordinary half precision, which keeps more digits than bf16 over a "
           "narrower range.",
           "no CPU fp16 matrix engine (AMX-FP16 / SME) on this CPU",
           &kernelMenu().mat_fp16, nullptr,
@@ -53,8 +51,7 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
     // (incl. the Unsupported row) on an x86 build.  On ARM there is no tile
     // instruction for this dtype today, so the row would be noise.
     rows.push_back(
-        { "fp8",
-          "8-bit floats, the narrowest format the engine multiplies directly.",  // E4M3 (HF8)
+        { "8-bit floats, the narrowest format the engine multiplies directly.",  // E4M3 (HF8)
           "no CPU fp8 matrix engine (AMX-FP8) on this CPU",
           &kernelMenu().mat_fp8, nullptr,
           {{Dim::Dtype, DType::Fp8E4m3}} });
@@ -63,29 +60,26 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
     // FEAT_SME_F64F64, which Apple M4+ has) -- ARM exclusive: no x86 engine
     // does fp32/fp64 tiles, so only emit these rows on an arm64 build.
     rows.push_back(
-        { "fp32",
-          "Full 32-bit precision, which only Arm's SME engine offers -- x86 "
+        { "Full 32-bit precision, which only Arm's SME engine offers -- x86 "
           "tiles stop at 16 bits.",
           "no CPU fp32 matrix engine (SME) on this CPU",
           &kernelMenu().mat_fp32, nullptr,
           {{Dim::Dtype, DType::Fp32}} });
     rows.push_back(
-        { "fp64",
-          "64-bit precision, for scientific work rather than AI.",
+        { "64-bit precision, for scientific work rather than AI.",
           "no CPU fp64 matrix engine (SME F64F64) on this CPU",
           &kernelMenu().mat_fp64, nullptr,
           {{Dim::Dtype, DType::Fp64}} });
 #endif
 
   rows.push_back(
-      { "int8",
-        "8-bit whole numbers, the format quantized neural networks "
+      { "8-bit whole numbers, the format quantized neural networks "
         "run on -- and the fastest thing the engine does.",
         "no CPU int8 matrix engine (AMX / I8MM / SME) on this CPU",
         &kernelMenu().mat_int8,
         "ops", {{Dim::Dtype, DType::Int8}} });
 
-  emitFamily(*this, base, rows, cfg);
+  emitFamily(*this, base, rows, {Dim::Dtype}, cfg);
   return 0;
 }
 

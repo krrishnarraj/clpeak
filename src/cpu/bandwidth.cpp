@@ -4,6 +4,7 @@
 #include <common/common.h>
 #include <common/run_document.h>
 #include "cpu_kernels.h"
+#include "compute_common.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -104,7 +105,6 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   // thread in the machine.
   struct Level
   {
-    const char *name;
     int level;
     uint64_t bytes;
     uint64_t totalBytes;
@@ -115,16 +115,16 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     dim::Level where;           // the reading's `level`
   };
   const Level levels[] = {
-      {"L1", 1, std::max<uint64_t>(info.l1dCacheBytes / 2, 4096), info.l1dTotalBytes,
+      {1, std::max<uint64_t>(info.l1dCacheBytes / 2, 4096), info.l1dTotalBytes,
        0, false,
        "One thread reading from the small cache inside its own core.",
        "Every core reading from its own L1 at the same time.", dim::Level::L1},
-      {"L2", 2, std::max<uint64_t>(info.l2CacheBytes / 2, 16384), info.l2TotalBytes,
+      {2, std::max<uint64_t>(info.l2CacheBytes / 2, 16384), info.l2TotalBytes,
        info.l1dCacheBytes * 2, l2Shared,
        "One thread reading from the mid-level cache, the next step out.",
        "Every core reading from L2 at once; where L2 is shared, the data is "
        "split between them so it still fits.", dim::Level::L2},
-      {"L3", 3, std::min<uint64_t>(std::max<uint64_t>(info.l3CacheBytes / 2, 65536), cap),
+      {3, std::min<uint64_t>(std::max<uint64_t>(info.l3CacheBytes / 2, 65536), cap),
        info.l3TotalBytes, (info.l2CacheBytes ? info.l2CacheBytes : info.l1dCacheBytes) * 2, true,
        "One thread reading from the large cache shared by all cores.",
        "Every core reading from that shared cache at once, each taking a slice "
@@ -202,18 +202,21 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     return std::min(std::max<size_t>((size_t)(bytes / sizeof(float)), 64), allocFloats);
   };
 
+  // Each reading is named by its operation, level and thread scope: `read L1
+  // ST`, `write L1 MT`.
+  const std::vector<Dim> named{Dim::Op, Dim::Level};
   for (int i = 0; i < 3; i++)
   {
     const Level &lvl = levels[i];
     const Dims stDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read},
                       {Dim::Scope, dim::Scope::Core}};
     const Dims mtDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}};
+    const std::string stId = cpuReadingId(*this, stDims, named, dim::Scope::Core);
+    const std::string mtId = cpuReadingId(*this, mtDims, named, dim::Scope::Device);
     if (gap[i])
     {
-      test.skip(std::string(lvl.name) + " ST", ResultStatus::Unsupported, gap[i], lvl.stNote,
-                stDims);
-      test.skip(std::string(lvl.name) + " MT", ResultStatus::Unsupported, gap[i], lvl.mtNote,
-                mtDims);
+      test.skip(stId, ResultStatus::Unsupported, gap[i], lvl.stNote, stDims);
+      test.skip(mtId, ResultStatus::Unsupported, gap[i], lvl.mtNote, mtDims);
       continue;
     }
 
@@ -240,16 +243,13 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     double bpsN = runWorkload(maxT, bodyN, cfg.targetTimeUs, forced, &mtPassBytes);
 
     if (ps1 > 0)
-      test.emit(std::string(lvl.name) + " ST", (float)(ps1 * (double)M1 * sizeof(float)),
-                lvl.stNote, stDims);
+      test.emit(stId, (float)(ps1 * (double)M1 * sizeof(float)), lvl.stNote, stDims);
     else
-      test.skip(std::string(lvl.name) + " ST", ResultStatus::Error, "read failed", lvl.stNote,
-                stDims);
+      test.skip(stId, ResultStatus::Error, "read failed", lvl.stNote, stDims);
     if (bpsN > 0)
-      test.emit(std::string(lvl.name) + " MT", (float)bpsN, lvl.mtNote, mtDims);
+      test.emit(mtId, (float)bpsN, lvl.mtNote, mtDims);
     else
-      test.skip(std::string(lvl.name) + " MT", ResultStatus::Error, "read failed", lvl.mtNote,
-                mtDims);
+      test.skip(mtId, ResultStatus::Error, "read failed", lvl.mtNote, mtDims);
   }
 
   volatile uint64_t keep = 0;
@@ -276,13 +276,17 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     const Dims cSt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy},
                    {Dim::Scope, dim::Scope::Core}};
     const Dims cMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}};
+    const std::string wStId = cpuReadingId(*this, wSt, named, dim::Scope::Core);
+    const std::string wMtId = cpuReadingId(*this, wMt, named, dim::Scope::Device);
+    const std::string cStId = cpuReadingId(*this, cSt, named, dim::Scope::Core);
+    const std::string cMtId = cpuReadingId(*this, cMt, named, dim::Scope::Device);
 
     if (gap[0])
     {
-      test.skip("write ST", ResultStatus::Unsupported, gap[0], wStNote, wSt);
-      test.skip("write MT", ResultStatus::Unsupported, gap[0], wMtNote, wMt);
-      test.skip("copy ST", ResultStatus::Unsupported, gap[0], cStNote, cSt);
-      test.skip("copy MT", ResultStatus::Unsupported, gap[0], cMtNote, cMt);
+      test.skip(wStId, ResultStatus::Unsupported, gap[0], wStNote, wSt);
+      test.skip(wMtId, ResultStatus::Unsupported, gap[0], wMtNote, wMt);
+      test.skip(cStId, ResultStatus::Unsupported, gap[0], cStNote, cSt);
+      test.skip(cMtId, ResultStatus::Unsupported, gap[0], cMtNote, cMt);
       return 0;
     }
 
@@ -328,25 +332,25 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     double ps1  = runWorkload(1, writeBody(wFloatsST), cfg.targetTimeUs, forced);
     double bpsN = runWorkload(maxT, writeBody(wFloats), cfg.targetTimeUs, forced, &wBytes);
     if (ps1 > 0)
-      test.emit("write ST", (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote, wSt);
+      test.emit(wStId, (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote, wSt);
     else
-      test.skip("write ST", ResultStatus::Error, "write failed", wStNote, wSt);
+      test.skip(wStId, ResultStatus::Error, "write failed", wStNote, wSt);
     if (bpsN > 0)
-      test.emit("write MT", (float)bpsN, wMtNote, wMt);
+      test.emit(wMtId, (float)bpsN, wMtNote, wMt);
     else
-      test.skip("write MT", ResultStatus::Error, "write failed", wMtNote, wMt);
+      test.skip(wMtId, ResultStatus::Error, "write failed", wMtNote, wMt);
 
     ps1  = runWorkload(1, copyBody(wFloatsST), cfg.targetTimeUs, forced);
     bpsN = runWorkload(maxT, copyBody(wFloats), cfg.targetTimeUs, forced, &cBytes);
     if (ps1 > 0)
-      test.emit("copy ST", (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote,
+      test.emit(cStId, (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote,
                 cSt);
     else
-      test.skip("copy ST", ResultStatus::Error, "copy failed", cStNote, cSt);
+      test.skip(cStId, ResultStatus::Error, "copy failed", cStNote, cSt);
     if (bpsN > 0)
-      test.emit("copy MT", (float)bpsN, cMtNote, cMt);
+      test.emit(cMtId, (float)bpsN, cMtNote, cMt);
     else
-      test.skip("copy MT", ResultStatus::Error, "copy failed", cMtNote, cMt);
+      test.skip(cMtId, ResultStatus::Error, "copy failed", cMtNote, cMt);
   }
   return 0;
 }
@@ -462,9 +466,11 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
   };
   // Every row is all cores together, so each names its operation alone: the
   // family says the data is in DRAM.
-  auto emitBps = [&](const char *id, double bps, const char *note, dim::Op op) {
-    if (bps > 0) test.emit(id, (float)bps, note, {{Dim::Op, op}});
-    else         test.skip(id, ResultStatus::Error, "workload failed", note, {{Dim::Op, op}});
+  auto emitBps = [&](double bps, const char *note, dim::Op op) {
+    const Dims dims{{Dim::Op, op}};
+    const std::string id = cpuReadingId(*this, dims, {Dim::Op});
+    if (bps > 0) test.emit(id, (float)bps, note, dims);
+    else         test.skip(id, ResultStatus::Error, "workload failed", note, dims);
   };
 
   {
@@ -475,7 +481,7 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
       sink[(size_t)tid] ^= readBufferChecksum(A + lo, hi - lo, iters);
     };
     const std::vector<double> w = sliceBytes(1.0);
-    emitBps("read", runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
+    emitBps(runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
             "Reading one large array straight through, start to end.", dim::Op::Read);
   }
   {
@@ -491,7 +497,7 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
         std::memcpy(A + lo, C + lo, (hi - lo) * sizeof(float));
     };
     const std::vector<double> w = sliceBytes(2.0);
-    emitBps("copy", runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
+    emitBps(runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
             "Copying one large array into another -- a read and a write for "
             "every element.", dim::Op::Copy);
   }
@@ -509,7 +515,7 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
           A[i] = B[i] + s * C[i];
     };
     const std::vector<double> w = sliceBytes(3.0);
-    emitBps("triad", runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
+    emitBps(runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
             "Scaling one array, adding a second and storing to a third: two "
             "reads and a write per element, the hardest of the three.", dim::Op::Triad);
   }

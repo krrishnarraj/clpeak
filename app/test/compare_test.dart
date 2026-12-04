@@ -337,9 +337,9 @@ void main() {
       // Higher is better: the Threadripper's AVX2 all-core fp32 against the
       // M1 Pro's NEON.
       final sp = _row(cpu, 'single-precision-compute|flops');
-      expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "float MT" r1');
+      expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "MT" r1');
       expect(_from(sp.b.best),
-          'CPU:0 single-precision-compute@AVX2+FMA "float MT" r1');
+          'CPU:0 single-precision-compute@AVX2+FMA "MT" r1');
       expect(sp.verdict.winner, CompareSide.b);
       expect(sp.verdict.ratio, closeTo(8.6e11 / 2.05e12, 1e-12));
       expect(sp.verdict.factor, closeTo(2.05e12 / 8.6e11, 1e-12));
@@ -431,7 +431,7 @@ void main() {
           catalog: _catalog);
       expect(p.mode, CompareMode.processors);
       final sp = _row(p, 'single-precision-compute|flops');
-      expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "float MT" r1');
+      expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "MT" r1');
       expect(_from(sp.b.best), 'Metal:0 single-precision-compute "float4" r1');
       expect(sp.verdict.winner, CompareSide.b);
       expect(sp.verdict.factor, closeTo(5.21e12 / 8.6e11, 1e-12));
@@ -895,7 +895,7 @@ void main() {
       final float = native.headlines.first;
       expect(_from(float.a!), 'CPU:0 gemm@Accelerate "fp32" r1');
       expect(_from(float.b!),
-          'CPU:0 single-precision-compute@AVX2+FMA "float MT" r1');
+          'CPU:0 single-precision-compute@AVX2+FMA "MT" r1');
       expect(float.verdict!.winner, CompareSide.a);
       expect(float.verdict!.factor, closeTo(2.3e12 / 2.05e12, 1e-12));
       // Lower is better through one backend too: DRAM to the Threadripper.
