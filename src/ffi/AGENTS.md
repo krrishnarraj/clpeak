@@ -140,5 +140,7 @@ shared library / Apple framework.
   registry and `src/common/cmake/backends.cmake` bring it into both binaries,
   and its runtime's options and status come through its registry entry.  The
   `#ifdef ENABLE_*` setters are the C ABI of the three runtimes the app's
-  Settings lets a person choose; another runtime gets one only if the app is
-  to offer that choice.
+  Settings lets a person choose, over what their public entry headers
+  declare (`include/onnx/onnx_backend.h`, `litert_backend.h`,
+  `webgpu_backend.h`); another runtime gets one only if the app is to offer
+  that choice.

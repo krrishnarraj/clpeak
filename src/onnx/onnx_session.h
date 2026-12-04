@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "onnx_runtime.h"
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 
 // Process-wide OrtEnv (created on first use; log level follows --verbose),
 // never released: a change of plugin libraries is synced onto it.  Null

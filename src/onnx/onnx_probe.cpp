@@ -6,7 +6,7 @@
 #include "onnx_plugin.h"
 #include "onnx_session.h"
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include <common/common.h>
 
 #include <algorithm>

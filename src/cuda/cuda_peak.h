@@ -12,6 +12,7 @@
 #include <common/logger.h>
 #include <common/peak.h>
 #include <common/inventory.h>
+#include <cuda/cuda_backend.h>
 
 struct CliOptions; // forward decl
 

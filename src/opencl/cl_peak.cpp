@@ -1,4 +1,4 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
 #include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
@@ -707,4 +707,9 @@ BackendInventory clPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry openclBackend()
+{
+  return backendEntry<clPeak>();
 }

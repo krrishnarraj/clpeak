@@ -8,10 +8,9 @@
 # sources see the same set.  One function, called from both, so the CLI and
 # the GUI can never be built with different backends.
 #
-# oneAPI: the SYCL device images packed into libpeak_oneapi.a are extracted
-# at the final link, and the registry includes <sycl/sycl.hpp> through
-# oneapi_peak.h, so both that source's compile and the target's link need
-# the SYCL toolchain flags.
+# The registry includes each backend's public entry header alone
+# (include/<backend>/<backend>_backend.h), which includes no SDK header, so
+# it compiles with no backend's include paths or flags.
 set(XPUPEAK_BACKEND_REGISTRY_SOURCE
     "${CMAKE_CURRENT_LIST_DIR}/../../registry/backend_registry.cpp")
 
@@ -25,8 +24,4 @@ function(xpupeak_link_backends target)
             target_compile_definitions(${target} PRIVATE ENABLE_${_backend})
         endif()
     endforeach()
-
-    if(TARGET peak_oneapi)
-        add_sycl_to_target(TARGET ${target} SOURCES "${XPUPEAK_BACKEND_REGISTRY_SOURCE}")
-    endif()
 endfunction()

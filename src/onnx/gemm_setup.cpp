@@ -2,7 +2,7 @@
 
 #include "gemm_setup.h"
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 
 #include <algorithm>
 #include <chrono>

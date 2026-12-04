@@ -1,5 +1,5 @@
-#include <opencl/cl_peak.h>
-#include <opencl/cl_utils.h>
+#include "cl_peak.h"
+#include "cl_utils.h"
 #include <common/reading_id.h>
 #include <algorithm>
 #include <chrono>

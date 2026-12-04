@@ -25,7 +25,7 @@
 // formats' decode does reach the GPU, whose decompression makes it the
 // cheaper unit in the plan.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"

@@ -156,7 +156,7 @@ function(compile_shaders)
     if(NOT _CS_OK)
       continue()
     endif()
-    target_compile_definitions(${CS_TARGET} PUBLIC VK_HAS_${SHADER_NAME_UPPER})
+    target_compile_definitions(${CS_TARGET} PRIVATE VK_HAS_${SHADER_NAME_UPPER})
 
     # A shader that pulls in one of the shared chain headers gets a second
     # build with that header's other shape, embedded as <name>_alt:
@@ -179,7 +179,7 @@ function(compile_shaders)
     if(_CS_ALT_DEFINE)
       _cs_embed("${SHADER}" "${SHADER_NAME}_alt" "${_CS_ALT_DEFINE}")
       if(_CS_OK)
-        target_compile_definitions(${CS_TARGET} PUBLIC VK_HAS_${SHADER_NAME_UPPER}_ALT)
+        target_compile_definitions(${CS_TARGET} PRIVATE VK_HAS_${SHADER_NAME_UPPER}_ALT)
       endif()
     endif()
   endforeach()

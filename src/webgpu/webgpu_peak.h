@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <webgpu/webgpu_backend.h>
 
 class JsonWriter;
 struct CliOptions;
@@ -232,10 +233,6 @@ private:
 
   logger::DeviceScope *currentDeviceScope = nullptr;
 };
-
-// Choose which WebGPU shared library to load ahead of the platform defaults;
-// backs `--webgpu-lib`.  Between runs only.
-void webgpuSetLibraryOverride(const std::string &path);
 
 // Why the runtime failed to load, ready to show a user; empty when loaded.
 std::string webgpuLoadDiagnostic();

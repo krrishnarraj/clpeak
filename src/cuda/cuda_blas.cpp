@@ -28,7 +28,7 @@
 // accumulator -- ONNX Runtime's CUDA provider does by default -- reads at the
 // bf16 row's rate, not the fp16 row's.
 
-#include <cuda/cuda_peak.h>
+#include "cuda_peak.h"
 #include <cublasLt.h>
 #include <common/common.h>
 #include <common/reading_id.h>

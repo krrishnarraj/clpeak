@@ -8,6 +8,7 @@
 #include <common/inventory.h>
 #include <common/logger.h>
 #include <common/peak.h>
+#include <oneapi/oneapi_backend.h>
 #include <functional>
 #include <string>
 #include <vector>

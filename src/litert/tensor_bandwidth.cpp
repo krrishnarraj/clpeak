@@ -18,7 +18,7 @@
 // taken off every rung.  The design and its reasons are the ONNX backend's
 // (src/onnx/tensor_bandwidth.cpp).
 
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"

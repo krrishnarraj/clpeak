@@ -22,7 +22,8 @@ and GLSL compute shaders (in `shaders/`).  Built as `peak_vulkan` static library
 
 | File | Purpose |
 |------|---------|
-| `vk_peak.cpp` | `vkPeak` class: ctor, `initInstance()`, `cleanup()`, `runKernel()`, `runAll()`, `enumerate()`; `vulkanDescribe()`, each device's description (*Identity and description*) |
+| `vk_peak.h` | The backend's declarations: `vkPeak`, `VulkanDevice`, `vk_device_info_t`, the coopmat tile and sub-group width helpers, the compute descriptors, `ScopeExit`, `vkWidthNote()`, the `vk_shaders` externs. The public entry header, `include/vulkan/vulkan_backend.h`, declares only `vulkanBackend()` |
+| `vk_peak.cpp` | `vkPeak` class: ctor, `initInstance()`, `cleanup()`, `runKernel()`, `runAll()`, `enumerate()`; `vulkanDescribe()`, each device's description (*Identity and description*); `vulkanBackend()`, the registry's entry |
 | `vulkan_device.cpp` | `VulkanDevice` class: `init()` (4-step: basic info → CU count → optional features → logical device), `cleanup()`, `createBuffer()`, `createComputePipeline()`, `submitAndWait()` |
 | `compute_kernel.cpp` | `vkPeak::runComputeKernel()` — shared compute-peak driver: buffer/descriptor/pipeline scaffolding used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
@@ -139,7 +140,7 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   so a failure part-way frees exactly what was made and the test keeps no
   cleanup list of its own.
 - If you add a new `.comp` shader → add to `XPUPEAK_VK_SHADERS` in `CMakeLists.txt`
-  and declare its extern in the `vk_shaders` namespace (`include/vulkan/vk_peak.h`).
+  and declare its extern in the `vk_shaders` namespace (`vk_peak.h`).
 - Shaders compile to **SPIR-V 1.5** (`--target-env=vulkan1.2`), not 1.6.  At 1.6
   a specialized work-group size becomes `OpExecutionModeId LocalSizeId`, gated on
   maintenance4; at 1.5 the same GLSL becomes the classic `LocalSize` mode plus a
@@ -181,6 +182,6 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   SIMD16, where Alchemist runs fp16 at its fp32 rate; the measurements are in
   that comment.  The bandwidth and latency tests build their own pipelines and
   stay unpinned -- nothing measured says the width matters there.
-- If you change `vkPeak` interface → update `include/vulkan/vk_peak.h`.
-- If you change `VulkanDevice` → update `vulkan_device.cpp` + `include/vulkan/vk_peak.h`.
+- If you change `vkPeak` interface → update `vk_peak.h`.
+- If you change `VulkanDevice` → update `vulkan_device.cpp` + `vk_peak.h`.
 - If you change `CompileShaders.cmake` → test that `glslc` is found or gracefully skipped.

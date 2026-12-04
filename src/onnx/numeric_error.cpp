@@ -32,7 +32,7 @@
 // answer withholds the rate rows and files this row as an Error carrying its
 // figure.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "gemm_setup.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"

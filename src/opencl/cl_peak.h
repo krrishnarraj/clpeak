@@ -2,9 +2,10 @@
 #define XPUPEAK_CL_PEAK_H
 
 #include <common/peak.h>
-#include <opencl/cl_common.h>
-#include <opencl/cl_utils.h>
+#include "cl_common.h"
+#include "cl_utils.h"
 #include <common/inventory.h>
+#include <opencl/opencl_backend.h>
 #include <string>
 #include <memory>
 #include <vector>

@@ -57,7 +57,7 @@
 // number under the accelerator's name.
 
 #include <common/form_race.h>
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"

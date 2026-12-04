@@ -10,7 +10,7 @@
 #include "onnx_model.h"
 #include "onnx_session.h"
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 
 #include <algorithm>
 #include <string>

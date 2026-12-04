@@ -16,13 +16,13 @@
 
 // The setters of the three runtimes the app lets a person choose.
 #ifdef ENABLE_ONNX
-#include <onnx/onnx_peak.h>  // onnxSetLibraryOverride, onnxSetEpLibraries, onnxSetWinml
+#include <onnx/onnx_backend.h>  // onnxSetLibraryOverride, onnxSetEpLibraries, onnxSetWinml
 #endif
 #ifdef ENABLE_LITERT
-#include <litert/litert_peak.h>  // litertSetLibraryOverride, litertSetNpuDirOverride, ...
+#include <litert/litert_backend.h>  // litertSetLibraryOverride, litertSetNpuDirOverride, ...
 #endif
 #ifdef ENABLE_WEBGPU
-#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride
+#include <webgpu/webgpu_backend.h>  // webgpuSetLibraryOverride
 #endif
 
 #include <atomic>

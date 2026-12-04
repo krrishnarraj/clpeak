@@ -24,7 +24,7 @@
 #include "tflite_model.h"
 
 #include <common/float_formats.h>
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert/c/litert_common.h"   // LiteRtDelegatePrecision
 
 #include <cstdint>

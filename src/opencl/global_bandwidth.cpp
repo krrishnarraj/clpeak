@@ -1,4 +1,4 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
 #include <common/reading_id.h>
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;

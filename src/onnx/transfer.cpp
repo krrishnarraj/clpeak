@@ -14,7 +14,7 @@
 // saved.  On unified-memory devices there is no transfer to speak of and
 // these rows read close to memory speed, which is itself the answer.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "onnx_model.h"
 #include "onnx_session.h"
 

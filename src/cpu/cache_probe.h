@@ -1,7 +1,7 @@
 #ifndef XPUPEAK_CPU_CACHE_PROBE_H
 #define XPUPEAK_CPU_CACHE_PROBE_H
 
-// The latency sweep behind probeCacheSizes() (include/cpu/cpu_peak.h): a
+// The latency sweep behind probeCacheSizes() (cpu_peak.h): a
 // dependent-load walk timed over working sets from 4 KB up, and the steps in
 // it -- where the walk falls out of one cache into the next.  Separate from
 // the probe's orchestration so the two halves can be exercised on their own.

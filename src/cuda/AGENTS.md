@@ -26,7 +26,8 @@ Built as `peak_cuda` static library.
 
 | File | Purpose |
 |------|---------|
-| `cuda_peak.cpp` | `CudaPeak` class: ctor, `initDriver()`, `runKernel()`, `runAll()`, `enumerate()`; `cudaDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
+| `cuda_peak.h` | The backend's declarations: `CudaPeak`, `CudaDevice`, `CudaKernel`, `cuda_device_info_t`, the compute descriptors, `cudaWidthNote()`, the `cuda_kernels` `Blob` externs. The public entry header, `include/cuda/cuda_backend.h`, declares only `cudaBackend()` |
+| `cuda_peak.cpp` | `CudaPeak` class: ctor, `initDriver()`, `runKernel()`, `runAll()`, `enumerate()`; `cudaDescribe()`, each device's description, and `buildSdk()` (*Identity and description*); `cudaBackend()`, the registry's entry |
 | `cuda_device.cpp` | `CudaDevice` class: `init()`, `cleanup()`, `getKernel()` (fatbin `cuModuleLoadData` + module caching; returns a `CudaKernel`, whose `status`/`reason` a runner skips with when it did not load: a stub the build never compiled, no code for this sm, or the driver's error) |
 | `compute_kernel.cpp` | `CudaPeak::runComputeKernel()` — shared compute-peak driver: buffer allocation, variant dispatch, used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
@@ -125,6 +126,6 @@ See `include/common/AGENTS.md` § `dims`.  CUDA specifics:
 ## When You Change This Directory
 
 - If you add a new benchmark → add it to the appropriate category file + update `CMakeLists.txt` + this file.
-- If you add a new `.cu` kernel → add it to the appropriate `embed_cuda_kernels()` arch group in `CMakeLists.txt`, and declare its `Blob` extern in `include/cuda/cuda_peak.h`.
+- If you add a new `.cu` kernel → add it to the appropriate `embed_cuda_kernels()` arch group in `CMakeLists.txt`, and declare its `Blob` extern in `cuda_peak.h`.
 - If a kernel uses an instruction valid only on certain compute capabilities → put it in (or create) the matching `MIN_ARCH`/`MAX_ARCH` group so nvcc never targets an unsupported arch (ptxas would fail the build).
-- If you change `CudaPeak` interface → update `include/cuda/cuda_peak.h`.
+- If you change `CudaPeak` interface → update `cuda_peak.h`.

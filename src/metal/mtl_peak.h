@@ -11,6 +11,7 @@
 #include <common/logger.h>
 #include <common/peak.h>
 #include <common/inventory.h>
+#include <metal/metal_backend.h>
 
 struct CliOptions; // forward decl
 

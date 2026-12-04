@@ -1,7 +1,7 @@
 #ifdef ENABLE_WEBGPU
 
 #include "webgpu_runtime.h"
-#include <webgpu/webgpu_peak.h>
+#include "webgpu_peak.h"
 #include <common/common.h>
 #include <common/hardware_link.h>
 #include <common/inventory.h>
@@ -485,6 +485,11 @@ BackendInventory WebgpuPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry webgpuBackend()
+{
+  return backendEntry<WebgpuPeak>();
 }
 
 #endif // ENABLE_WEBGPU

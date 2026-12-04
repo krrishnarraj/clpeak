@@ -5,7 +5,7 @@
 // buffers, plus what the runtime says about where its operations ran.  Pure
 // C++ surface over the dlopen'd C API; every test is a .cpp against this.
 
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_runtime.h"
 #include "tflite_model.h"
 

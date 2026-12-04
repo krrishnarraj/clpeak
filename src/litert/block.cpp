@@ -25,7 +25,7 @@
 // its matmul rate through all of that is what a model would meet.
 
 #include <common/form_race.h>
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"

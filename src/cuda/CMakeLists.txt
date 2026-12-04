@@ -16,15 +16,15 @@ add_library(peak_cuda STATIC
     transfer_bandwidth.cpp
     kernel_latency.cpp
 )
-target_link_libraries(peak_cuda PUBLIC
-    peak_common
-    CUDA::cuda_driver
-)
+target_link_libraries(peak_cuda PUBLIC peak_common)
+target_link_libraries(peak_cuda PRIVATE CUDA::cuda_driver)
 # cuBLASLt is loaded at run time via dlopen (cuda_blas.cpp), not linked, so the
 # binary runs without it present; we still need its headers (from the toolkit
 # include dirs above) for the GEMM types and the FP4 feature probe below.
 target_include_directories(peak_cuda PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
+)
+target_include_directories(peak_cuda PRIVATE
     ${CUDAToolkit_INCLUDE_DIRS}
 )
 

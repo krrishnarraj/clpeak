@@ -16,7 +16,7 @@
 # to be spliced in here (mad_chain.metal).
 # Generates ${CMAKE_CURRENT_BINARY_DIR}/mtl_kernels_generated.cpp with
 # `extern const char *<name>_src;` and `<name>_name;` per kernel, in the
-# mtl_kernels namespace declared in include/mtl_peak.h.
+# mtl_kernels namespace declared in src/metal/mtl_peak.h.
 #
 # Defines XPUPEAK_MTL_HAS_<NAME> on the target so per-kernel host code can
 # be conditionally compiled.

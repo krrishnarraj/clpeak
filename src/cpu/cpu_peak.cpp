@@ -1,6 +1,6 @@
 #ifdef ENABLE_CPU
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/common.h>
 #include <common/options.h>
 #include <common/screen_hold.h>
@@ -485,6 +485,11 @@ BackendInventory CpuPeak::enumerate()
   inv.devices.push_back(std::move(d));
 
   return inv;
+}
+
+BackendEntry cpuBackend()
+{
+  return backendEntry<CpuPeak>();
 }
 
 #endif // ENABLE_CPU

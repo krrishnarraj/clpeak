@@ -12,7 +12,8 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 |------|---------|
 | `webgpu_runtime.h` / `webgpu_runtime.cpp` | `dlopen` loader for a `webgpu.h` implementation (or `--webgpu-lib` / `xpupeak_set_webgpu_library`, fixed per process by the first load: an `xpupeak::RuntimeLibrary`, `include/common/runtime_library.h`), `webgpuRuntimeStatus()` for the GUI's settings card, X-macro symbol resolution, and `wgpuWaitOne()` future waiter |
 | `webgpu_device.cpp` | `WebgpuDevice`: adapter info/limits/feature probing, device creation requesting full adapter limits and optional `ShaderF16` feature, error scopes, buffer/texture/pipeline helpers |
-| `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration, `runKernel()` calibrated timing, `runAll()`, `enumerate()`; `webgpuDescribe()`, each adapter's description (*Identity and description*) |
+| `webgpu_peak.h` | The backend's declarations: `WebgpuPeak`, `WebgpuDevice`, `wgpu_device_info_t`, the compute descriptors, `wgpuWidthNote()`, the runtime status; `webgpu.h`'s handle types only forward-declared. The public entry header, `include/webgpu/webgpu_backend.h`, declares `webgpuBackend()` and the setter the app calls, `webgpuSetLibraryOverride()` |
+| `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration, `runKernel()` calibrated timing, `runAll()`, `enumerate()`; `webgpuDescribe()`, each adapter's description (*Identity and description*); `webgpuBackend()`, the registry's entry |
 | `wgsl_shaders.h` | WGSL compute shader generators matching the exact MAD-chain, DP4a, bandwidth, and latency op/byte budgets in `include/common/kernel_constants.h` |
 | `compute_kernel.cpp` | Shared compute-peak runner (output storage + uniform seed buffer, squaring vs alt chain race with `MAX_ALT_CHAIN_RATIO` guard, and the float families' `fma()` vs `a*b + c` spelling race, a `FormRace`) |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP` (`f16`), `runComputeMP` (`f16 -> f32`) |

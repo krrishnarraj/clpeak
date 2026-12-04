@@ -36,7 +36,8 @@ measured, sit in comments beside the code.
 
 | File | Purpose |
 |------|---------|
-| `coreml_peak.mm` | `CoreMLPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `coremlDevices()` from `MLAllComputeDevices()`; `coremlSpecVersion()` (the newest model spec this OS accepts), `coremlOsMajorVersion()`; `coremlDescribe()`, each device's description |
+| `coreml_peak.h` | The backend's declarations: `CoreMLPeak`, `coreml_device_info_t`, `coremlDevices()`, `coremlSpecVersion()`, `coremlOsMajorVersion()`. The public entry header, `include/coreml/coreml_backend.h`, declares only `coremlBackend()` |
+| `coreml_peak.mm` | `CoreMLPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `coremlDevices()` from `MLAllComputeDevices()`; `coremlSpecVersion()` (the newest model spec this OS accepts), `coremlOsMajorVersion()`; `coremlDescribe()`, each device's description; `coremlBackend()`, the registry's entry |
 | `coreml_session.{h,mm}` | `CoremlSession`: writes the `.mlpackage`, compiles it (synchronously, inside `@try`), loads it for the device's `MLModelConfiguration`, loads its `MLComputePlan`, binds inputs to session-owned buffers, times predictions.  `onDevice()` / `offDevice()` / `offDeviceCapable()` are the placement guard |
 | `coreml_internal.h` | ObjC helpers shared by the `.mm` files (`coremlKindOf`, `coremlConfigurationFor`); never included from a `.cpp` |
 | `coreml_model.{h,cpp}` | `CoremlProgram` — emits `Model.proto` wrapping a `MILSpec.Program` plus the MIL storage-format weight blob; the weight formats (`CoremlWeight`), the projection recipe, `coremlWeightDims()`, and every model recipe (`coremlMatMulChainModel`, `coremlBlockModel`, …); `coremlFloatScalar()` (the formats themselves are `include/common/float_formats.h`) |

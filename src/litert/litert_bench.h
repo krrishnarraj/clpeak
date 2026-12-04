@@ -23,7 +23,7 @@
 // for the latency rows, where a result read back is the unit of work.
 
 #include <common/answer_check.h>
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_model.h"
 #include "litert_session.h"
 

@@ -3,7 +3,7 @@
 
 #ifdef ENABLE_CPU
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/form_race.h>
 #include <common/reading_id.h>
 #include <common/run_document.h>

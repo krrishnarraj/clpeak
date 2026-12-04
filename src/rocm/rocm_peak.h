@@ -8,6 +8,7 @@
 #include <common/inventory.h>
 #include <common/logger.h>
 #include <common/peak.h>
+#include <rocm/rocm_backend.h>
 #include <memory>
 #include <string>
 #include <unordered_map>

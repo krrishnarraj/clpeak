@@ -1,6 +1,6 @@
 #ifdef ENABLE_COREML
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_internal.h"
 #include "coreml_session.h"
 
@@ -249,6 +249,11 @@ BackendInventory CoreMLPeak::enumerate()
     inv.devices.push_back(std::move(d));
   }
   return inv;
+}
+
+BackendEntry coremlBackend()
+{
+  return backendEntry<CoreMLPeak>();
 }
 
 #endif // ENABLE_COREML

@@ -16,7 +16,7 @@
 // not a bookkeeping call, and it is the reason cold-start behaviour differs
 // so sharply from steady-state throughput.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"

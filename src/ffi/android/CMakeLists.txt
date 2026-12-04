@@ -70,8 +70,7 @@ if(ANDROID_VULKAN_LIB)
         message(FATAL_ERROR
             "Vulkan-Headers submodule missing. Run: git submodule update --init")
     endif()
-    # src/vulkan/CMakeLists.txt adds ${Vulkan_INCLUDE_DIRS} to peak_vulkan, and
-    # xpupeak_ffi gets it transitively via PUBLIC.
+    # src/vulkan/CMakeLists.txt adds ${Vulkan_INCLUDE_DIRS} to peak_vulkan.
     set(Vulkan_INCLUDE_DIRS ${VULKAN_HEADERS_DIR})
 
     add_subdirectory(${XPUPEAK_ROOT}/src/vulkan ${CMAKE_BINARY_DIR}/vulkan)
@@ -116,5 +115,4 @@ set(XPUPEAK_FFI_STANDALONE ON)
 add_subdirectory(${XPUPEAK_ROOT}/src/ffi ${CMAKE_BINARY_DIR}/ffi)
 
 target_link_libraries(xpupeak_ffi PRIVATE atomic dl)
-target_compile_definitions(xpupeak_ffi PRIVATE CL_TARGET_OPENCL_VERSION=300)
 target_compile_options(xpupeak_ffi PRIVATE -O2 -fexceptions)

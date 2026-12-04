@@ -27,13 +27,15 @@ target_compile_definitions(peak_common  PRIVATE ENABLE_ONEAPI)
 
 # IntelSYCL package exposes add_sycl_to_target() which attaches the -fsycl
 # compile/link flags, the SYCL headers, and the device-side compilation step
-# to the given target / sources.
+# to the given target / sources.  It adds the link flags as PUBLIC, so they
+# reach the binaries that link peak_oneapi (`xpupeak`, `xpupeak_ffi`), whose
+# final link extracts the device images packed into libpeak_oneapi.a.
 get_target_property(_xpupeak_oneapi_srcs peak_oneapi SOURCES)
 add_sycl_to_target(TARGET peak_oneapi SOURCES ${_xpupeak_oneapi_srcs})
 
 # Optional oneMKL (SYCL-enabled BLAS) for the vendor-library GEMM benchmark.
 if(MKL_FOUND AND TARGET MKL::MKL_SYCL)
-  target_link_libraries(peak_oneapi PUBLIC MKL::MKL_SYCL)
+  target_link_libraries(peak_oneapi PRIVATE MKL::MKL_SYCL)
   target_compile_definitions(peak_oneapi PRIVATE XPUPEAK_ONEAPI_HAS_ONEMKL)
 endif()
 

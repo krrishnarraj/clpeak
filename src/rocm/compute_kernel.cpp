@@ -1,6 +1,6 @@
 #ifdef ENABLE_ROCM
 
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/reading_id.h>
 #include <string>
 #include <vector>

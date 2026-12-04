@@ -38,7 +38,8 @@ measured, sit in comments beside the code.
 
 | File | Purpose |
 |------|---------|
-| `litert_peak.cpp` | `LitertPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `litertUsableDevices()` probes each accelerator with one tiny model; `kNpuVendors` (dispatch-library name → display name) and `litertStageNpuVendor()`; `litertDescribe()`, each device's description |
+| `litert_peak.h` | The backend's declarations: `LitertPeak`, `LitertAccel`, `LitertForm`, `litert_device_info_t`, `litertUsableDevices()`, the runtime status. The public entry header, `include/litert/litert_backend.h`, declares `litertBackend()` and the setters the app calls -- `litertSetLibraryOverride()`, `litertSetNpuDirOverride()`, `litertSetNpuStageDir()` |
+| `litert_peak.cpp` | `LitertPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `litertUsableDevices()` probes each accelerator with one tiny model; `kNpuVendors` (dispatch-library name → display name) and `litertStageNpuVendor()`; `litertDescribe()`, each device's description; `litertBackend()`, the registry's entry |
 | `litert_runtime.{h,cpp}` | `litertRuntime()` — dlopens libLiteRt and resolves every entry point by name into `LitertApi` (one X-macro, required and optional lists), and reads the library's own ABI from what it exports (`abiVersion`, `abi11`); `litertSetLibraryOverride()` / `litertPendingLibrary()`, `litertSetNpuDirOverride()`, `litertLoadDiagnostic()` |
 | `litert_session.{h,cpp}` | `LitertSession`: one environment per accelerator, the options payloads, model load + compile, tensor buffers, `run()` / `sync()` / `timeRuns()`, the sink logger and console capture, the profiler; `litertResetEnvironment()`, `litertCreateFloorUs()`, `litertProfilesNameKernels()` |
 | `tflite_model.{h,cpp}` | A minimal back-to-front FlatBuffer builder and `TfliteModel`, which serializes tensors, buffers, operators and their options tables to the `.tflite` wire format |

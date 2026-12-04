@@ -1,4 +1,4 @@
-#include <opencl/cl_utils.h>
+#include "cl_utils.h"
 #include <cstring>
 
 uint64_t roundToMultipleOf(uint64_t number, uint64_t base, uint64_t maxValue)

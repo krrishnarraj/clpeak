@@ -1,4 +1,4 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
 #include <common/common.h>
 #include <common/form_race.h>
 #include <common/reading_id.h>

@@ -24,7 +24,7 @@
 // computes an fp32 graph in fp16 unless told otherwise, and its fp32 row is
 // the check that asking worked.
 
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"

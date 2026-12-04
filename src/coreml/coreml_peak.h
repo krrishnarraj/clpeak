@@ -9,6 +9,7 @@
 #include <common/logger.h>
 #include <common/ml_ladder.h>
 #include <common/peak.h>
+#include <coreml/coreml_backend.h>
 
 #include <map>
 #include <string>

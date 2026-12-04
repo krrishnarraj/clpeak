@@ -25,7 +25,7 @@
 #ifdef ENABLE_ONNX
 
 #include "onnx_runtime.h"
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 
 #include <cstdint>
 #include <string>

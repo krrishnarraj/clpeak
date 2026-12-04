@@ -10,7 +10,7 @@
 // timed via hipEvents. Result is the "achievable" FP8 GEMM peak that sits next
 // to the raw mfma_fp8 microbench (mfma.cpp).
 
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
 #include <common/dynlib.h>   // must stay at file scope (defines namespace xpupeak)

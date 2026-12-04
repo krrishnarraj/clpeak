@@ -20,7 +20,7 @@
 // not here), so this test's dtype axis double-checks any one-precision claim
 // the way the gemm rows do.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"

@@ -189,4 +189,9 @@ BackendInventory MetalPeak::enumerate()
     return inv;
 }
 
+BackendEntry metalBackend()
+{
+    return backendEntry<MetalPeak>();
+}
+
 #endif // ENABLE_METAL

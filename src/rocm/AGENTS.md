@@ -29,7 +29,8 @@ ROCm headers. Built as `peak_rocm` static library.
 
 | File | Purpose |
 |------|---------|
-| `rocm_peak.cpp` | `RocmPeak` class: ctor, `initRuntime()`, `runKernel()`, `runAll()`, `enumerate()`; `rocmDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
+| `rocm_peak.h` | The backend's declarations: `RocmPeak`, `RocmDevice`, `RocmKernel`, `rocm_device_info_t`, the compute descriptors, `rocmWidthNote()` / `rocmFp8Format()` / `rocmTile()`, the `rocm_kernels` `Blob` externs. The public entry header, `include/rocm/rocm_backend.h`, declares only `rocmBackend()` |
+| `rocm_peak.cpp` | `RocmPeak` class: ctor, `initRuntime()`, `runKernel()`, `runAll()`, `enumerate()`; `rocmDescribe()`, each device's description, and `buildSdk()` (*Identity and description*); `rocmBackend()`, the registry's entry |
 | `rocm_device.cpp` | `RocmDevice` class: `init()`, `cleanup()`, `getKernel()` (code-object `hipModuleLoadData` + module caching; reads the bundle header to tell a GPU the build has no code for (Error) from one a kernel's arch group leaves out (Unsupported)) |
 | `compute_kernel.cpp` | `RocmPeak::runComputeKernel()` — shared compute-peak driver: buffer allocation, variant dispatch, used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
@@ -131,7 +132,7 @@ See `include/common/AGENTS.md` § `dims`.  ROCm specifics:
 ## When You Change This Directory
 
 - If you add a new benchmark → add it to the appropriate category file + update `CMakeLists.txt` + this file.
-- If you add a new `.hip` kernel → add it to the appropriate `embed_rocm_kernels()` gfx group in `CMakeLists.txt`, and declare its `Blob` extern in `include/rocm/rocm_peak.h`.
+- If you add a new `.hip` kernel → add it to the appropriate `embed_rocm_kernels()` gfx group in `CMakeLists.txt`, and declare its `Blob` extern in `rocm_peak.h`.
 - If a kernel uses a builtin valid only on certain gfx families → put it in (or create) the matching `ARCHS` group so hipcc never targets an unsupported arch (the genco compile would fail the build), and pass `getKernel()` the reason a GPU the group leaves out reads Unsupported.
 - A new GPU → add it to its family list (`XPUPEAK_ROCM_GCN5` … `XPUPEAK_ROCM_RDNA4`) in `CMakeLists.txt`; that list is the build's coverage, which the runtime reads back out of the bundles.  gfx11 kernels select by clang's `__GFX11__` family macro, so a new gfx11 part needs nothing else; gfx12 kernels name their parts (gfx1250 is `__GFX12__` too, with a different matrix ISA).
-- If you change `RocmPeak` interface → update `include/rocm/rocm_peak.h`.
+- If you change `RocmPeak` interface → update `rocm_peak.h`.

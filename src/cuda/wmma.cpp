@@ -1,6 +1,6 @@
 #ifdef ENABLE_CUDA
 
-#include <cuda/cuda_peak.h>
+#include "cuda_peak.h"
 #include <common/common.h>
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;

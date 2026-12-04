@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONNX
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "onnx_runtime.h"
 #include "onnx_plugin.h"
 #include "onnx_probe.h"
@@ -807,6 +807,11 @@ BackendInventory OnnxPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry onnxBackend()
+{
+  return backendEntry<OnnxPeak>();
 }
 
 #endif // ENABLE_ONNX

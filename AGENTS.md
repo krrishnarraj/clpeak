@@ -40,17 +40,7 @@ result document all share.
 | Path | Purpose |
 |------|---------|
 | `include/common/` | All neutral headers — `peak.h`, `benchmark_enums.h`, `logger.h` (base), `logger_text.h` (shared text logger), etc. |
-| `include/opencl/` | OpenCL backend headers — `cl_peak.h`, `cl_common.h` |
-| `include/vulkan/` | Vulkan backend header — `vk_peak.h` |
-| `include/webgpu/` | WebGPU backend header — `webgpu_peak.h` |
-| `include/cuda/` | CUDA backend header — `cuda_peak.h` |
-| `include/rocm/` | ROCm/HIP backend header — `rocm_peak.h` |
-| `include/metal/` | Metal backend header — `mtl_peak.h` |
-| `include/oneapi/` | oneAPI/SYCL backend header — `oneapi_peak.h` |
-| `include/cpu/` | Native CPU backend header — `cpu_peak.h` |
-| `include/onnx/` | ONNX Runtime backend header — `onnx_peak.h` |
-| `include/coreml/` | Core ML backend header — `coreml_peak.h` |
-| `include/litert/` | LiteRT backend header — `litert_peak.h` |
+| `include/<backend>/` | Each backend's public entry header, `<backend>_backend.h` (`vulkan_backend.h`, `onnx_backend.h`, …): the one function that gives its registry entry, and for ONNX Runtime, LiteRT and WebGPU the runtime setters the app's settings call. Nothing else, and no SDK header: the class and the rest of the backend's declarations are its internal header in `src/<backend>/` (`vk_peak.h`, `onnx_peak.h`, …) |
 | `src/common/` | `Peak` base, gating, result store, calibration, inventory (no logger) |
 | `src/opencl/` | OpenCL backend: `clPeak` class + per-benchmark `.cpp` + `.cl` kernels |
 | `src/vulkan/` | Vulkan backend: `vkPeak` class + SPIR-V shaders |
@@ -101,7 +91,7 @@ result document all share.
 ## Quick Lookups
 
 - **Adding a new benchmark?** → the backend's `AGENTS.md` + `include/common/benchmark_enums.h` (a `Benchmark` names what is measured, never which backend; reuse one when the measurement exists elsewhere), its flag in `src/common/options.cpp` and its family row in `src/common/vocabulary.cpp`; its tests open under its `admit()`, which is what names their family in the file
-- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), an `entry<YourPeak>()` in `src/registry/backend_registry.cpp`, its name in the `foreach` of `src/common/cmake/backends.cmake`, and its kind in `backendKind()` / `backendPortable()` (`src/common/vocabulary.cpp`); in the root `CMakeLists.txt` its `XPUPEAK_ENABLE_*` option, `add_subdirectory()` and configure-summary lines; in its own CMakeLists, `ENABLE_*` on `peak_common` too, which `options.cpp`'s `XPUPEAK_BUILT_*` block reads for the table's built-in column. A dlopen'd runtime with options of its own (`--webgpu-lib`) sets them in a `static configure(const CliOptions &)` on its class, and says what loaded in a `static writeRuntimeStatus(JsonWriter &)`, which its registry entry finds. The CLI, the GUI bridge, the help, the listing and `--devices` need nothing else
+- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), a public entry header `include/<backend>/<backend>_backend.h` declaring `BackendEntry <backend>Backend()` and nothing that needs an SDK header, defined in its sources as `backendEntry<YourPeak>()` (`include/common/backend_registry.h`), a call to it in `src/registry/backend_registry.cpp`, its name in the `foreach` of `src/common/cmake/backends.cmake`, and its kind in `backendKind()` / `backendPortable()` (`src/common/vocabulary.cpp`); in the root `CMakeLists.txt` its `XPUPEAK_ENABLE_*` option, `add_subdirectory()` and configure-summary lines; in its own CMakeLists, `ENABLE_*` on `peak_common` too, which `options.cpp`'s `XPUPEAK_BUILT_*` block reads for the table's built-in column. A dlopen'd runtime with options of its own (`--webgpu-lib`) sets them in a `static configure(const CliOptions &)` on its class, and says what loaded in a `static writeRuntimeStatus(JsonWriter &)`, which its registry entry finds. The CLI, the GUI bridge, the help, the listing and `--devices` need nothing else
 - **Classifying or explaining a test?** → `include/common/AGENTS.md`
   § What a backend authors at `beginTest()` (shape, axis, variant, prose)
 - **Result output format?** → `docs/format-v4.md` (the schema, and the *Compatibility* rules every change to it follows) + `include/common/run_document.h`; its words — data types, dim keys, vendors, kinds, families — are `include/common/vocabulary.h`, and the headline catalog is `app/assets/measures.json`

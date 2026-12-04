@@ -1,6 +1,6 @@
 #ifdef ENABLE_CPU
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/common.h>
 #include "cpu_kernels.h"
 #include "compute_common.h"

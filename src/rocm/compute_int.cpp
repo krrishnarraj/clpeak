@@ -1,6 +1,6 @@
 #ifdef ENABLE_ROCM
 
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/common.h>
 
 using xpupeak::Dim; using xpupeak::DType;

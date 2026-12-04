@@ -5,13 +5,13 @@
 // Internal header for Metal backend .mm files.
 //
 // Provides the ObjC imports, pimpl definitions, and shared helpers that
-// every benchmark category file needs.  Not included from the public
-// mtl_peak.h — that header stays pure C++ with only forward declarations.
+// every benchmark category file needs.  Not included from mtl_peak.h —
+// that header stays pure C++ with only forward declarations.
 // ---------------------------------------------------------------------------
 
 #ifdef ENABLE_METAL
 
-#include <metal/mtl_peak.h>
+#include "mtl_peak.h"
 
 #import <Metal/Metal.h>
 #import <Foundation/Foundation.h>

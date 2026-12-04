@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONEAPI
 
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <sycl/sycl.hpp>
 
 #include <cstdint>

@@ -23,7 +23,7 @@
 // The trivial model is salted per process so that Core ML's cache of
 // compiled programs cannot hand back a previous run's work.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"

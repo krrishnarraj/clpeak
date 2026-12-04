@@ -52,7 +52,7 @@
 // operations that moved, rather than a CPU number under an accelerator's
 // name.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"

@@ -17,7 +17,7 @@
 // transfer the row does not become its reduction rate; the round trip
 // returns the whole tensor squared.
 
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"

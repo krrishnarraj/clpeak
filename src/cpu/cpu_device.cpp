@@ -6,7 +6,7 @@
 #define _GNU_SOURCE
 #endif
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include "cpu_kernels.h"
 
 #include <algorithm>

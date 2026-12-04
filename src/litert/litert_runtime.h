@@ -163,7 +163,7 @@ void litertSetNpuDirOverride(const std::string &dir);
 std::string litertNpuDirOverride();
 std::string litertNpuDir();
 
-// The stage directory (include/litert/litert_peak.h) and what the vendor
+// The stage directory (include/litert/litert_backend.h) and what the vendor
 // selection resolved inside it (litert_peak.cpp, litertStageNpuVendor).  A
 // resolved directory answers litertNpuDir() when no override is set; empty
 // means the runtime's own directory, as before.

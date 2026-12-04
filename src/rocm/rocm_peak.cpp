@@ -1,6 +1,6 @@
 #ifdef ENABLE_ROCM
 
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/common.h>
 #include <common/hardware_link.h>
 #include <common/inventory.h>
@@ -332,6 +332,11 @@ BackendInventory RocmPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry rocmBackend()
+{
+  return backendEntry<RocmPeak>();
 }
 
 #endif // ENABLE_ROCM

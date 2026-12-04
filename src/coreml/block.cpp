@@ -27,7 +27,7 @@
 // meet.  The compute plan settles it per session, and a row it declines
 // reports so instead of measuring the CPU.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"

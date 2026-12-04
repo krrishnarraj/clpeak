@@ -25,7 +25,7 @@
 // the row lands *below* the NEON fp32 rows -- honest, and it shows exactly
 // what the API delivers on that part.
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/common.h>
 #include "compute_common.h"
 

@@ -9,7 +9,7 @@ OpenCL C kernels (in `kernels/`).  Built as `peak_opencl` static library.
 - Looking for device init / platform enumeration? → `cl_peak.cpp` (top of file)
 - Looking for kernel string definitions? → `cl_kernels.cpp`
 - Looking for the unified compute test helper? → `compute_test.cpp` (`runComputeTest`)
-- Looking for OpenCL utility types? → `cl_common.cpp` + `include/opencl/cl_common.h`
+- Looking for OpenCL utility types? → `cl_common.cpp` + `cl_common.h`
 - Looking for .cl kernel sources? → `kernels/*.cl`
 - Looking for why a compute family races several chain shapes? → `kernels/mad_chain.cl`
 - Looking for the CMake build logic? → `CMakeLists.txt`
@@ -18,11 +18,12 @@ OpenCL C kernels (in `kernels/`).  Built as `peak_opencl` static library.
 
 | File | Purpose |
 |------|---------|
-| `cl_peak.cpp` | `clPeak` class: constructor, `runAll()` (devices numbered consecutively across platforms), `run_kernel()`, `enumerate()`; `openclDescribe()`, each device's description, and `openclIdentify()`, who it is (*Identity and description*) |
+| `cl_peak.h` | The backend's declarations: `clPeak`, `clWidthNote()` / `clChainNote()`, `clGetTestKernels()`. The public entry header, `include/opencl/opencl_backend.h`, declares only `openclBackend()` |
+| `cl_peak.cpp` | `clPeak` class: constructor, `runAll()` (devices numbered consecutively across platforms), `run_kernel()`, `enumerate()`; `openclDescribe()`, each device's description, and `openclIdentify()`, who it is (*Identity and description*); `openclBackend()`, the registry's entry |
 | `cl_kernels.cpp` | Kernel source strings (stringified .cl includes); `clGetTestKernels(which)` is the source of one test's program -- `runAll` builds one program per selected test, side by side on worker threads |
 | `compute_test.cpp` | `runComputeTest()` — shared compute-peak driver for float/int/char/short/etc. |
-| `cl_common.cpp` | `device_info_t` struct, device capability queries |
-| `cl_utils.cpp` | OpenCL-only helpers (`roundToMultipleOf`, `trimString`) — `include/opencl/cl_utils.h` |
+| `cl_common.h` / `cl_common.cpp` | `device_info_t` struct, device capability queries |
+| `cl_utils.h` / `cl_utils.cpp` | OpenCL-only helpers (`roundToMultipleOf`, `trimString`) |
 | `global_bandwidth.cpp` | `runGlobalBandwidthTest()` — global memory bandwidth |
 | `local_bandwidth.cpp` | `runLocalBandwidthTest()` — local memory bandwidth |
 | `image_bandwidth.cpp` | `runImageBandwidthTest()` — image object bandwidth |
@@ -126,5 +127,5 @@ Full rationale: `mad_chain.cl` and the MAD chain block in
 
 - If you add a new benchmark `.cpp` → update `CMakeLists.txt` + this file.
 - If you add a new `.cl` kernel → update `cl_kernels.cpp` + the kernels table above.
-- If you change `clPeak` interface → update `include/opencl/cl_peak.h`.
+- If you change `clPeak` interface → update `cl_peak.h`.
 - If you change the SDK detection → test on macOS (framework) and Linux (ICD).

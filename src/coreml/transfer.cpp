@@ -31,7 +31,7 @@
 // round trip and the trip back at the smallest.  The M1 Pro's Neural Engine
 // declines a live [32768, 1024] input, so its ladder ends at 32 MB.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"

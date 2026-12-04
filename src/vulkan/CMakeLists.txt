@@ -18,6 +18,8 @@ add_library(peak_vulkan STATIC
 target_link_libraries(peak_vulkan PUBLIC peak_common ${Vulkan_LIBRARIES})
 target_include_directories(peak_vulkan PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
+)
+target_include_directories(peak_vulkan PRIVATE
     ${Vulkan_INCLUDE_DIRS}
 )
 target_compile_definitions(peak_vulkan PRIVATE ENABLE_VULKAN)

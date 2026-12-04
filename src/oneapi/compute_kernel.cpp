@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONEAPI
 
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 
 // Shared helpers for the compute_*.cpp drivers.  Unlike the ROCm backend's
 // runtime-source dispatch table, every compute benchmark in this backend is a

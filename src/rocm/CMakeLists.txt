@@ -20,10 +20,8 @@ add_library(peak_rocm STATIC
     kernel_latency.cpp
 )
 
-target_link_libraries(peak_rocm PUBLIC
-    peak_common
-    hip::host
-)
+target_link_libraries(peak_rocm PUBLIC peak_common)
+target_link_libraries(peak_rocm PRIVATE hip::host)
 # rocBLAS / hipBLASLt are loaded at run time via dlopen (rocblas.cpp,
 # hipblaslt_gemm.cpp), not linked, so the binary runs without them present.  We
 # still compile against their headers (resolved via the HIP include dir that

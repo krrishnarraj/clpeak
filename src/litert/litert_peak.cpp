@@ -1,6 +1,6 @@
 #ifdef ENABLE_LITERT
 
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_runtime.h"
@@ -805,6 +805,11 @@ BackendInventory LitertPeak::enumerate()
     inv.devices.push_back(std::move(d));
   }
   return inv;
+}
+
+BackendEntry litertBackend()
+{
+  return backendEntry<LitertPeak>();
 }
 
 #endif // ENABLE_LITERT

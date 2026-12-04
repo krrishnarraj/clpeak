@@ -16,7 +16,7 @@ binaries.
 |------|---------|
 | `version.cmake` | git-describe → `XPUPEAK_VERSION_STR` (`"unknown"` when git-describe cannot run) → `generated/version.h`; `xpupeak_setup_version(<target>)` puts that header on the target's include path. Included once, by each top-level project (the root `CMakeLists.txt`, `src/ffi/android/`, `src/ffi/ios/`), before the subdirectories that call it |
 | `version.h.in` | Template for `generated/version.h` |
-| `backends.cmake` | `xpupeak_link_backends(<target>)`: adds the backend registry (`src/registry/backend_registry.cpp`) to `xpupeak` and `xpupeak_ffi`, links each backend library that exists and defines its `ENABLE_*`, so the CLI and the GUI are built with the same backends |
+| `backends.cmake` | `xpupeak_link_backends(<target>)`: adds the backend registry (`src/registry/backend_registry.cpp`) to `xpupeak` and `xpupeak_ffi`, links each backend library that exists and defines its `ENABLE_*`, so the CLI and the GUI are built with the same backends. The registry includes only the backends' public entry headers, so it takes no backend's include paths, definitions or SYCL flags; a backend keeps its SDK's usage requirements `PRIVATE` |
 | `embed_catalog.cmake` | `cmake -P` script: `app/assets/measures.json` → `measures_catalog.cpp` (a byte array, `HeadlineCatalog::bundled()`'s, `include/common/measures.h`).  Run by `src/common/CMakeLists.txt` as a build step that depends on the file, so a catalog edit rebuilds without a reconfigure -- unlike the version, the catalog is data the build should follow |
 
 ## Rules

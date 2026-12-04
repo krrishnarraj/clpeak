@@ -1,6 +1,6 @@
 #ifdef ENABLE_VULKAN
 
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/common.h>
 
 using xpupeak::Dim; using xpupeak::DType;

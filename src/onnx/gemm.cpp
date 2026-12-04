@@ -39,7 +39,7 @@
 // the dtype most NPUs are actually built for, so an NPU whose only measured
 // readings are the int8 ones is the expected shape, not a gap.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "gemm_setup.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"

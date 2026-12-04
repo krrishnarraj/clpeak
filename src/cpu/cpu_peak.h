@@ -7,6 +7,7 @@
 #include <common/inventory.h>
 #include <common/logger.h>
 #include <common/peak.h>
+#include <cpu/cpu_backend.h>
 
 #include <atomic>
 #include <condition_variable>

@@ -2,7 +2,7 @@
 
 #include "cache_probe.h"
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/common.h>
 #include <common/screen_hold.h>
 

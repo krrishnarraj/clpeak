@@ -1,7 +1,7 @@
 #ifdef ENABLE_WEBGPU
 
 #include "wgsl_shaders.h"
-#include <webgpu/webgpu_peak.h>
+#include "webgpu_peak.h"
 #include <common/common.h>
 
 using xpupeak::Dim; using xpupeak::DType;

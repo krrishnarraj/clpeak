@@ -5,7 +5,7 @@
 // compute plan says about where its operations will run.  Pure C++ surface
 // so the tests stay .cpp files; the Objective-C lives in coreml_session.mm.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_model.h"
 
 #include <cstdint>

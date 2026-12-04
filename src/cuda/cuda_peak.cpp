@@ -1,6 +1,6 @@
 #ifdef ENABLE_CUDA
 
-#include <cuda/cuda_peak.h>
+#include "cuda_peak.h"
 #include <common/options.h>
 #include <common/inventory.h>
 #include <common/common.h>
@@ -336,6 +336,11 @@ BackendInventory CudaPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry cudaBackend()
+{
+  return backendEntry<CudaPeak>();
 }
 
 #endif // ENABLE_CUDA

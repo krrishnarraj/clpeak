@@ -1,7 +1,7 @@
 #ifdef ENABLE_WEBGPU
 
 #include "webgpu_runtime.h"
-#include <webgpu/webgpu_peak.h>
+#include "webgpu_peak.h"
 #include <common/common.h>
 #include <common/dynlib.h>
 #include <common/json_writer.h>

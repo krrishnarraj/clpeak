@@ -1,6 +1,6 @@
 #ifdef ENABLE_CUDA
 
-#include <cuda/cuda_peak.h>
+#include "cuda_peak.h"
 #include <common/reading_id.h>
 #include <memory>
 #include <string>

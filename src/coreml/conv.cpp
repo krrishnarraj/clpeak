@@ -13,7 +13,7 @@
 // multiplies than counted and read 6.0 TFLOPS on an M1 Pro whose GPU peaks
 // at 5.3), so the two ladders divide row for row.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"

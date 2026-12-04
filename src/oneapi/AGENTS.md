@@ -27,7 +27,8 @@ build time and the SYCL runtime JITs it on first launch.
 
 | File | Purpose |
 |------|---------|
-| `oneapi_peak.cpp` | `OneapiPeak`: ctor, `runAll()`, `runKernel()`, `enumerate()`, `enumerateDevices()`; `oneapiDescribe()`, each device's description, and `buildSdk()` (*Identity and description*) |
+| `oneapi_peak.h` | The backend's declarations: `OneapiPeak`, `OneapiDevice`, `oneapi_device_info_t`, `oneapiWidthNote()`; the one header that includes `<sycl/sycl.hpp>`. The public entry header, `include/oneapi/oneapi_backend.h`, declares only `oneapiBackend()` |
+| `oneapi_peak.cpp` | `OneapiPeak`: ctor, `runAll()`, `runKernel()`, `enumerate()`, `enumerateDevices()`; `oneapiDescribe()`, each device's description, and `buildSdk()` (*Identity and description*); `oneapiBackend()`, the registry's entry |
 | `oneapi_device.cpp` | `OneapiDevice::init()` — sets up `sycl::queue`, populates `oneapi_device_info_t` (vendor, CUs, sub-group sizes, fp16/fp64/bf16/XMX flags) |
 | `compute_kernel.cpp` | Shared helpers (`pickComputeBlocks`, `computeFlops`) reused by `compute_float.cpp` / `compute_int.cpp` |
 | `compute_float.cpp` | `runComputeSP`/`HP`/`DP` (vector-width sweep `{1,2,4,8,16}` via `sycl::vec<T,W>`+`fma`, readings `x1` … `x16`), `runComputeMP`/`runComputeBF16` (scalar) |
@@ -207,4 +208,4 @@ Each shape needs its own SYCL kernel-name type.  Why: the MAD chain block in
 
 - If you add a new benchmark → add it to the appropriate file + update `CMakeLists.txt` + this file.
 - If you add a new device-capability gate → populate it in `oneapi_device.cpp::init()` and document it under `oneapi_device_info_t`.
-- If you change the `OneapiPeak` interface → update `include/oneapi/oneapi_peak.h`.
+- If you change the `OneapiPeak` interface → update `oneapi_peak.h`.

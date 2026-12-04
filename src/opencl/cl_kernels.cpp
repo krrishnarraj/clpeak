@@ -1,5 +1,5 @@
 #include <string>
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
 
 #define MSTRINGIFY(...) #__VA_ARGS__
 

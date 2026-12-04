@@ -33,14 +33,15 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 - Looking for the dtype-accuracy benchmark and the answer checks? → `numeric_error.cpp`
 - Looking for the transformer-block benchmark? → `block.cpp`
 - Looking for the bandwidth / dispatch-overhead benchmarks? → `tensor_bandwidth.cpp`, `dispatch_latency.cpp`
-- Looking for the iteration cap, the plateau rule, the compile caps? → `include/onnx/onnx_peak.h`
+- Looking for the iteration cap, the plateau rule, the compile caps? → `onnx_peak.h`
 - Looking for the vendored C API header? → `third_party/onnxruntime/`
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `onnx_peak.cpp` | `OnnxPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `kEpTable` -- the EP → display-name/type map -- and `onnxAvailableEps()`; `onnxDescribe()`, each device's description |
+| `onnx_peak.h` | The backend's declarations: `OnnxPeak`, `onnx_ep_info_t`, the ladder constants (`kOnnxPlateauGain`, `kOnnxMaxCreateUs`, …), the runtime and plugin-library status. The public entry header, `include/onnx/onnx_backend.h`, declares `onnxBackend()` and the setters the app calls -- `onnxSetLibraryOverride()`, `onnxSetEpLibraries()` with `OnnxEpLibrary`, `onnxSetWinml()` |
+| `onnx_peak.cpp` | `OnnxPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `kEpTable` -- the EP → display-name/type map -- and `onnxAvailableEps()`; `onnxDescribe()`, each device's description; `onnxBackend()`, the registry's entry |
 | `onnx_runtime.{h,cpp}` | `ortRuntime()` -- dlopens the runtime and resolves the `OrtApi` table; the runtime setup, fixed for the process by the first runtime that loads: `onnxSetLibraryOverride()` (`--onnx-lib` / the FFI setter, kept in an `xpupeak::RuntimeLibrary`), `onnxSetWinml()`, `onnxPendingSetup()` (a choice waiting for the next start); `onnxLoadDiagnostic()`; the Windows search (the runtime beside the Windows ML catalog, then the system's by absolute path); `XPUPEAK_ONNX_STATIC` swaps the dlopen for a direct `OrtGetApiBase()` call on iOS |
 | `onnx_session.{h,cpp}` | `onnxEnv()`, `onnxCreateSession()` (its flags are documented in the header), `onnxStatusText()`; per-EP options (`appendProvider()`, `genericEpOptions()`), the CPU-fallback guard and the placement guard; `onnxDeviceLost()` / `onnxFailureStatus()`; `onnxProviderFenceReason()`; `onnxNonFiniteReason()`; `onnxHeldBytes()`; `onnxCollectExecutedOps()` and the fusion judgement (`onnxOpsRanQuantizedMatMul()`); `onnxDtypeUnsupportedReason()` |
 | `onnx_threads.{h,cpp}` | `OnnxCallerPin` -- on a CPU provider, the thread that calls `Run()` pinned to the CPUs ONNX Runtime's intra-op pool leaves free |
@@ -338,7 +339,7 @@ and accuracy rows' supported sets stay symmetric.
 
 - **gemm and conv** climb while each size beats the best by
   `kOnnxPlateauGain`, with `kOnnxPlateauStrikes` sizes of grace
-  (`include/onnx/onnx_peak.h` has the evidence); every graph's compile, the
+  (`onnx_peak.h` has the evidence); every graph's compile, the
   block's included, is capped at the chain's (`kOnnxMaxCreateUs`), where
   Core ML and LiteRT cap their other graphs lower.  A chain whose
   square ladder fell more than 10% under its best at a wider rung

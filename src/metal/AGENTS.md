@@ -23,7 +23,8 @@ static library.  Source files are Objective-C++ (`.mm`).
 
 | File | Purpose |
 |------|---------|
-| `mtl_peak.mm` | `MetalPeak` class: ctor, `runAll()`, `enumerate()`; `metalDescribe()`, each device's description (*Identity and description*) |
+| `mtl_peak.h` | The backend's declarations, pure C++: `MetalPeak`, `MetalDevice`, `mtl_device_info_t`, the compute descriptors, the `mtl_kernels` externs. The public entry header, `include/metal/metal_backend.h`, declares only `metalBackend()` |
+| `mtl_peak.mm` | `MetalPeak` class: ctor, `runAll()`, `enumerate()`; `metalDescribe()`, each device's description (*Identity and description*); `metalBackend()`, the registry's entry |
 | `mtl_device.mm` | `MetalDevice` class: ctor, `init()`, `cleanup()` + `copyXpuPeakMetalDevices()` helper |
 | `mtl_utils.mm` | `mtlGetLibrary()`, `mtlGetPipeline()` — Metal library/pipeline caching |
 | `compute_kernel.mm` | `MetalPeak::runComputeKernel()` + `mtlRunDispatches()` — shared compute-peak driver and GPU timing |
@@ -104,8 +105,8 @@ See `include/common/AGENTS.md` § `dims`.  Metal specifics:
 ## Architecture Note
 
 Category files include `mtl_internal.h` which provides ObjC Metal types and
-pimpl access. The public header `include/metal/mtl_peak.h` stays pure C++
-with only forward declarations — it can be included from non-ObjC TUs.
+pimpl access. `mtl_peak.h` stays pure C++ with only forward declarations —
+it can be included from non-ObjC TUs.
 
 ## Chain shapes
 
@@ -123,7 +124,7 @@ the same.  Why two shapes: the MAD chain block in
 
 - If you add a new benchmark → add it to the appropriate category file + update `CMakeLists.txt` + this file.
 - If you add a new `.metal` kernel → add to `XPUPEAK_MTL_KERNELS` in `CMakeLists.txt`
-  and declare its externs in the `mtl_kernels` namespace (`include/metal/mtl_peak.h`).
-- If you change `MetalPeak` interface → update `include/metal/mtl_peak.h`.
+  and declare its externs in the `mtl_kernels` namespace (`mtl_peak.h`).
+- If you change `MetalPeak` interface → update `mtl_peak.h`.
 - If you add a new helper → declare in `mtl_internal.h`, define in the appropriate `.mm` file (`mtl_device.mm`, `mtl_utils.mm`, `compute_kernel.mm`, or a new file).
 - If you add Objective-C code → remember ARC is enabled (`-fobjc-arc`).

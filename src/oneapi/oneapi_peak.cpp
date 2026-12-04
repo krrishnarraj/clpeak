@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONEAPI
 
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/dynlib.h>
 #include <common/hardware_link.h>
@@ -385,6 +385,11 @@ BackendInventory OneapiPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry oneapiBackend()
+{
+  return backendEntry<OneapiPeak>();
 }
 
 #endif // ENABLE_ONEAPI

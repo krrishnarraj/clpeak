@@ -1,6 +1,6 @@
 #ifdef ENABLE_VULKAN
 
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/options.h>
 #include <common/inventory.h>
 #include <common/common.h>
@@ -817,6 +817,11 @@ BackendInventory vkPeak::enumerate()
   }
 
   return inv;
+}
+
+BackendEntry vulkanBackend()
+{
+  return backendEntry<vkPeak>();
 }
 
 #endif // ENABLE_VULKAN

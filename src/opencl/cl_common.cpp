@@ -1,5 +1,5 @@
-#include <opencl/cl_common.h>
-#include <opencl/cl_utils.h>
+#include "cl_common.h"
+#include "cl_utils.h"
 #include <vector>
 
 // cl_khr_integer_dot_product enums, defined here when the platform's OpenCL

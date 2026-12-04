@@ -53,7 +53,7 @@ constexpr unsigned int kMlMaxIters = 500;
 // reached at all.  A chain compiles sixteen layers' weights, so the 30 s of
 // Core ML's and LiteRT's other ladders (kMlMaxCreateUs) would end it a size
 // or two early on a slow compiler.  ONNX Runtime caps every graph at this
-// one (kOnnxMaxCreateUs, include/onnx/onnx_peak.h).
+// one (kOnnxMaxCreateUs, src/onnx/onnx_peak.h).
 constexpr double kMlMaxChainCreateUs = 240.0e6;
 
 // Core ML's and LiteRT's caps on their other graphs: 30 s for the conv and

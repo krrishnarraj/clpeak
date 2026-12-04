@@ -37,7 +37,8 @@ local memory, DRAM ↔ global memory.
 
 | File | Purpose |
 |------|---------|
-| `cpu_peak.cpp` | `CpuPeak`: ctor, `applyOptions`, `runAll` (category-ordered dispatch), `cpuDescribe()` (the device, for the listing and the run), `runWorkload` (ST: warmup → probe → `pickIters` timed batch; MT: warmup → deadline settle that doubles as the probe → work claimed from a shared counter, timed until it runs dry; returns a rate), `enumerate` |
+| `cpu_peak.h` | The backend's declarations: `CpuPeak`, `CpuThreadPool`, `cpu_device_info_t` with its cores and cache instances, `detectCpuInfo()`, `probeCacheSizes()`, `cacheSizeGap()`. The public entry header, `include/cpu/cpu_backend.h`, declares only `cpuBackend()` |
+| `cpu_peak.cpp` | `CpuPeak`: ctor, `applyOptions`, `runAll` (category-ordered dispatch), `cpuDescribe()` (the device, for the listing and the run), `runWorkload` (ST: warmup → probe → `pickIters` timed batch; MT: warmup → deadline settle that doubles as the probe → work claimed from a shared counter, timed until it runs dry; returns a rate), `enumerate`; `cpuBackend()`, the registry's entry |
 | `cpu_device.cpp` | `detectCpuInfo()` — brand/vendor (CPUID / sysctl / `/proc/cpuinfo`, MIDR_EL1 decode on brand-string-less ARM hosts), core counts incl. P/E split, ISA flags from the `cpu_dispatch.cpp` probe, and the per-CPU topology: `info.cores` ranked fastest first (Linux `cpu_capacity` then `cpuinfo_max_freq`, Windows `EfficiencyClass`), each CPU's own cache instances (sysfs per CPU, the device tree where sysfs has no size, Windows GLPI masks, Apple perf levels), the ST core's per-instance sizes and clock, and every instance for the aggregates. Also the processor's facts (`info.facts`, *Dims and facts*), the `--verbose` topology lines they were drawn from (`info.topologyLines`), and `cacheSizeGap()` |
 | `cache_probe.cpp` | `probeCacheSizes()` — the sizes of cache levels the OS lists without one, from where a dependent-load walk slows down (two walks, the faster kept; timed against a 4 KB walk for the clock), one core of each rank, matched in order to the listed levels, a private L2 checked against a neighbour streaming beside it; `cache_probe.h` has the walker and the step finder on their own |
 | `thread_pool.cpp` | `CpuThreadPool`: persistent workers parked on a CV, `run(n, body)` barrier dispatch, pinning worker i to the i-th id it is given (the main pool: `info.cores`, fastest first), re-applied at every job |
@@ -266,7 +267,7 @@ portable C++ only measures loop overhead) and a **carry-less multiply**
 ## When You Change This Directory
 
 - If you add a new benchmark → add it to the appropriate file, the `runAll()`
-  dispatch (an `admit()` gate), the `CpuPeak` interface (`include/cpu/cpu_peak.h`), `CMakeLists.txt`,
+  dispatch (an `admit()` gate), the `CpuPeak` interface (`cpu_peak.h`), `CMakeLists.txt`,
   and this file. A measurement no other backend makes also needs a `Benchmark`
   enum value + `categoryOf()` entry in `include/common/benchmark_enums.h` and
   a flag row in `src/common/options.cpp`, named for what it measures (never

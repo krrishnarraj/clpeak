@@ -43,7 +43,7 @@
 // 4.1 GB/s run to run.  Both cliffs are real and both regimes are worth
 // knowing; a ladder says so and a single number cannot.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"

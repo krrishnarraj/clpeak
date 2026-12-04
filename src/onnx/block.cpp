@@ -24,7 +24,7 @@
 // here: the rung and the scope hold the same timing in the same unit, so one
 // of the two rows is pure repetition.
 
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"

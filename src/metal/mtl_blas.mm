@@ -22,7 +22,7 @@
 // Apple silicon's hw int8 path is exposed via Core ML / MPSCNN
 // convolutions, not a general GEMM, so they're outside scope here.
 
-#include <metal/mtl_peak.h>
+#include "mtl_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
 
