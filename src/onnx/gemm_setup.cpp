@@ -65,9 +65,10 @@ const Variant kFpVariants[] = {
 };
 const size_t kFpVariantCount = sizeof(kFpVariants) / sizeof(kFpVariants[0]);
 
-// The int8 chain once more, spelled as 1x1 convolutions: the same
-// multiply-accumulates in the operator NPU compilers were first tuned for,
-// and not a detail on most providers.  QNN's HTP ran it at 38 TOPS against
+// The int8 chain twice, its layers as MatMuls and again as 1x1
+// convolutions -- the same multiply-accumulates in the operator NPU
+// compilers were first tuned for, and not a detail on most providers -- and
+// one reading of the faster (gemm.cpp), whose form says which.  QNN's HTP ran it at 38 TOPS against
 // 35 for the MatMul spelling, and through ONNX Runtime 1.24.4's built-in QNN
 // at 36 against 5 -- its FullyConnected int8 path is the slow one.
 // TensorRT on an RTX 5060 read 142 against 135, and ONNX Runtime's CPU
@@ -86,11 +87,12 @@ const size_t kFpVariantCount = sizeof(kFpVariants) / sizeof(kFpVariants[0]);
 const Variant kIntVariants[] = {
     {ONNX_DT_INT8, true, "int8_qdq",
      {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}, {Dim::Form, "matmul"}},
-     "Full-integer int8: 8-bit activations and weights.",
+     "Full-integer int8: 8-bit activations and weights, the layers MatMuls.",
      0, false},
     {ONNX_DT_INT8, true, "int8_qdq_conv1x1",
      {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}, {Dim::Form, "conv1x1"}},
-     "Full-integer int8 again, every layer spelled as a 1x1 convolution.",
+     "Full-integer int8: 8-bit activations and weights, the layers 1x1 "
+     "convolutions.",
      0, false, /*conv1x1=*/true},
 };
 const size_t kIntVariantCount = sizeof(kIntVariants) / sizeof(kIntVariants[0]);

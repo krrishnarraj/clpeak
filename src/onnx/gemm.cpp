@@ -33,9 +33,9 @@
 // 9.05.
 //
 // One test, `gemm`: the same chained model on whichever formats the
-// provider accepts, and the int8 one once more with its layers spelled as
-// 1x1 convolutions (kIntVariants says why).  The int8 QDQ readings are
-// measured in ops rather than flops and carry that unit themselves.  int8 is
+// provider accepts, the int8 one raced with its layers spelled as 1x1
+// convolutions (kIntVariants says why).  The int8 QDQ reading is measured
+// in ops rather than flops and carries that unit itself.  int8 is
 // the dtype most NPUs are actually built for, so an NPU whose only measured
 // readings are the int8 ones is the expected shape, not a gap.
 
@@ -215,7 +215,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       "chained matmuls in one dispatch, swept over layer width -- and, where "
       "wider square layers fell off, over taller activations against "
       "narrower layers -- and reported at its best.  int8 runs a second time "
-      "as 1x1 convolutions, and a model the provider cannot run entirely on "
+      "as 1x1 convolutions and reports the faster, and a model the provider cannot run entirely on "
       "its device reports unsupported.",
       TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): sixteen chained multiplies from a live seed, where
@@ -1044,7 +1044,23 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     return L;
   };
 
-  auto runVariant = [&](const Variant &v) {
+  // One variant's reading, measured or the reason it is not: kept rather
+  // than written, so the int8 chain's two spellings can be raced first.
+  struct Row
+  {
+    std::string id;
+    logger::EmitOptions o;
+    ResultStatus status = ResultStatus::Ok;
+    std::string reason;
+    double value = 0.0;
+  };
+  auto measure = [&](const Variant &v) -> Row {
+    Row row;
+    auto refuse = [&](ResultStatus status, const std::string &reason) {
+      row.status = status;
+      row.reason = reason;
+      return row;
+    };
     const bool isInt = isIntVariant(v);
     // NVFP4 is the one row measured as a single multiply: chaining it would
     // mean requantizing every layer's product to NVFP4 with block scales
@@ -1052,13 +1068,14 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const int layers = v.nvfp4 ? 1 : kChainLayers;
     const bool chained = layers > 1;
 
-    logger::EmitOptions o;
+    logger::EmitOptions &o = row.o;
     o.description = v.note;
     o.dims = v.dims;
     if (isInt)
       o.unit = "ops";
-    // The int8 chain's two spellings are two rows, told apart by their form.
-    const std::string id = xpupeak::readingId(v.dims, {Dim::Dtype, Dim::Acc, Dim::Form});
+    // The int8 chain's two spellings race for one reading, which its form
+    // says the winner of, so a format is all an id names.
+    row.id = xpupeak::readingId(v.dims, {Dim::Dtype, Dim::Acc});
 
     // The probe already learned, at 32^3, whether this provider can run the
     // variant at all, which quantization scheme fuses, and which graph shape
@@ -1068,15 +1085,13 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     auto it = cache.find(v.label);
     if (it == cache.end())
     {
-      test.skip(id, ResultStatus::Unsupported,
-                "no probe result for " + std::string(v.label), o);
-      return;
+      return refuse(ResultStatus::Unsupported,
+                    "no probe result for " + std::string(v.label));
     }
     const OnnxProbeResult &pr = it->second;
     if (!pr.ok)
     {
-      test.skip(id, onnxFailureStatus(pr.reason), pr.reason, o);
-      return;
+      return refuse(onnxFailureStatus(pr.reason), pr.reason);
     }
 
     // A provider whose answer for the format is wrong has no rate worth
@@ -1085,8 +1100,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (const std::string wrong = wrongAnswer(rt, ep, v.label); !wrong.empty())
     {
       XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wrong.c_str());
-      test.skip(id, ResultStatus::Error, wrong, o);
-      return;
+      return refuse(ResultStatus::Error, wrong);
     }
 
     // The probe left one or more viable shapes, result-scaled first.  A
@@ -1148,9 +1162,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     {
       if (L.folded)
         onnxNoteGemmFolded(ep, v.label);
-      test.skip(id, onnxFailureStatus(L.err, L.errStatus),
-                L.err.empty() ? "no supported datatype" : L.err, o);
-      return;
+      return refuse(onnxFailureStatus(L.err, L.errStatus),
+                    L.err.empty() ? "no supported datatype" : L.err);
     }
 
     // The format's sentence, then one about this run: the size it peaked
@@ -1190,18 +1203,46 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        " it ran on another unit";
     o.description += ".";
     o.dims.set({Dim::ProblemSize, L.bestDim});
-    test.emit(id, (float)L.best, o);
+    row.value = L.best;
+    return row;
+  };
+  auto write = [&](const Row &row) {
+    if (row.status == ResultStatus::Ok)
+      test.emit(row.id, (float)row.value, row.o);
+    else
+      test.skip(row.id, row.status, row.reason, row.o);
   };
 
   for (size_t i = 0; i < kFpVariantCount; i++)
   {
     if (xpupeak::cancelRequested()) break;
-    runVariant(kFpVariants[i]);
+    write(measure(kFpVariants[i]));
   }
-  for (size_t i = 0; i < kIntVariantCount; i++)
+  // The int8 chain as MatMul layers and as 1x1 convolutions, each over its
+  // whole ladder, and the faster reported with what the other read; neither
+  // measured, the MatMul spelling's reason.
+  std::vector<Row> spellings;
+  for (size_t i = 0; i < kIntVariantCount && !xpupeak::cancelRequested(); i++)
+    spellings.push_back(measure(kIntVariants[i]));
+  if (spellings.size() == kIntVariantCount)
   {
-    if (xpupeak::cancelRequested()) break;
-    runVariant(kIntVariants[i]);
+    size_t win = 0;
+    for (size_t i = 1; i < spellings.size(); i++)
+      if (spellings[i].status == ResultStatus::Ok &&
+          (spellings[win].status != ResultStatus::Ok ||
+           spellings[i].value > spellings[win].value))
+        win = i;
+    Row &best = spellings[win];
+    for (size_t i = 0; i < spellings.size(); i++)
+      if (i != win && best.status == ResultStatus::Ok &&
+          spellings[i].status == ResultStatus::Ok)
+      {
+        const int less = (int)std::lround(100.0 * (1.0 - spellings[i].value / best.value));
+        best.o.description += std::string(kIntVariants[i].conv1x1 ? "  As 1x1 convolutions"
+                                                                  : "  As MatMuls") +
+                              " it read " + std::to_string(less) + "% less.";
+      }
+    write(best);
   }
 
   test.end();

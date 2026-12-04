@@ -51,7 +51,7 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | `onnx_model.{h,cpp}` | `OnnxGraph` -- emits ONNX protobuf directly; `reduceRows()` and `OnnxReduceView`; the model recipes (`onnxMatMulModel()`, `onnxQdqMatMulModel()`, `onnxWeightOnlyMatMulModel()`, the `onnxResident*Model()` family, `onnxBlockModel()`, `onnxTransferModel()`); `OnnxLiveShape` / `OnnxLiveSeed`; `onnxFloatScalar()` and float4 (fp16, bf16 and fp8 are `include/common/float_formats.h`); `onnxOpsetForDtype()` / `onnxMinOrtApiForOpset()`; `onnxQuantScaleFor()` |
 | `onnx_probe.{h,cpp}` | `onnxProbeGemmCache()` -- the 32³ probe: per variant, which quantization scheme fuses and which live shapes build; `onnxPrefersRank4Reduce()`, `onnxGemmReduceView()`; the streaming-width probe (`onnxStreamDtype()`, `onnxStreamBps()`, `onnxFp32Narrowed()`); the fold record (`onnxGemmFolded()`); `onnxEpViable()` |
 | `gemm_setup.{h,cpp}` | The variant table (`onnxgemm::Variant`), quantization schemes (`schemesFor()`), operand generator and resident-session builder shared by `gemm.cpp` and `onnx_probe.cpp`; `liveShapesFor()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`).  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1, nvfp4 and fp4/int4/int8 weight-only in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions (`int8_qdq_conv1x1`; `kIntVariants` says why) |
+| `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`).  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1, nvfp4 and fp4/int4/int8 weight-only in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions, the faster reported (`kIntVariants` says why) |
 | `conv.cpp` | `runConv` (`--convolution`) -- fp32/fp16 × 3×3 at stride 2 / 1×1 / depthwise 3×3 (`kShapes` says why stride 2, and why no bf16), swept over feature-map size |
 | `activation.cpp` | `runActivation` (`--activation`) -- SiLU, softmax and LayerNorm in GB/s at `tensor-bandwidth`'s three working sets, each net of a reference graph measured once per size |
 | `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) -- GEMV against a resident weight at three sizes and up, net of the dispatch floor |
@@ -443,8 +443,9 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   float8s, fp4), `block` for the weight-only rows (blocks of 32).  NVFP4 is
   the dtype `nvfp4`: its block scales are the type's own.  The `int8_qdq`
   and `int8_qdq_conv1x1` variants are one measurement spelled two ways,
-  `form: matmul` and `form: conv1x1`, which their ids name (`int8_qdq
-  matmul`, `int8_qdq conv1x1`).  A rate adds `problem_size`, the layer
+  `form: matmul` and `form: conv1x1`: GEMM races them for one `int8_qdq`
+  reading whose form is the winner's, and numeric-error, which checks
+  each, names them (`int8_qdq matmul`, `int8_qdq conv1x1`).  A rate adds `problem_size`, the layer
   width it peaked at.
 - **The numeric-error row of a label carries its GEMM row's dims**
   (`gemmDims()` in `numeric_error.cpp`), so a reader pairs the two on
