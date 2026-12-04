@@ -576,7 +576,7 @@ ranking takes the newest.
 ### `shape` — the one thing that cannot be inferred
 
 - **`homogeneous`** — the readings are interchangeable variants of one
-  measurement: `float` / `float2` / `float4`, `int8_dp` chain depths, a CPU
+  measurement: vector widths `x1` / `x2` / `x4`, int8 dot-product chain depths, a CPU
   kernel at one thread and at all of them, or a test with a single reading. The
   best of them *is* the test's answer, so a presenter may collapse the test to
   that number.
@@ -698,12 +698,13 @@ a 64-bit integer divide.
 | `tile` | variant | text | — | a matrix tile or instruction shape |
 | `problem_size` | variant | a number | — | a GEMM's edge, where a test sweeps sizes |
 
-How today's labels map, for example: `float` → `{dtype: fp32}` (on the
-test); `mp` → fp16 with the family's fp32 accumulator; `bf16_2` →
-`{width: 2}`; `int8_dp4` → `{chains: 4}` (independent chains, in Vulkan and
-OpenCL alike), but OpenCL's integer-compute `int8` → `{width: 8}` on an
-int32 test; `fp16 f16acc` → `{dtype: fp16, acc: fp16}`; `fp8_e4m3 2:4` →
-`{dtype: fp8_e4m3, sparsity: "2:4"}`; `nvf4_e2m1` and `nvfp4` → `nvfp4`;
+How today's labels map, for example: a GPU's single-precision `x4` →
+`{width: 4}`, its fp32 the family's; mixed precision's `x2` → `{width: 2}`,
+with the family's fp16 and fp32 accumulator; the int8 dot product's `x4` →
+`{chains: 4}` (independent chains, in Vulkan and OpenCL alike), but
+OpenCL's integer-compute `x8` → `{width: 8}` on an int32 test;
+`fp16 acc_fp16` → `{dtype: fp16, acc: fp16}`; `fp8_e4m3 2:4` →
+`{dtype: fp8_e4m3, sparsity: "2:4"}`; `nvfp4` → `{dtype: nvfp4}`;
 `int8_weight` → `{dtype: fp16, weights: int8, quant: block}` (ONNX's
 blocks of 32; Core ML's is `quant: channel`, and LiteRT's, dynamic-range
 quantization, `{dtype: fp32, weights: int8, quant: channel}`); `int4_lut` →
@@ -1242,7 +1243,7 @@ identity. The defaults matter only for a file edited by hand.
 
 - Metal's `matrix-compute@simdgroup_matrix` → `fp16` `{dtype: fp16}`:
   `matrix-compute|flops|dtype=fp16`.
-- `fp16 f16acc` `{dtype: fp16, acc: fp16}`:
+- `fp16 acc_fp16` `{dtype: fp16, acc: fp16}`:
   `matrix-compute|flops|acc=fp16|dtype=fp16`. With `acc: fp32`, the usual
   accumulator, the same reading is `matrix-compute|flops|dtype=fp16`.
 - `fp8_e4m3 2:4` `{dtype: fp8_e4m3, sparsity: "2:4"}`:
@@ -1252,8 +1253,9 @@ identity. The defaults matter only for a file edited by hand.
   `single-precision-compute|flops|scope=core`, and `float MT` is
   `single-precision-compute|flops`. The ISA is variant, so a CPU's NEON and
   SVE variants reach the same keys, and the better is the CPU's.
-- `mp` with no dims: `mixed-precision-compute|flops` (its fp16 data type and
-  fp32 accumulator are the family's).
+- Mixed precision's `x1` `{width: 1}`: `mixed-precision-compute|flops` (its
+  fp16 data type and fp32 accumulator are the family's, and the width is
+  variant).
 - The CPU's `memory-latency`, a pointer chase on one core whose test has
   `{scope: core}`: `DRAM x8` `{level: dram, in_flight: 8}` is
   `memory-latency|seconds|in_flight=8|level=dram|scope=core`.

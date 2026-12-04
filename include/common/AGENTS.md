@@ -102,9 +102,9 @@ Rules that span every backend:
 
 - **Authored where measured.** On the `TestSpec`, the `emit()` / `skip()`
   call, or the table the loop walks — the variant tables of the ML backends,
-  a runner's descriptor — never in a mapping table somewhere else. The same
-  label means different things in different backends: OpenCL's
-  integer-compute `int8` is `{width: 8}` on an int32 test, Vulkan's
+  a runner's descriptor — never in a mapping table somewhere else. A
+  reading's id is spelled from them (`readingId()`), never they from it:
+  OpenCL's integer-compute `x8` is `{width: 8}` on an int32 test, Vulkan's
   cooperative-matrix `int8` is `{dtype: int8}`.
 - **Every identity dim that is not at its default.** Two readings compare
   when their family, quantity and non-default identity dims match, so a
@@ -130,7 +130,7 @@ Rules that span every backend:
 ### `shape` — homogeneous or heterogeneous
 
 `TestShape::Homogeneous` means the readings are interchangeable variants of one
-measurement — `float` / `float2` / `float4`, `int8_dp` chain depths — so the
+measurement — vector widths `x1` / `x2` / `x4`, int8 dot-product chain depths — so the
 best of them is the test's answer and the GUI shows that one number.
 `TestShape::Heterogeneous` means each reading is its own measurement — nine
 GEMM datatypes, L1/L2/L3/DRAM, h2d vs d2h, ST vs MT — so the GUI shows them all
@@ -248,9 +248,9 @@ alongside the rest of the per-test data — a field on the descriptor struct
 or a parameter (`clPeak::runComputeTest`) — so the runner forwards them on
 every path, skips included.  A phrase shared by several readings gets one
 helper per backend (`mtlWidthNote()`, `vkWidthNote()`, …), never a
-cross-backend table: the same label means different things in different
-backends.  OpenCL's integer-compute `int8` is an 8-wide int32 vector, not
-the data type; `int8_dp2` is a second *chain*, not a wider vector.
+cross-backend table: the same id means different things in different
+tests.  OpenCL's integer-compute `x8` is an 8-wide int32 vector; the int8
+dot product's `x2` is a second *chain*, not a wider vector.
 
 Where a test reports a value by a non-obvious convention, the description is
 the place to say so — ROCm's `matrix-compute@MFMA` counts its sparse

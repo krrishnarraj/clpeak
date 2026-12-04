@@ -326,11 +326,11 @@ XpuPeak stops running those.
 
 ## Vulkan backend
 
-### Qualcomm's driver: the cooperative matrix with a 16-bit total (`fp16 f16acc`)
+### Qualcomm's driver: the cooperative matrix with a 16-bit total (`fp16 acc_fp16`)
 
 - **Gate**: `f16AccumulatorFence()` in `src/vulkan/coopmat.cpp`, on
   `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` (`vk_device_info_t::driverID`).
-- **Withheld**: the `matrix-compute@cooperative matrix` row `fp16 f16acc` (fp16 x fp16 + fp16), at
+- **Withheld**: the `matrix-compute@cooperative matrix` row `fp16 acc_fp16` (fp16 x fp16 + fp16), at
   every tile -- the smaller ones it advertises (64x32x16, 64x16x16) carry
   the same `OpPhi`, and the coopmat tile fallback moves on from a refusal,
   not a crash.  The other rows are still put to the driver: on the 840 it
@@ -363,7 +363,7 @@ XpuPeak stops running those.
   --verbose` on an Adreno (in the app, the same selection with verbose
   logging on).  The dump names the driver build and its compiler version,
   and the line before each pipeline names the row and its tile.  A measured
-  `fp16 f16acc` row, or one failed as "Pipeline creation failed" -- the
+  `fp16 acc_fp16` row, or one failed as "Pipeline creation failed" -- the
   driver declining -- is a fixed compiler; a run that ends there is not.
 
 ## WebGPU backend, wgpu-native

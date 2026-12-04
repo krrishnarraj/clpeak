@@ -152,7 +152,7 @@ void main() {
 
     test('drop variant dims and defaults, keep the rest sorted', () {
       // Width is variant, fp32 the family's own type.
-      expect(_keyOf(laptop, 'Metal', 'single-precision-compute', 'float4'),
+      expect(_keyOf(laptop, 'Metal', 'single-precision-compute', 'x4'),
           'single-precision-compute|flops');
       // An ISA is variant too; one core is not the default scope.
       expect(
@@ -166,7 +166,7 @@ void main() {
           'matrix-compute|flops|dtype=fp16');
       expect(_keyOf(laptop, 'Vulkan', 'matrix-compute@cooperative matrix', 'fp16'),
           'matrix-compute|flops|dtype=fp16');
-      expect(_keyOf(laptop, 'Vulkan', 'matrix-compute@cooperative matrix', 'fp16 f16acc'),
+      expect(_keyOf(laptop, 'Vulkan', 'matrix-compute@cooperative matrix', 'fp16 acc_fp16'),
           'matrix-compute|flops|acc=fp16|dtype=fp16');
       expect(_keyOf(laptop, 'CoreML', 'gemm', 'int8_weight'),
           'gemm|flops|dtype=fp16|weights=int8');
@@ -283,7 +283,7 @@ void main() {
                   benchmark: 'single-precision-compute',
                   units: Units(symbol: 'FLOPS', quantity: Quantity.flops)))
               .metrics
-              .add(const MetricResult(id: 'float4', value: 5e12));
+              .add(const MetricResult(id: 'x4', value: 5e12));
       }
       doc.processors.add(const ProcessorInfo(id: 'gpu0', kind: 'gpu'));
       final best = RunMeasures.of(doc)
@@ -326,11 +326,11 @@ void main() {
           (1.18e11, 'CPU', 'global-memory-bandwidth', 'read'));
       // The GPU's: fp16 ALUs on Metal, int32 on OpenCL, and Vulkan's read.
       expect(_headline(m, 'gpu0', 'peak-float'),
-          (5.3e12, 'Metal', 'half-precision-compute', 'half4'));
+          (5.3e12, 'Metal', 'half-precision-compute', 'x4'));
       expect(_headline(m, 'gpu0', 'peak-integer'),
-          (1.31e12, 'OpenCL', 'integer-compute', 'int4'));
+          (1.31e12, 'OpenCL', 'integer-compute', 'x4'));
       expect(_headline(m, 'gpu0', 'peak-memory-bandwidth'),
-          (1.97e11, 'Vulkan', 'global-memory-bandwidth', 'float4'));
+          (1.97e11, 'Vulkan', 'global-memory-bandwidth', 'x4'));
       // The Neural Engine: fp16 through Core ML, int8 through ONNX's
       // CoreML provider -- Core ML's own int8 row did not run -- and no
       // memory bandwidth, which no NPU backend measures.
@@ -355,7 +355,7 @@ void main() {
       expect(_headline(m, 'gpu0', 'peak-integer'),
           (3.16e14, 'CUDA', 'matrix-compute@WMMA / mma.sync', 'int8 2:4'));
       expect(_headline(m, 'gpu0', 'peak-memory-bandwidth'),
-          (4.21e11, 'CUDA', 'global-memory-bandwidth', 'float4'));
+          (4.21e11, 'CUDA', 'global-memory-bandwidth', 'x4'));
     });
 
     test('each backend\'s best, best first, in a person\'s words', () {

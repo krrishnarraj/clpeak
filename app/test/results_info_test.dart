@@ -132,7 +132,7 @@ void main() {
               symbol: 'FLOPS', quantity: Quantity.flops),
         ))
       ..metrics.add(const MetricResult(id: 'fp32', value: 14.87e12))
-      ..metrics.add(const MetricResult(id: 'nvf4_e2m1', value: 300.43e12));
+      ..metrics.add(const MetricResult(id: 'nvfp4', value: 300.43e12));
 
     await tester.pumpWidget(_host(doc));
     await tester.pump();
@@ -141,7 +141,7 @@ void main() {
     // varies across them.
     expect(find.text('DATA TYPE'), findsOneWidget);
     expect(find.text('fp32'), findsOneWidget);
-    expect(find.text('nvf4_e2m1'), findsOneWidget);
+    expect(find.text('nvfp4'), findsOneWidget);
     // The largest reading is shown as one reading among several, never as the
     // test's own number — it appears once, in the table, not in the header —
     // and nothing marks it best: the readings measure different things.

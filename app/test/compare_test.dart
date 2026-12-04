@@ -271,7 +271,7 @@ void main() {
       // Each side's float peak, whatever key reached it: Metal's fp16 ALUs
       // against the RTX's sparse NVFP4 tensor cores.
       final float = gpu.headlines.first;
-      expect(_from(float.a!), 'Metal:0 half-precision-compute "half4" r1');
+      expect(_from(float.a!), 'Metal:0 half-precision-compute "x4" r1');
       expect(_from(float.b!), 'CUDA:0 matrix-compute@WMMA / mma.sync "nvfp4 2:4" r1');
       expect(float.b!.label, ['NVFP4', '2:4 structured sparsity']);
       expect(float.verdict!.winner, CompareSide.b);
@@ -432,7 +432,7 @@ void main() {
       expect(p.mode, CompareMode.processors);
       final sp = _row(p, 'single-precision-compute|flops');
       expect(_from(sp.a.best), 'CPU:0 single-precision-compute@NEON "float MT" r1');
-      expect(_from(sp.b.best), 'Metal:0 single-precision-compute "float4" r1');
+      expect(_from(sp.b.best), 'Metal:0 single-precision-compute "x4" r1');
       expect(sp.verdict.winner, CompareSide.b);
       expect(sp.verdict.factor, closeTo(5.21e12 / 8.6e11, 1e-12));
     });
@@ -460,7 +460,7 @@ void main() {
                 'quantity': 'flops',
                 'unit': 'FLOPS',
                 'metrics': [
-                  {'id': 'float4', 'dims': {'width': 4}, 'value': value},
+                  {'id': 'x4', 'dims': {'width': 4}, 'value': value},
                 ],
               },
             ],
@@ -700,7 +700,7 @@ void main() {
       expect('${d.backend} ${d.name} #${d.occurrence}',
           'Vulkan NVIDIA GeForce RTX 5060 #0');
       expect([d.a.index, d.b.index], [0, 1]);
-      expect(d.readings.single.readingId, 'float4');
+      expect(d.readings.single.readingId, 'x4');
 
       // One GPU listed twice by one backend, described alike: the two pair
       // in order, and a screen numbers them by the occurrence of the name.
@@ -777,19 +777,19 @@ void main() {
       expect([for (final d in vulkan.devicesB) _device(d)],
           ['Vulkan:0 NVIDIA GeForce RTX 5060']);
       // The float peak through Vulkan: the M1 Pro's shader ALUs, though
-      // Metal's half4 is its peak by processor, against the RTX's
+      // Metal's fp16 x4 is its peak by processor, against the RTX's
       // fp16-accumulate cooperative matrices, though CUDA's NVFP4 is its.
       expect([for (final h in vulkan.headlines) h.headline.id],
           ['peak-float', 'peak-integer', 'peak-memory-bandwidth']);
       final float = vulkan.headlines.first;
-      expect(_from(float.a!), 'Vulkan:0 single-precision-compute "float4" r1');
-      expect(_from(float.b!), 'Vulkan:0 matrix-compute@cooperative matrix "fp16 f16acc" r1');
+      expect(_from(float.a!), 'Vulkan:0 single-precision-compute "x4" r1');
+      expect(_from(float.b!), 'Vulkan:0 matrix-compute@cooperative matrix "fp16 acc_fp16" r1');
       expect([for (final v in [...float.aBackends, ...float.bBackends]) v.backend],
           ['Vulkan', 'Vulkan']);
       expect(float.verdict!.winner, CompareSide.b);
       expect(float.verdict!.factor, closeTo(9.38e13 / 5.05e12, 1e-9));
       expect(_from(gpu.headlines.first.a!),
-          'Metal:0 half-precision-compute "half4" r1');
+          'Metal:0 half-precision-compute "x4" r1');
       // No integer rate on the M1 Pro through Vulkan: B's alone, no verdict.
       final integer = vulkan.headlines[1];
       expect(integer.a, isNull);
@@ -835,9 +835,9 @@ void main() {
       expect([for (final r in opencl.onlyB) r.key.id],
           ['int8-dot-product-compute|ops']);
       final openclInteger = opencl.headlines[1];
-      expect(_from(openclInteger.a!), 'OpenCL:0 integer-compute "int4" r1');
+      expect(_from(openclInteger.a!), 'OpenCL:0 integer-compute "x4" r1');
       expect(_from(openclInteger.b!),
-          'OpenCL:0 int8-dot-product-compute "int8_dp4" r1');
+          'OpenCL:0 int8-dot-product-compute "x4" r1');
       expect(openclInteger.verdict!.factor, closeTo(7.4e13 / 1.31e12, 1e-9));
 
       // A headline neither side reached through a backend is left out:
@@ -966,7 +966,7 @@ void main() {
       // Two tests of one backend still compare: the float headline is the
       // M1 Pro's shader peak against the RTX's coopmat.
       final float = vulkan.headlines.first;
-      expect(_from(float.b!), 'Vulkan:0 matrix-compute@cooperative matrix "fp16 f16acc" r2');
+      expect(_from(float.b!), 'Vulkan:0 matrix-compute@cooperative matrix "fp16 acc_fp16" r2');
       expect(float.verdict!.methodChanged, isFalse);
       expect(float.verdict!.winner, CompareSide.b);
       // By processor the key is Metal's against CUDA's, which compare.
@@ -1148,7 +1148,7 @@ void main() {
         for (final r in cuda.readings)
           if (r.verdict.methodChanged) r.readingId,
       ], [
-        'fp16', 'fp16 f16acc', 'bf16', 'tf32', 'fp8_e4m3', 'fp8_e4m3 2:4', //
+        'fp16', 'fp16 acc_fp16', 'bf16', 'tf32', 'fp8_e4m3', 'fp8_e4m3 2:4', //
         'nvfp4', 'nvfp4 2:4', 'int8', 'int8 2:4',
       ]);
       expect(cuda.readings.where((r) => r.verdict.isTie), hasLength(12));
