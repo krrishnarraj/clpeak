@@ -38,6 +38,7 @@ and GLSL compute shaders (in `shaders/`).  Built as `peak_vulkan` static library
 | `shaders/mad_chain.glsl` | The MAD-chain shapes every compute-peak shader races (`CHAIN_DECL` / `MAD_16` / `MAD_128` / `CHAIN_TRIP` / `CHAIN_MAP` / `CHAIN_RESULT`) |
 | `shaders/coopmat_chain.glsl` | The MulAdd run every coopmat shader runs (`CM_TA`/`CM_TB`/`CM_TC`, `CM_DECLARE`, `CM_MMA_TRIP`, `CM_STORE_ALL`) on one accumulator or four — and why it is shaped that way |
 | `shaders/dp4a_chain.glsl` | The dot-product chains every `compute_int8_dp_v*` shader runs (`DP_DECL_X`, `DP_CHAIN_DECL`, `DP_CHAIN_16`, `DP_CHAIN_SUM`): an accumulator pair or a four-accumulator cycle — and the rules both keep |
+| `cmake/configure.cmake` | `XPUPEAK_ENABLE_VULKAN`, the Vulkan SDK / loader search and the configure-summary line; included by the root (the mobile superprojects set `Vulkan_*` themselves) |
 | `cmake/CompileShaders.cmake` | `compile_shaders()` — glslc → SPIR-V → embedded C++ arrays |
 
 ## Identity and description

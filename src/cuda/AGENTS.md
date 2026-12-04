@@ -40,6 +40,7 @@ Built as `peak_cuda` static library.
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` |
 | `kernel_latency.cpp` | `runKernelLatency` |
 | `cuda_kernels/` | CUDA kernel sources (`.cu`), AOT-compiled to fatbins and embedded as byte arrays |
+| `cmake/configure.cmake` | `XPUPEAK_ENABLE_CUDA`, the CUDA Toolkit search (`find_package(CUDAToolkit)`) and the configure-summary line; included by the root |
 | `cmake/EmbedCudaKernels.cmake` | `embed_cuda_kernels()` — nvcc `-fatbin` per arch group + byte embed |
 | `cmake/EmbedBin.cmake` | build-time `-P` script: binary → C++ `Blob` byte array |
 | `cmake/nvccw.bat.in` | Windows nvcc wrapper: strips clang resource dirs from `INCLUDE` so nvcc-spawned `cl.exe` survives the ClangCL build env |

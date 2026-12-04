@@ -46,6 +46,7 @@ ROCm headers. Built as `peak_rocm` static library.
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` |
 | `kernel_latency.cpp` | `runKernelLatency` |
 | `rocm_kernels/` | HIP kernel sources (`.hip`), AOT-compiled to code objects and embedded as byte arrays |
+| `cmake/configure.cmake` | `XPUPEAK_ENABLE_ROCM`, the install roots (`HIP_PATH`, `ROCM_PATH`, `/opt/rocm`), the hip / rocBLAS / hipBLASLt packages, `hipcc` and the rocWMMA headers, and the configure-summary line; included by the root |
 | `cmake/EmbedRocmKernels.cmake` | `embed_rocm_kernels()` — hipcc `--genco` per gfx group + byte embed; probes (and caches) which archs hipcc and rocWMMA can build |
 | `cmake/EmbedBin.cmake` | build-time `-P` script: binary → C++ `Blob` byte array |
 

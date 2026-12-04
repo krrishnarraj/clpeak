@@ -75,7 +75,7 @@ cmake -S . -B build -DXPUPEAK_ENABLE_ONEAPI=ON -DCMAKE_CXX_COMPILER=icpx
 
 Gates:
 
-- `XPUPEAK_ENABLE_ONEAPI` — top-level CMake option (default ON). Backend silently no-ops if `IntelSYCL` package is not found.
+- `XPUPEAK_ENABLE_ONEAPI` — CMake option (default ON), declared with the IntelSYCL / oneMKL search and the icpx/icx check in `cmake/configure.cmake`, which the root includes. Backend silently no-ops if `IntelSYCL` package is not found or the compiler is not icpx/icx.
 - `XPUPEAK_ONEAPI_HAS_ONEMKL` — defined when `MKL::MKL_SYCL` target was found. `onemkl.cpp` records skip rows otherwise.
 - `XPUPEAK_ONEAPI_HAS_JOINT_MATRIX` — defined when `<sycl/ext/oneapi/matrix/matrix.hpp>` is available. `joint_matrix.cpp` records skip rows otherwise. The benchmark additionally skips at runtime on devices without XMX (detected via vendor/name heuristic in `oneapi_device.cpp`).
 

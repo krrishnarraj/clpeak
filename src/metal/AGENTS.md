@@ -37,6 +37,7 @@ static library.  Source files are Objective-C++ (`.mm`).
 | `image_bandwidth.mm` | `runImageBandwidth`; `runTextureSampleRate` (`--texture-sample`, unit `texels` with `Category::Bandwidth` passed explicitly) — bilinear filtered-fetch rate from a cache-resident texture, rgba8 + rgba16f. A TMU test, not a bandwidth one; the addressing constraints that keep it at TMU rate are in `mtl_kernels/texture_sample.metal`. M1 Pro reference: rgba8 ~115, rgba16f ~92 GTexels/s |
 | `kernel_latency.mm` | `runKernelLatency` |
 | `mtl_kernels/` | Metal Shading Language kernels (`.metal`) embedded as C++ string literals |
+| `cmake/configure.cmake` | `XPUPEAK_ENABLE_METAL`, the framework search the configure-summary line reads, and that line; included by the root (`CMakeLists.txt` finds the frameworks again for the iOS build) |
 | `cmake/EmbedMetalKernels.cmake` | `embed_metal_kernels()` — .metal → C++ raw-string arrays |
 
 ## Identity and description

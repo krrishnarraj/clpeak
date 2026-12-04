@@ -1,3 +1,13 @@
+# XPUPEAK_BACKENDS -- every backend, by its directory under src/.  The order is
+# the build's: the root adds the directories in it, xpupeak_link_backends()
+# links the libraries in it, and the configure summary lists them in it.  Each
+# backend's src/<backend>/cmake/configure.cmake holds its
+# XPUPEAK_ENABLE_<BACKEND> option, its dependency search and its summary line,
+# xpupeak_<backend>_summary(); the root includes them all in its own scope (see
+# its CMakeLists.txt).  The mobile superprojects add the backend directories
+# themselves and use only xpupeak_link_backends() from this file.
+set(XPUPEAK_BACKENDS opencl vulkan webgpu cuda rocm metal oneapi cpu onnx coreml litert)
+
 # xpupeak_link_backends(<target>)
 #
 # Wires a binary that runs benchmarks -- the `xpupeak` executable, the
@@ -17,11 +27,11 @@ set(XPUPEAK_BACKEND_REGISTRY_SOURCE
 function(xpupeak_link_backends target)
     target_sources(${target} PRIVATE "${XPUPEAK_BACKEND_REGISTRY_SOURCE}")
 
-    foreach(_backend OPENCL VULKAN WEBGPU CUDA ROCM METAL ONEAPI CPU ONNX COREML LITERT)
-        string(TOLOWER "${_backend}" _lower)
-        if(TARGET peak_${_lower})
-            target_link_libraries(${target} PRIVATE peak_${_lower})
-            target_compile_definitions(${target} PRIVATE ENABLE_${_backend})
+    foreach(_backend IN LISTS XPUPEAK_BACKENDS)
+        if(TARGET peak_${_backend})
+            string(TOUPPER "${_backend}" _upper)
+            target_link_libraries(${target} PRIVATE peak_${_backend})
+            target_compile_definitions(${target} PRIVATE ENABLE_${_upper})
         endif()
     endforeach()
 endfunction()

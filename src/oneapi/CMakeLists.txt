@@ -53,5 +53,6 @@ unset(CMAKE_REQUIRED_FLAGS)
 if(XPUPEAK_ONEAPI_HAS_JOINT_MATRIX)
   target_compile_definitions(peak_oneapi PRIVATE XPUPEAK_ONEAPI_HAS_JOINT_MATRIX)
 endif()
-# Re-export so the top-level summary can show the joint_matrix feature.
+# Re-export to the root's scope, where cmake/configure.cmake's summary line
+# shows the joint_matrix feature.
 set(XPUPEAK_ONEAPI_HAS_JOINT_MATRIX ${XPUPEAK_ONEAPI_HAS_JOINT_MATRIX} PARENT_SCOPE)

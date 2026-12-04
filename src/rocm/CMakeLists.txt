@@ -37,8 +37,8 @@ target_include_directories(peak_rocm PUBLIC
 )
 
 # Fallback for the header probe below when hip::host exposes no usable include
-# dir.  XPUPEAK_ROCM_INCLUDE_HINTS is set by the root CMakeLists (HIP_PATH /
-# ROCM_PATH / /opt/rocm) and inherited into this scope.
+# dir.  XPUPEAK_ROCM_INCLUDE_HINTS is set by cmake/configure.cmake (HIP_PATH /
+# ROCM_PATH / /opt/rocm), which the root includes, and inherited into this scope.
 list(GET XPUPEAK_ROCM_INCLUDE_HINTS 0 _xpupeak_rocm_inc)
 if(TARGET hip::host)
   get_target_property(_xpupeak_hip_incs hip::host INTERFACE_INCLUDE_DIRECTORIES)

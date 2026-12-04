@@ -31,7 +31,7 @@ OpenCL C kernels (in `kernels/`).  Built as `peak_opencl` static library.
 | `kernel_latency.cpp` | `runKernelLatency()` — launch latency of an empty kernel at one work-item (`kernels/kernel_latency_kernels.cl`) |
 | `kernels/` | OpenCL C kernel sources (`.cl` files) |
 | `kernels/mad_chain.cl` | The alternate MAD chains (`AF*` affine, `RT*` rotating) every `compute_*_alt_v*` kernel expands.  Included first in `cl_kernels.cpp` so the macros exist before use |
-| `cmake/` | `BuildSdk.cmake` — SDK fallback finder |
+| `cmake/` | `BuildSdk.cmake` — SDK fallback finder; `configure.cmake` — `XPUPEAK_ENABLE_OPENCL` and the configure-summary line, included by the root (the search itself is in `CMakeLists.txt`, where the Android build predefines it) |
 
 ## Identity and description
 

@@ -84,125 +84,27 @@ if(MSVC)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
 endif()
 
-# Backend options
-option(XPUPEAK_ENABLE_OPENCL "Build OpenCL backend" ON)
-option(XPUPEAK_ENABLE_VULKAN "Build Vulkan backend" ON)
-option(XPUPEAK_ENABLE_WEBGPU "Build WebGPU backend" ON)
-option(XPUPEAK_ENABLE_CUDA   "Build CUDA backend"   ON)
-option(XPUPEAK_ENABLE_ROCM   "Build ROCm/HIP backend" ON)
-option(XPUPEAK_ENABLE_METAL  "Build Metal backend"  ON)
-option(XPUPEAK_ENABLE_ONEAPI "Build oneAPI/SYCL backend (requires icpx/icx or clang++ -fsycl)" ON)
-option(XPUPEAK_ENABLE_CPU    "Build native CPU backend (plain C++ / std::thread)" ON)
-option(XPUPEAK_ENABLE_ONNX   "Build ONNX Runtime backend (NPU/ GPU / CPU via execution providers; library dlopen'd at run time)" ON)
-option(XPUPEAK_ENABLE_COREML "Build Core ML backend (Apple Neural Engine / GPU / CPU through Core ML; Apple only)" ON)
-option(XPUPEAK_ENABLE_LITERT "Build LiteRT backend (NPU / GPU / CPU accelerators; library dlopen'd at run time)" ON)
-option(XPUPEAK_ENABLE_GUI    "Build the Flutter GUI app (xpupeak-gui target) and its native bridge" ON)
+# ---- Backends --------------------------------------------------------------
+# Each backend's option, dependency search and configure-summary line live in
+# its src/<backend>/cmake/configure.cmake; backends.cmake lists the backends.
+# They are include()d, not run in the backend's own directory, so what a search
+# finds reaches every directory that needs it: find_package's variables would
+# not leave a subdirectory, and its imported targets (CUDA::cuda_driver,
+# hip::host, MKL::MKL_SYCL, Threads::Threads) would be invisible to src/cli and
+# src/ffi, which link the backend libraries that use them.  The CPU backend's
+# goes first, for its Threads search (see that file).
+include(${XPUPEAK_ROOT}/src/common/cmake/backends.cmake)
+set(_xpupeak_configure_order cpu ${XPUPEAK_BACKENDS})
+list(REMOVE_DUPLICATES _xpupeak_configure_order)
+foreach(_xpupeak_backend IN LISTS _xpupeak_configure_order)
+    include(${XPUPEAK_ROOT}/src/${_xpupeak_backend}/cmake/configure.cmake)
+endforeach()
 
-# The native CPU backend needs a threading library (always available).
-if(XPUPEAK_ENABLE_CPU)
-    set(THREADS_PREFER_PTHREAD_FLAG ON)
-    find_package(Threads QUIET)
-endif()
-
-# Find Vulkan (needed by src/vulkan/CMakeLists.txt)
-if(XPUPEAK_ENABLE_VULKAN)
-    find_package(Vulkan QUIET)
-endif()
-# Find CUDA (needed by src/cuda/CMakeLists.txt)
-if(XPUPEAK_ENABLE_CUDA)
-    find_package(CUDAToolkit QUIET)
-endif()
-# Find ROCm/HIP (needed by src/rocm/CMakeLists.txt)
-if(XPUPEAK_ENABLE_ROCM)
-    # Install roots to search.  Only Linux has a well-known default prefix; the
-    # Windows HIP SDK installs under Program Files and advertises itself via
-    # HIP_PATH, and a relocated Linux install sets ROCM_PATH -- so both env vars
-    # are honoured first.  The backslashes the Windows SDK uses are replaced by
-    # hand rather than with file(TO_CMAKE_PATH): that command splits its input on
-    # the *host's* path-list separator, which shreds "C:\..." into "C;/..." when
-    # the configure host is Unix.  The regex then drops the trailing separator
-    # the SDK appends, so "C:/.../6.2/" can't yield "C:/.../6.2//bin".
-    set(XPUPEAK_ROCM_ROOTS "")
-    foreach(_xpupeak_rocm_env HIP_PATH ROCM_PATH)
-        if(DEFINED ENV{${_xpupeak_rocm_env}})
-            string(REPLACE "\\" "/" _xpupeak_rocm_root "$ENV{${_xpupeak_rocm_env}}")
-            string(REGEX REPLACE "/+$" "" _xpupeak_rocm_root "${_xpupeak_rocm_root}")
-            list(APPEND XPUPEAK_ROCM_ROOTS "${_xpupeak_rocm_root}")
-        endif()
-    endforeach()
-    list(APPEND XPUPEAK_ROCM_ROOTS /opt/rocm)
-    list(REMOVE_DUPLICATES XPUPEAK_ROCM_ROOTS)
-
-    # XPUPEAK_ROCM_INCLUDE_HINTS is also read by src/rocm/CMakeLists.txt (child
-    # scopes inherit it) for the configure-time hipBLASLt header probe.
-    set(XPUPEAK_ROCM_BIN_HINTS "")
-    set(XPUPEAK_ROCM_INCLUDE_HINTS "")
-    foreach(_xpupeak_rocm_root IN LISTS XPUPEAK_ROCM_ROOTS)
-        list(APPEND CMAKE_PREFIX_PATH "${_xpupeak_rocm_root}/hip" "${_xpupeak_rocm_root}")
-        list(APPEND XPUPEAK_ROCM_BIN_HINTS "${_xpupeak_rocm_root}/bin")
-        list(APPEND XPUPEAK_ROCM_INCLUDE_HINTS "${_xpupeak_rocm_root}/include")
-    endforeach()
-
-    find_package(hip QUIET CONFIG)
-    find_package(rocblas QUIET CONFIG)
-    find_package(hipblaslt QUIET CONFIG)
-
-    # Kernels are compiled ahead-of-time with hipcc (--genco), so the shipped
-    # binary needs only the HIP runtime -- no HIPRTC, no ROCm headers.
-    # hipcc.bat is named explicitly because find_program only auto-appends the
-    # .exe/.com suffixes: the Windows HIP SDK has shipped hipcc as a batch
-    # wrapper in some releases and as a real executable in others.
-    find_program(XPUPEAK_HIPCC NAMES hipcc hipcc.bat HINTS ${XPUPEAK_ROCM_BIN_HINTS})
-    if(XPUPEAK_HIPCC)
-        set(XPUPEAK_HIPCC_FOUND TRUE)
-    else()
-        set(XPUPEAK_HIPCC_FOUND FALSE)
-    endif()
-
-    find_path(XPUPEAK_ROCWMMA_INCLUDE_DIR
-        NAMES rocwmma/rocwmma.hpp
-        HINTS ${XPUPEAK_ROCM_INCLUDE_HINTS})
-    if(XPUPEAK_ROCWMMA_INCLUDE_DIR)
-        set(XPUPEAK_ROCWMMA_FOUND TRUE)
-    else()
-        set(XPUPEAK_ROCWMMA_FOUND FALSE)
-    endif()
-endif()
-# Find Metal frameworks (needed by src/metal/CMakeLists.txt and summary)
-if(APPLE AND XPUPEAK_ENABLE_METAL)
-    find_library(METAL_FRAMEWORK Metal)
-    find_library(FOUNDATION_FRAMEWORK Foundation)
-    find_library(IOKIT_FRAMEWORK IOKit)
-    find_library(MPS_FRAMEWORK MetalPerformanceShaders)
-    find_library(MPSGRAPH_FRAMEWORK MetalPerformanceShadersGraph)
-endif()
-# Find Intel oneAPI / SYCL (needed by src/oneapi/CMakeLists.txt)
-if(XPUPEAK_ENABLE_ONEAPI)
-    # IntelSYCL ships with the Intel oneAPI Base Toolkit.  When compiling with
-    # icpx (or clang++ -fsycl), it exposes add_sycl_to_target() and the
-    # IntelSYCL::SYCL_CXX imported target.
-    find_package(IntelSYCL CONFIG QUIET)
-    # Optional vendor libraries.  MKL_SYCL is the SYCL-enabled BLAS subset of
-    # oneMKL; only present when the user installed the MKL component.
-    find_package(MKL CONFIG QUIET)
-
-    # SYCL device code must be compiled AND linked by a SYCL-aware compiler
-    # (CMAKE_CXX_COMPILER_ID == "IntelLLVM").  The kernels live in a static
-    # lib that is link-resolved into the `xpupeak` executable, so the *whole*
-    # binary must be built with icpx/icx -- MSVC and GCC cannot embed device
-    # images.
-    #   Linux:   cmake -B build -DCMAKE_CXX_COMPILER=icpx -DCMAKE_C_COMPILER=icx
-    #   Windows: cmake -G Ninja -B build -DCMAKE_CXX_COMPILER=icx -DCMAKE_C_COMPILER=icx
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-        set(XPUPEAK_ONEAPI_COMPILER_OK TRUE)
-    else()
-        set(XPUPEAK_ONEAPI_COMPILER_OK FALSE)
-    endif()
-endif()
+option(XPUPEAK_ENABLE_GUI "Build the Flutter GUI app (xpupeak-gui target) and its native bridge" ON)
 
 # Find the Flutter SDK (needed by src/ffi/CMakeLists.txt for xpupeak-gui).
-# Like the backend dependencies above: GUI is skipped (not an error) when the
-# SDK isn't detectable.
+# Like the backend dependencies: GUI is skipped (not an error) when the SDK
+# isn't detectable.
 if(XPUPEAK_ENABLE_GUI)
     find_program(FLUTTER_EXECUTABLE flutter
         HINTS $ENV{FLUTTER_HOME}/bin $ENV{FLUTTER_ROOT}/bin $ENV{HOME}/flutter/bin)
@@ -211,18 +113,10 @@ endif()
 # Always build common
 add_subdirectory(src/common)
 
-# Conditionally build backends
-add_subdirectory(src/opencl)
-add_subdirectory(src/vulkan)
-add_subdirectory(src/webgpu)
-add_subdirectory(src/cuda)
-add_subdirectory(src/rocm)
-add_subdirectory(src/metal)
-add_subdirectory(src/oneapi)
-add_subdirectory(src/cpu)
-add_subdirectory(src/onnx)
-add_subdirectory(src/coreml)
-add_subdirectory(src/litert)
+# Each backend's directory returns early when it is off or its SDK is missing.
+foreach(_xpupeak_backend IN LISTS XPUPEAK_BACKENDS)
+    add_subdirectory(src/${_xpupeak_backend})
+endforeach()
 
 # CLI executable
 add_subdirectory(src/cli)
@@ -230,117 +124,10 @@ add_subdirectory(src/cli)
 # GUI native bridge (xpupeak_ffi) + xpupeak-gui Flutter build target
 add_subdirectory(src/ffi)
 
-# ---- Backend status summary ------------------------------------------------
+# ---- Components summary ----------------------------------------------------
 # Print a single block at the end of configure so the user can see at a
-# glance which backends will be built into the resulting `xpupeak` binary.
-set(_xpupeak_summary "")
-if(XPUPEAK_ENABLE_OPENCL)
-    string(APPEND _xpupeak_summary "  OpenCL : ENABLED\n")
-else()
-    string(APPEND _xpupeak_summary "  OpenCL : disabled (XPUPEAK_ENABLE_OPENCL=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_VULKAN AND Vulkan_FOUND)
-    string(APPEND _xpupeak_summary "  Vulkan : ENABLED  (${Vulkan_VERSION})\n")
-elseif(XPUPEAK_ENABLE_VULKAN)
-    string(APPEND _xpupeak_summary "  Vulkan : disabled (Vulkan SDK / loader not found)\n")
-else()
-    string(APPEND _xpupeak_summary "  Vulkan : disabled (XPUPEAK_ENABLE_VULKAN=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_WEBGPU)
-    string(APPEND _xpupeak_summary "  WebGPU : ENABLED\n")
-else()
-    string(APPEND _xpupeak_summary "  WebGPU : disabled (XPUPEAK_ENABLE_WEBGPU=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_CUDA AND CUDAToolkit_FOUND)
-    string(APPEND _xpupeak_summary "  CUDA   : ENABLED  (Toolkit ${CUDAToolkit_VERSION})\n")
-elseif(XPUPEAK_ENABLE_CUDA)
-    string(APPEND _xpupeak_summary "  CUDA   : disabled (CUDA Toolkit not found)\n")
-else()
-    string(APPEND _xpupeak_summary "  CUDA   : disabled (XPUPEAK_ENABLE_CUDA=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_ROCM AND hip_FOUND AND XPUPEAK_HIPCC_FOUND)
-    set(_xpupeak_rocm_features "HIP")
-    if(rocblas_FOUND AND TARGET roc::rocblas)
-        string(APPEND _xpupeak_rocm_features ", rocBLAS")
-    endif()
-    if(hipblaslt_FOUND AND TARGET roc::hipblaslt)
-        string(APPEND _xpupeak_rocm_features ", hipBLASLt")
-    endif()
-    if(XPUPEAK_ROCWMMA_FOUND)
-        string(APPEND _xpupeak_rocm_features ", rocWMMA")
-    endif()
-    string(APPEND _xpupeak_summary "  ROCm   : ENABLED  (${_xpupeak_rocm_features})\n")
-elseif(XPUPEAK_ENABLE_ROCM AND NOT hip_FOUND)
-    string(APPEND _xpupeak_summary "  ROCm   : disabled (ROCm/HIP package not found)\n")
-elseif(XPUPEAK_ENABLE_ROCM)
-    string(APPEND _xpupeak_summary "  ROCm   : disabled (hipcc not found)\n")
-else()
-    string(APPEND _xpupeak_summary "  ROCm   : disabled (XPUPEAK_ENABLE_ROCM=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_METAL AND APPLE AND METAL_FRAMEWORK AND FOUNDATION_FRAMEWORK AND MPS_FRAMEWORK AND MPSGRAPH_FRAMEWORK)
-    string(APPEND _xpupeak_summary "  Metal  : ENABLED  (Apple silicon target, MPSGraph linked)\n")
-elseif(XPUPEAK_ENABLE_METAL AND APPLE)
-    string(APPEND _xpupeak_summary "  Metal  : disabled (Metal/Foundation/MPSGraph framework not found)\n")
-elseif(XPUPEAK_ENABLE_METAL)
-    string(APPEND _xpupeak_summary "  Metal  : disabled (non-Apple host)\n")
-else()
-    string(APPEND _xpupeak_summary "  Metal  : disabled (XPUPEAK_ENABLE_METAL=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_ONEAPI AND IntelSYCL_FOUND AND XPUPEAK_ONEAPI_COMPILER_OK)
-    set(_xpupeak_oneapi_features "SYCL")
-    if(MKL_FOUND)
-        string(APPEND _xpupeak_oneapi_features ", oneMKL")
-    endif()
-    if(XPUPEAK_ONEAPI_HAS_JOINT_MATRIX)
-        string(APPEND _xpupeak_oneapi_features ", joint_matrix")
-    endif()
-    string(APPEND _xpupeak_summary "  oneAPI : ENABLED  (${_xpupeak_oneapi_features})\n")
-elseif(XPUPEAK_ENABLE_ONEAPI AND IntelSYCL_FOUND AND NOT XPUPEAK_ONEAPI_COMPILER_OK)
-    if(WIN32)
-        string(APPEND _xpupeak_summary "  oneAPI : disabled (needs icx - reconfigure with -G Ninja -DCMAKE_CXX_COMPILER=icx, current is ${CMAKE_CXX_COMPILER_ID})\n")
-    else()
-        string(APPEND _xpupeak_summary "  oneAPI : disabled (needs icpx - reconfigure with -DCMAKE_CXX_COMPILER=icpx, current is ${CMAKE_CXX_COMPILER_ID})\n")
-    endif()
-elseif(XPUPEAK_ENABLE_ONEAPI)
-    if(WIN32)
-        string(APPEND _xpupeak_summary "  oneAPI : disabled (IntelSYCL not found - run setvars.bat then reconfigure with -G Ninja -DCMAKE_CXX_COMPILER=icx)\n")
-    else()
-        string(APPEND _xpupeak_summary "  oneAPI : disabled (IntelSYCL not found - source setvars.sh then reconfigure with -DCMAKE_CXX_COMPILER=icpx)\n")
-    endif()
-else()
-    string(APPEND _xpupeak_summary "  oneAPI : disabled (XPUPEAK_ENABLE_ONEAPI=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_CPU)
-    string(APPEND _xpupeak_summary "  CPU    : ENABLED  (portable: baseline + runtime ISA dispatch)\n")
-else()
-    string(APPEND _xpupeak_summary "  CPU    : disabled (XPUPEAK_ENABLE_CPU=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_ONNX)
-    string(APPEND _xpupeak_summary "  ONNX   : ENABLED  (onnxruntime dlopen'd at run time)\n")
-else()
-    string(APPEND _xpupeak_summary "  ONNX   : disabled (XPUPEAK_ENABLE_ONNX=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_LITERT)
-    string(APPEND _xpupeak_summary "  LiteRT : ENABLED  (libLiteRt dlopen'd at run time)\n")
-else()
-    string(APPEND _xpupeak_summary "  LiteRT : disabled (XPUPEAK_ENABLE_LITERT=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_COREML AND TARGET peak_coreml)
-    string(APPEND _xpupeak_summary "  CoreML : ENABLED  (Neural Engine / GPU / CPU compute devices)\n")
-elseif(XPUPEAK_ENABLE_COREML AND APPLE)
-    string(APPEND _xpupeak_summary "  CoreML : disabled (CoreML framework not found)\n")
-elseif(XPUPEAK_ENABLE_COREML)
-    string(APPEND _xpupeak_summary "  CoreML : disabled (non-Apple host)\n")
-else()
-    string(APPEND _xpupeak_summary "  CoreML : disabled (XPUPEAK_ENABLE_COREML=OFF)\n")
-endif()
-if(XPUPEAK_ENABLE_GUI AND FLUTTER_EXECUTABLE)
-    string(APPEND _xpupeak_summary "  GUI    : ENABLED  (${FLUTTER_EXECUTABLE})\n")
-elseif(XPUPEAK_ENABLE_GUI)
-    string(APPEND _xpupeak_summary "  GUI    : disabled (Flutter SDK not found - install flutter or set FLUTTER_HOME)\n")
-else()
-    string(APPEND _xpupeak_summary "  GUI    : disabled (XPUPEAK_ENABLE_GUI=OFF)\n")
-endif()
+# glance which backends will be built into the resulting `xpupeak` binary:
+# one line from each backend's xpupeak_<backend>_summary(), then the GUI's.
 message(STATUS "")
 message(STATUS "===============================================================")
 message(STATUS "XpuPeak components summary")
@@ -348,14 +135,16 @@ message(STATUS "")
 # Derived at configure time, so re-running cmake is what refreshes it.
 message(STATUS "  Version: ${XPUPEAK_VERSION_STR}")
 message(STATUS "")
-# Print the multi-line block.  CMake `message(STATUS "...")` re-prefixes
-# every newline so we split manually.
-string(REPLACE "\n" ";" _summary_lines "${_xpupeak_summary}")
-foreach(_line IN LISTS _summary_lines)
-    if(NOT "${_line}" STREQUAL "")
-        message(STATUS "${_line}")
-    endif()
+foreach(_xpupeak_backend IN LISTS XPUPEAK_BACKENDS)
+    cmake_language(CALL xpupeak_${_xpupeak_backend}_summary)
 endforeach()
+if(XPUPEAK_ENABLE_GUI AND FLUTTER_EXECUTABLE)
+    message(STATUS "  GUI    : ENABLED  (${FLUTTER_EXECUTABLE})")
+elseif(XPUPEAK_ENABLE_GUI)
+    message(STATUS "  GUI    : disabled (Flutter SDK not found - install flutter or set FLUTTER_HOME)")
+else()
+    message(STATUS "  GUI    : disabled (XPUPEAK_ENABLE_GUI=OFF)")
+endif()
 message(STATUS "===============================================================")
 message(STATUS "")
 
