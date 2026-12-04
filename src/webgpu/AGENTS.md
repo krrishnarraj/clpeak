@@ -17,7 +17,7 @@ via `tools/update_webgpu_headers.sh`) needed at build time.
 | `compute_kernel.cpp` | Shared compute-peak runner (output storage + uniform seed buffer, squaring vs alt chain race with `MAX_ALT_CHAIN_RATIO` guard, and the float families' `fma()` vs `a*b + c` spelling race, a `FormRace`) |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP` (`f16`), `runComputeMP` (`f16 -> f32`) |
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt8DP` (`dot4I8Packed`) |
-| `global_bandwidth.cpp` | `runGlobalBandwidth` (`float` / `float2` / `float4`) |
+| `global_bandwidth.cpp` | `runGlobalBandwidth` (fp32 widths `x1` / `x2` / `x4`) |
 | `local_bandwidth.cpp` | `runLocalBandwidth` (`var<workgroup>`) |
 | `image_bandwidth.cpp` | `runImageBandwidth` (`rgba32float` `textureLoad`, 4 walk shapes via WGSL `override` constants) |
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` (`copyBufferToBuffer` H2D/D2H) |
@@ -64,7 +64,7 @@ measurement, so `webgpu` sits under the same measure keys:
 - `wgpu_compute_desc_t::dims` (the test: its `dtype`) and
   `wgpu_compute_variant_t::dims` (one reading, beside its note: `width`, or
   int8_dp's `chains`); `runComputeKernel()` forwards them on every path,
-  skips included.
+  skips included, and spells each reading's id from them (`x4`).
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f` (the walk shapes raced are Vulkan's, by Vulkan's
   names, in the `--verbose` log), transfer `direction` and `memory: pinned`

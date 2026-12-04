@@ -4,6 +4,7 @@
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
 #include <common/form_race.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -38,10 +39,13 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   auto note = [](const char *text) -> const char *
   { return text ? text : ""; };
 
-  // Every row, measured or not, carries its reading's dims.
+  // A row's id is its own dims' words (`x4`), and every row, measured or
+  // not, carries them.
+  auto idOf = [](const wgpu_compute_variant_t &v)
+  { return xpupeak::readingId(v.dims, {xpupeak::Dim::Width, xpupeak::Dim::Chains}); };
   auto skipRow = [&](const wgpu_compute_variant_t &v, ResultStatus status,
                      const char *reason)
-  { test.skip(v.label, status, reason, note(v.description), v.dims); };
+  { test.skip(idOf(v), status, reason, note(v.description), v.dims); };
   auto skipAll = [&](const char *reason)
   {
     for (const auto &v : d.variants)
@@ -203,12 +207,13 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
 
   for (const auto &v : d.variants)
   {
+    const std::string id = idOf(v);
     const std::string *first[2] = {&v.wgsl, &v.otherWgsl};
     const std::string *alt[2] = {&v.altWgsl, &v.otherAltWgsl};
     Reading r[2];
     for (int f = 0; f < 2; f++)
       if (spellingRace.runs(f == 1) && !first[f]->empty())
-        r[f] = readShapes(v.label, d.spelling[f], *first[f], *alt[f]);
+        r[f] = readShapes(id.c_str(), d.spelling[f], *first[f], *alt[f]);
 
     if (!r[0].ran && !r[1].ran)
     {
@@ -235,18 +240,18 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
           const bool kept = spellingRace.runs(true);
           if (margin >= xpupeak::kFormRaceBehind)
             XPUPEAK_VLOG("%s %s: %s trails %s by %.1fx -- dropped from here\n",
-                         openFamily(), v.label, d.spelling[!kept], d.spelling[kept], margin);
+                         openFamily(), id.c_str(), d.spelling[!kept], d.spelling[kept], margin);
           else
             XPUPEAK_VLOG("%s %s: %s and %s tie -- %s from here\n",
-                         openFamily(), v.label, d.spelling[0], d.spelling[1], d.spelling[kept]);
+                         openFamily(), id.c_str(), d.spelling[0], d.spelling[1], d.spelling[kept]);
         }
         else
           XPUPEAK_VLOG("%s %s: %s leads by %.2fx\n",
-                       openFamily(), v.label, d.spelling[lead], margin);
+                       openFamily(), id.c_str(), d.spelling[lead], margin);
       }
     }
 
-    test.emit(v.label, static_cast<float>(std::max(r[0].value, r[1].value)),
+    test.emit(id, static_cast<float>(std::max(r[0].value, r[1].value)),
               note(v.description), v.dims);
   }
 

@@ -4,6 +4,7 @@
 #include "wgsl_shaders.h"
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <string>
 
@@ -55,17 +56,15 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
                static_cast<unsigned long long>(inputBytes >> 20),
                static_cast<unsigned long long>(dev.info.maxStorageBufferBindingSize >> 20));
 
-  struct GBVar { const char *label; uint32_t width; };
-  const GBVar variants[] = {
-    {"float",  1},
-    {"float2", 2},
-    {"float4", 4},
-  };
+  // Each width's id is its dims' words (`x4`).
+  struct GBVar { uint32_t width; };
+  const GBVar variants[] = {{1}, {2}, {4}};
+  auto idOf = [](const GBVar &v) { return xpupeak::readingId({{Dim::Width, v.width}}, {Dim::Width}); };
 
   auto skipAll = [&](const char *reason)
   {
     for (const auto &v : variants)
-      test.skip(v.label, ResultStatus::Error, reason, wgpuWidthNote(v.width),
+      test.skip(idOf(v), ResultStatus::Error, reason, wgpuWidthNote(v.width),
                 {{Dim::Width, v.width}});
   };
 
@@ -181,7 +180,7 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
         wgpu_shaders::makeGlobalBandwidthWgsl(v.width), pipeLayout);
     if (!pipe)
     {
-      test.skip(v.label, ResultStatus::Error, "Pipeline creation failed",
+      test.skip(idOf(v), ResultStatus::Error, "Pipeline creation failed",
                 wgpuWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
@@ -193,12 +192,12 @@ int WebgpuPeak::runGlobalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     rt.api.wgpuComputePipelineRelease(pipe);
     if (timed <= 0.0f)
     {
-      test.skip(v.label, ResultStatus::Error, "WebGPU dispatch failed",
+      test.skip(idOf(v), ResultStatus::Error, "WebGPU dispatch failed",
                 wgpuWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
     float bps = static_cast<float>(static_cast<double>(inputBytes) / timed * 1e6);
-    test.emit(v.label, bps, wgpuWidthNote(v.width), {{Dim::Width, v.width}});
+    test.emit(idOf(v), bps, wgpuWidthNote(v.width), {{Dim::Width, v.width}});
   }
 
   rt.api.wgpuBindGroupRelease(bindGroup);

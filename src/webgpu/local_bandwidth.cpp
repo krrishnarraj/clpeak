@@ -4,6 +4,7 @@
 #include "wgsl_shaders.h"
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 
 using xpupeak::Dim;
@@ -34,12 +35,10 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   globalWIs = static_cast<uint64_t>(numGroups) * wgSize;
   const uint64_t bufferBytes = globalWIs * sizeof(float);
 
-  struct V { const char *label; uint32_t width; };
-  const V variants[] = {
-    {"float",  1},
-    {"float2", 2},
-    {"float4", 4},
-  };
+  // Each width's id is its dims' words (`x4`).
+  struct V { uint32_t width; };
+  const V variants[] = {{1}, {2}, {4}};
+  auto idOf = [](const V &v) { return xpupeak::readingId({{Dim::Width, v.width}}, {Dim::Width}); };
 
   WGPUBuffer outBuf = dev.createBuffer(bufferBytes, WGPUBufferUsage_Storage);
   if (!outBuf)
@@ -47,7 +46,7 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     XPUPEAK_VLOG("Failed to allocate WebGPU local bandwidth buffer\n");
     // A setup failure measures no width, and each still gets its row.
     for (const auto &v : variants)
-      test.skip(v.label, ResultStatus::Error, "Buffer allocation failed",
+      test.skip(idOf(v), ResultStatus::Error, "Buffer allocation failed",
                 wgpuWidthNote(v.width), {{Dim::Width, v.width}});
     return -1;
   }
@@ -84,7 +83,7 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     const uint32_t neededShared = wgSize * v.width * sizeof(float);
     if (dev.info.maxWorkgroupStorageSize && neededShared > dev.info.maxWorkgroupStorageSize)
     {
-      test.skip(v.label, ResultStatus::Unsupported,
+      test.skip(idOf(v), ResultStatus::Unsupported,
                 "Exceeds maxComputeWorkgroupStorageSize", wgpuWidthNote(v.width),
                 {{Dim::Width, v.width}});
       continue;
@@ -94,7 +93,7 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
         wgpu_shaders::makeLocalBandwidthWgsl(v.width), pipeLayout);
     if (!pipe)
     {
-      test.skip(v.label, ResultStatus::Error, "Pipeline creation failed",
+      test.skip(idOf(v), ResultStatus::Error, "Pipeline creation failed",
                 wgpuWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
@@ -104,13 +103,13 @@ int WebgpuPeak::runLocalBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     rt.api.wgpuComputePipelineRelease(pipe);
     if (us <= 0.0f)
     {
-      test.skip(v.label, ResultStatus::Error, "WebGPU dispatch failed",
+      test.skip(idOf(v), ResultStatus::Error, "WebGPU dispatch failed",
                 wgpuWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
     uint64_t bytes = static_cast<uint64_t>(LMEM_REPS) * 2 * v.width * sizeof(float) * globalWIs;
     float bps = static_cast<float>(static_cast<double>(bytes) / us * 1e6);
-    test.emit(v.label, bps, wgpuWidthNote(v.width), {{Dim::Width, v.width}});
+    test.emit(idOf(v), bps, wgpuWidthNote(v.width), {{Dim::Width, v.width}});
   }
 
   rt.api.wgpuBindGroupRelease(bindGroup);

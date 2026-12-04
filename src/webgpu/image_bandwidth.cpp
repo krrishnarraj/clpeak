@@ -4,6 +4,7 @@
 #include "wgsl_shaders.h"
 #include <webgpu/webgpu_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <string>
 
@@ -29,9 +30,10 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The texture is RGBA32Float, so one fetch returns a whole pixel: four
-  // 32-bit values, hence the metric name -- a pixel format, not a vector width.
+  // 32-bit values, hence the reading's id -- a pixel format, not a vector width.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
   const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
 
   uint32_t imgW = 4096, imgH = 4096;
   while (imgW > dev.info.maxTextureDimension2D && imgW > 256) imgW /= 2;
@@ -68,7 +70,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   WGPUTexture tex = dev.createTexture(&texDesc);
   if (!tex)
   {
-    test.skip("float4", ResultStatus::Error, "Texture create failed", fetchNote, fetchDims);
+    test.skip(fetchId, ResultStatus::Error, "Texture create failed", fetchNote, fetchDims);
     return -1;
   }
 
@@ -81,7 +83,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     {
       rt.api.wgpuTextureDestroy(tex);
       rt.api.wgpuTextureRelease(tex);
-      test.skip("float4", ResultStatus::Error, "Staging buffer alloc failed", fetchNote, fetchDims);
+      test.skip(fetchId, ResultStatus::Error, "Staging buffer alloc failed", fetchNote, fetchDims);
       return -1;
     }
     void *mapped = rt.api.wgpuBufferGetMappedRange(staging, 0, texBytes);
@@ -92,7 +94,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
       rt.api.wgpuBufferRelease(staging);
       rt.api.wgpuTextureDestroy(tex);
       rt.api.wgpuTextureRelease(tex);
-      test.skip("float4", ResultStatus::Error, "Staging buffer mapping failed", fetchNote, fetchDims);
+      test.skip(fetchId, ResultStatus::Error, "Staging buffer mapping failed", fetchNote, fetchDims);
       return -1;
     }
     populate(static_cast<float *>(mapped), static_cast<uint64_t>(imgW) * imgH * 4ULL);
@@ -123,7 +125,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
     {
       rt.api.wgpuTextureDestroy(tex);
       rt.api.wgpuTextureRelease(tex);
-      test.skip("float4", ResultStatus::Error, "Texture upload failed", fetchNote, fetchDims);
+      test.skip(fetchId, ResultStatus::Error, "Texture upload failed", fetchNote, fetchDims);
       return -1;
     }
   }
@@ -133,7 +135,7 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   {
     rt.api.wgpuTextureDestroy(tex);
     rt.api.wgpuTextureRelease(tex);
-    test.skip("float4", ResultStatus::Error, "Output buffer creation failed", fetchNote, fetchDims);
+    test.skip(fetchId, ResultStatus::Error, "Output buffer creation failed", fetchNote, fetchDims);
     return -1;
   }
   WGPUTextureView texView = rt.api.wgpuTextureCreateView(tex, nullptr);
@@ -221,9 +223,9 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   }
 
   if (best <= 0.0f)
-    test.skip("float4", ResultStatus::Error, "WebGPU dispatch failed", fetchNote, fetchDims);
+    test.skip(fetchId, ResultStatus::Error, "WebGPU dispatch failed", fetchNote, fetchDims);
   else
-    test.emit("float4", best, fetchNote, fetchDims);
+    test.emit(fetchId, best, fetchNote, fetchDims);
 
   rt.api.wgpuBindGroupRelease(bindGroup);
   rt.api.wgpuPipelineLayoutRelease(pipeLayout);
