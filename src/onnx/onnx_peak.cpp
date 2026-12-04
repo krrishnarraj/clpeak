@@ -121,7 +121,8 @@ static void pluginNotes(const OrtRuntime &rt,
   }
   if (onnxWinmlEnabled())
   {
-    const OnnxWinmlResolution &res = onnxWinmlResolve(&rt, onnxWinmlPathHint());
+    const std::string hint = onnxWinmlPathHint();
+    const OnnxWinmlResolution &res = onnxWinmlResolve(&rt, hint);
     if (!res.error.empty())
       loud.push_back("Windows ML: " + res.error);
     for (const auto &p : res.providers)

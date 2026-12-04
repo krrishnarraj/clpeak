@@ -92,17 +92,8 @@ endif()
 target_include_directories(peak_common PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-if(MSVC)
-    # Covers clang-cl too: clang-cl aliases -Wall to MSVC /Wall
-    # (≈ -Weverything spam), so route the GNU-style warnings through the
-    # /clang: passthrough instead.
-    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-        target_compile_options(peak_common PRIVATE
-            /clang:-Wall /clang:-Wextra /clang:-Wno-unused-parameter)
-    endif()
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU|AppleClang")
-    target_compile_options(peak_common PRIVATE -Wall -Wextra -Wno-unused-parameter)
-endif()
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/warnings.cmake)
+xpupeak_enable_warnings(peak_common)
 
 # version.h is generated once, at configure time, by the top-level project's
 # include of cmake/version.cmake (the root CMakeLists.txt and the Android and

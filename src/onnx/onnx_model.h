@@ -218,9 +218,9 @@ std::string onnxTrivialMulModel(int64_t width = 64);
 
 // The same GEMM in QDQ form, the shape every NPU actually wants:
 //
-//   A_q(int8) -> DequantizeLinear -\
+//   A_q(int8) -> DequantizeLinear -.
 //                                   MatMul -> QuantizeLinear -> C_q(int8)
-//   B_q(int8) -> DequantizeLinear -/
+//   B_q(int8) -> DequantizeLinear -'
 //
 // Input and output are int8, so no float conversion sits in the timed path.
 // ORT's QDQ handling fuses this into the EP's own quantized matmul.

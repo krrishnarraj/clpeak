@@ -39,10 +39,7 @@ add_subdirectory(${XPUPEAK_ROOT}/src/cpu ${CMAKE_BINARY_DIR}/cpu)
 set(XPUPEAK_ENABLE_OPENCL ON)
 set(XPUPEAK_OPENCL_PREDEFINED ON)
 set(OpenCL_LIBRARIES OpenCL)
-set(OpenCL_INCLUDE_DIRS
-    ${XPUPEAK_ROOT}/third_party/libopencl-stub/include
-    ${XPUPEAK_ROOT}/include
-)
+set(OpenCL_INCLUDE_DIRS ${XPUPEAK_ROOT}/third_party/libopencl-stub/include)
 # HPP_FOUND is needed by the OpenCL CMakeLists for the opencl.hpp path
 set(HPP_FOUND "${XPUPEAK_ROOT}/third_party/libopencl-stub/include")
 add_subdirectory(${XPUPEAK_ROOT}/src/opencl ${CMAKE_BINARY_DIR}/opencl)

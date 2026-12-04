@@ -76,6 +76,7 @@ if(NOT XPUPEAK_FFI_STANDALONE)
     # names, so it links nothing of ours; it sits next to the runner in every
     # bundle, and at the build root beside xpupeak_ffi for the dev loop.
     add_executable(xpupeak-engine engine_host.cpp)
+    xpupeak_enable_warnings(xpupeak-engine)
     set_target_properties(xpupeak-engine PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     if(WIN32)

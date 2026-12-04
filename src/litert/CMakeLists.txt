@@ -24,7 +24,7 @@ target_link_libraries(peak_litert PUBLIC peak_common)
 target_include_directories(peak_litert PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_include_directories(peak_litert PRIVATE
+target_include_directories(peak_litert SYSTEM PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../../third_party/litert
 )
 target_compile_definitions(peak_litert PRIVATE ENABLE_LITERT)

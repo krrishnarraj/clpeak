@@ -53,7 +53,6 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   uint64_t groups = ((uint64_t)imgW * (uint64_t)imgH) / IMAGE_FETCH_PER_WI / blockSize;
   if (groups == 0) groups = 1;
   uint64_t globalThreads = groups * blockSize;
-  uint32_t numBlocks = (uint32_t)groups;
 
   // Staging buffer populated with xorshift bytes; uploaded via sycl::image
   // host_ptr on creation.  The SYCL 1.2.1 image class, deprecated as it is:
@@ -90,7 +89,7 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     // Generic lambda over an ImageWalk tag rather than a templated lambda:
     // the project builds as C++17, where the latter is not available.
     auto submit = [&](auto walkTag) {
-      return [&, walkTag](sycl::queue &q) -> sycl::event {
+      return [&](sycl::queue &q) -> sycl::event {
         return q.submit([&](sycl::handler &h) {
           // Unsampled image accessor: read coordinates as int2, get a float4 back.
           sycl::accessor<sycl::float4, 2, sycl::access::mode::read,

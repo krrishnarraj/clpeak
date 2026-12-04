@@ -103,11 +103,6 @@ const Variant kVariants[] = {
      "The fp16 row with the context cache stored as 8-bit integers.", true, true},
 };
 
-int64_t weightParams()
-{
-  return 4 * kDModel * kDModel + 2 * kDModel * kFfnHidden + kFfnHidden * kDModel;
-}
-
 uint64_t weightBytes(const Variant &v)
 {
   return 4 * coremlWeightBytes(v.w, kDModel, kDModel) +

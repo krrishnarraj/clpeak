@@ -159,7 +159,8 @@ static std::vector<CatalogLibrary> catalogLibraries(const OrtRuntime &rt)
   std::vector<CatalogLibrary> out;
   if (!onnxWinmlEnabled())
     return out;
-  const OnnxWinmlResolution &res = onnxWinmlResolve(&rt, onnxWinmlPathHint());
+  const std::string hint = onnxWinmlPathHint();
+  const OnnxWinmlResolution &res = onnxWinmlResolve(&rt, hint);
   for (const auto &p : res.providers)
   {
     if (!p.ready || p.libraryPath.empty())

@@ -71,10 +71,8 @@ target_link_libraries(peak_opencl PUBLIC peak_common ${OpenCL_LIBRARIES})
 target_include_directories(peak_opencl PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_include_directories(peak_opencl PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}
-    ${OpenCL_INCLUDE_DIRS}
-)
+target_include_directories(peak_opencl PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(peak_opencl SYSTEM PRIVATE ${OpenCL_INCLUDE_DIRS})
 target_compile_definitions(peak_opencl PRIVATE
     CL_TARGET_OPENCL_VERSION=${XPUPEAK_OPENCL_TARGET_VERSION}
 )

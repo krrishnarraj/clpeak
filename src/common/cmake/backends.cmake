@@ -6,6 +6,8 @@
 # xpupeak_<backend>_summary(); the root includes them all in its own scope (see
 # its CMakeLists.txt).  The mobile superprojects add the backend directories
 # themselves and use only xpupeak_link_backends() from this file.
+include(${CMAKE_CURRENT_LIST_DIR}/warnings.cmake)
+
 set(XPUPEAK_BACKENDS opencl vulkan webgpu cuda rocm metal oneapi cpu onnx coreml litert)
 
 # xpupeak_link_backends(<target>)
@@ -15,7 +17,8 @@ set(XPUPEAK_BACKENDS opencl vulkan webgpu cuda rocm metal oneapi cpu onnx coreml
 # adds the backend registry (src/registry/backend_registry.cpp) to the
 # target's sources, links each backend library whose target exists, and
 # defines the matching ENABLE_* macro so the registry and the binary's own
-# sources see the same set.  One function, called from both, so the CLI and
+# sources see the same set.  It also gives the target, the registry and each
+# backend library the warning set (warnings.cmake).  One function, called from both, so the CLI and
 # the GUI can never be built with different backends.
 #
 # The registry includes each backend's public entry header alone
@@ -26,11 +29,13 @@ set(XPUPEAK_BACKEND_REGISTRY_SOURCE
 
 function(xpupeak_link_backends target)
     target_sources(${target} PRIVATE "${XPUPEAK_BACKEND_REGISTRY_SOURCE}")
+    xpupeak_enable_warnings(${target})
 
     foreach(_backend IN LISTS XPUPEAK_BACKENDS)
         if(TARGET peak_${_backend})
             string(TOUPPER "${_backend}" _upper)
             target_link_libraries(${target} PRIVATE peak_${_backend})
+            xpupeak_enable_warnings(peak_${_backend})
             target_compile_definitions(${target} PRIVATE ENABLE_${_upper})
         endif()
     endforeach()

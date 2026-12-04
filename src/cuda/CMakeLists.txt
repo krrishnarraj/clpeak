@@ -24,7 +24,7 @@ target_link_libraries(peak_cuda PRIVATE CUDA::cuda_driver)
 target_include_directories(peak_cuda PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_include_directories(peak_cuda PRIVATE
+target_include_directories(peak_cuda SYSTEM PRIVATE
     ${CUDAToolkit_INCLUDE_DIRS}
 )
 

@@ -23,7 +23,7 @@ target_link_libraries(peak_webgpu PUBLIC peak_common)
 target_include_directories(peak_webgpu PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_include_directories(peak_webgpu PRIVATE
+target_include_directories(peak_webgpu SYSTEM PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../../third_party/webgpu
 )
 target_compile_definitions(peak_webgpu PRIVATE ENABLE_WEBGPU)
