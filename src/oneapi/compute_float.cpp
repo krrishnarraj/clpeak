@@ -3,6 +3,7 @@
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
 #include <common/form_race.h>
+#include <common/reading_id.h>
 
 #include <sycl/sycl.hpp>
 #if defined(XPUPEAK_ONEAPI_HAS_BF16) || __has_include(<sycl/ext/oneapi/bfloat16.hpp>)
@@ -117,7 +118,7 @@ template <typename Tag, typename T, int W> class compute_fp_aff16_kernel;
 // compiler's width, `true` the pinned 16.
 template <typename Tag, typename T, int W, int D>
 static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
-                       logger::TestScope &test, const char *label,
+                       logger::TestScope &test,
                        T *out, uint64_t totalThreads, uint32_t blockSize,
                        int baseIters, double scalarA, uint32_t workPerWI,
                        unsigned int targetTimeUs, unsigned int forced,
@@ -292,10 +293,13 @@ static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
 
   const char *note = oneapiWidthNote(W);
   const Dims dims = {{Dim::Width, W}};
+  // Its id is its dims' words (`x4`).
+  const std::string id = xpupeak::readingId(dims, {Dim::Width});
+  const char *label = id.c_str();
   float us = peak.runKernel(dev, submit, targetTimeUs, forced);
   if (us <= 0.0f)
   {
-    test.skip(label, ResultStatus::Error, "kernel launch failed", note, dims);
+    test.skip(id, ResultStatus::Error, "kernel launch failed", note, dims);
     return;
   }
   const float squaring = xpupeak_oneapi::computeFlops(totalThreads, workPerWI, us);
@@ -345,32 +349,40 @@ static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
     }
   }
 
-  test.emit(label, value, note, dims);
+  test.emit(id, value, note, dims);
 }
 
 // Drive the {1,2,4,8,16} sweep for one FP family.  D is the uniform-b shape's
 // MAD_16s per trip.
 template <typename Tag, typename T, int D>
 static void runFpSweep(OneapiPeak &peak, OneapiDevice &dev,
-                       logger::TestScope &test, const char *baseLabel,
+                       logger::TestScope &test,
                        T *out, uint64_t totalThreads, uint32_t blockSize,
                        int baseIters, double scalarA, uint32_t workPerWI,
                        unsigned int targetTimeUs, unsigned int forced)
 {
-  const std::string b(baseLabel);
   xpupeak::FormRace widthRace;
-  runFpWidth<Tag, T, 1, D>(peak, dev, test, b.c_str(),          out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  runFpWidth<Tag, T, 2, D>(peak, dev, test, (b + "2").c_str(),  out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  runFpWidth<Tag, T, 4, D>(peak, dev, test, (b + "4").c_str(),  out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  runFpWidth<Tag, T, 8, D>(peak, dev, test, (b + "8").c_str(),  out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
+  runFpWidth<Tag, T, 1, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
+  runFpWidth<Tag, T, 2, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
+  runFpWidth<Tag, T, 4, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
+  runFpWidth<Tag, T, 8, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
   // 16-wide keeps one MAD_16 a trip -- already 256 lane-FMAs -- like OpenCL's
   // float16, which as one straight-line trip Intel's CPU runtime stopped
   // vectorising across work-items.
-  runFpWidth<Tag, T, 16, 1>(peak, dev, test, (b + "16").c_str(), out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
+  runFpWidth<Tag, T, 16, 1>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
+}
+
+// Every width of a sweep skipped for one reason, each row with its dims and
+// its id spelled from them.
+static void skipSweep(logger::TestScope &test, ResultStatus status, const char *reason)
+{
+  for (uint32_t w : {1u, 2u, 4u, 8u, 16u})
+    test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), status, reason,
+              oneapiWidthNote(w), {{Dim::Width, w}});
 }
 
 // --------------------------------------------------------------------------
-// Single precision — float / float2 / float4 / float8 / float16
+// Single precision — vector widths x1 / x2 / x4 / x8 / x16
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
@@ -390,12 +402,11 @@ int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
   float *out = sycl::malloc_device<float>(totalThreads, dev.stream);
   if (!out)
   {
-    test.skipAll({"float", "float2", "float4", "float8", "float16"},
-                 ResultStatus::Error, "Failed to allocate output buffer");
+    skipSweep(test, ResultStatus::Error, "Failed to allocate output buffer");
     return -1;
   }
 
-  runFpSweep<SpTag, float, 8>(*this, dev, test, "float", out, totalThreads, blockSize,
+  runFpSweep<SpTag, float, 8>(*this, dev, test, out, totalThreads, blockSize,
                            /*baseIters=*/128, /*A=*/1.3, COMPUTE_FP_WORK_PER_WI,
                            cfg.targetTimeUs, forceIters ? specifiedIters : 0);
 
@@ -404,7 +415,7 @@ int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
 }
 
 // --------------------------------------------------------------------------
-// Half precision — half / half2 / half4 / half8 / half16
+// Half precision — vector widths x1 / x2 / x4 / x8 / x16
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
@@ -419,8 +430,7 @@ int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
 
   if (!dev.info.fp16Supported)
   {
-    test.skipAll({"half", "half2", "half4", "half8", "half16"},
-                 ResultStatus::Unsupported, "fp16 not supported by this oneAPI device");
+    skipSweep(test, ResultStatus::Unsupported, "fp16 not supported by this oneAPI device");
     return 0;
   }
 
@@ -431,12 +441,11 @@ int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
   sycl::half *out = sycl::malloc_device<sycl::half>(totalThreads, dev.stream);
   if (!out)
   {
-    test.skipAll({"half", "half2", "half4", "half8", "half16"},
-                 ResultStatus::Error, "Failed to allocate output buffer");
+    skipSweep(test, ResultStatus::Error, "Failed to allocate output buffer");
     return -1;
   }
 
-  runFpSweep<HpTag, sycl::half, 8>(*this, dev, test, "half", out, totalThreads, blockSize,
+  runFpSweep<HpTag, sycl::half, 8>(*this, dev, test, out, totalThreads, blockSize,
                                 /*baseIters=*/128, /*A=*/1.3, COMPUTE_FP_WORK_PER_WI,
                                 cfg.targetTimeUs, forceIters ? specifiedIters : 0);
 
@@ -445,7 +454,7 @@ int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
 }
 
 // --------------------------------------------------------------------------
-// Double precision — double / double2 / double4 / double8 / double16
+// Double precision — vector widths x1 / x2 / x4 / x8 / x16
 // workPerWI = 512 (COMPUTE_DP_WORK_PER_WI), baseIters = 16.
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
@@ -461,8 +470,7 @@ int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
 
   if (!dev.info.fp64Supported)
   {
-    test.skipAll({"double", "double2", "double4", "double8", "double16"},
-                 ResultStatus::Unsupported, "fp64 not supported by this oneAPI device");
+    skipSweep(test, ResultStatus::Unsupported, "fp64 not supported by this oneAPI device");
     return 0;
   }
 
@@ -473,12 +481,11 @@ int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
   double *out = sycl::malloc_device<double>(totalThreads, dev.stream);
   if (!out)
   {
-    test.skipAll({"double", "double2", "double4", "double8", "double16"},
-                 ResultStatus::Error, "Failed to allocate output buffer");
+    skipSweep(test, ResultStatus::Error, "Failed to allocate output buffer");
     return -1;
   }
 
-  runFpSweep<DpTag, double, 1>(*this, dev, test, "double", out, totalThreads, blockSize,
+  runFpSweep<DpTag, double, 1>(*this, dev, test, out, totalThreads, blockSize,
                             /*baseIters=*/16, /*A=*/1.3, COMPUTE_DP_WORK_PER_WI,
                             cfg.targetTimeUs, forceIters ? specifiedIters : 0);
 
@@ -542,10 +549,12 @@ int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
   // shipped.
   spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
+  // Its one reading is the scalar width: `x1`.
+  const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
 
   if (!dev.info.fp16Supported)
   {
-    test.skip("mp", ResultStatus::Unsupported, "fp16 not supported by this oneAPI device", "",
+    test.skip(rowId, ResultStatus::Unsupported, "fp16 not supported by this oneAPI device", "",
               {{Dim::Width, 1}});
     return 0;
   }
@@ -557,7 +566,7 @@ int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
   float *out = sycl::malloc_device<float>(totalThreads, dev.stream);
   if (!out)
   {
-    test.skip("mp", ResultStatus::Error, "Failed to allocate output buffer", "",
+    test.skip(rowId, ResultStatus::Error, "Failed to allocate output buffer", "",
               {{Dim::Width, 1}});
     return -1;
   }
@@ -639,15 +648,15 @@ int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
   float us = runKernel(dev, submit, cfg.targetTimeUs, forceIters ? specifiedIters : 0);
   if (us <= 0.0f)
   {
-    test.skip("mp", ResultStatus::Error, "kernel launch failed", "",
+    test.skip(rowId, ResultStatus::Error, "kernel launch failed", "",
               {{Dim::Width, 1}});
     sycl::free(out, dev.stream);
     return 0;
   }
-  const float mp = raceScalarShapes(*this, dev, "mp", totalThreads, us, submitAlt, submitAltU,
+  const float mp = raceScalarShapes(*this, dev, rowId.c_str(), totalThreads, us, submitAlt, submitAltU,
                                     submitAlt16, cfg.targetTimeUs,
                                     forceIters ? specifiedIters : 0);
-  test.emit("mp", mp, nullptr, {{Dim::Width, 1}});
+  test.emit(rowId, mp, nullptr, {{Dim::Width, 1}});
 
   sycl::free(out, dev.stream);
   return 0;
@@ -679,10 +688,12 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
   // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
   spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
+  // Its one reading is the scalar width: `x1`.
+  const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
 
   if (!dev.info.bf16Supported)
   {
-    test.skip("bf16", ResultStatus::Unsupported, "bf16 not supported by this oneAPI device", "",
+    test.skip(rowId, ResultStatus::Unsupported, "bf16 not supported by this oneAPI device", "",
               {{Dim::Width, 1}});
     return 0;
   }
@@ -694,7 +705,7 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
   float *out = sycl::malloc_device<float>(totalThreads, dev.stream);
   if (!out)
   {
-    test.skip("bf16", ResultStatus::Error, "Failed to allocate output buffer", "",
+    test.skip(rowId, ResultStatus::Error, "Failed to allocate output buffer", "",
               {{Dim::Width, 1}});
     return -1;
   }
@@ -774,15 +785,15 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
   float us = runKernel(dev, submit, cfg.targetTimeUs, forceIters ? specifiedIters : 0);
   if (us <= 0.0f)
   {
-    test.skip("bf16", ResultStatus::Error, "kernel launch failed", "",
+    test.skip(rowId, ResultStatus::Error, "kernel launch failed", "",
               {{Dim::Width, 1}});
     sycl::free(out, dev.stream);
     return 0;
   }
-  const float bf16 = raceScalarShapes(*this, dev, "bf16", totalThreads, us, submitAlt,
+  const float bf16 = raceScalarShapes(*this, dev, rowId.c_str(), totalThreads, us, submitAlt,
                                       submitAltU, submitAlt16, cfg.targetTimeUs,
                                       forceIters ? specifiedIters : 0);
-  test.emit("bf16", bf16, nullptr, {{Dim::Width, 1}});
+  test.emit(rowId, bf16, nullptr, {{Dim::Width, 1}});
 
   sycl::free(out, dev.stream);
   return 0;
@@ -801,7 +812,9 @@ int OneapiPeak::runComputeBF16(OneapiDevice &, benchmark_config_t &)
   // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
   spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
-  test.skip("bf16", ResultStatus::Unsupported,
+  // Its one reading is the scalar width: `x1`.
+  const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
+  test.skip(rowId, ResultStatus::Unsupported,
             "SYCL bfloat16 header not available in this oneAPI toolchain", "",
             {{Dim::Width, 1}});
   return 0;

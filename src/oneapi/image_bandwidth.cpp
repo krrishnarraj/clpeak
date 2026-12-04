@@ -2,6 +2,7 @@
 
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <sycl/sycl.hpp>
 
@@ -32,13 +33,14 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   auto test = currentDeviceScope->beginTest(spec);
 
   // RGBA float image, so one fetch returns a whole pixel: four 32-bit values,
-  // hence the metric name.
+  // hence the reading's id -- a pixel format.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
   const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
 
   if (!dev.dev.has(sycl::aspect::ext_intel_legacy_image))
   {
-    test.skip("float4", ResultStatus::Unsupported,
+    test.skip(fetchId, ResultStatus::Unsupported,
               "device does not advertise ext_intel_legacy_image", fetchNote, fetchDims);
     return 0;
   }
@@ -67,7 +69,7 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   if (!outBuf)
   {
     delete[] staging;
-    test.skip("float4", ResultStatus::Error, "Output buffer alloc failed", fetchNote, fetchDims);
+    test.skip(fetchId, ResultStatus::Error, "Output buffer alloc failed", fetchNote, fetchDims);
     return -1;
   }
 
@@ -150,13 +152,13 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     timeWalk(ImageWalk<16, 16, false>{}, "tile16x16");
 
     if (best <= 0.0f)
-      test.skip("float4", ResultStatus::Error, "kernel launch failed", fetchNote, fetchDims);
+      test.skip(fetchId, ResultStatus::Error, "kernel launch failed", fetchNote, fetchDims);
     else
-      test.emit("float4", best, fetchNote, fetchDims);
+      test.emit(fetchId, best, fetchNote, fetchDims);
   }
   catch (const sycl::exception &e)
   {
-    test.skip("float4", ResultStatus::Error,
+    test.skip(fetchId, ResultStatus::Error,
               std::string("image creation/dispatch failed: ") + e.what(), fetchNote, fetchDims);
   }
 

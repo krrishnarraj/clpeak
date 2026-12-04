@@ -2,6 +2,7 @@
 
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 #include <chrono>
 
@@ -28,13 +29,16 @@ int OneapiPeak::runTransferBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   const char *d2hNote = "Device to host.";
   const Dims h2dDims = {{Dim::Direction, dim::Direction::H2d}};
   const Dims d2hDims = {{Dim::Direction, dim::Direction::D2h}};
+  // The test holds `memory: pinned`, so each id is its direction.
+  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
+  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
 
   void *dBuf    = sycl::malloc_device(bytes, dev.stream);
   void *hPinned = sycl::malloc_host(bytes, dev.stream);
   if (!dBuf || !hPinned)
   {
-    test.skip("h2d_pinned", ResultStatus::Error, "Failed to allocate buffers", h2dNote, h2dDims);
-    test.skip("d2h_pinned", ResultStatus::Error, "Failed to allocate buffers", d2hNote, d2hDims);
+    test.skip(h2dId, ResultStatus::Error, "Failed to allocate buffers", h2dNote, h2dDims);
+    test.skip(d2hId, ResultStatus::Error, "Failed to allocate buffers", d2hNote, d2hDims);
     if (dBuf)    sycl::free(dBuf, dev.stream);
     if (hPinned) sycl::free(hPinned, dev.stream);
     return -1;
@@ -86,13 +90,13 @@ int OneapiPeak::runTransferBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   };
 
   float usH2D = timeXfer(true);
-  if (usH2D > 0.0f) test.emit("h2d_pinned", (float)bytes / usH2D * 1e6f, h2dNote, h2dDims);
-  else              test.skip("h2d_pinned", ResultStatus::Error, "transfer failed", h2dNote,
+  if (usH2D > 0.0f) test.emit(h2dId, (float)bytes / usH2D * 1e6f, h2dNote, h2dDims);
+  else              test.skip(h2dId, ResultStatus::Error, "transfer failed", h2dNote,
                               h2dDims);
 
   float usD2H = timeXfer(false);
-  if (usD2H > 0.0f) test.emit("d2h_pinned", (float)bytes / usD2H * 1e6f, d2hNote, d2hDims);
-  else              test.skip("d2h_pinned", ResultStatus::Error, "transfer failed", d2hNote,
+  if (usD2H > 0.0f) test.emit(d2hId, (float)bytes / usD2H * 1e6f, d2hNote, d2hDims);
+  else              test.skip(d2hId, ResultStatus::Error, "transfer failed", d2hNote,
                               d2hDims);
 
   sycl::free(hPinned, dev.stream);

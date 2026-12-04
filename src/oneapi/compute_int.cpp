@@ -2,6 +2,7 @@
 
 #include <oneapi/oneapi_peak.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 #include <string>
 
@@ -44,7 +45,7 @@ template <typename Tag, int W> class compute_int_rot_kernel;
 
 template <typename Tag, int W>
 static void runIntWidth(OneapiPeak &peak, OneapiDevice &dev,
-                        logger::TestScope &test, const char *label,
+                        logger::TestScope &test,
                         int *out, uint64_t totalThreads, uint32_t blockSize,
                         int baseIters, int scalarA, uint32_t workPerWI,
                         unsigned int targetTimeUs, unsigned int forced)
@@ -117,10 +118,13 @@ static void runIntWidth(OneapiPeak &peak, OneapiDevice &dev,
 
   const char *note = oneapiWidthNote(W);
   const Dims dims = {{Dim::Width, W}};
+  // Its id is its dims' words (`x8`, an 8-wide int32 vector).
+  const std::string id = xpupeak::readingId(dims, {Dim::Width});
+  const char *label = id.c_str();
   float us = peak.runKernel(dev, submit, targetTimeUs, forced);
   if (us <= 0.0f)
   {
-    test.skip(label, ResultStatus::Error, "kernel launch failed", note, dims);
+    test.skip(id, ResultStatus::Error, "kernel launch failed", note, dims);
     return;
   }
   float value = xpupeak_oneapi::computeFlops(totalThreads, workPerWI, us);
@@ -138,11 +142,11 @@ static void runIntWidth(OneapiPeak &peak, OneapiDevice &dev,
       value = rotValue;
   }
 
-  test.emit(label, value, note, dims);
+  test.emit(id, value, note, dims);
 }
 
 // --------------------------------------------------------------------------
-// Integer compute (32-bit IMAD) — int / int2 / int4 / int8 / int16
+// Integer compute (32-bit IMAD) — vector widths x1 / x2 / x4 / x8 / x16
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeInt32(OneapiDevice &dev, benchmark_config_t &cfg)
 {
@@ -150,7 +154,7 @@ int OneapiPeak::runComputeInt32(OneapiDevice &dev, benchmark_config_t &cfg)
     {"ops",
      "Peak 32-bit integer arithmetic rate.",
      TestShape::Homogeneous, "vector width"};
-  // Its "int8" and "int16" are vector widths of int32, as its dims say.
+  // Its readings are vector widths of int32 (`x8`), as their dims say.
   spec.dims = {{Dim::Dtype, DType::Int32}};
   // 2: its MAD chain went to one accumulator (2.1.0) and races a rotating one
   // (2.1.3) since it first shipped, which moved its numbers.
@@ -164,18 +168,19 @@ int OneapiPeak::runComputeInt32(OneapiDevice &dev, benchmark_config_t &cfg)
   int *out = sycl::malloc_device<int>(totalThreads, dev.stream);
   if (!out)
   {
-    test.skipAll({"int", "int2", "int4", "int8", "int16"},
-                 ResultStatus::Error, "Failed to allocate output buffer");
+    for (uint32_t w : {1u, 2u, 4u, 8u, 16u})
+      test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), ResultStatus::Error,
+                "Failed to allocate output buffer", oneapiWidthNote(w), {{Dim::Width, w}});
     return -1;
   }
 
   const int A = 3;
   const unsigned int forced = forceIters ? specifiedIters : 0;
-  runIntWidth<IntTag, 1 >(*this, dev, test, "int",   out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
-  runIntWidth<IntTag, 2 >(*this, dev, test, "int2",  out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
-  runIntWidth<IntTag, 4 >(*this, dev, test, "int4",  out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
-  runIntWidth<IntTag, 8 >(*this, dev, test, "int8",  out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
-  runIntWidth<IntTag, 16>(*this, dev, test, "int16", out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
+  runIntWidth<IntTag, 1 >(*this, dev, test, out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
+  runIntWidth<IntTag, 2 >(*this, dev, test, out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
+  runIntWidth<IntTag, 4 >(*this, dev, test, out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
+  runIntWidth<IntTag, 8 >(*this, dev, test, out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
+  runIntWidth<IntTag, 16>(*this, dev, test, out, totalThreads, blockSize, 128, A, COMPUTE_FP_WORK_PER_WI, cfg.targetTimeUs, forced);
 
   sycl::free(out, dev.stream);
   return 0;
