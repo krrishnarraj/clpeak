@@ -20,6 +20,7 @@
 #include <common/vocabulary.h>
 
 #include <cctype>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -40,12 +41,22 @@ namespace xpupeak
 // -- built from `dtype`, `weights`, `quant` and `kv`, so a block reading on
 // one of them divides by a gemm reading on another.  A weight type is named
 // by its kind and width alone (fp8_e4m3 weights are `fp8_weight`): the
-// encoding is the dim's to say.  Empty for a reading with no data type.
+// encoding is the dim's to say.  Weights as wide as the data type are not
+// narrow weights but another encoding of the same width -- a GPU GEMM's
+// fp8 E5M2 against E4M3, a matrix tile's bf16 against fp16 -- and take the
+// data type's word, the weights again the dim's to say.  Empty for a
+// reading with no data type.
 inline std::string formatWord(const Dims &d)
 {
     auto text = [&](Dim key) {
         const DimValue *v = d.find(toString(key));
         return v ? v->str() : std::string();
+    };
+    // A word's width in bits: its first number (fp8_e4m3 8, bf16 16, int4
+    // 4, mxfp4 4), or 0 for a word with none.
+    auto widthOf = [](const std::string &word) {
+        const size_t at = word.find_first_of("0123456789");
+        return at == std::string::npos ? 0 : std::atoi(word.c_str() + at);
     };
     const std::string dtype = text(Dim::Dtype);
     const std::string weights = text(Dim::Weights);
@@ -59,6 +70,8 @@ inline std::string formatWord(const Dims &d)
             const size_t bits = weights.find_first_of("0123456789");
             return dtype + "x" + (bits == std::string::npos ? weights : weights.substr(bits));
         }
+        if (quant.empty() && widthOf(dtype) > 0 && widthOf(weights) >= widthOf(dtype))
+            return dtype;
         const std::string kind = weights.substr(0, weights.find('_'));
         return kind + (quant == dim::toString(dim::Quant::Lut) ? "_lut" : "_weight");
     }
