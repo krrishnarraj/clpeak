@@ -154,8 +154,10 @@ long its model took to build, to load and compile, and to run once.
 `LitertFormat` is what a shipped model *is* -- its storage types and
 quantization -- and `litertPlanFor()` says how one accelerator expresses it:
 the graph's tensor types plus the accelerator policy that goes with them.
-The labels are the ONNX and Core ML backends' where the format is the same;
-`int16x8` and `fp16_acc32` are this backend's own.
+A row's id is the ONNX and Core ML backends' where the format is the same;
+`int16x8` is this backend's own.  `fp16_acc32` asks the GPU's third policy:
+there its rows read `fp16` against the fp16 policy's `fp16 acc_fp16`, and
+off the GPU their dims, and so their ids, equal `fp16`'s.
 
 - **The GPU computes an fp32 graph in fp16 unless told otherwise**, so
   `fp32` asks for its fp32 policy, `fp16` is its fp16 policy over an fp32
@@ -272,11 +274,10 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   8-bit kernels, its graph pipeline) stay in the description.
 - **conv**: the format's dims and `layer`.  **The block**: the format's
   dims, `kv: int8` for `int8_kv`, `phase`, `context` and `form` --
-  `explicit`, or `sdpa` for `fp16_composite` (`pointDims`).
+  `explicit`, or `sdpa` for `fp16_composite` (`pointDims`), which `fp16`'s
+  and `fp16_composite`'s ids name (`fp16 s512 explicit`, `fp16 s512 sdpa`).
 - **The rest**: activation `{op, working_set}`, tensor_bw `{working_set}`,
-  transfer `direction`, dispatch `workload` (`matmul_256` is
-  `small_matmul`, and `session_create` is `model_create`, as Core ML's
-  creation row is).
+  transfer `direction`, dispatch `workload`, each of which names its rows.
 - **`revision` is 2** for `gemm` (the sixteen-layer chain),
   `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` and
   `transformer-block.latency` (the prompt through a seed), all since 3.0.1; 1

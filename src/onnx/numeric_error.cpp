@@ -38,6 +38,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -770,6 +772,8 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     logger::EmitOptions o;
     o.description = v.note;
     o.dims = gemmDims(v.label);
+    // The gemm row's id, from the same dims (gemm.cpp).
+    const std::string id = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Form});
 
     // Paired suppression: gemm's ladder proved this provider folded the
     // resident operands for this label, so its rate was refused as
@@ -783,7 +787,7 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     {
       XPUPEAK_VLOG("numeric-error[%s/%s]: suppressed (gemm folded)\n",
                    ep.providerKey.c_str(), v.label);
-      test.skip(v.label, ResultStatus::Unsupported,
+      test.skip(id, ResultStatus::Unsupported,
                 "suppressed: onnx-gemm folded the operands for this datatype, "
                 "so no rate was published for the pair",
                 o);
@@ -796,16 +800,16 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // it, beside the rate rows it withheld.
     if (c.wrong())
     {
-      test.skip(v.label, ResultStatus::Error,
+      test.skip(id, ResultStatus::Error,
                 xpupeak::wrongAnswerRowReason(c, kWords, kRowConsequence), o);
       continue;
     }
     if (c.ppm < 0.0)
     {
-      test.skip(v.label, c.status, c.error, o);
+      test.skip(id, c.status, c.error, o);
       continue;
     }
-    test.emit(v.label, (float)c.ppm, o);
+    test.emit(id, (float)c.ppm, o);
   }
 
   test.end();

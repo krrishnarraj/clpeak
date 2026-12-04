@@ -18,6 +18,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -41,13 +43,12 @@ constexpr unsigned int kSizeBudgetUs = 2000000;
 // the GPU's depthwise row is fastest at.
 uint64_t maxRungBytes() { return xpupeak::memoryBudget(3ull << 30); }
 
-// Each carries its reading's dims beside its label: the data type, and the
+// Each carries its reading's dims, which name it: the data type, and the
 // layer's shape.  xpupeak::DType is qualified, never used: this file's own
 // DType is the table row.
 struct DType
 {
   int dtype;
-  const char *label;
   xpupeak::DType type;
   const char *note;
 };
@@ -57,7 +58,6 @@ struct Shape
   int64_t kernel;
   int64_t stride;
   bool depthwise;
-  const char *label;
   xpupeak::dim::Layer layer;
   const char *note;
 };
@@ -65,14 +65,14 @@ struct Shape
 // A row's description is its shape's note, then its type's: "Stride-2 3x3,
 // 16-bit weights and arithmetic."
 const DType kDTypes[] = {
-    {CML_FP16, "fp16", xpupeak::DType::Fp16, "16-bit weights and arithmetic."},
-    {CML_FP32, "fp32", xpupeak::DType::Fp32, "full 32-bit precision."},
+    {CML_FP16, xpupeak::DType::Fp16, "16-bit weights and arithmetic."},
+    {CML_FP32, xpupeak::DType::Fp32, "full 32-bit precision."},
 };
 
 const Shape kShapes[] = {
-    {3, 2, false, "conv3x3s2", xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
-    {1, 1, false, "conv1x1", xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
-    {3, 1, true, "depthwise3x3", xpupeak::dim::Layer::Depthwise3x3, "Depthwise 3x3 (each channel on its own)"},
+    {3, 2, false, xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
+    {1, 1, false, xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
+    {3, 1, true, xpupeak::dim::Layer::Depthwise3x3, "Depthwise 3x3 (each channel on its own)"},
 };
 
 double convFlops(const Shape &v, int64_t spatial)
@@ -117,10 +117,10 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
     {
       if (xpupeak::cancelRequested())
         break;
-      const std::string row = std::string(dt.label) + "_" + v.label;
       logger::EmitOptions o;
       o.description = std::string(v.note) + ", " + dt.note;
       o.dims = {{xpupeak::Dim::Dtype, dt.type}, {xpupeak::Dim::Layer, v.layer}};
+      const std::string row = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Layer});
       if (!wrongConv.empty())
       {
         XPUPEAK_VLOG("convolution[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), wrongConv.c_str());

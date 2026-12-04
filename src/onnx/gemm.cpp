@@ -45,6 +45,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <chrono>
 #include <cmath>
 #include <algorithm>
@@ -1055,6 +1057,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     o.dims = v.dims;
     if (isInt)
       o.unit = "ops";
+    // The int8 chain's two spellings are two rows, told apart by their form.
+    const std::string id = xpupeak::readingId(v.dims, {Dim::Dtype, Dim::Acc, Dim::Form});
 
     // The probe already learned, at 32^3, whether this provider can run the
     // variant at all, which quantization scheme fuses, and which graph shape
@@ -1064,14 +1068,14 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     auto it = cache.find(v.label);
     if (it == cache.end())
     {
-      test.skip(v.label, ResultStatus::Unsupported,
+      test.skip(id, ResultStatus::Unsupported,
                 "no probe result for " + std::string(v.label), o);
       return;
     }
     const OnnxProbeResult &pr = it->second;
     if (!pr.ok)
     {
-      test.skip(v.label, onnxFailureStatus(pr.reason), pr.reason, o);
+      test.skip(id, onnxFailureStatus(pr.reason), pr.reason, o);
       return;
     }
 
@@ -1081,7 +1085,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (const std::string wrong = wrongAnswer(rt, ep, v.label); !wrong.empty())
     {
       XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wrong.c_str());
-      test.skip(v.label, ResultStatus::Error, wrong, o);
+      test.skip(id, ResultStatus::Error, wrong, o);
       return;
     }
 
@@ -1144,7 +1148,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     {
       if (L.folded)
         onnxNoteGemmFolded(ep, v.label);
-      test.skip(v.label, onnxFailureStatus(L.err, L.errStatus),
+      test.skip(id, onnxFailureStatus(L.err, L.errStatus),
                 L.err.empty() ? "no supported datatype" : L.err, o);
       return;
     }
@@ -1186,7 +1190,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        " it ran on another unit";
     o.description += ".";
     o.dims.set({Dim::ProblemSize, L.bestDim});
-    test.emit(v.label, (float)L.best, o);
+    test.emit(id, (float)L.best, o);
   };
 
   for (size_t i = 0; i < kFpVariantCount; i++)

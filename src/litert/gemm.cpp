@@ -62,6 +62,8 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -267,12 +269,14 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
     logger::EmitOptions o;
     o.description = v.note;
     o.dims = litertFormatDims(v.f, plan);
+    // Named before the race adds its winner's form, which names nothing.
+    const std::string id = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     if (plan.integerOps)
       o.unit = "ops";
 
     if (!plan.applies)
     {
-      test.skip(label, ResultStatus::Unsupported, plan.whyNot, o);
+      test.skip(id, ResultStatus::Unsupported, plan.whyNot, o);
       continue;
     }
     // The forms this row races (formsFor), each in the inputs and outputs
@@ -300,7 +304,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
     }
     if (wrongCount == nf)
     {
-      test.skip(label, ResultStatus::Error, wrongForm[0], o);
+      test.skip(id, ResultStatus::Error, wrongForm[0], o);
       continue;
     }
 
@@ -653,7 +657,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       // backend's words for its two int8 rows.
       if (forms.front().conv1x1 != forms.back().conv1x1)
         o.dims.set({xpupeak::Dim::Form, forms[w].conv1x1 ? "conv1x1" : "matmul"});
-      test.emit(label, (float)win.best, o);
+      test.emit(id, (float)win.best, o);
     }
     else
     {
@@ -676,7 +680,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           status = l->errStatus;
         }
       }
-      test.skip(label, status, why.empty() ? "no size could be measured" : why, o);
+      test.skip(id, status, why.empty() ? "no size could be measured" : why, o);
     }
   }
 

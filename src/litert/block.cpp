@@ -30,6 +30,8 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -633,6 +635,24 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     return d;
   };
 
+  // One reading's id (reading_id.h): its format and context, its phase
+  // in the latency test, which holds both, and how attention is spelled
+  // where another row spells the same format the other way (fp16 and
+  // fp16_composite).
+  auto pointId = [&](size_t vi, const Dims &d, bool latency) {
+    const Variant &v = kVariants[vi];
+    std::vector<xpupeak::Dim> named = {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Context};
+    if (latency)
+      named.push_back(xpupeak::Dim::Phase);
+    for (const Variant &o : kVariants)
+      if (&o != &v && o.f == v.f && o.int8Kv == v.int8Kv && o.composite != v.composite)
+      {
+        named.push_back(xpupeak::Dim::Form);
+        break;
+      }
+    return xpupeak::readingId(d, named);
+  };
+
   auto emitPrefillTo = [&](logger::TestScope &test, size_t vi)
   {
     const Variant &v = kVariants[vi];
@@ -640,7 +660,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     const VariantResult &vr = results[vi];
     for (int64_t seq : promptsFor(v))
     {
-      const std::string metric = std::string(v.label) + "_s" + std::to_string(seq);
+      const std::string metric = pointId(vi, pointDims(vi, xpupeak::dim::Phase::Prefill, seq), false);
       auto it = vr.prefill.find(seq);
       const Point *pt = it == vr.prefill.end() ? nullptr : &it->second;
       // In the unit litertRateUnit gives the format and the projections'
@@ -768,7 +788,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       const Variant &v = kVariants[vi];
       const LitertPlan &plan = plans[vi];
       VariantResult &vr = results[vi];
-      const std::string metric = std::string(v.label) + "_kv" + std::to_string(kDecodeKv);
+      const std::string metric = pointId(vi, pointDims(vi, xpupeak::dim::Phase::Decode, kDecodeKv), false);
       const uint64_t wBytes = weightBytes(plan);
       const uint64_t kvB = kvBytes(plan, v.int8Kv, kDecodeKv);
       logger::EmitOptions o;
@@ -805,8 +825,8 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       VariantResult &vr = results[vi];
       if (!v.decodeOnly)
       {
-        const std::string metric = std::string(v.label) + "_prefill_s" + std::to_string(kPrefillSeq);
         const Dims dims = pointDims(vi, xpupeak::dim::Phase::Prefill, kPrefillSeq);
+        const std::string metric = pointId(vi, dims, true);
         if (!vr.usable)
           test.skip(metric, vr.skipStatus, vr.skipReason,
                     std::string(v.note) + "  One pass over a " + std::to_string(kPrefillSeq) + "-token prompt.",
@@ -827,8 +847,8 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       {
         if (xpupeak::cancelRequested())
           break;
-        const std::string metric = std::string(v.label) + "_decode_kv" + std::to_string(kv);
         const Dims dims = pointDims(vi, xpupeak::dim::Phase::Decode, kv);
+        const std::string metric = pointId(vi, dims, true);
         if (!vr.usable)
         {
           test.skip(metric, vr.skipStatus, vr.skipReason,

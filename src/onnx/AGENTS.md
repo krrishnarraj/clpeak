@@ -350,7 +350,7 @@ and accuracy rows' supported sets stay symmetric.
 - **`tensor-bandwidth`** always runs its three base rungs, then climbs while
   the rate is still falling; rungs are named for their working set.
 - **`activation`** publishes every rung at `tensor-bandwidth`'s three
-  working sets and picks none, so `silu_32mb` divides by `32mb`.  Each rung is
+  working sets and picks none, so `silu 32mb` divides by `32mb`.  Each rung is
   net of a reference graph, and the operation must account for
   `kMinOpShare` of the work net of the submission charge.
 - **`transfer-bandwidth`**: `h2d` reports its largest size, and counts as a
@@ -387,8 +387,9 @@ control, and an int8 KV cache.  Only the seven projection matmuls change;
 attention, softmax, SwiGLU and the cache stay at the arithmetic width, so
 what separates two rows is the projection format.  The one exception is
 measured: the `int8_qdq` prompt also runs its float parts in fp32 and
-reports whichever width the provider takes faster.  Labels are `gemm`'s,
-so a block reading divides by a gemm reading.  Three graph forms, in
+reports whichever width the provider takes faster.  A row's id is its
+format's word, as `gemm`'s, and then its point (`int4_weight s512`), so a
+block reading divides by a gemm reading.  Three graph forms, in
 `onnxBlockModel()`'s `projection` lambda: plain MatMul, blocked weight-only
 dequantize, canonical QDQ.
 
@@ -396,7 +397,7 @@ dequantize, canonical QDQ.
 |---|---|---|
 | `transformer-block.prefill` | flops (`ops` for `int8_qdq`) | `s64`, `s512`, `s2048` |
 | `transformer-block.decode` | bps | `kv2048` |
-| `transformer-block.latency` | s | `prefill_s512`, `decode_kv512`, `decode_kv2048`, `decode_kv8192` |
+| `transformer-block.latency` | s | `prefill s512`, `decode kv512`, `decode kv2048`, `decode kv8192` |
 
 A scope carries one unit, and a ladder's headline rung gets no scope of its
 own.  Only `fp16` and `int4_weight` sweep the prompt ladder (`int8_kv`
@@ -439,10 +440,11 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   format: `dtype` (the activations'), `weights` where they are narrower,
   and `quant` -- `qdq` for every row quantized in and out (int8, both
   float8s, fp4), `block` for the weight-only rows (blocks of 32).  NVFP4 is
-  the dtype `nvfp4`: its block scales are the type's own.  `int8_qdq` and
-  `int8_qdq_conv1x1` are one measurement spelled two ways, `form: matmul`
-  and `form: conv1x1`.  A rate adds `problem_size`, the layer width it
-  peaked at.
+  the dtype `nvfp4`: its block scales are the type's own.  The `int8_qdq`
+  and `int8_qdq_conv1x1` variants are one measurement spelled two ways,
+  `form: matmul` and `form: conv1x1`, which their ids name (`int8_qdq
+  matmul`, `int8_qdq conv1x1`).  A rate adds `problem_size`, the layer
+  width it peaked at.
 - **The numeric-error row of a label carries its GEMM row's dims**
   (`gemmDims()` in `numeric_error.cpp`), so a reader pairs the two on
   coordinates, not on the label.
@@ -451,16 +453,15 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   says so in its description, and `acc` is never authored: a provider picks
   its accumulator, and the numeric-error row shows which (about 200 ppm for
   fp16 is an fp32 running sum, ten times that an fp16 one).
-- **conv**: `dtype` and `layer` beside each table row's label.  The file's
-  own `DType` is the table row, so `xpupeak::DType` is qualified there.
+- **conv**: `dtype` and `layer`, which name the row.  The file's own
+  `DType` is the table row, so `xpupeak::DType` is qualified there.
 - **The block**: each `Variant::dims`, plus `phase`, `context` (the
   prompt's tokens or the cache's) and `form: explicit` -- attention is
   MatMul, Softmax and MatMul in every row (`pointDims()`).  `int8_kv` is
   `{dtype: fp16, kv: int8}`.
 - **The rest**: activation `{op, working_set}`, tensor_bw `{working_set}`
   (the rung's weight bytes, whichever width streams them), transfer
-  `direction`, dispatch `workload` (`matmul_256` is `small_matmul`, and
-  `session_create` is `model_create`, as Core ML's creation row is).
+  `direction`, dispatch `workload`, each of which names its rows.
 - **`revision` is 2** for `gemm` (the sixteen-layer chain),
   `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` and
   `transformer-block.latency` (the prompt through a seed), all since 3.0.1, and for

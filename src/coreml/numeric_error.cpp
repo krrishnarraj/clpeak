@@ -30,6 +30,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 // The reference GEMM runs on Accelerate; the macro selects its current CBLAS
 // interface rather than the deprecated one.
 #define ACCELERATE_NEW_LAPACK
@@ -389,13 +391,14 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
   {
     if (xpupeak::cancelRequested())
       break;
-    const char *label = coremlWeightLabel(v.w);
-    // The gemm row's coordinates: the format this accuracy is the price of.
+    // The gemm row's coordinates and id: the format this accuracy is the
+    // price of.
     const Dims dims = coremlWeightDims(v.w);
+    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     const AnswerCheck &c = answerCheck(dev, v.w);
     if (c.read < 0)
     {
-      test.skip(label, c.layout[0].status, c.layout[0].error, v.note, dims);
+      test.skip(id, c.layout[0].status, c.layout[0].error, v.note, dims);
       continue;
     }
     const std::string note = std::string(v.note) + c.note;
@@ -406,7 +409,7 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
     {
       const xpupeak::AnswerCheck &o = c.layout[1 - c.read];
       const bool otherWrong = o.ppm >= 0.0 || o.nonFinite;
-      test.skip(label, ResultStatus::Error,
+      test.skip(id, ResultStatus::Error,
                 xpupeak::wrongAnswerRowReason(
                     r, kWords,
                     otherWrong ? std::string("and stored ") + coremlLayoutName(1 - c.read) +
@@ -417,10 +420,10 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
     }
     if (r.ppm < 0.0)
     {
-      test.skip(label, r.status, r.error, note, dims);
+      test.skip(id, r.status, r.error, note, dims);
       continue;
     }
-    test.emit(label, (float)r.ppm, note.c_str(), dims);
+    test.emit(id, (float)r.ppm, note.c_str(), dims);
   }
 
   test.end();

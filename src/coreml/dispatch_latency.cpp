@@ -28,6 +28,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -184,10 +186,13 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
   using xpupeak::Dim;
   namespace dim = xpupeak::dim;
   const Dims trivialDims{{Dim::Workload, dim::Workload::TrivialOp}};
+  const std::string trivialId = xpupeak::readingId(trivialDims, {Dim::Workload});
   const Dims createDims{{Dim::Workload, dim::Workload::ModelCreate}};
+  const std::string createId = xpupeak::readingId(createDims, {Dim::Workload});
   // The smallest multiply the planner sends this unit: a size the row
   // sweeps for, so it says which.
   Dims mmDims{{Dim::Workload, dim::Workload::SmallMatmul}};
+  const std::string mmId = xpupeak::readingId(mmDims, {Dim::Workload});
   if (matmul.perRunUs > 0.0)
     mmDims.set({Dim::ProblemSize, matmul.size});
 
@@ -199,10 +204,10 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
       note += ", so nearly all of it is the cost of asking.";
     else
       note += "; it includes moving that data in and out.";
-    test.emit("trivial_op", (float)(trivial.perRunUs * 1e-6), note.c_str(), trivialDims);
+    test.emit(trivialId, (float)(trivial.perRunUs * 1e-6), note.c_str(), trivialDims);
   }
   else
-    test.skip("trivial_op", trivial.status,
+    test.skip(trivialId, trivial.status,
               "no elementwise model up to 8 MB was sent to this unit: " + trivial.error,
               "One elementwise multiply, at the smallest size the planner sends this unit.", trivialDims);
 
@@ -217,10 +222,10 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
       note += ", so it is still mostly overhead.";
     else
       note += "; beyond its arithmetic, the time is submission and the input copy.";
-    test.emit("small_matmul", (float)(matmul.perRunUs * 1e-6), note.c_str(), mmDims);
+    test.emit(mmId, (float)(matmul.perRunUs * 1e-6), note.c_str(), mmDims);
   }
   else
-    test.skip("small_matmul", matmul.status,
+    test.skip(mmId, matmul.status,
               "no matrix multiply up to 1024-cube was sent to this unit: " + matmul.error,
               "A small fp16 matmul, at the smallest size the planner sends this unit.", mmDims);
 
@@ -231,10 +236,10 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
         "Compiling (" + std::to_string((long long)(created.compileUs / 1000.0)) + " ms) and loading (" +
         std::to_string((long long)(created.loadUs / 1000.0)) + " ms) the elementwise multiply over " +
         mbOrValues(created.size) + " values, uncached; loading is where the unit's own compiler runs.";
-    test.emit("model_create", (float)(created.createUs * 1e-6), note.c_str(), createDims);
+    test.emit(createId, (float)(created.createUs * 1e-6), note.c_str(), createDims);
   }
   else
-    test.skip("model_create", created.status, created.error,
+    test.skip(createId, created.status, created.error,
               "Compiling and loading a trivial model for this compute unit.", createDims);
 
   test.end();

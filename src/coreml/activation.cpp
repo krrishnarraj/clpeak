@@ -20,6 +20,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -166,10 +168,10 @@ int CoreMLPeak::runActivation(const coreml_device_info_t &dev, benchmark_config_
       if (xpupeak::cancelRequested())
         break;
       const Size &sz = kSizes[si];
-      const std::string metric = std::string(v.label) + "_" + sz.label;
       const std::string note =
           std::string(v.note) + ", over " + std::to_string(sz.bytes >> 20) + " MB of activations.";
       const Dims dims{{xpupeak::Dim::Op, v.op}, {xpupeak::Dim::WorkingSet, sz.bytes}};
+      const std::string metric = xpupeak::readingId(dims, {xpupeak::Dim::Op, xpupeak::Dim::WorkingSet});
       const int64_t rows = (int64_t)(sz.bytes / (2ull * (uint64_t)kCols));
 
       if (sz.bytes * kCopiesAtPeak > maxTensorBytes())

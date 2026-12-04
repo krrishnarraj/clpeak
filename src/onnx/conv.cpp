@@ -25,6 +25,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -71,8 +73,7 @@ namespace
     int64_t kernel;
     int64_t stride;
     bool depthwise;
-    const char *label;
-    xpupeak::dim::Layer layer;
+    xpupeak::dim::Layer layer;   // the reading's `layer`, which names it
     const char *note;
   };
 
@@ -103,9 +104,9 @@ namespace
   // either.  Core ML and LiteRT take these shapes, so the ladders divide row
   // for row.
   const Shape kShapes[] = {
-      {3, 2, false, "conv3x3s2", xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
-      {1, 1, false, "conv1x1", xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
-      {3, 1, true, "depthwise3x3", xpupeak::dim::Layer::Depthwise3x3,
+      {3, 2, false, xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
+      {1, 1, false, xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
+      {3, 1, true, xpupeak::dim::Layer::Depthwise3x3,
        "Depthwise 3x3 (each channel on its own)"},
   };
 
@@ -301,9 +302,9 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       if (xpupeak::cancelRequested())
         break;
 
-      const std::string row = std::string(dt.label) + "_" + v.label;
       const std::string desc = std::string(v.note) + ", " + dt.note + ".";
       const Dims dims{{xpupeak::Dim::Dtype, dt.type}, {xpupeak::Dim::Layer, v.layer}};
+      const std::string row = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Layer});
 
       // Global probe fast-path: gemm's 64^3 matmul probe already tells us if
       // this dtype is emulated on this EP (QNN HTP fp32 33s).  Skip before

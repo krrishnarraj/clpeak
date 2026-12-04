@@ -21,6 +21,8 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/reading_id.h>
+
 #include <chrono>
 #include <cstring>
 #include <vector>
@@ -186,7 +188,7 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       TestShape::Heterogeneous, "what is submitted"};
   // Revision 2 (4.0.0): on a CPU provider the thread that calls the runtime
   // takes the core its pool leaves it (onnx_threads.h).  On a Threadripper
-  // PRO 3955WX that took matmul_256 from 41-43 to 35-36 us.
+  // PRO 3955WX that took small_matmul from 41-43 to 35-36 us.
   spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
@@ -196,10 +198,11 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   const char *trivialNote =
       "One multiply over 64 values, so nearly all of this is overhead.";
   const Dims trivialDims{{Dim::Workload, dim::Workload::TrivialOp}};
+  const std::string trivialId = xpupeak::readingId(trivialDims, {Dim::Workload});
   if (trivial.perRunUs > 0.0)
-    test.emit("trivial_op", (float)(trivial.perRunUs * 1e-6), trivialNote, trivialDims);
+    test.emit(trivialId, (float)(trivial.perRunUs * 1e-6), trivialNote, trivialDims);
   else
-    test.skip("trivial_op", trivial.status, trivial.error, trivialNote, trivialDims);
+    test.skip(trivialId, trivial.status, trivial.error, trivialNote, trivialDims);
 
   const std::string mmNote =
       std::string("A 256-cubed matmul in ") +
@@ -207,22 +210,23 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       ", 34 million operations: what it adds over trivial_op is still mostly "
       "overhead on an accelerator.";
   const Dims mmDims{{Dim::Workload, dim::Workload::SmallMatmul}};
+  const std::string mmId = xpupeak::readingId(mmDims, {Dim::Workload});
   if (matmul.perRunUs > 0.0)
-    test.emit("matmul_256", (float)(matmul.perRunUs * 1e-6), mmNote.c_str(), mmDims);
+    test.emit(mmId, (float)(matmul.perRunUs * 1e-6), mmNote.c_str(), mmDims);
   else
-    test.skip("matmul_256", matmul.status, matmul.error, mmNote, mmDims);
+    test.skip(mmId, matmul.status, matmul.error, mmNote, mmDims);
 
   const char *createNote =
       "Creating a session for the trivial graph; on providers that compile "
       "ahead of time, this runs a compiler.";
-  // The same work as Core ML's model_create, whatever the API calls it:
-  // the dims say what was measured, the reading's id what this backend
-  // calls it.
+  // The same work as Core ML's model_create, whatever this API calls it,
+  // so the same id.
   const Dims createDims{{Dim::Workload, dim::Workload::ModelCreate}};
+  const std::string createId = xpupeak::readingId(createDims, {Dim::Workload});
   if (trivial.createUs > 0.0)
-    test.emit("session_create", (float)(trivial.createUs * 1e-6), createNote, createDims);
+    test.emit(createId, (float)(trivial.createUs * 1e-6), createNote, createDims);
   else
-    test.skip("session_create", trivial.status, trivial.error, createNote, createDims);
+    test.skip(createId, trivial.status, trivial.error, createNote, createDims);
 
   test.end();
   return 0;

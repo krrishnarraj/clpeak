@@ -289,10 +289,14 @@ sit beside the code named here.
   an accelerator is one device, and the three run the same micro-graphs under
   the same `Benchmark` values, so the same test ids (`gemm`,
   `transformer-block.decode`), every test is heterogeneous,
-  and a format the three share has one label (`fp16`, `int8_qdq`,
+  and a format the three share has one word (`fp16`, `int8_qdq`,
   `int8_weight`, `int4_weight`), so a block reading on one divides by a gemm
-  reading on another.  gemm is a chain of sixteen distinct square layers fed
-  by a 64-wide live seed, and the block one fixed decoder layer (2048 wide,
+  reading on another.  A reading's id is spelled from its dims
+  (`readingId()`, `reading_id.h`): the format's word, then the keys that
+  tell it apart in its test, which the call site names -- `fp16 acc_fp16`,
+  `fp32 conv1x1`, `int4_weight kv2048`, `fp16 decode kv512 sdpa`,
+  `silu 8mb`.  gemm is a chain of sixteen distinct square layers fed by a
+  64-wide live seed, and the block one fixed decoder layer (2048 wide,
   16 heads, SwiGLU 5504), in every backend: a change to one is made to all
   three.
 - **Models are bytes, written by hand.**  ONNX protobuf (`onnx_model.cpp`), an

@@ -32,6 +32,8 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/reading_id.h>
+
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -569,15 +571,33 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     return d;
   };
 
+  // One reading's id (reading_id.h): its format and context, its phase
+  // in the latency test, which holds both, and how attention is spelled
+  // where another row spells the same format the other way (fp16 and
+  // fp16_explicit).  Below spec 9 the two spell it alike, and their dims
+  // and ids are equal.
+  auto pointId = [&](const Variant &v, const Dims &d, bool latency) {
+    std::vector<xpupeak::Dim> named = {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Context};
+    if (latency)
+      named.push_back(xpupeak::Dim::Phase);
+    for (const Variant &o : kVariants)
+      if (&o != &v && o.w == v.w && o.int8Kv == v.int8Kv && o.explicitAttention != v.explicitAttention)
+      {
+        named.push_back(xpupeak::Dim::Form);
+        break;
+      }
+    return xpupeak::readingId(d, named);
+  };
+
   auto emitPrefillTo = [&](logger::TestScope &test, const Variant &v, const VariantResult &vr)
   {
     for (int64_t seq : promptsFor(v))
     {
-      const std::string metric = std::string(v.label) + "_s" + std::to_string(seq);
       const std::string prompt = std::string(v.note) + "  A " + std::to_string(seq) + "-token prompt";
       logger::EmitOptions o;
       o.description = prompt + ".";
       o.dims = pointDims(v, xpupeak::dim::Phase::Prefill, seq);
+      const std::string metric = pointId(v, o.dims, false);
       if (v.unit)
         o.unit = v.unit;
       if (!vr.usable)
@@ -697,7 +717,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
         break;
       const Variant &v = kVariants[vi];
       VariantResult &vr = results[vi];
-      const std::string metric = std::string(v.label) + "_kv" + std::to_string(kDecodeKv);
+      const std::string metric = pointId(v, pointDims(v, xpupeak::dim::Phase::Decode, kDecodeKv), false);
       const uint64_t wBytes = weightBytes(v);
       const uint64_t kvB = kvBytes(v, kDecodeKv);
       const std::string token = std::string(v.note) + "  One token at 2048 context: " +
@@ -735,10 +755,10 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       VariantResult &vr = results[vi];
       if (!v.decodeOnly)
       {
-        const std::string metric = std::string(v.label) + "_prefill_s" + std::to_string(kPrefillSeq);
         const std::string pass =
             std::string(v.note) + "  One pass over a " + std::to_string(kPrefillSeq) + "-token prompt";
         const Dims dims = pointDims(v, xpupeak::dim::Phase::Prefill, kPrefillSeq);
+        const std::string metric = pointId(v, dims, true);
         if (!vr.usable)
           test.skip(metric, vr.skipStatus, vr.skipReason, pass + ".", dims);
         else
@@ -755,10 +775,10 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       {
         if (xpupeak::cancelRequested())
           break;
-        const std::string metric = std::string(v.label) + "_decode_kv" + std::to_string(kv);
         const std::string token =
             std::string(v.note) + "  One token with " + std::to_string(kv) + " tokens of context";
         const Dims dims = pointDims(v, xpupeak::dim::Phase::Decode, kv);
+        const std::string metric = pointId(v, dims, true);
         if (!vr.usable)
         {
           test.skip(metric, vr.skipStatus, vr.skipReason, token + ".", dims);
