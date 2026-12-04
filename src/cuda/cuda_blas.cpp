@@ -31,6 +31,7 @@
 #include <cuda/cuda_peak.h>
 #include <cublasLt.h>
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <common/dynlib.h>
 #include <chrono>
 #include <sstream>
@@ -231,11 +232,11 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         spec.variant = "cuBLASLt";
         spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
         auto t = currentDeviceScope->beginTest(spec);
-        t.skip("fp32", ResultStatus::Unsupported,
-               "cuBLASLt library not found; GEMM skipped", "",
-               {{Dim::Dtype, DType::Fp32}});
+        const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
+        t.skip(xpupeak::readingId(fp32Dims, {Dim::Dtype}), ResultStatus::Unsupported,
+               "cuBLASLt library not found; GEMM skipped", "", fp32Dims);
         logger::EmitOptions o; o.unit = "ops"; o.dims = {{Dim::Dtype, DType::Int8}};
-        t.skip("int8", ResultStatus::Unsupported,
+        t.skip(xpupeak::readingId(o.dims, {Dim::Dtype}), ResultStatus::Unsupported,
                "cuBLASLt library not found; GEMM skipped", o);
         return 0;
     }
@@ -318,7 +319,13 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         return o;
     };
 
-    auto runVariantAB = [&](const char *label, const char *note, const Dims &dims,
+    // A row's id is its data type, and its accumulator where that is not the
+    // usual one (`fp16 acc_fp16`); a row's weights, where they are another
+    // encoding of the same width, are its dims' to say (`fp8_e5m2`).
+    auto rowId = [&](const Dims &dims)
+    { return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc}, openFamily()); };
+
+    auto runVariantAB = [&](const char *note, const Dims &dims,
                             cudaDataType_t aType, cudaDataType_t bType,
                             cudaDataType_t cType,
                             cublasComputeType_t computeType,
@@ -326,8 +333,11 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                             const void *alphaPtr, const void *betaPtr,
                             bool useTN) -> int
     {
-        const bool isIntLabel = (label[0]=='i' && label[1]=='n' && label[2]=='t');
-        auto curOpts = isIntLabel ? intOpts(note, dims) : blasOpts(note, dims);
+        const std::string label = rowId(dims);
+        const DimValue *dtype = dims.find(xpupeak::toString(Dim::Dtype));
+        DType t;
+        const bool integer = dtype && xpupeak::fromString(dtype->str(), t) && xpupeak::isInteger(t);
+        auto curOpts = integer ? intOpts(note, dims) : blasOpts(note, dims);
         cublasLtMatmulDesc_t opDesc = nullptr;
         cublasLtMatrixLayout_t Adesc = nullptr, Bdesc = nullptr, Cdesc = nullptr;
 
@@ -468,14 +478,14 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // -----------------------------------------------------------------------
 
     // Convenience wrapper: most variants use the same dtype for A and B.
-    auto runVariant = [&](const char *label, const char *note, const Dims &dims,
+    auto runVariant = [&](const char *note, const Dims &dims,
                           cudaDataType_t abType, cudaDataType_t cType,
                           cublasComputeType_t computeType,
                           cudaDataType_t scaleType,
                           const void *alphaPtr, const void *betaPtr,
                           bool useTN) -> int
     {
-        return runVariantAB(label, note, dims, abType, abType, cType, computeType,
+        return runVariantAB(note, dims, abType, abType, cType, computeType,
                             scaleType, alphaPtr, betaPtr, useTN);
     };
 
@@ -499,10 +509,11 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // scale buffers are over-allocated to the operand element count (always >=
     // the padded scale-tensor size cuBLASLt expects) to stay safe regardless of
     // the exact block-scale layout.  TN layout, like the fp8 path.
-    auto runVariantFp4 = [&](const char *label, const char *note, const Dims &dims,
+    auto runVariantFp4 = [&](const char *note, const Dims &dims,
                              cublasLtMatmulMatrixScale_t scaleMode,
                              uint8_t neutralScaleByte) -> int
     {
+        const std::string label = rowId(dims);
         const size_t scaleABytes = (size_t)M * K; // upper bound, 1 byte/scale
         const size_t scaleBBytes = (size_t)K * N;
         CUdeviceptr dSA = 0, dSB = 0;
@@ -648,7 +659,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // fp32: full-precision GEMM on CUDA cores.  NN layout -- TN measured ~50%
         // slower for fp32 on RTX 5060 because cuBLASLt's heuristic falls off the
         // tuned kernel set for fp32 + TN.
-        runVariant("fp32", "fp32 inputs and accumulator, without the tensor cores.",
+        runVariant("fp32 inputs and accumulator, without the tensor cores.",
                    {{Dim::Dtype, DType::Fp32}},
                    CUDA_R_32F, CUDA_R_32F, CUBLAS_COMPUTE_32F,
                    CUDA_R_32F, &alpha32, &beta32, /*useTN=*/false);
@@ -656,7 +667,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // fp64: DGEMM on CUDA cores (tensor-core fp64 acceleration kicks in
         // automatically on sm_80+; the heuristic picks the right algo).  NN
         // layout matches fp32 -- DGEMM kernels are tuned for that shape.
-        runVariant("fp64", "fp64 inputs and accumulator.  Consumer GPUs run it "
+        runVariant("fp64 inputs and accumulator.  Consumer GPUs run it "
                            "at a small fraction of their fp32 rate.",
                    {{Dim::Dtype, DType::Fp64}},
                    CUDA_R_64F, CUDA_R_64F, CUBLAS_COMPUTE_64F,
@@ -665,7 +676,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // tf32: fp32 inputs, but cuBLASLt internally rounds to TF32 and runs on
         // tensor cores (Ampere+).  Inputs/outputs stay fp32.
         if (dev.info.tf32GemmSupported)
-            runVariant("tf32", "fp32 inputs rounded to tf32, fp32 accumulator.",
+            runVariant("fp32 inputs rounded to tf32, fp32 accumulator.",
                        {{Dim::Dtype, DType::Tf32}},
                        CUDA_R_32F, CUDA_R_32F, CUBLAS_COMPUTE_32F_FAST_TF32,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
@@ -674,7 +685,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // alpha/beta must be 16-bit half values, not float.
         if (dev.info.fp16Supported)
             // CUBLAS_COMPUTE_16F: an fp16 accumulator, not the usual fp32.
-            runVariant("fp16", "fp16 inputs and accumulator.",
+            runVariant("fp16 inputs and accumulator.",
                        {{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}},
                        CUDA_R_16F, CUDA_R_16F, CUBLAS_COMPUTE_16F,
                        CUDA_R_16F, &alpha16, &beta16, /*useTN=*/true);
@@ -684,7 +695,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // R_32F output matches the dtype combo NVIDIA's published bf16 GEMM
         // peaks are quoted against.
         if (dev.info.bf16Supported)
-            runVariant("bf16", "bf16 inputs, fp32 accumulator.",
+            runVariant("bf16 inputs, fp32 accumulator.",
                        {{Dim::Dtype, DType::Bf16}},
                        CUDA_R_16BF, CUDA_R_32F, CUBLAS_COMPUTE_32F,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
@@ -700,19 +711,19 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         //     E4M3 x E5M2   -- mixed
         //     E5M2 x E4M3   -- mixed (typical inference: e5m2 activations,
         //                              e4m3 weights)
-        // We label the second variant "fp8_e5m2" and run E5M2 x E4M3 to measure
+        // The second variant runs E5M2 x E4M3, its id `fp8_e5m2`, to measure
         // the throughput of fp8 paths that include an E5M2 input.  Hardware
         // throughput is the same as E4M3 x E4M3; the asymmetry comes from
         // cuBLASLt's algorithm coverage, not the tensor cores.
         if (dev.info.fp8MmaSupported)
         {
-            runVariant("fp8_e4m3", "fp8 E4M3 inputs (more precision, less range), "
+            runVariant("fp8 E4M3 inputs (more precision, less range), "
                                    "fp32 accumulator.",
                        {{Dim::Dtype, DType::Fp8E4m3}},
                        CUDA_R_8F_E4M3, CUDA_R_16BF, CUBLAS_COMPUTE_32F,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
             // A is E5M2 and B E4M3: the activations' type and the weights'.
-            runVariantAB("fp8_e5m2", "fp8 E5M2 x E4M3 inputs, fp32 accumulator.  "
+            runVariantAB("fp8 E5M2 x E4M3 inputs, fp32 accumulator.  "
                                      "cuBLASLt has no E5M2 x E5M2 GEMM.",
                          {{Dim::Dtype, DType::Fp8E5m2}, {Dim::Weights, DType::Fp8E4m3}},
                          CUDA_R_8F_E5M2, CUDA_R_8F_E4M3, CUDA_R_16BF,
@@ -721,7 +732,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         }
 
         // mxfp4 / nvfp4: block-scaled 4-bit GEMM on Blackwell tensor cores.
-        // Same dtypes the wmma microbench measures (mxf4_e2m1 / nvf4_e2m1), so
+        // Same dtypes the wmma microbench measures (mxfp4 / nvfp4), so
         // gemm@cuBLASLt lines up against matrix-compute@WMMA / mma.sync.  Gated on
         // fp4GemmSupported (all Blackwell) rather than fp4MmaSupported (the
         // consumer-only raw-mma microbench): the library FP4 path runs on
@@ -738,27 +749,27 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         {
             // 0x7F = 1.0 in UE8M0 (exponent-only, bias 127);
             // 0x38 = 1.0 in UE4M3 (e4m3, bias 7).
-            runVariantFp4("mxf4_e2m1", mxf4Note, mxf4Dims,
+            runVariantFp4(mxf4Note, mxf4Dims,
                           CUBLASLT_MATMUL_MATRIX_SCALE_VEC32_UE8M0, 0x7F);
-            runVariantFp4("nvf4_e2m1", nvf4Note, nvf4Dims,
+            runVariantFp4(nvf4Note, nvf4Dims,
                           CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3, 0x38);
         }
         else
         {
-            blasTest->skip("mxf4_e2m1", ResultStatus::Unsupported,
+            blasTest->skip(rowId(mxf4Dims), ResultStatus::Unsupported,
                            std::string("FP4 tensor cores require Blackwell -- unsupported on ") +
                                dev.info.archName,
                            blasOpts(mxf4Note, mxf4Dims));
-            blasTest->skip("nvf4_e2m1", ResultStatus::Unsupported,
+            blasTest->skip(rowId(nvf4Dims), ResultStatus::Unsupported,
                            std::string("FP4 tensor cores require Blackwell -- unsupported on ") +
                                dev.info.archName,
                            blasOpts(nvf4Note, nvf4Dims));
         }
 #else
-        blasTest->skip("mxf4_e2m1", ResultStatus::Unsupported,
+        blasTest->skip(rowId(mxf4Dims), ResultStatus::Unsupported,
                        "block-scaled FP4 GEMM API not in this cuBLASLt (needs CUDA 12.8+)",
                        blasOpts(mxf4Note, mxf4Dims));
-        blasTest->skip("nvf4_e2m1", ResultStatus::Unsupported,
+        blasTest->skip(rowId(nvf4Dims), ResultStatus::Unsupported,
                        "block-scaled FP4 GEMM API not in this cuBLASLt (needs CUDA 12.8+)",
                        blasOpts(nvf4Note, nvf4Dims));
 #endif
@@ -768,7 +779,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // int8: 1-byte signed inputs, int32 accumulator + output, int32 compute
     // and scale.  cc >= 7.5 (Turing) for IMMA tensor cores.
     if (dev.info.int8GemmSupported)
-        runVariant("int8", "int8 inputs, int32 accumulator.",
+        runVariant("int8 inputs, int32 accumulator.",
                    {{Dim::Dtype, DType::Int8}},
                    CUDA_R_8I, CUDA_R_32I, CUBLAS_COMPUTE_32I,
                    CUDA_R_32I, &alpha32i, &beta32i, /*useTN=*/true);
@@ -779,7 +790,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // returning 0 results is the canonical "unsupported" signal and we report
     // that line cleanly.
     if (dev.info.int4GemmSupported)
-        runVariant("int4", "int4 inputs, int32 accumulator.  cuBLASLt may refuse "
+        runVariant("int4 inputs, int32 accumulator.  cuBLASLt may refuse "
                            "it even where the hardware claims it.",
                    {{Dim::Dtype, DType::Int4}},
                    CUDA_R_4I, CUDA_R_32I, CUBLAS_COMPUTE_32I,

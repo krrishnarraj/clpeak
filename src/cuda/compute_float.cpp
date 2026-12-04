@@ -22,7 +22,6 @@ int CudaPeak::runComputeSP(CudaDevice &dev, benchmark_config_t &cfg)
   d.description = "Peak fp32 arithmetic rate of the GPU's ALUs, with no memory "
                   "traffic.";
   d.dims = {{Dim::Dtype, DType::Fp32}};
-  d.metricLabel = "float";
   d.metricDims = {{Dim::Width, 1}};
   d.kernelName = "compute_sp";
   d.blob = &cuda_kernels::compute_sp;
@@ -36,9 +35,9 @@ int CudaPeak::runComputeSP(CudaDevice &dev, benchmark_config_t &cfg)
 int CudaPeak::runComputeHP(CudaDevice &dev, benchmark_config_t &cfg)
 {
   static const cuda_compute_variant_t variants[] = {
-      {"half", "compute_hp", &cuda_kernels::compute_hp, cudaWidthNote(1),
+      {"compute_hp", &cuda_kernels::compute_hp, cudaWidthNote(1),
        {{Dim::Width, 1}}},
-      {"half2", "compute_hp2", &cuda_kernels::compute_hp,
+      {"compute_hp2", &cuda_kernels::compute_hp,
        "Two fp16 values packed in one instruction.", {{Dim::Width, 2}}},
   };
   float A = 1.3f;
@@ -75,7 +74,6 @@ int CudaPeak::runComputeDP(CudaDevice &dev, benchmark_config_t &cfg)
   d.description = "Peak fp64 arithmetic rate.  Consumer GPUs run it at a small "
                   "fraction of their fp32 rate.";
   d.dims = {{Dim::Dtype, DType::Fp64}};
-  d.metricLabel = "double";
   d.metricDims = {{Dim::Width, 1}};
   d.kernelName = "compute_dp";
   d.blob = &cuda_kernels::compute_dp;
@@ -101,7 +99,6 @@ int CudaPeak::runComputeMP(CudaDevice &dev, benchmark_config_t &cfg)
   d.description = "Peak rate of fp16 multiplies accumulated in fp32, "
                   "without the matrix engine.";
   d.dims = {{Dim::Dtype, DType::Fp16}};   // the family's fp32 accumulator
-  d.metricLabel = "mp";
   d.metricDims = {{Dim::Width, 1}};
   d.kernelName = "compute_mp";
   d.blob = &cuda_kernels::compute_mp;
@@ -132,7 +129,6 @@ int CudaPeak::runComputeBF16(CudaDevice &dev, benchmark_config_t &cfg)
                   "without the matrix engine.";
   // bfloat16-compute's own accumulator is bf16: this one is fp32.
   d.dims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}};
-  d.metricLabel = "bf16";
   d.metricDims = {{Dim::Width, 1}};
   d.kernelName = "compute_bf16";
   d.blob = &cuda_kernels::compute_bf16;

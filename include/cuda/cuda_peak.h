@@ -136,14 +136,14 @@ static inline const char *cudaWidthNote(uint32_t width)
 // (and possibly source file) differs.
 struct cuda_compute_variant_t
 {
-  const char *label;             // column / result metric, e.g. "mp", "mp2"
   const char *kernelName;        // CUDA kernel symbol (extern "C")
   const cuda_kernels::Blob *blob;// embedded fatbin (may be shared by sibling
                                  // variants emitting from one file)
   const char *description;       // what this one reading means (nullptr = undocumented)
 
   // This reading's coordinates over the test's (include/common/AGENTS.md
-  // § dims): a vector width, a chain count.  Carried on every path.
+  // § dims): a vector width, a chain count.  Carried on every path, and its
+  // id spelled from them (`x4`).
   Dims dims;
 };
 
@@ -166,9 +166,6 @@ struct cuda_compute_desc_t
   // What varies across the readings: "vector width", "data type".  Optional.
   const char *axis;
 
-  // Single-variant fallback (used when variants==nullptr).
-  const char *metricLabel;
-
   // Single-variant path only: what this one reading means, and the unit it is
   // measured in when that differs from the test's.  The unit override is what
   // lets the integer members of a data-type family share the test with the
@@ -176,6 +173,11 @@ struct cuda_compute_desc_t
   const char *metricDescription;
   const char *metricUnit;
   Dims        metricDims;        // its coordinates: a tensor-core row's dtype, acc, tile
+  // Whether the tile names the row too: where an earlier row of the test has
+  // the same data type, accumulator and sparsity and only the tile tells them
+  // apart (`int8` and `int8 16x8x32`).  A tile is otherwise the kernel's
+  // choice and names nothing.
+  bool        metricNamesTile;
   const char *kernelName;
   const cuda_kernels::Blob *blob;
 

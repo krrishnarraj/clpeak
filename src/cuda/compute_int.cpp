@@ -24,7 +24,6 @@ int CudaPeak::runComputeInt32(CudaDevice &dev, benchmark_config_t &cfg)
   d.unit = "ops";
   d.description = "Peak 32-bit integer arithmetic rate.";
   d.dims = {{Dim::Dtype, DType::Int32}};
-  d.metricLabel = "int";
   d.metricDims = {{Dim::Width, 1}};
   d.kernelName = "compute_int32";
   d.blob = &cuda_kernels::compute_int32;
@@ -38,13 +37,13 @@ int CudaPeak::runComputeInt32(CudaDevice &dev, benchmark_config_t &cfg)
 int CudaPeak::runComputeInt8DP(CudaDevice &dev, benchmark_config_t &cfg)
 {
   static const cuda_compute_variant_t variants[] = {
-      {"int8_dp", "compute_int8_dp", &cuda_kernels::compute_int8_dp,
+      {"compute_int8_dp", &cuda_kernels::compute_int8_dp,
        "One dependent chain of dot products.", {{Dim::Chains, 1}}},
-      {"int8_dp2", "compute_int8_dp2", &cuda_kernels::compute_int8_dp,
+      {"compute_int8_dp2", &cuda_kernels::compute_int8_dp,
        "2 independent chains.", {{Dim::Chains, 2}}},
-      {"int8_dp4", "compute_int8_dp4", &cuda_kernels::compute_int8_dp,
+      {"compute_int8_dp4", &cuda_kernels::compute_int8_dp,
        "4 independent chains.", {{Dim::Chains, 4}}},
-      {"int8_dp8", "compute_int8_dp8", &cuda_kernels::compute_int8_dp,
+      {"compute_int8_dp8", &cuda_kernels::compute_int8_dp,
        "8 independent chains.", {{Dim::Chains, 8}}},
   };
   int A = 4;

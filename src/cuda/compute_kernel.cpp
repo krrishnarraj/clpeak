@@ -1,6 +1,7 @@
 #ifdef ENABLE_CUDA
 
 #include <cuda/cuda_peak.h>
+#include <common/reading_id.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,23 +29,33 @@ int CudaPeak::runComputeKernel(CudaDevice &dev, benchmark_config_t &cfg,
 
   struct Variant
   {
-    const char *label;
+    std::string label;
     const char *kernelName;
     const cuda_kernels::Blob *blob;
     const char *description;
     Dims dims;
   };
+  // A row's id is its own dims' words: a vector width or a chain count
+  // (`x4`), a tensor-core row's data type, accumulator and sparsity
+  // (`fp8_e4m3 acc_fp16 2:4`), and its tile where the desc says so.
+  using xpupeak::Dim;
+  auto idOf = [&](const Dims &dims, bool namesTile) {
+    std::vector<Dim> keys = {Dim::Dtype, Dim::Acc, Dim::Sparsity, Dim::Width, Dim::Chains};
+    if (namesTile)
+      keys.push_back(Dim::Tile);
+    return xpupeak::readingId(dims, keys, openFamily());
+  };
   std::vector<Variant> variants;
   if (d.variants && d.numVariants > 0)
     for (uint32_t i = 0; i < d.numVariants; i++)
-      variants.push_back({d.variants[i].label, d.variants[i].kernelName,
+      variants.push_back({idOf(d.variants[i].dims, false), d.variants[i].kernelName,
                           d.variants[i].blob, d.variants[i].description,
                           d.variants[i].dims});
   else
     // Single-variant tests: one reading, documented by d.metricDescription.
     // The tensor-core tests use this path once per data type, all into the
     // same test.
-    variants.push_back({d.metricLabel, d.kernelName, d.blob,
+    variants.push_back({idOf(d.metricDims, d.metricNamesTile), d.kernelName, d.blob,
                         d.metricDescription, d.metricDims});
 
   auto note = [](const char *text) { return text ? std::string(text) : std::string(); };
