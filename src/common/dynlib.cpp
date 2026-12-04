@@ -43,7 +43,7 @@ bool dynIsLoaded(std::initializer_list<const char *> names)
     if (GetModuleHandleA(n))
       return true;
 #else
-    if (void *h = dlopen(n, RTLD_LAZY | RTLD_NOLOAD))
+    if (void *h = dlopen(n, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD))
     {
       // RTLD_NOLOAD matched an already-loaded handle (refcount >= 2); drop our
       // extra reference without unloading the library.

@@ -30,7 +30,8 @@ namespace clpeak {
 void *dynOpen(std::initializer_list<const char *> names);
 
 // Whether any candidate library is already loaded in the current process
-// (never loads or unloads a library).
+// (never loads or unloads a library; on POSIX it only drops the extra
+// reference an RTLD_NOLOAD dlopen takes, which preserves the policy above).
 bool dynIsLoaded(std::initializer_list<const char *> names);
 
 // Absolute form of a user-named module path for the OS loader.  A relative
