@@ -415,12 +415,14 @@ of them in whole or part, re-tested on an M1 Pro and an arm64 emulator
   machine with no `libOpenCL` at all (an emulator, a box without a driver)
   `libLiteRtClGlAccelerator` dereferences a null inside `strlen` when it
   compiles its first model instead of declining.  `litertUsableDevices()`
-  brings the GPU environment up on its own first, reads which accelerator
-  library registered, and when it is the OpenCL one requires an OpenCL
-  library to be loadable before any model is sent.  2.3.0's runs on OpenGL
-  ES there instead ("OpenCL not supported on this platform. Using OpenGL
-  instead."), and the device is named after the API the probe's log says
-  answered: "GPU via LiteRT (OpenGL)".
+  brings the GPU environment up on its own first and, on an ABI 1.0.0
+  runtime with `libLiteRtClGlAccelerator` / `libLiteRtOpenClAccelerator`
+  loaded (`clpeak::dynIsLoaded`), requires an OpenCL library to be loadable
+  before any model is sent.  2.3.0's runs on OpenGL ES there instead
+  ("OpenCL not supported on this platform. Using OpenGL instead.").  After
+  probing, the device is named after the GPU API its compiled model asks for
+  in its tensor buffer requirements (`gpuBackendFromRequirements()`), e.g.
+  "GPU via LiteRT (OpenGL)".
 - **The Metal accelerator leaks a residency set per compiled model** and
   `IOGPUMetalCommandQueue` asserts on the 33rd ("command queue residency
   set limit of 32 exceeded").  The `enable_metal_residency_set` option does

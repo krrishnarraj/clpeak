@@ -658,7 +658,7 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
 
   std::string console;   // what the runtime printed while creating
   auto fail = [&](const std::string &what, LiteRtStatus st) -> std::unique_ptr<LitertSession> {
-    s->creationLog = console + litertDrainLog(rt);
+    const std::string creationLog = console + litertDrainLog(rt);
     // Under --verbose the mute has already recorded the console line by
     // line, but only its first ScopedConsoleMute::kMaxLines, and what
     // explains a failure is usually last.  A failed session's console goes
@@ -666,8 +666,8 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
     if (!console.empty() && clpeak::verboseEnabled())
       CLPEAK_VLOG("litert: console during creation:\n%s", console.c_str());
     error = what + ": " + litertStatusText(rt, st);
-    std::string why = lastLines(s->creationLog, dev.accel);
-    if (const std::string took = partitionWords(s->creationLog, s->accelName_); !took.empty())
+    std::string why = lastLines(creationLog, dev.accel);
+    if (const std::string took = partitionWords(creationLog, s->accelName_); !took.empty())
       why = why.empty() ? took : took + "; " + why;
     if (!why.empty())
       error += " (" + why + ")";
@@ -785,10 +785,10 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
   if (compileSt != kLiteRtStatusOk || !s->compiled_)
     return fail(std::string("LiteRT could not compile the model for the ") + s->accelName_, compileSt);
   s->createUs = elapsedUs(t0);
-  s->creationLog = console + litertDrainLog(rt);
-  noteRoutine(dev.accel, s->creationLog);
+  const std::string creationLog = console + litertDrainLog(rt);
+  noteRoutine(dev.accel, creationLog);
   noteCreate(dev.accel, s->createUs);
-  s->took_ = partitionWords(s->creationLog, s->accelName_);
+  s->took_ = partitionWords(creationLog, s->accelName_);
   // Where a session's time went, for the run log: the host generating the
   // model against the runtime loading and compiling it.  On a phone both
   // can dwarf the measurement that follows.

@@ -29,9 +29,10 @@
 // GPU, NPU -- and each is present when its library loads and its first model
 // compiles with nothing handed back to the CPU.  So a device here is an
 // accelerator that has proved itself on one tiny graph, named as precisely
-// as the runtime lets us: the GPU by the accelerator library that answered
-// (Metal, OpenCL, WebGPU), the NPU by the vendor dispatch library beside the
-// runtime.  Accelerators first, CPU last, like every other backend.
+// as the runtime lets us: the GPU by the backend reported in its compiled
+// model's tensor buffer requirements (Metal, WebGPU, Vulkan, OpenCL, OpenGL),
+// the NPU by the vendor dispatch library beside the runtime.  Accelerators
+// first, CPU last, like every other backend.
 
 namespace
 {
@@ -279,14 +280,10 @@ bool openClGpuAcceleratorLoaded(const LitertRuntime &rt)
 #endif
   for (const char *name : kNames)
   {
-    if (clpeak::dynIsLoaded({name}))
+    const std::string full =
+        rt.libraryDir.empty() ? std::string() : (std::filesystem::path(rt.libraryDir) / name).string();
+    if (clpeak::dynIsLoaded({name, full.c_str()}))
       return true;
-    if (!rt.libraryDir.empty())
-    {
-      const std::string full = (std::filesystem::path(rt.libraryDir) / name).string();
-      if (clpeak::dynIsLoaded({full.c_str()}))
-        return true;
-    }
   }
   return false;
 }
@@ -330,8 +327,13 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
     reason = "a one-node graph did not run: " + err;
     return false;
   }
-  if (dev.accel == LitertAccel::Gpu && !s->gpuBackend().empty())
-    dev.vendor = s->gpuBackend();
+  if (dev.accel == LitertAccel::Gpu)
+  {
+    if (!s->gpuBackend().empty())
+      dev.vendor = s->gpuBackend();
+    else
+      CLPEAK_VLOG("litert: GPU probe buffer requirements reported no known GPU buffer type\n");
+  }
   return true;
 }
 
