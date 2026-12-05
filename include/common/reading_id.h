@@ -2,7 +2,7 @@
 #define XPUPEAK_READING_ID_H
 
 // A reading's id, spelled from its dims: `fp16 acc_fp16`, `fp8_e4m3 2:4`,
-// `L1 ST`, `DRAM x8`, `rgba32f`, `silu 8mb`, `int4_weight kv2048`.  The
+// `L1 ST`, `DRAM x8`, `rgba32f`, `int8_qdq`, `int4_weight kv2048`.  The
 // words are the vocabulary's, never typed beside the dim that says the same,
 // so one measurement has one name on every backend and a reading's id cannot
 // say what its dims do not.  An id is informational: a reader never parses
@@ -33,7 +33,6 @@ namespace xpupeak
 //
 //   narrow weights against wider activations   int8_weight, int4_weight,
 //                                              fp8_weight, fp4_weight
-//   weights through a lookup table             int4_lut
 //   integer activations and weights, QDQ'd     int8_qdq
 //   int16 activations against int8 weights     int16x8
 //   the KV cache narrower than the arithmetic  int8_kv
@@ -41,11 +40,15 @@ namespace xpupeak
 // -- built from `dtype`, `weights`, `quant` and `kv`, so a block reading on
 // one of them divides by a gemm reading on another.  A weight type is named
 // by its kind and width alone (fp8_e4m3 weights are `fp8_weight`): the
-// encoding is the dim's to say.  Weights as wide as the data type are not
-// narrow weights but another encoding of the same width -- a GPU GEMM's
-// fp8 E5M2 against E4M3, a matrix tile's bf16 against fp16 -- and take the
-// data type's word, the weights again the dim's to say.  Empty for a
-// reading with no data type.
+// encoding is the dim's to say, and so is how the weights are scaled:
+// `quant` is a variant dim, and sixteen levels found through a table are
+// four bits a weight as blocked int4's are, so Core ML's lookup-table
+// weights are `int4_weight` too, their `quant: lut` the form that won.
+// Only `qdq`, which narrows the arithmetic as well, changes the word.
+// Weights as wide as the data type are not narrow weights but another
+// encoding of the same width -- a GPU GEMM's fp8 E5M2 against E4M3, a
+// matrix tile's bf16 against fp16 -- and take the data type's word, the
+// weights again the dim's to say.  Empty for a reading with no data type.
 inline std::string formatWord(const Dims &d)
 {
     auto text = [&](Dim key) {
@@ -72,8 +75,7 @@ inline std::string formatWord(const Dims &d)
         }
         if (quant.empty() && widthOf(dtype) > 0 && widthOf(weights) >= widthOf(dtype))
             return dtype;
-        const std::string kind = weights.substr(0, weights.find('_'));
-        return kind + (quant == dim::toString(dim::Quant::Lut) ? "_lut" : "_weight");
+        return weights.substr(0, weights.find('_')) + "_weight";
     }
     if (!kv.empty())
         return kv + "_kv";
