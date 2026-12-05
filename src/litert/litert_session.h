@@ -112,9 +112,10 @@ public:
   // `runFailed`, when given, says whether it was the graph's run that failed.
   std::vector<std::string> profileOps(std::string &error, bool *runFailed = nullptr);
 
-  // What LiteRT logged while this session was created (already relayed to
-  // the run log); the last few lines are what a refusal reason quotes.
-  std::string creationLog;
+  // GPU API reported by the compiled delegate's tensor buffer requirements
+  // ("OpenCL", "OpenGL", "WebGPU", "Metal", "Vulkan"), or empty when no
+  // tensor uses a GPU buffer type.
+  const std::string &gpuBackend() const { return gpuBackend_; }
 
 private:
   LitertSession() = default;
@@ -128,6 +129,7 @@ private:
   std::vector<size_t> inputBytes_, outputBytes_;
   bool fullyAccelerated_ = true;
   std::string took_;   // partitionWords: what a compiler plugin took, when not all
+  std::string gpuBackend_;
   bool profile_ = false;
   bool holdsEnv_ = false;
   bool ran_ = false;
@@ -143,12 +145,12 @@ std::string litertDrainLog(const LitertRuntime &rt);
 
 // Bring up an accelerator's environment without compiling anything (a
 // session would do the same on demand); false with `error` set when LiteRT
-// refuses.  Lets a probe read the environment log before it risks a
-// compile.
+// refuses.  Lets a probe inspect which accelerator library loaded before it
+// risks a compile.
 bool litertPrepareEnvironment(const LitertRuntime &rt, LitertAccel accel, std::string &error);
 
-// What LiteRT logged while creating an accelerator's environment -- which
-// GPU accelerator library it loaded, what an NPU dispatch library said.
+// What LiteRT logged while creating an accelerator's environment (for
+// example, which NPU dispatch library it loaded).
 std::string litertEnvironmentLog(LitertAccel accel);
 
 // Tear down an accelerator's environment; the next session rebuilds it.

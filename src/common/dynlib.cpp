@@ -33,6 +33,28 @@ void *dynOpen(std::initializer_list<const char *> names)
   return nullptr;
 }
 
+bool dynIsLoaded(std::initializer_list<const char *> names)
+{
+  for (const char *n : names)
+  {
+    if (!n || !*n)
+      continue;
+#if defined(_WIN32)
+    if (GetModuleHandleA(n))
+      return true;
+#else
+    if (void *h = dlopen(n, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD))
+    {
+      // RTLD_NOLOAD matched an already-loaded handle (refcount >= 2); drop our
+      // extra reference without unloading the library.
+      dlclose(h);
+      return true;
+    }
+#endif
+  }
+  return false;
+}
+
 void *dynSym(void *lib, const char *name)
 {
   if (!lib || !name)

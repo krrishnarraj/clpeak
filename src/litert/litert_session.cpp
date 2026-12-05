@@ -546,6 +546,35 @@ bool addOpaque(const LitertRuntime &rt, LiteRtOptions options, const char *ident
 // dispatch there, under half a percent of a millisecond's run.
 constexpr unsigned kWebGpuRunsPerRead = 64;
 
+// Map a compiled GPU model's tensor buffer requirements to its concrete GPU
+// API.  OpenCL (with CL/GL interop) advertises OpenCL memory alongside GL
+// buffers, so OpenCL and the other dedicated GPU memory types take precedence
+// over GL; pure OpenGL / GLES delegates advertise only GL buffers.
+std::string gpuBackendFromRequirements(const LitertRuntime &rt, LiteRtTensorBufferRequirements req)
+{
+  int nTypes = 0;
+  if (rt.api.LiteRtGetNumTensorBufferRequirementsSupportedBufferTypes(req, &nTypes) != kLiteRtStatusOk)
+    return std::string();
+  bool hasGl = false;
+  for (int i = 0; i < nTypes; i++)
+  {
+    LiteRtTensorBufferType bt = kLiteRtTensorBufferTypeUnknown;
+    if (rt.api.LiteRtGetTensorBufferRequirementsSupportedTensorBufferType(req, i, &bt) != kLiteRtStatusOk)
+      continue;
+    if (IsMetalMemory(bt))
+      return "Metal";
+    if (IsWebGpuMemory(bt))
+      return "WebGPU";
+    if (IsVulkanMemory(bt))
+      return "Vulkan";
+    if (IsOpenClMemory(bt))
+      return "OpenCL";
+    if (bt == kLiteRtTensorBufferTypeGlBuffer || bt == kLiteRtTensorBufferTypeGlTexture)
+      hasGl = true;
+  }
+  return hasGl ? "OpenGL" : std::string();
+}
+
 } // namespace
 
 bool litertPrepareEnvironment(const LitertRuntime &rt, LitertAccel accel, std::string &error)
@@ -629,7 +658,7 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
 
   std::string console;   // what the runtime printed while creating
   auto fail = [&](const std::string &what, LiteRtStatus st) -> std::unique_ptr<LitertSession> {
-    s->creationLog = console + litertDrainLog(rt);
+    const std::string creationLog = console + litertDrainLog(rt);
     // Under --verbose the mute has already recorded the console line by
     // line, but only its first ScopedConsoleMute::kMaxLines, and what
     // explains a failure is usually last.  A failed session's console goes
@@ -637,8 +666,8 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
     if (!console.empty() && xpupeak::verboseEnabled())
       XPUPEAK_VLOG("litert: console during creation:\n%s", console.c_str());
     error = what + ": " + litertStatusText(rt, st);
-    std::string why = lastLines(s->creationLog, dev.accel);
-    if (const std::string took = partitionWords(s->creationLog, s->accelName_); !took.empty())
+    std::string why = lastLines(creationLog, dev.accel);
+    if (const std::string took = partitionWords(creationLog, s->accelName_); !took.empty())
       why = why.empty() ? took : took + "; " + why;
     if (!why.empty())
       error += " (" + why + ")";
@@ -756,10 +785,10 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
   if (compileSt != kLiteRtStatusOk || !s->compiled_)
     return fail(std::string("LiteRT could not compile the model for the ") + s->accelName_, compileSt);
   s->createUs = elapsedUs(t0);
-  s->creationLog = console + litertDrainLog(rt);
-  noteRoutine(dev.accel, s->creationLog);
+  const std::string creationLog = console + litertDrainLog(rt);
+  noteRoutine(dev.accel, creationLog);
   noteCreate(dev.accel, s->createUs);
-  s->took_ = partitionWords(s->creationLog, s->accelName_);
+  s->took_ = partitionWords(creationLog, s->accelName_);
   // Where a session's time went, for the run log: the host generating the
   // model against the runtime loading and compiling it.  On a phone both
   // can dwarf the measurement that follows.
@@ -819,6 +848,9 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
               : rt.api.LiteRtGetCompiledModelOutputBufferRequirements(s->compiled_, 0, idx, &req);
     if (st != kLiteRtStatusOk || !req)
       return fail("LiteRT could not report a buffer requirement", st);
+
+    if (dev.accel == LitertAccel::Gpu && s->gpuBackend_.empty())
+      s->gpuBackend_ = gpuBackendFromRequirements(rt, req);
 
     LiteRtTensorBuffer buf = nullptr;
     st = rt.api.LiteRtCreateManagedTensorBufferFromRequirements(s->env_, &type, req, &buf);

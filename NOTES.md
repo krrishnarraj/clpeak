@@ -299,9 +299,10 @@ XpuPeak stops running those.
 
 ### A pre-2.3.0 GPU device is withheld when no OpenCL library can be loaded
 
-- **Gate**: `litertUsableDevices()` in `src/litert/litert_peak.cpp`: when the
-  registered accelerator is the OpenCL one and the runtime is ABI 1.0.0, an
-  OpenCL library must be loadable before any model is sent.
+- **Gate**: `litertUsableDevices()` in `src/litert/litert_peak.cpp`: when
+  `libLiteRtClGlAccelerator` or `libLiteRtOpenClAccelerator` is loaded
+  (`xpupeak::dynIsLoaded`) in an ABI 1.0.0 runtime, an OpenCL library must be
+  loadable before any model is sent.
 - **Withheld**: the whole GPU device, on a machine with no `libOpenCL` (an
   emulator, a box without a driver).
 - **Fault**: `libLiteRtClGlAccelerator` dereferences a null inside `strlen`
