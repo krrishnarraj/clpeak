@@ -1,36 +1,37 @@
 #ifdef ENABLE_COREML
 
-// coreml-dispatch-latency: what it costs to ask this compute unit to do
-// anything at all.
+// coreml-dispatch-latency: what it costs to hand this compute unit one
+// prediction and wait for its answer.
 //
 // A Core ML prediction goes through the framework, a driver and -- on the
 // Neural Engine -- a request to a coprocessor, and every layer charges a
 // toll per submission.  That toll is why a chip advertising tens of TOPS
-// can lose to the CPU on small work, and no throughput row can show it.
+// can lose to the CPU on small work, and no throughput row can show it.  It
+// is one reading, `{op: roundtrip}`: submit, and wait for the result, which
+// is what the native GPU backends' round trip times, so the two share a key.
 //
-// There is a complication the ONNX backend's version of this test does not
-// have: Core ML's planner will not send trivial work to an accelerator.  A
+// Two workloads stand for "one prediction", an elementwise multiply and a
+// small matmul, and the shorter is the row, with `form` naming it.  There is
+// a complication the ONNX backend's version of this test does not have:
+// Core ML's planner will not send trivial work to an accelerator.  A
 // 64-element multiply, a 256-cube matmul, an 8 MB matrix-vector product are
 // all kept on the CPU under a cpuAndNeuralEngine configuration, and the
-// compute plan says so.  So each row here climbs a ladder of sizes and
-// reports the *smallest* the planner actually sends to this unit, naming
-// the size in the description.  Two things are learned at once: how small
-// a piece of work this unit is ever given, and what one prediction of it
-// costs.  On the CPU the ladders end at their first rung.
-//
-// Model creation is timed too -- on the Neural Engine it is a compiler run,
-// and it is why cold-start behaviour differs so sharply from steady state.
-// The trivial model is salted per process so that Core ML's cache of
-// compiled programs cannot hand back a previous run's work.
+// compute plan says so.  So each workload climbs a ladder of sizes to the
+// *smallest* the planner actually sends to this unit, and the two ladders'
+// results race (xpupeak::FormRace) -- on the Neural Engine the smallest
+// multiply it takes moves 8 MB each way, which a matmul the planner sends
+// at 256 cubed can beat.  The row names the size it ran at.  On the CPU the
+// ladders end at their first rung.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/form_race.h>
 #include <common/reading_id.h>
+#include <common/units.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -52,9 +53,7 @@ const int64_t kMatMulDims[] = {256, 512, 1024};
 struct Timed
 {
   double perRunUs = -1.0;
-  double createUs = -1.0;
-  double compileUs = -1.0;
-  double loadUs = -1.0;
+  double createUs = -1.0;   // the race's tie rule weighs it
   int64_t size = 0;
   std::string error;
   ResultStatus status = ResultStatus::Ok;
@@ -62,7 +61,7 @@ struct Timed
 
 // Time one prediction of `prog`, with `inName` an fp16 input of rows x cols.
 // A model the planner keeps off this unit comes back Unsupported with the
-// planner's reason, and `createUs` still filled in.
+// planner's reason.
 Timed timeGraph(const coreml_device_info_t &dev, const CoremlProgram &prog, const char *inName,
                 int64_t rows, int64_t cols, unsigned warmup, bool forceIters, unsigned forced)
 {
@@ -76,8 +75,6 @@ Timed timeGraph(const coreml_device_info_t &dev, const CoremlProgram &prog, cons
     return t;
   }
   t.createUs = s->compileUs + s->loadUs;   // the plan is this backend's own bookkeeping
-  t.compileUs = s->compileUs;
-  t.loadUs = s->loadUs;
   if (!s->onDevice())
   {
     t.error = coremlOffDeviceReason(dev, *s);
@@ -130,18 +127,26 @@ std::string mbOrValues(int64_t width)
   return std::to_string(width);
 }
 
+std::string duration(double us)
+{
+  const ScaledValue v = formatScaledValue(us * 1e-6, unitInfo("s"));
+  return v.text + " " + v.unit;
+}
+
 } // namespace
 
 int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_config_t &cfg)
 {
   (void)cfg;
   const int spec = coremlSpecVersion();
+  // Salted per process, so that Core ML's cache of compiled programs cannot
+  // hand back a previous run's work and make the build time the race's tie
+  // rule weighs a cache hit.
   const uint32_t salt = (uint32_t)std::random_device{}();
 
-  // The trivial ladder.  model_create is the creation cost of the rung the
-  // planner accepted, so that on an accelerator it is that unit's compiler
-  // being timed; when no rung is accepted it falls back to the first.
-  Timed trivial, first;
+  // The two forms, in the race's order: a tie keeps the first.  Each climbs
+  // to the smallest size the planner sends this unit.
+  Timed timed[2];
   for (int64_t w : kTrivialWidths)
   {
     if (xpupeak::cancelRequested())
@@ -151,16 +156,12 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
     Timed t = timeGraph(dev, coremlTrivialModel(spec, rows, cols, salt), "x", rows, cols, warmupCount,
                         forceIters, specifiedIters);
     t.size = w;
-    if (first.createUs < 0.0)
-      first = t;
-    trivial = t;
+    timed[0] = t;
     if (t.perRunUs > 0.0 || t.status != ResultStatus::Unsupported)
       break;
     XPUPEAK_VLOG("kernel-launch-latency[%s]: %lld-wide multiply: %s\n", dev.displayName.c_str(), (long long)w,
                  t.error.c_str());
   }
-
-  Timed matmul;
   for (int64_t d : kMatMulDims)
   {
     if (xpupeak::cancelRequested())
@@ -168,7 +169,7 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
     Timed t = timeGraph(dev, coremlSmallMatMulModel(spec, d), "x", d, d, warmupCount, forceIters,
                         specifiedIters);
     t.size = d;
-    matmul = t;
+    timed[1] = t;
     if (t.perRunUs > 0.0 || t.status != ResultStatus::Unsupported)
       break;
     XPUPEAK_VLOG("kernel-launch-latency[%s]: %lld-cube matmul: %s\n", dev.displayName.c_str(), (long long)d,
@@ -177,70 +178,88 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
 
   auto test = currentDeviceScope->beginTest(
       {"s",
-       "The fixed cost of handing this compute unit one prediction -- at the "
-       "smallest work Core ML will send it, which each row names -- and of "
-       "compiling a model for it.  It is why a chip rated at tens of TOPS can "
-       "still lose to the host on small work.",
-       TestShape::Heterogeneous, "what is submitted"});
+       "The fixed cost of handing this compute unit one prediction and waiting "
+       "for its answer: the shorter of an elementwise multiply and a small "
+       "matmul, each at the smallest size Core ML will send this unit, which "
+       "the row names.  It is why a chip rated at tens of TOPS can still lose "
+       "to the host on small work.",
+       TestShape::Heterogeneous, "operation"});
+
+  // A race cut short has no winner: file nothing, so a resumed run measures
+  // the test again.
+  if (xpupeak::cancelRequested())
+  {
+    test.end();
+    return 0;
+  }
 
   using xpupeak::Dim;
   namespace dim = xpupeak::dim;
-  const Dims trivialDims{{Dim::Workload, dim::Workload::TrivialOp}};
-  const std::string trivialId = xpupeak::readingId(trivialDims, {Dim::Workload});
-  const Dims createDims{{Dim::Workload, dim::Workload::ModelCreate}};
-  const std::string createId = xpupeak::readingId(createDims, {Dim::Workload});
-  // The smallest multiply the planner sends this unit: a size the row
-  // sweeps for, so it says which.
-  Dims mmDims{{Dim::Workload, dim::Workload::SmallMatmul}};
-  const std::string mmId = xpupeak::readingId(mmDims, {Dim::Workload});
-  if (matmul.perRunUs > 0.0)
-    mmDims.set({Dim::ProblemSize, matmul.size});
+  const Dims dims{{Dim::Op, dim::Op::Roundtrip}};
+  const std::string id = xpupeak::readingId(dims, {Dim::Op});
+  const char *const formName[2] = {"trivial_op", "small_matmul"};
 
-  if (trivial.perRunUs > 0.0)
+  const bool ran[2] = {timed[0].perRunUs > 0.0, timed[1].perRunUs > 0.0};
+  if (!ran[0] && !ran[1])
   {
-    std::string note = "One elementwise multiply over " + mbOrValues(trivial.size) +
-                       " values, the smallest the planner sends this unit";
-    if (trivial.size <= kTrivialWidths[0])
-      note += ", so nearly all of it is the cost of asking.";
-    else
-      note += "; it includes moving that data in and out.";
-    test.emit(trivialId, (float)(trivial.perRunUs * 1e-6), note.c_str(), trivialDims);
+    const bool error = timed[0].status == ResultStatus::Error ||
+                       timed[1].status == ResultStatus::Error;
+    test.skip(id, error ? ResultStatus::Error : ResultStatus::Unsupported,
+              "no elementwise model up to 8 MB was sent to this unit: " + timed[0].error +
+                  "; no matrix multiply up to 1024-cube was: " + timed[1].error,
+              "The shorter of an elementwise multiply and a small fp16 matmul, at the "
+              "smallest size the planner sends this unit.",
+              dims);
+    test.end();
+    return 0;
   }
-  else
-    test.skip(trivialId, trivial.status,
-              "no elementwise model up to 8 MB was sent to this unit: " + trivial.error,
-              "One elementwise multiply, at the smallest size the planner sends this unit.", trivialDims);
 
-  if (matmul.perRunUs > 0.0)
+  int win = ran[0] ? 0 : 1;
+  if (ran[0] && ran[1])
   {
-    const double gflop = 2.0 * (double)matmul.size * (double)matmul.size * (double)matmul.size / 1.0e9;
+    const double rate[2] = {1.0 / timed[0].perRunUs, 1.0 / timed[1].perRunUs};
+    const double buildUs[2] = {timed[0].createUs, timed[1].createUs};
+    win = xpupeak::FormRace::pick(rate, buildUs) ? 1 : 0;
+  }
+  const int other = 1 - win;
+
+  // What each form ran, as the row's description says it.
+  auto what = [&](int f) {
+    if (f == 0)
+      return "an elementwise multiply over " + mbOrValues(timed[0].size) + " values";
+    const double gflop = 2.0 * (double)timed[1].size * (double)timed[1].size * (double)timed[1].size / 1.0e9;
     char buf[32];
     std::snprintf(buf, sizeof buf, "%.2f", gflop);
-    std::string note = "A " + std::to_string(matmul.size) + "-cube fp16 matmul with a live input (" + buf +
-                       " GFLOP), the smallest the planner sends this unit";
-    if (matmul.size <= kMatMulDims[0])
-      note += ", so it is still mostly overhead.";
-    else
-      note += "; beyond its arithmetic, the time is submission and the input copy.";
-    test.emit(mmId, (float)(matmul.perRunUs * 1e-6), note.c_str(), mmDims);
-  }
-  else
-    test.skip(mmId, matmul.status,
-              "no matrix multiply up to 1024-cube was sent to this unit: " + matmul.error,
-              "A small fp16 matmul, at the smallest size the planner sends this unit.", mmDims);
+    return "a " + std::to_string(timed[1].size) + "-cube fp16 matmul with a live input (" + buf + " GFLOP)";
+  };
 
-  const Timed &created = (trivial.perRunUs > 0.0 && trivial.createUs > 0.0) ? trivial : first;
-  if (created.createUs > 0.0)
-  {
-    const std::string note =
-        "Compiling (" + std::to_string((long long)(created.compileUs / 1000.0)) + " ms) and loading (" +
-        std::to_string((long long)(created.loadUs / 1000.0)) + " ms) the elementwise multiply over " +
-        mbOrValues(created.size) + " values, uncached; loading is where the unit's own compiler runs.";
-    test.emit(createId, (float)(created.createUs * 1e-6), note.c_str(), createDims);
-  }
+  std::string note = what(win) + ", the smallest the planner sends this unit";
+  note[0] = 'A';   // "an elementwise ...", "a 256-cube ..."
+  if (win == 0)
+    note += timed[0].size <= kTrivialWidths[0] ? ", so nearly all of it is the cost of asking"
+                                               : "; it includes moving that data in and out";
   else
-    test.skip(createId, created.status, created.error,
-              "Compiling and loading a trivial model for this compute unit.", createDims);
+    note += timed[1].size <= kMatMulDims[0] ? ", so it is still mostly overhead"
+                                            : "; beyond its arithmetic, the time is submission and the input copy";
+  if (ran[other])
+    note += ".  The faster form here; " + what(other) + " read " + duration(timed[other].perRunUs) + ".";
+  else
+  {
+    XPUPEAK_VLOG("kernel-launch-latency[%s]: %s: %s\n", dev.displayName.c_str(), formName[other],
+                 timed[other].error.c_str());
+    if (timed[other].status == ResultStatus::Unsupported)
+      note += ".  No " + std::string(other == 0 ? "elementwise model up to 8 MB" : "matmul up to 1024-cube") +
+              " was sent to this unit.";
+    else
+      note += std::string(".  The ") + (other == 0 ? "elementwise multiply" : "matmul") + " did not run here.";
+  }
+
+  Dims d = dims;
+  d.set({Dim::Form, formName[win]});
+  // A size the matmul's ladder sweeps for, so the row says which.
+  if (win == 1)
+    d.set({Dim::ProblemSize, timed[1].size});
+  test.emit(id, (float)(timed[win].perRunUs * 1e-6), note.c_str(), d);
 
   test.end();
   return 0;

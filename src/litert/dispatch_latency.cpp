@@ -1,29 +1,32 @@
 #ifdef ENABLE_LITERT
 
-// litert-dispatch-latency: what it costs to ask this accelerator to do
-// anything at all.
+// litert-dispatch-latency: what it costs to hand this accelerator one piece
+// of work and wait for its answer.
 //
 // An accelerator is reached through a runtime, a driver and on an NPU an
 // ahead-of-time compiled graph, and every one of those layers charges a
 // toll per submission.  That toll is why a device advertising tens of TOPS
 // can still lose to a CPU on small work, and it is invisible in every
-// throughput row in this backend.  Two readings bracket it: the smallest
-// graph that can be expressed at all, and a 256-cube matmul -- 34 MFLOP,
-// which any accelerator here should finish in well under a millisecond, so
-// whatever the row shows above that floor is overhead rather than
-// arithmetic.
+// throughput row in this backend.  It is one reading, `{op: roundtrip}`:
+// submit, and wait for the result, which is what the native GPU backends'
+// round trip times, so the two share a key.
 //
-// Model creation is timed too.  On the CPU it is XNNPACK packing weights;
-// on the GPU, shader compilation and upload; on an NPU, the vendor
-// compiler, which is the reason cold-start behaviour differs so sharply
-// from steady-state throughput.
+// Two workloads stand for "one piece of work", and they race
+// (xpupeak::FormRace): the smallest graph that can be expressed at all, a
+// multiply over 64 values, and a 256-cube matmul -- 34 MFLOP, which any
+// accelerator here finishes in well under a millisecond, so its time too is
+// overhead rather than arithmetic.  Neither is always the shorter: an
+// accelerator can take a matmul down a tuned kernel and an elementwise
+// operator down a generic one.  The row is the shorter, and `form` names it.
 
 #include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/form_race.h>
 #include <common/reading_id.h>
+#include <common/units.h>
 
 #include <cstring>
 #include <string>
@@ -40,7 +43,7 @@ constexpr unsigned int kMaxIters = 20000;
 struct Run
 {
   double perRunUs = -1.0;
-  double createUs = 0.0;
+  double createUs = 0.0;   // the race's tie rule weighs it
   std::string error;
   ResultStatus status = ResultStatus::Ok;
 };
@@ -84,6 +87,12 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
   return r;
 }
 
+std::string duration(double us)
+{
+  const ScaledValue v = formatScaledValue(us * 1e-6, unitInfo("s"));
+  return v.text + " " + v.unit;
+}
+
 } // namespace
 
 int LitertPeak::runDispatchLatency(const LitertRuntime &rt, const litert_device_info_t &dev,
@@ -94,54 +103,88 @@ int LitertPeak::runDispatchLatency(const LitertRuntime &rt, const litert_device_
 
   auto test = currentDeviceScope->beginTest(
       {"s",
-       "The fixed cost of handing this accelerator a one-operator graph whose "
-       "arithmetic is negligible, and of compiling a model for it.  It is why a "
-       "chip rated at tens of TOPS can still lose to the host on small work.",
-       TestShape::Heterogeneous, "what is submitted"});
+       "The fixed cost of handing this accelerator one piece of work whose "
+       "arithmetic is negligible and waiting for its answer: the shorter of a "
+       "one-operator graph and a small matmul.  It is why a chip rated at tens "
+       "of TOPS can still lose to the host on small work.",
+       TestShape::Heterogeneous, "operation"});
 
   using xpupeak::Dim;
   namespace dim = xpupeak::dim;
-  const Dims trivialDims{{Dim::Workload, dim::Workload::TrivialOp}};
-  const std::string trivialId = xpupeak::readingId(trivialDims, {Dim::Workload});
-  const Dims mmDims{{Dim::Workload, dim::Workload::SmallMatmul}};
-  const std::string mmId = xpupeak::readingId(mmDims, {Dim::Workload});
-  // The same work as Core ML's model_create, whatever this API calls it,
-  // so the same id.
-  const Dims createDims{{Dim::Workload, dim::Workload::ModelCreate}};
-  const std::string createId = xpupeak::readingId(createDims, {Dim::Workload});
+  const Dims dims{{Dim::Op, dim::Op::Roundtrip}};
+  const std::string id = xpupeak::readingId(dims, {Dim::Op});
 
-  std::string trivialIn;
-  for (int64_t i = 0; i < kTrivialWidth; i++)
-    trivialIn += litertScalarBytes(plan.act, 0.5f);
-  Run trivial = measure(rt, dev, plan, litertTrivialModel(plan, kTrivialWidth), trivialIn, warmupCount,
-                        forceIters, specifiedIters);
-
-  const std::string trivialNote =
-      "One elementwise multiply over 64 values, the smallest graph there is: its "
-      "whole time is per-inference overhead.";
-  if (trivial.perRunUs > 0.0)
-    test.emit(trivialId, (float)(trivial.perRunUs * 1e-6), trivialNote.c_str(), trivialDims);
-  else
-    test.skip(trivialId, trivial.status, trivial.error, trivialNote, trivialDims);
-
-  const std::string scalar = litertScalarBytes(plan.act, 1.0009765625f);
-  Run matmul = measure(rt, dev, plan, litertMatMulModel(plan, kSmallMatMul, kSmallMatMul, kSmallMatMul),
+  // The two forms, in the race's order: a tie keeps the first.
+  Run timed[2];
+  {
+    std::string trivialIn;
+    for (int64_t i = 0; i < kTrivialWidth; i++)
+      trivialIn += litertScalarBytes(plan.act, 0.5f);
+    timed[0] = measure(rt, dev, plan, litertTrivialModel(plan, kTrivialWidth), trivialIn, warmupCount,
+                       forceIters, specifiedIters);
+  }
+  if (!xpupeak::cancelRequested())
+  {
+    const std::string scalar = litertScalarBytes(plan.act, 1.0009765625f);
+    timed[1] = measure(rt, dev, plan, litertMatMulModel(plan, kSmallMatMul, kSmallMatMul, kSmallMatMul),
                        scalar, warmupCount, forceIters, specifiedIters);
-  const std::string mmNote =
-      "A 256-cubed matmul with resident operands, 34 MFLOP: the time above the "
-      "trivial row is a real kernel's setup, not arithmetic.";
-  if (matmul.perRunUs > 0.0)
-    test.emit(mmId, (float)(matmul.perRunUs * 1e-6), mmNote.c_str(), mmDims);
-  else
-    test.skip(mmId, matmul.status, matmul.error, mmNote, mmDims);
+  }
+  // A race cut short has no winner: file nothing, so a resumed run measures
+  // the test again.
+  if (xpupeak::cancelRequested())
+  {
+    test.end();
+    return 0;
+  }
 
-  const std::string createNote =
-      "Compiling the one-operator graph, what an application pays before its "
-      "first inference; on an NPU this is the vendor compiler.";
-  if (trivial.createUs > 0.0)
-    test.emit(createId, (float)(trivial.createUs * 1e-6), createNote.c_str(), createDims);
+  // What each form is, as the row's description says it, and its `form`.
+  const char *const what[2] = {"one elementwise multiply over 64 values",
+                               "a 256-cubed matmul with resident operands"};
+  const char *const formName[2] = {"trivial_op", "small_matmul"};
+  for (int f = 0; f < 2; f++)
+    if (timed[f].perRunUs <= 0.0)
+      XPUPEAK_VLOG("kernel-launch-latency[%s]: %s: %s\n", dev.displayName.c_str(), formName[f],
+                   timed[f].error.c_str());
+
+  const bool ran[2] = {timed[0].perRunUs > 0.0, timed[1].perRunUs > 0.0};
+  if (!ran[0] && !ran[1])
+  {
+    const bool error = timed[0].status == ResultStatus::Error ||
+                       timed[1].status == ResultStatus::Error;
+    std::string reason = timed[0].error;
+    if (timed[1].error != timed[0].error)
+      reason = std::string(formName[0]) + ": " + timed[0].error + "; " + formName[1] + ": " +
+               timed[1].error;
+    test.skip(id, error ? ResultStatus::Error : ResultStatus::Unsupported, reason,
+              "The shorter of a one-operator graph and a small matmul, submitted and "
+              "waited for.",
+              dims);
+    test.end();
+    return 0;
+  }
+
+  int win = ran[0] ? 0 : 1;
+  if (ran[0] && ran[1])
+  {
+    const double rate[2] = {1.0 / timed[0].perRunUs, 1.0 / timed[1].perRunUs};
+    const double buildUs[2] = {timed[0].createUs, timed[1].createUs};
+    win = xpupeak::FormRace::pick(rate, buildUs) ? 1 : 0;
+  }
+  const int other = 1 - win;
+
+  std::string note = win == 0
+      ? "One elementwise multiply over 64 values, the smallest graph there is: its whole "
+        "time is per-inference overhead"
+      : "A 256-cubed matmul with resident operands, 34 MFLOP: its time is a real kernel's "
+        "setup, not arithmetic";
+  if (ran[other])
+    note += std::string("; ") + what[other] + " read " + duration(timed[other].perRunUs) + ".";
   else
-    test.skip(createId, trivial.status, trivial.error, createNote, createDims);
+    note += std::string("; ") + what[other] + " did not run here.";
+
+  Dims d = dims;
+  d.set({Dim::Form, formName[win]});
+  test.emit(id, (float)(timed[win].perRunUs * 1e-6), note.c_str(), d);
 
   test.end();
   return 0;
