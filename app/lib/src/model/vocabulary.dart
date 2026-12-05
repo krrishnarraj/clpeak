@@ -295,8 +295,6 @@ const families = <String, FamilyInfo>{
   'image-memory-bandwidth':
       FamilyInfo('image-memory-bandwidth', FamilyMethod.memory),
   'transfer-bandwidth': FamilyInfo('transfer-bandwidth', FamilyMethod.memory),
-  'tensor-bandwidth': FamilyInfo('tensor-bandwidth', FamilyMethod.graph),
-  'activation': FamilyInfo('activation', FamilyMethod.graph),
   'cache-bandwidth': FamilyInfo('cache-bandwidth', FamilyMethod.memory),
   'texture-sample': FamilyInfo('texture-sample', FamilyMethod.memory),
   'kernel-launch-latency':
@@ -346,8 +344,6 @@ const _familyCategories = <String, String>{
   'local-memory-bandwidth': 'bandwidth',
   'image-memory-bandwidth': 'bandwidth',
   'transfer-bandwidth': 'bandwidth',
-  'tensor-bandwidth': 'bandwidth',
-  'activation': 'bandwidth',
   'cache-bandwidth': 'bandwidth',
   'texture-sample': 'bandwidth',
   'kernel-launch-latency': 'latency',

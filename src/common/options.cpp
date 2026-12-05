@@ -148,7 +148,7 @@ static const CategoryFlag categoryFlags[] = {
     {"string", Category::String, "string/text processing (bps)"},
     {"bandwidth", Category::Bandwidth, "memory and transfer bandwidth (bps)"},
     {"latency", Category::Latency, "launch, memory and micro-architectural latency (s)"},
-    {"ai", Category::Ai, "AI composites: the transformer block (flops, bps, s)"},
+    {"ai", Category::Ai, "AI composites: the transformer block (flops, bps)"},
 };
 static const int numCategoryFlags = sizeof(categoryFlags) / sizeof(categoryFlags[0]);
 
@@ -195,13 +195,10 @@ static const TestFlag testFlags[] = {
     {Benchmark::StringScan, "memchr-style SIMD byte scan"},
     {Benchmark::Utf8Validate, "UTF-8 validation (PSHUFB / TBL)"},
 
-    {Benchmark::GlobalBW, "device memory"},
+    {Benchmark::GlobalBW, "device memory; main memory through an ML runtime"},
     {Benchmark::LocalBW, "work-group local / shared memory"},
     {Benchmark::ImageBW, "image / texture memory"},
     {Benchmark::TransferBW, "host <-> device, each direction"},
-    {Benchmark::TensorBW, "resident-tensor read through a graph runtime"},
-    {Benchmark::Activation, "softmax / layer-norm / SiLU throughput through a graph\n"
-                            "runtime"},
     {Benchmark::CacheBandwidth, "per cache level and DRAM"},
     {Benchmark::TextureSample, "bilinear texel rate"},
 
@@ -212,8 +209,7 @@ static const TestFlag testFlags[] = {
     {Benchmark::BranchPenalty, "branch mispredict cost"},
     {Benchmark::StoreForward, "store-to-load forwarding round trip"},
 
-    {Benchmark::TransformerBlock, "one decoder block: prefill, decode and latency at each\n"
-                                  "precision"},
+    {Benchmark::TransformerBlock, "one decoder block: prefill and decode at each format"},
 };
 static const int numTestFlags = sizeof(testFlags) / sizeof(testFlags[0]);
 static_assert(numTestFlags == static_cast<int>(Benchmark::COUNT),

@@ -673,9 +673,7 @@ int OnnxPeak::runAll()
     // ---- Phase 4: AI composite (whole transformer block) -----------------
     phase(Benchmark::TransformerBlock, &OnnxPeak::runBlock);
     // ---- Phase 5: bandwidth ----------------------------------------------
-    phase(Benchmark::Activation, &OnnxPeak::runActivation);
-    phase(Benchmark::TensorBW, &OnnxPeak::runTensorBandwidth);
-    phase(Benchmark::TransferBW, &OnnxPeak::runTransferBandwidth);
+    phase(Benchmark::GlobalBW, &OnnxPeak::runTensorBandwidth);
     // ---- Phase 6: latency ------------------------------------------------
     phase(Benchmark::KernelLatency, &OnnxPeak::runDispatchLatency);
 

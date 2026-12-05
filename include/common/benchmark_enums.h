@@ -58,8 +58,8 @@ enum class Backend : unsigned int {
 // there is one Gemm (cuBLASLt, hipBLASLt, oneMKL, MPS, Accelerate, an ONNX
 // MatMul, a Core ML matmul are all "the vendor's tuned matmul"), one
 // MatrixCompute (mma.sync, MFMA, cooperative matrix, simdgroup_matrix,
-// joint_matrix, AMX/SME), and the NPU runtimes' transfer and dispatch rows
-// share TransferBW and KernelLatency with the GPUs.
+// joint_matrix, AMX/SME), and the NPU runtimes' main-memory and dispatch
+// rows share GlobalBW and KernelLatency with the GPUs and the CPU.
 enum class Benchmark : unsigned int {
     // ---- Compute --------------------------------------------------------
     ComputeSP = 0,
@@ -92,12 +92,10 @@ enum class Benchmark : unsigned int {
     Utf8Validate,       // UTF-8 validation via lookup-shuffle PSHUFB/TBL (CPU; GB/s)
 
     // ---- Bandwidth --------------------------------------------------------
-    GlobalBW,
+    GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml_stream.h)
     LocalBW,
     ImageBW,
-    TransferBW,         // host<->device, on GPUs over the bus and on NPU runtimes through the framework
-    TensorBW,           // resident-tensor read bandwidth through a graph runtime (ONNX / Core ML)
-    Activation,         // softmax / layernorm / gate throughput through a graph runtime (ONNX / Core ML)
+    TransferBW,         // host<->device over a GPU's bus
     CacheBandwidth,     // CPU per-level cache bandwidth (L1/L2/L3/DRAM)
     TextureSample,      // bilinear texture sample rate (Metal; GTexels/s)
 

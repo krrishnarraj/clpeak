@@ -128,8 +128,6 @@ const _familyTitles = <String, String>{
   'local-memory-bandwidth': 'Local memory bandwidth',
   'image-memory-bandwidth': 'Image memory bandwidth',
   'transfer-bandwidth': 'Transfer bandwidth',
-  'tensor-bandwidth': 'Resident-weight bandwidth',
-  'activation': 'Activation throughput',
   'cache-bandwidth': 'Cache bandwidth',
   'texture-sample': 'Texture sampling',
   'kernel-launch-latency': 'Launch latency',

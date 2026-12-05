@@ -751,9 +751,7 @@ int LitertPeak::runAll()
       // ---- AI composite (whole transformer block) --------------------------
       phase(Benchmark::TransformerBlock, &LitertPeak::runBlock);
       // ---- Bandwidth -------------------------------------------------------
-      phase(Benchmark::Activation, &LitertPeak::runActivation);
-      phase(Benchmark::TensorBW, &LitertPeak::runTensorBandwidth);
-      phase(Benchmark::TransferBW, &LitertPeak::runTransferBandwidth);
+      phase(Benchmark::GlobalBW, &LitertPeak::runTensorBandwidth);
       // ---- Latency ---------------------------------------------------------
       phase(Benchmark::KernelLatency, &LitertPeak::runDispatchLatency);
     }
