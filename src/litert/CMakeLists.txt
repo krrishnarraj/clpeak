@@ -14,7 +14,7 @@ add_library(peak_litert STATIC
     conv.cpp
     numeric_error.cpp
     block.cpp
-    tensor_bandwidth.cpp
+    memory_bandwidth.cpp
     dispatch_latency.cpp
 )
 

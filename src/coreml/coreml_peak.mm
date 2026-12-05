@@ -210,7 +210,7 @@ int CoreMLPeak::runAll()
 
     // ---- Bandwidth ---------------------------------------------------------
     if (auto run = admit(Benchmark::GlobalBW))
-      runTensorBandwidth(dev, cfg);
+      runMemoryBandwidth(dev, cfg);
 
     // ---- Latency -----------------------------------------------------------
     if (auto run = admit(Benchmark::KernelLatency))

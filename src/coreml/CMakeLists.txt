@@ -25,7 +25,7 @@ add_library(peak_coreml STATIC
     numeric_error.cpp
     conv.cpp
     block.cpp
-    tensor_bandwidth.cpp
+    memory_bandwidth.cpp
     dispatch_latency.cpp
 )
 target_link_libraries(peak_coreml PUBLIC

@@ -163,7 +163,7 @@ public:
                       benchmark_config_t &cfg);
   int runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                benchmark_config_t &cfg);
-  int runTensorBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+  int runMemoryBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                          benchmark_config_t &cfg);
   int runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                          benchmark_config_t &cfg);
