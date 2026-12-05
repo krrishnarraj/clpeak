@@ -304,7 +304,6 @@ void main() {
         'matrix-compute|ops|dtype=int8',
         'matrix-compute|ops|dtype=int8|sparsity=2:4',
         'gemm|ops|dtype=int8',
-        'gemm|ops|dtype=int8|quant=qdq',
         'transfer-bandwidth|bytes_per_second|direction=h2d|memory=pinned',
         'transfer-bandwidth|bytes_per_second|direction=d2h|memory=pinned',
       ]);
@@ -752,6 +751,8 @@ void main() {
         'matrix-compute|ops|dtype=int8',
         'gemm|flops|dtype=fp32',
         'gemm|flops|dtype=fp16',
+        // CUDA's int8 GEMM and ONNX's int8_qdq: the same arithmetic.
+        'gemm|ops|dtype=int8',
         'global-memory-bandwidth|bytes_per_second',
       ]);
       expect([for (final g in b.byCategory) g.category],
@@ -1003,7 +1004,7 @@ void main() {
         'ONNX:0 NVIDIA CUDA (NVIDIA GeForce RTX 5060)',
       ]);
       expect([for (final x in onnx.both) x.key.id],
-          ['gemm|flops|dtype=fp16', 'gemm|ops|dtype=int8|quant=qdq']);
+          ['gemm|flops|dtype=fp16', 'gemm|ops|dtype=int8']);
       expect([for (final d in r.unpairedDevicesA) _device(d)], [
         'Vulkan:0 Apple M1 Pro',
         'OpenCL:0 Apple M1 Pro',

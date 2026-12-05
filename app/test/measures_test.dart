@@ -170,9 +170,9 @@ void main() {
           'matrix-compute|flops|acc=fp16|dtype=fp16');
       expect(_keyOf(laptop, 'CoreML', 'gemm', 'int8_weight'),
           'gemm|flops|dtype=fp16|weights=int8');
-      // The reading's own quantity, over its test's.
-      expect(_keyOf(laptop, 'ONNX', 'gemm', 'int8_qdq'),
-          'gemm|ops|dtype=int8|quant=qdq');
+      // The reading's own quantity, over its test's; how the weights are
+      // scaled is variant, so int8_qdq shares a native int8 gemm's key.
+      expect(_keyOf(laptop, 'ONNX', 'gemm', 'int8_qdq'), 'gemm|ops|dtype=int8');
       expect(
           _keyOf(laptop, 'CPU', 'int8-dot-product-compute@NEON', 'MT'),
           'int8-dot-product-compute|ops');
@@ -376,7 +376,8 @@ void main() {
             'OpenCL 18800000000000.0 FP32',
           ]);
       final integer = m.forProcessor('cpu0')!.headline(_catalog().headlines[1])!;
-      expect(describeReading(integer.best), ['INT8', 'QDQ']);
+      // How the weights are scaled is variant: the reading is INT8 alone.
+      expect(describeReading(integer.best), ['INT8']);
       final bandwidth =
           m.forProcessor('cpu0')!.headline(_catalog().headlines[2])!;
       expect(describeReading(bandwidth.best), ['read']);

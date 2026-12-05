@@ -98,7 +98,7 @@ const DimKeyInfo kDims[] = {
      "the stored weights' type, where it is not the activations'"},
     {"acc", DC::Identity, DK::DataType, DD::FamilyAcc, "",
      "the accumulator's type"},
-    {"quant", DC::Identity, DK::Word, DD::Value, "none",
+    {"quant", DC::Variant, DK::Word, DD::None, "",
      "how quantized weights are scaled: quantize-dequantize pairs, a lookup table, "
      "a scale per block, a scale per output channel"},
     {"sparsity", DC::Identity, DK::Word, DD::Value, "dense",

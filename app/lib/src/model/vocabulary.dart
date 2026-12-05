@@ -106,9 +106,7 @@ const dimKeys = <String, DimKeyInfo>{
       'weights', DimClass.identity, DimKind.dataType, DimDefault.sameAsDtype),
   'acc': DimKeyInfo(
       'acc', DimClass.identity, DimKind.dataType, DimDefault.familyAcc),
-  'quant': DimKeyInfo('quant', DimClass.identity, DimKind.word,
-      DimDefault.value,
-      defaultValue: 'none',
+  'quant': DimKeyInfo('quant', DimClass.variant, DimKind.word, DimDefault.none,
       words: ['none', 'qdq', 'lut', 'block', 'channel']),
   'sparsity': DimKeyInfo('sparsity', DimClass.identity, DimKind.word,
       DimDefault.value,
