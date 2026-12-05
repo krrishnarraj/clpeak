@@ -264,6 +264,10 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   {
     if (xpupeak::cancelRequested())
       break;
+    // fp32 accumulation is a setting of the GPU's fp16 policy, not a format:
+    // elsewhere there is nothing to choose, and fp16's row is the reading.
+    if (v.f == LitertFormat::Fp16Acc32 && dev.accel != LitertAccel::Gpu)
+      continue;
     const char *label = litertFormatLabel(v.f);
     const LitertPlan plan = litertPlanFor(v.f, dev.accel);
 
