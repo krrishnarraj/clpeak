@@ -269,26 +269,55 @@ void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
   litertSetNpuResolvedDir(dir.string());
 }
 
+// Whether LiteRT loaded the GPU accelerator library named by `stem`
+// ("LiteRtWebGpuAccelerator") into this process, by its bare name or beside
+// the runtime.  On Windows with and without the lib prefix: the runtime
+// itself is found under both spellings there (litert_runtime.cpp).
+bool gpuAcceleratorLoaded(const LitertRuntime &rt, const char *stem)
+{
+#if defined(_WIN32)
+  const std::string names[] = {std::string("lib") + stem + ".dll", std::string(stem) + ".dll"};
+#elif defined(__APPLE__)
+  const std::string names[] = {std::string("lib") + stem + ".dylib"};
+#else
+  const std::string names[] = {std::string("lib") + stem + ".so"};
+#endif
+  for (const std::string &name : names)
+  {
+    const std::string full =
+        rt.libraryDir.empty() ? std::string() : (std::filesystem::path(rt.libraryDir) / name).string();
+    if (xpupeak::dynIsLoaded({name.c_str(), full.c_str()}))
+      return true;
+  }
+  return false;
+}
+
 // Whether LiteRT loaded its OpenCL / ClGl GPU accelerator into this process.
 // Used only before probing an ABI 1.0.0 (LiteRT 2.2.0) runtime, where that
 // accelerator crashes inside strlen if no OpenCL library is loadable.
 bool openClGpuAcceleratorLoaded(const LitertRuntime &rt)
 {
-#if defined(_WIN32)
-  const char *const kNames[] = {"libLiteRtClGlAccelerator.dll", "libLiteRtOpenClAccelerator.dll"};
-#elif defined(__APPLE__)
-  const char *const kNames[] = {"libLiteRtClGlAccelerator.dylib", "libLiteRtOpenClAccelerator.dylib"};
-#else
-  const char *const kNames[] = {"libLiteRtClGlAccelerator.so", "libLiteRtOpenClAccelerator.so"};
-#endif
-  for (const char *name : kNames)
-  {
-    const std::string full =
-        rt.libraryDir.empty() ? std::string() : (std::filesystem::path(rt.libraryDir) / name).string();
-    if (xpupeak::dynIsLoaded({name, full.c_str()}))
-      return true;
-  }
-  return false;
+  return gpuAcceleratorLoaded(rt, "LiteRtClGlAccelerator") ||
+         gpuAcceleratorLoaded(rt, "LiteRtOpenClAccelerator");
+}
+
+// The GPU API from the accelerator library LiteRT loaded, for a probe whose
+// buffer requirements name no GPU memory.  The WebGPU accelerator's crash
+// fences (constant sharing, the composite, kWebGpuRunsPerRead) key on this
+// name, so it is asked before OpenCL: LiteRT's registry may leave an OpenCL
+// candidate it tried mapped, and a fence wrongly applied costs a row's speed
+// where one wrongly missed costs the process.
+std::string gpuBackendFromLoadedLibrary(const LitertRuntime &rt)
+{
+  if (gpuAcceleratorLoaded(rt, "LiteRtMetalAccelerator"))
+    return "Metal";
+  if (gpuAcceleratorLoaded(rt, "LiteRtWebGpuAccelerator"))
+    return "WebGPU";
+  if (gpuAcceleratorLoaded(rt, "LiteRtVulkanAccelerator"))
+    return "Vulkan";
+  if (openClGpuAcceleratorLoaded(rt))
+    return "OpenCL";
+  return std::string();
 }
 
 // The usable-device list, probed once per runtime and NPU directory.  The
@@ -307,7 +336,8 @@ std::vector<litert_device_info_t> g_devs;
 std::vector<std::pair<litert_device_info_t, std::string>> g_skipped;
 
 // One tiny fp32 graph on the accelerator.  For GPU accelerators, records the
-// concrete backend API from the compiled session's tensor buffer requirements.
+// concrete backend API from the compiled session's tensor buffer requirements,
+// or failing that from the accelerator library that loaded.
 bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string &reason)
 {
   const LitertPlan plan = litertPlanFor(LitertFormat::Fp32, dev.accel);
@@ -332,10 +362,14 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
   }
   if (dev.accel == LitertAccel::Gpu)
   {
-    if (!s->gpuBackend().empty())
-      dev.vendor = s->gpuBackend();
-    else
-      XPUPEAK_VLOG("litert: GPU probe buffer requirements reported no known GPU buffer type\n");
+    dev.vendor = s->gpuBackend();
+    if (dev.vendor.empty())
+    {
+      dev.vendor = gpuBackendFromLoadedLibrary(rt);
+      XPUPEAK_VLOG("litert: the GPU probe's buffer requirements name no GPU memory; %s\n",
+                   dev.vendor.empty() ? "no known accelerator library is loaded either"
+                                      : ("named from the loaded accelerator library: " + dev.vendor).c_str());
+    }
   }
   return true;
 }

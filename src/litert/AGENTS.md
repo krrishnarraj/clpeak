@@ -63,9 +63,12 @@ Each accelerator is described once, by `litertDescribe()` in
 accelerator is for: the NPU is the SoC's (its dispatch library's vendor in
 `facts.vendor_name`), a GPU on Android the SoC's GPU, a GPU elsewhere the
 platform's default GPU, and the CPU the host.  `software.accelerator` is
-`npu`, `gpu` or `cpu`; the GPU's `native_api` is the GPU memory type its
-probe's compiled model asks for in its tensor buffer requirements
-(`LitertSession::gpuBackend()`).  No driver and no version:
+`npu`, `gpu` or `cpu`; the GPU's `native_api` is the API of the GPU memory
+its probe's compiled model asks for (`LitertSession::gpuBackend()`), OpenGL
+ES where the OpenCL accelerator says it fell back to it, and where neither
+names one, the accelerator library that loaded
+(`gpuBackendFromLoadedLibrary()`) -- the WebGPU fences key on that name.
+Absent when nothing names it.  No driver and no version:
 LiteRT reports none.  The properties are `C API version` (the ABI, below)
 and the device detail, an NPU's `SoC model` where Android gives one.
 

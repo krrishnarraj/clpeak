@@ -114,7 +114,8 @@ public:
 
   // GPU API reported by the compiled delegate's tensor buffer requirements
   // ("OpenCL", "OpenGL", "WebGPU", "Metal", "Vulkan"), or empty when no
-  // tensor uses a GPU buffer type.
+  // tensor uses a GPU buffer type.  "OpenGL" too when the OpenCL accelerator
+  // said it fell back to OpenGL ES, whatever its requirements list.
   const std::string &gpuBackend() const { return gpuBackend_; }
 
 private:

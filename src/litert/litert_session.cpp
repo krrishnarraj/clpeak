@@ -789,6 +789,15 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
   noteRoutine(dev.accel, creationLog);
   noteCreate(dev.accel, s->createUs);
   s->took_ = partitionWords(creationLog, s->accelName_);
+  // Since 2.3.0 the OpenCL accelerator runs on OpenGL ES where there is no
+  // OpenCL, and says so ("OpenCL not supported on this platform. Using
+  // OpenGL instead.", ml_drift_cl_gl_accelerator.cc).  Whether its buffer
+  // requirements then still list OpenCL memory is unverified; what it said is
+  // not, so it names the API ahead of them.
+  if (dev.accel == LitertAccel::Gpu &&
+      (creationLog.find("Using OpenGL instead") != std::string::npos ||
+       litertEnvironmentLog(dev.accel).find("Using OpenGL instead") != std::string::npos))
+    s->gpuBackend_ = "OpenGL";
   // Where a session's time went, for the run log: the host generating the
   // model against the runtime loading and compiling it.  On a phone both
   // can dwarf the measurement that follows.
