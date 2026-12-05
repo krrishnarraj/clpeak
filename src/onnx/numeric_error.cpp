@@ -847,28 +847,26 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
 
     const AnswerCheck &c = answerCheck(rt, ep, read->label);
-    // One sentence on how it was measured: the int8 scheme that fused, and
-    // where gemm races two spellings, the one read and what the other
-    // answered.
+    // One sentence on how it was measured, where it was: the int8 scheme
+    // that fused, and where gemm races two spellings, the one read and what
+    // another answered.
     std::string how;
     if (!c.note.empty())
       how = "measured with " + c.note;
-    if (spellings.size() > 1)
+    if (spellings.size() > 1 && (c.ppm >= 0.0 || c.wrong()))
     {
       how += std::string(how.empty() ? "" : ", ") + (read->conv1x1 ? "as 1x1 convolutions" : "as MatMuls") +
              (won ? ", the spelling gemm ran faster" : "");
       for (const Variant *s : spellings)
       {
-        if (s == read)
-          continue;
         const AnswerCheck &oc = answerCheck(rt, ep, s->label);
+        if (s == read || (oc.ppm < 0.0 && !oc.wrong()))
+          continue;
         char fig[48];
         if (oc.wrong())
           std::snprintf(fig, sizeof fig, "a wrong answer");
-        else if (oc.ppm >= 0.0)
-          std::snprintf(fig, sizeof fig, "%.0f ppm", oc.ppm);
         else
-          std::snprintf(fig, sizeof fig, "nothing");
+          std::snprintf(fig, sizeof fig, "%.0f ppm", oc.ppm);
         how += std::string(" (as ") + (s->conv1x1 ? "1x1 convolutions" : "MatMuls") + ", " + fig + ")";
       }
     }
