@@ -207,16 +207,36 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   const std::string id = xpupeak::readingId(dims, {Dim::Op});
 
   // The two forms, in the race's order: a tie keeps the first.
-  const int mmDtype = onnxStreamDtype(rt, ep);
-  const char *mmWidth = mmDtype == ONNX_DT_FLOAT ? "fp32" : "fp16";
   Timed timed[2];
   timed[0] = timeGraph(rt, ep, onnxTrivialMulModel(kTrivialWidth), "X", "Y",
                        1, kTrivialWidth, ONNX_DT_FLOAT16, warmupCount,
                        forceIters, specifiedIters);
+  int mmDtype = onnxStreamDtype(rt, ep);
+  auto timeMatMul = [&](int dtype) {
+    return timeGraph(rt, ep, smallMatMulModel(kSmallMatMul, dtype), "A", "C",
+                     kSmallMatMul, kSmallMatMul, dtype, warmupCount,
+                     forceIters, specifiedIters);
+  };
   if (!xpupeak::cancelRequested())
-    timed[1] = timeGraph(rt, ep, smallMatMulModel(kSmallMatMul, mmDtype), "A", "C",
-                         kSmallMatMul, kSmallMatMul, mmDtype, warmupCount,
-                         forceIters, specifiedIters);
+    timed[1] = timeMatMul(mmDtype);
+  // The streaming width is a preference, not a verdict: where neither width
+  // gave the probe a reading it keeps fp16, and oneDNN's provider, which has
+  // no fp16 kernels and whose fp32 product the probe's floor swallowed on a
+  // Threadripper, refused the fp16 matmul.  A refused width tries the other.
+  if (timed[1].perRunUs <= 0.0 && timed[1].status == ResultStatus::Unsupported &&
+      !xpupeak::cancelRequested())
+  {
+    const int otherDtype = mmDtype == ONNX_DT_FLOAT ? ONNX_DT_FLOAT16 : ONNX_DT_FLOAT;
+    Timed t = timeMatMul(otherDtype);
+    if (t.perRunUs > 0.0)
+    {
+      XPUPEAK_VLOG("kernel-launch-latency[%s]: small_matmul in %s: %s\n", ep.displayName.c_str(),
+                   mmDtype == ONNX_DT_FLOAT ? "fp32" : "fp16", timed[1].error.c_str());
+      timed[1] = t;
+      mmDtype = otherDtype;
+    }
+  }
+  const char *mmWidth = mmDtype == ONNX_DT_FLOAT ? "fp32" : "fp16";
   // A race cut short has no winner: file nothing, so a resumed run measures
   // the test again.
   if (xpupeak::cancelRequested())
