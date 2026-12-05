@@ -31,19 +31,20 @@
 // Each width is timed with the weights stored both ways, [in, out] and
 // [out, in], until the readings settle which one this unit runs faster
 // (CoremlLayoutRace), and the row takes the faster and names it.  On an M1
-// Pro every row's race settles at the first width or the second but the
-// GPU's int4_weight, whose layouts stay 7-18% apart all the way up, so the
+// Pro every row's race settles at the first width or the second, so the
 // race costs about one more model per row; and on the Neural Engine, which
 // runs the two at one rate, the climb goes on in the [out, in] layout its
 // compiler takes as it is: 2048-wide layers compile in about a second there
 // instead of fifteen.
 //
-// One test, `gemm`: the same chain in every format Core ML can store a
-// weight in.  Core ML's arithmetic is fp16 or fp32 and nothing else, so most
-// narrow rows report flops -- the weights are unpacked into a float multiply
-// -- and only the quantized-activation row (int8_qdq) reports ops, because on
-// a Neural Engine with integer multipliers (A17 Pro, M4 and later) that is
-// the one that runs as integer arithmetic.
+// One test, `gemm`: the same chain in every arithmetic type Core ML has --
+// fp16 and fp32, bf16 where the OS takes it, and int8_qdq, which reports
+// ops, because on a Neural Engine with integer multipliers (A17 Pro, M4 and
+// later) it is the one that runs as integer arithmetic.  The weight-only
+// formats have no row: their weights are unpacked into an fp16 multiply,
+// and a compute-bound chain read them within a few percent of fp16 (the
+// Neural Engine's int8_weight 11.0 and int4_lut 11.4 against 10.5 above).
+// Where their bytes matter is the transformer block's decode.
 //
 // The compute plan is the guard.  Core ML never refuses a model for lack of
 // a Neural Engine kernel; it moves the operation to another compute unit and
@@ -116,12 +117,6 @@ const Variant kVariants[] = {
     {CoremlWeight::Fp16, "16-bit weights and arithmetic."},
     {CoremlWeight::Fp32, "Full 32-bit precision."},
     {CoremlWeight::Bf16, "bfloat16 weights and arithmetic."},
-    {CoremlWeight::Int8Channel,
-     "8-bit weights, one scale per output column, widened to 16 bits for the multiply."},
-    {CoremlWeight::Int4Block, "4-bit weights in blocks of 32, widened to 16 bits for the multiply."},
-    {CoremlWeight::Int4Lut, "4-bit indices into a 16-entry table, widened to 16 bits for the multiply."},
-    {CoremlWeight::Fp8Block,
-     "8-bit float (E4M3) weights in blocks of 32, widened to 16 bits for the multiply."},
     {CoremlWeight::Int8Qdq,
      "Full-integer int8: 8-bit activations and weights; only A17 Pro / M4 and later Neural Engines "
      "multiply them as integers."},
@@ -161,11 +156,11 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
   const int spec = coremlSpecVersion();
 
   logger::TestSpec testSpec{"flops",
-      "Matrix-multiply rate on this compute unit, one weight format per row: "
+      "Matrix-multiply rate on this compute unit, one data type per row: "
       "sixteen chained square matmuls in one prediction, swept over layer width "
       "and reported at its best in the faster of the two weight layouts.  A row "
       "Core ML would move to another unit reports unsupported.",
-      TestShape::Heterogeneous, "weight format"};
+      TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
   // 3.0.0 timed one multiply per prediction (the header says what moved).
   // Revision 3 (4.0.0): fp16 keeps subnormals (include/common/float_formats.h),

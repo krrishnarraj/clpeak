@@ -50,8 +50,13 @@ struct Variant
   bool conv1x1 = false; // every layer a 1x1 Conv rather than a MatMul
 };
 
-// The rows, in the order they are measured and reported.  The int8 QDQ rows
-// carry their own unit (ops); everything else is flops.
+// The formats the probe tries, in the order gemm measures and reports them.
+// The int8 QDQ rows carry their own unit (ops); everything else is flops.
+// The weight-only formats (isWeightOnly) are tried and have no gemm row:
+// a compute-bound chain spends its time on the 16-bit multiply whatever
+// the weights are stored in, so they read within a few percent of fp16.
+// The transformer block takes their verdict, and with it the fences the
+// probe applies, and numeric_error.cpp checks them for the block's rows.
 extern const Variant kFpVariants[];
 extern const size_t  kFpVariantCount;
 extern const Variant kIntVariants[];
@@ -61,6 +66,23 @@ inline bool isIntVariant(const Variant &v)
 {
   return v.dtype == ONNX_DT_INT8 && v.qdq;
 }
+
+// Narrow weights against 16-bit activations: blocked, and not NVFP4, whose
+// activations are blocked four-bit values too.
+inline bool isWeightOnly(const Variant &v)
+{
+  return v.blockSize > 0 && !v.nvfp4;
+}
+
+// The spelling a format's gemm race picked on a provider -- the int8 chain
+// as MatMuls against 1x1 convolutions -- as the winning variant's label,
+// recorded by gemm.cpp for numeric_error.cpp, whose one row of the format
+// reads that spelling's answer.  Empty where this run's gemm raced nothing
+// for the format on that provider.  `peak` is the run's OnnxPeak, so a
+// record an earlier run in the same process left is never read.
+void noteRaceWinner(const void *peak, const onnx_ep_info_t &ep, const std::string &format,
+                    const std::string &label);
+std::string raceWinner(const void *peak, const onnx_ep_info_t &ep, const std::string &format);
 
 // Quantization schemes, tried in order until one fuses.  There is no single
 // choice that works everywhere: TensorRT rejects unsigned activations and
@@ -93,8 +115,8 @@ uint64_t operandBytes(const Variant &v, int64_t D, OnnxLiveShape shape,
 
 // One rows-by-D product (rows 0: D) as the graph holds it between layers:
 // codes for the QDQ rows that fuse, fp32 for the ones that cannot and for
-// NVFP4's single product, fp16 for the weight-only rows, the row's own type
-// otherwise.
+// NVFP4's single product, fp16 for the weight-only formats, the row's own
+// type otherwise.
 uint64_t layerOutputBytes(const Variant &v, int64_t D, int64_t rows = 0);
 
 // Whether a (shape, layers) build enters through a seed (OnnxLiveSeed): chains

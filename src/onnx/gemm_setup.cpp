@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <mutex>
 
 namespace onnxgemm
 {
@@ -45,6 +47,9 @@ const Variant kFpVariants[] = {
      "NVFP4 on both operands, 4-bit values with an fp8 scale per 16; one "
      "multiply per dispatch, not a chain.",
      /*blockSize=*/16, /*nvfp4=*/true},
+    // The weight-only formats: probed, with no gemm row (gemm_setup.h says
+    // why).  int8_weight and int4_weight are the transformer block's stored
+    // widths; fp4_weight stays only while the block still asks for it.
     {ONNX_DT_FLOAT4E2M1, false, "fp4_weight",
      {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Fp4E2m1}, {Dim::Quant, dim::Quant::Block}},
      "4-bit float weights in blocks of 32 against 16-bit "
@@ -55,8 +60,6 @@ const Variant kFpVariants[] = {
      "4-bit integer weights in blocks of 32 against 16-bit "
      "activations.",
      /*blockSize=*/32, false},
-    // Narrows only the weights where int8_qdq narrows the arithmetic too, so
-    // the gap between the two is what the integer units are worth.
     {ONNX_DT_INT8, false, "int8_weight",
      {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Int8}, {Dim::Quant, dim::Quant::Block}},
      "8-bit integer weights in blocks of 32 against 16-bit "
@@ -129,6 +132,32 @@ size_t schemesFor(const Variant &v, QuantScheme out[2])
   return 1;
 }
 
+// (run, provider, device, format) -> the winning variant's label.  OpenVINO's
+// targets share a providerKey and a plugin's devices a library, so the device
+// each names is part of the provider, as in the answer checks' key.
+static std::mutex g_winnerMutex;
+static std::map<std::string, std::string> g_winners;
+
+static std::string winnerKey(const void *peak, const onnx_ep_info_t &ep, const std::string &format)
+{
+  return std::to_string((uintptr_t)peak) + '\x1f' + ep.providerKey + '\x1f' + ep.epDevice + '\x1f' +
+         std::to_string((uintptr_t)(const void *)ep.epDevicePtr) + '\x1f' + format;
+}
+
+void noteRaceWinner(const void *peak, const onnx_ep_info_t &ep, const std::string &format,
+                    const std::string &label)
+{
+  std::lock_guard<std::mutex> lk(g_winnerMutex);
+  g_winners[winnerKey(peak, ep, format)] = label;
+}
+
+std::string raceWinner(const void *peak, const onnx_ep_info_t &ep, const std::string &format)
+{
+  std::lock_guard<std::mutex> lk(g_winnerMutex);
+  auto it = g_winners.find(winnerKey(peak, ep, format));
+  return it == g_winners.end() ? std::string() : it->second;
+}
+
 std::vector<OnnxLiveShape> liveShapesFor(const Variant &v)
 {
   // Result-scaled first everywhere: it is the fastest shape on a provider
@@ -153,7 +182,7 @@ std::vector<OnnxLiveShape> liveShapesFor(const Variant &v)
     return {OnnxLiveShape::ResultScaled, OnnxLiveShape::QdqAdd0,
             OnnxLiveShape::Add0, OnnxLiveShape::OperandScaled};
 
-  // Plain floats and the weight-only rows: scale the fp operand as the
+  // Plain floats and the weight-only formats: scale the fp operand as the
   // fallback.
   return {OnnxLiveShape::ResultScaled, OnnxLiveShape::OperandScaled};
 }
@@ -177,7 +206,7 @@ uint64_t operandBytes(const Variant &v, int64_t D, OnnxLiveShape shape,
     return bytes;
   };
   // The activations the graph holds: the first layer's whole, or a seed plus
-  // the weights that widen it.  Weight-only rows hold them in fp16, and the
+  // the weights that widen it.  Weight-only formats hold them in fp16, and the
   // float-scaled QDQ form as fp32 values rather than codes.
   const bool seeded = usesSeed(shape, layers);
   const int64_t cols = seeded ? std::min(kSeedWidth, D) : D;

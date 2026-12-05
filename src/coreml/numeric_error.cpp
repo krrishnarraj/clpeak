@@ -39,9 +39,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -63,25 +66,43 @@ struct Variant
 {
   CoremlWeight w;
   const char *note;
+  // A second form of the same format, which the row races against the
+  // first, or `w` itself; its sentence, and what each form is called.
+  CoremlWeight other = w;
+  const char *otherNote = nullptr;
+  const char *name = nullptr, *otherName = nullptr;
 };
 
-// The weight formats read against fp16: the reference shares their codes, so
-// what separates a row from fp16 is the decompression (dequantizedTo, in
-// coreml_model.cpp), and the exact table lookup should match it.
+// One row per format a rate row reports: gemm's data types, then the
+// transformer block's stored widths.  The weight formats read against fp16:
+// the reference shares their codes, so what separates a row from fp16 is
+// the decompression (dequantizedTo, in coreml_model.cpp), and the exact
+// table lookup should match it.  Sixteen levels are four bits a weight
+// whether a block scale or a table finds them, so int4_weight's two forms
+// are one row (include/common/reading_id.h); fp8_weight, the same bytes as
+// int8_weight, has its check and no row.
 const Variant kVariants[] = {
     {CoremlWeight::Fp16,
      "16-bit weights and arithmetic; near 200 ppm means fp32 accumulation, ten times that fp16 accumulation."},
     {CoremlWeight::Fp32, "Full 32-bit precision; far above zero means the unit substituted a narrower type."},
     {CoremlWeight::Bf16, "bfloat16 weights and arithmetic."},
-    {CoremlWeight::Int8Channel,
-     "8-bit weights, one scale per output column, widened to 16 bits for the multiply."},
-    {CoremlWeight::Int4Block, "4-bit weights in blocks of 32, widened to 16 bits for the multiply."},
-    {CoremlWeight::Int4Lut, "4-bit indices into a 16-entry table, widened to 16 bits for the multiply."},
-    {CoremlWeight::Fp8Block,
-     "8-bit float (E4M3) weights in blocks of 32, widened to 16 bits for the multiply."},
     {CoremlWeight::Int8Qdq,
      "Full-integer int8: 8-bit activations and weights; keeping the answer in int8 costs about 9000 ppm."},
+    {CoremlWeight::Int8Channel,
+     "8-bit weights, one scale per output column, widened to 16 bits for the multiply."},
+    {CoremlWeight::Int4Block, "4-bit weights in blocks of 32, widened to 16 bits for the multiply.",
+     CoremlWeight::Int4Lut, "4-bit indices into a 16-entry table, widened to 16 bits for the multiply.",
+     "blocked", "table"},
 };
+
+// What a check's read layout took to multiply once and to build
+// (measureMatMul), per run, unit and format: what a row with two forms races
+// them on, by the layouts' rule (CoremlLayoutRace).
+struct ReadTiming
+{
+  double rate = 0.0, buildUs = 0.0;
+};
+std::map<std::tuple<const void *, int, int, int>, ReadTiming> g_readTiming;
 
 // The reference: A[M, K] * B[K, N] in double, on the host.
 void referenceGemm(const std::vector<double> &a, const std::vector<double> &b, int64_t M, int64_t K,
@@ -167,7 +188,7 @@ std::vector<double> widenInput(const std::string &xRaw, int ioDtype, CoremlWeigh
 // The format's matmul in both weight layouts, each timed (the accuracy row
 // reads the faster) and each answer measured.
 void measureMatMul(const coreml_device_info_t &dev, CoremlWeight w, unsigned warmup,
-                   CoreMLPeak::AnswerCheck &c)
+                   CoreMLPeak::AnswerCheck &c, ReadTiming &timing)
 {
   const int spec = coremlSpecVersion();
   const char *label = coremlWeightLabel(w);
@@ -275,6 +296,7 @@ void measureMatMul(const coreml_device_info_t &dev, CoremlWeight w, unsigned war
   auto right = [&](int t) { return measured(t) && !c.layout[t].wrong(); };
   const int fast = faster ? 1 : 0, slow = 1 - fast;
   c.read = right(fast) ? fast : right(slow) ? slow : measured(fast) ? fast : measured(slow) ? slow : fast;
+  timing = {rate[c.read], createUs[c.read]};
   const int other = 1 - c.read;
   const std::string otherName = coremlLayoutName(other);
   const std::string leftOut = " answered wrong, so the rate rows leave it out.";
@@ -353,7 +375,8 @@ const CoreMLPeak::AnswerCheck &CoreMLPeak::answerCheck(const coreml_device_info_
   if (conv1x1)
     measureConv1x1(dev, w, warmupCount, c);
   else
-    measureMatMul(dev, w, warmupCount, c);
+    measureMatMul(dev, w, warmupCount, c, g_readTiming[std::make_tuple((const void *)this, (int)dev.kind,
+                                                                      dev.gpuIndex, (int)w)]);
   return c;
 }
 
@@ -391,17 +414,67 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
   {
     if (xpupeak::cancelRequested())
       break;
+    // The form the row reads, where it has two: of those that answer right,
+    // the faster by the layouts' rule (CoremlLayoutRace); with neither
+    // right, the first that answered; with neither answering, the first.
+    const CoremlWeight forms[2] = {v.w, v.other};
+    const bool raced = v.other != v.w;
+    auto readOf = [&](int i) -> const xpupeak::AnswerCheck * {
+      const AnswerCheck &c = answerCheck(dev, forms[i]);
+      return c.read < 0 ? nullptr : &c.layout[c.read];
+    };
+    auto right = [&](int i) {
+      const xpupeak::AnswerCheck *l = readOf(i);
+      return l && l->ppm >= 0.0 && !l->wrong();
+    };
+    auto answered = [&](int i) {
+      const xpupeak::AnswerCheck *l = readOf(i);
+      return l && (l->ppm >= 0.0 || l->nonFinite);
+    };
+    int f = 0;
+    if (raced && right(0) && right(1))
+    {
+      double rate[2], buildUs[2];
+      for (int i = 0; i < 2; i++)
+      {
+        const ReadTiming &t = g_readTiming[std::make_tuple((const void *)this, (int)dev.kind, dev.gpuIndex,
+                                                           (int)forms[i])];
+        rate[i] = t.rate;
+        buildUs[i] = t.buildUs;
+      }
+      f = CoremlLayoutRace::pick(rate, buildUs) ? 1 : 0;
+    }
+    else if (raced)
+      f = right(0) ? 0 : right(1) ? 1 : answered(0) ? 0 : answered(1) ? 1 : 0;
+
     // The gemm row's coordinates and id: the format this accuracy is the
-    // price of.
-    const Dims dims = coremlWeightDims(v.w);
+    // price of, in the form read.
+    const Dims dims = coremlWeightDims(forms[f]);
     const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
-    const AnswerCheck &c = answerCheck(dev, v.w);
+    const AnswerCheck &c = answerCheck(dev, forms[f]);
+    const char *formNote = f == 0 ? v.note : v.otherNote;
     if (c.read < 0)
     {
-      test.skip(id, c.layout[0].status, c.layout[0].error, v.note, dims);
+      test.skip(id, c.layout[0].status, c.layout[0].error, formNote, dims);
       continue;
     }
-    const std::string note = std::string(v.note) + c.note;
+    std::string note = std::string(formNote) + c.note;
+    // And what the other form gave, where there is one.
+    if (raced)
+    {
+      const std::string other = std::string(f == 0 ? v.otherName : v.name) + " form";
+      const xpupeak::AnswerCheck *ol = readOf(1 - f);
+      if (!ol || (ol->ppm < 0.0 && !ol->nonFinite))
+        note += "  The " + other + " did not run here.";
+      else if (ol->wrong())
+        note += "  The " + other + " answered wrong.";
+      else
+      {
+        char fig[32];
+        std::snprintf(fig, sizeof fig, "%.0f ppm", ol->ppm);
+        note += "  The faster form here; the " + other + " read " + fig + ".";
+      }
+    }
     const xpupeak::AnswerCheck &r = c.layout[c.read];
     // A wrong answer in every layout measured is no precision figure: the
     // row is an Error carrying it, beside the rate rows it withheld.
