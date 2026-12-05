@@ -10,21 +10,20 @@
 // number: a device that convolves far faster than it multiplies is telling
 // you what its hardware was shaped for.
 //
-// Three shapes cover the forms real networks are made of: a 3x3 convolution
-// at stride 2 (kShapes says why not 1), a 1x1 (pointwise) one --
-// arithmetically a matmul over pixels, so it should track the GEMM rows --
-// and a depthwise 3x3, each channel convolved on its own, a fraction of the
-// multiply-accumulates per value loaded, which is where hardware built
-// around dense arrays tends to fall over.  Each runs in the full- and
-// half-precision floating formats (fp32, fp16; see kDTypes for why bf16 is
-// not here), so this test's dtype axis double-checks any one-precision claim
-// the way the gemm rows do.
+// One row per data type (fp32, fp16; see kDTypes for why bf16 is not here).
+// Each races the two dense shapes real networks are made of, a 3x3 at
+// stride 2 (kShapes says why not 1) and a 1x1 (pointwise) one --
+// arithmetically a matmul over pixels -- at every feature-map size, and
+// reports the faster at its best, naming it in `form`.  Neither shape wins
+// everywhere: through Core ML the Neural Engine reads 4.66 TFLOPS as a 1x1
+// against 4.24 as the 3x3, and the CPU 1.32 against 2.00.
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/form_race.h>
 #include <common/reading_id.h>
 
 #include <chrono>
@@ -55,10 +54,18 @@ namespace
   constexpr double kMaxIterUs = 2.0e6;
   constexpr unsigned int kSizeBudgetUs = 2000000;
 
-  // A row's description is "<Shape::note>, <DType::note>." and then a
-  // sentence on where it peaked.
-  // Each carries its reading's dims beside its label: the data type, and the
-  // layer's shape.  xpupeak::DType is qualified, never used: this file's own
+  // The shapes race only on feature maps large enough to be work, not
+  // dispatch: a size may drop a shape once each took this many times as long
+  // a pass there as at its first size.  At 32 by 32 a pass is the cost of
+  // asking -- some 0.6 ms on the Neural Engine, against tens of microseconds
+  // of arithmetic -- so both shapes take about the same time, and the 3x3,
+  // which counts 2.25 times the arithmetic of a 1x1 on the same map, reads
+  // 2.25 times the rate.  LiteRT's conv.cpp gates its races the same way.
+  constexpr double kRaceWorkFactor = 8.0;
+
+  // A row's description is its DType::note and then a sentence on which
+  // shape won and where it peaked.  Each carries its reading's dims beside
+  // its label.  xpupeak::DType is qualified, never used: this file's own
   // DType is the table row.
   struct DType
   {
@@ -68,12 +75,13 @@ namespace
     const char *note;
   };
 
+  // A spelling of the row's work: the shape, its `form` word, and what the
+  // row's description calls it.
   struct Shape
   {
     int64_t kernel;
     int64_t stride;
-    bool depthwise;
-    xpupeak::dim::Layer layer;   // the reading's `layer`, which names it
+    const char *form;
     const char *note;
   };
 
@@ -86,8 +94,8 @@ namespace
   // reason the symmetric int4 GEMM row does not exist.  MatMul gained
   // bfloat16 among its types at opset 14, which is why gemm keeps its row.
   const DType kDTypes[] = {
-      {ONNX_DT_FLOAT, "fp32", xpupeak::DType::Fp32, "full 32-bit precision"},
-      {ONNX_DT_FLOAT16, "fp16", xpupeak::DType::Fp16, "16-bit weights and arithmetic"},
+      {ONNX_DT_FLOAT, "fp32", xpupeak::DType::Fp32, "Full 32-bit precision."},
+      {ONNX_DT_FLOAT16, "fp16", xpupeak::DType::Fp16, "16-bit weights and arithmetic."},
   };
 
   // The dense 3x3 runs at stride 2 because a FLOPS row has to count
@@ -101,13 +109,14 @@ namespace
   // direct `convolution3x3` kernel there, at 4.1 TFLOPS.  It costs the units
   // built around stride 1 -- the Neural Engine reads 4.2 here and 9.4 at
   // stride 1 -- but that figure no runtime can show to be direct arithmetic
-  // either.  Core ML and LiteRT take these shapes, so the ladders divide row
-  // for row.
-  const Shape kShapes[] = {
-      {3, 2, false, xpupeak::dim::Layer::Conv3x3s2, "Stride-2 3x3"},
-      {1, 1, false, xpupeak::dim::Layer::Conv1x1, "1x1 (a matmul per pixel)"},
-      {3, 1, true, xpupeak::dim::Layer::Depthwise3x3,
-       "Depthwise 3x3 (each channel on its own)"},
+  // either.  Core ML and LiteRT race these shapes, so the rows divide row
+  // for row.  A depthwise 3x3 is not raced: it reads two orders of
+  // magnitude under the dense shapes (the CUDA provider's fp16: 234 GFLOPS
+  // against 16.8 TFLOPS), so it is never the peak.  The first listed is
+  // FormRace's first form.
+  const Shape kShapes[2] = {
+      {3, 2, "conv3x3s2", "the stride-2 3x3"},
+      {1, 1, "conv1x1", "the 1x1"},
   };
 
   // Deterministic fp values in [-0.5, 0.5), as in gemm.cpp's filler: small
@@ -143,10 +152,9 @@ namespace
 
   double convFlops(const Shape &v, int64_t spatial)
   {
-    const double inPerGroup = v.depthwise ? 1.0 : (double)kChannels;
     const double out = (double)(spatial / v.stride);   // the output's side
     return 2.0 * (double)kChannels * out * out *
-           inPerGroup * (double)v.kernel * (double)v.kernel;
+           (double)kChannels * (double)v.kernel * (double)v.kernel;
   }
 
   struct ConvSetup
@@ -181,17 +189,15 @@ namespace
                       bool profile = false)
   {
     ConvSetup c;
-    const int64_t group = v.depthwise ? kChannels : 1;
-    const int64_t inPerGroup = kChannels / group;
 
     {
       std::string xRaw, wRaw;
       fillTensor(xRaw, dtype, kChannels * spatial * spatial, 0x9e3779b9u);
-      fillTensor(wRaw, dtype, kChannels * inPerGroup * v.kernel * v.kernel,
+      fillTensor(wRaw, dtype, kChannels * kChannels * v.kernel * v.kernel,
                  0x243f6a88u);
       std::string model = onnxResidentConvModel(kChannels, spatial, v.kernel,
-                                                v.stride, group, dtype, xRaw,
-                                                wRaw);
+                                                v.stride, /*group=*/1, dtype,
+                                                xRaw, wRaw);
       xRaw.clear();
       xRaw.shrink_to_fit();
       wRaw.clear();
@@ -271,6 +277,35 @@ namespace
     return std::chrono::duration<double, std::micro>(t1 - t0).count() / n;
   }
 
+  // One shape's climb over feature-map sizes.
+  struct ConvLane
+  {
+    double best = 0.0;
+    int64_t bestSpatial = 0;
+    std::string ranWider;   // set when the provider widened the arithmetic
+    double lastRate = 0.0;
+    double firstUs = 0.0;   // the mean pass at its first size: what asking costs
+    double prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
+    int strikes = 0;
+    int rungs = 0;
+    std::string firstErr;
+    ResultStatus errStatus = ResultStatus::Unsupported;
+    // Feature maps the provider's runtime sent to another compute unit
+    // (onnx_session.h, offDevice): climbed past below the first measured
+    // size, the end of the climb above it -- as in gemm.cpp.
+    int offDeviceBelow = 0;
+    int64_t firstSpatial = 0, offDeviceAbove = 0;
+
+    void fail(const std::string &why, ResultStatus status)
+    {
+      if (firstErr.empty())
+      {
+        firstErr = why;
+        errStatus = status;
+      }
+    }
+  };
+
 } // namespace
 
 int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
@@ -281,182 +316,172 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   const double runCapUs = gpuRunCapUs(ep.deviceType, cfg);
 
   logger::TestSpec spec{"flops",
-      "2-D convolution rate on this provider at 256 channels -- a stride-2 "
-      "3x3, a 1x1 and a depthwise 3x3 -- each swept over feature-map size "
-      "and reported at its best.  Set against the matmul rows, it shows how "
-      "well this provider handles convolution.",
-      TestShape::Heterogeneous, "convolution shape and data type"};
+      "2-D convolution rate on this provider at 256 channels: a stride-2 3x3 "
+      "raced against a 1x1 over feature-map size, the faster reported at its "
+      "best.  Set against the matmul rows, it shows how well this provider "
+      "handles convolution.",
+      TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): the dense 3x3 runs at stride 2 (kShapes says why),
   // where 3.0.0 ran it at stride 1 and counted multiplies Winograd skips.
   // Revision 2 (4.0.0): on a CPU provider the thread that calls the runtime
   // takes the core its pool leaves it (onnx_threads.h).  On a Threadripper
   // PRO 3955WX the dense 3x3 and 1x1 rows read 1.2-1.4x what they did with
-  // that thread sharing a core with a pool thread.
+  // that thread sharing a core with a pool thread.  The race of the two
+  // (4.0.0) needs no revision: a row without `layer` is a key of its own.
   spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   for (const DType &dt : kDTypes)
   {
-    for (const Shape &v : kShapes)
+    if (xpupeak::cancelRequested())
+      break;
+
+    const std::string desc = dt.note;
+    const Dims dims{{xpupeak::Dim::Dtype, dt.type}};
+    const std::string row = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
+
+    // Global probe fast-path: gemm's 64^3 matmul probe already tells us if
+    // this dtype is emulated on this EP (QNN HTP fp32 33s).  Skip before
+    // building any conv ladder.
+    {
+      const auto &probe = onnxProbeGemmCache(rt, ep);
+      auto it = probe.find(dt.label);
+      if (it != probe.end() && !it->second.ok)
+      {
+        test.skip(row, onnxFailureStatus(it->second.reason), it->second.reason,
+                  desc, dims);
+        continue;
+      }
+    }
+    // A provider whose answer for this precision, written as a 1x1
+    // convolution, is wrong has no convolution rate worth publishing
+    // (wrongAnswer, numeric_error.cpp): the 1x1 shape's operator, and the
+    // nearest there is to the 3x3's, whose own kernel goes unchecked.
+    if (const std::string wrong = wrongAnswer(rt, ep, std::string(dt.label) + "_conv1x1");
+        !wrong.empty())
+    {
+      XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(), row.c_str(), wrong.c_str());
+      test.skip(row, ResultStatus::Error, wrong, desc, dims);
+      continue;
+    }
+
+    // The two shapes climb side by side, one size at a time, and a size at
+    // which both did work drops a clear loser.  Only a clear loser: the two
+    // are different programs, whose margin moves with the map, so a tie at
+    // one size says nothing about the next (FormRace::dropTrailing, as the
+    // compute peaks' sub-group widths race).
+    xpupeak::FormRace race;
+    ConvLane lanes[2];
+    std::string rowWrong;   // a non-finite read-back, which withholds the row
+
+    for (int64_t sp = kMinSpatial; sp <= kMaxSpatial && !race.done() && rowWrong.empty(); sp *= 2)
     {
       if (xpupeak::cancelRequested())
         break;
+      double rate[2] = {0.0, 0.0};
+      bool workBound[2] = {false, false};
 
-      const std::string desc = std::string(v.note) + ", " + dt.note + ".";
-      const Dims dims{{xpupeak::Dim::Dtype, dt.type}, {xpupeak::Dim::Layer, v.layer}};
-      const std::string row = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Layer});
-
-      // Global probe fast-path: gemm's 64^3 matmul probe already tells us if
-      // this dtype is emulated on this EP (QNN HTP fp32 33s).  Skip before
-      // building any conv ladder.
+      for (int f = 0; f < 2; f++)
       {
-        const auto &probe = onnxProbeGemmCache(rt, ep);
-        auto it = probe.find(dt.label);
-        if (it != probe.end() && !it->second.ok)
-        {
-          test.skip(row, onnxFailureStatus(it->second.reason), it->second.reason,
-                    desc, dims);
+        const bool second = f == 1;
+        if (!race.runs(second) || xpupeak::cancelRequested())
           continue;
-        }
-      }
-      // A provider whose answer for this precision, written as a 1x1
-      // convolution, is wrong has no convolution rate worth publishing
-      // (wrongAnswer, numeric_error.cpp): the conv1x1 row's operator, and
-      // the nearest there is to the other shapes'.
-      if (const std::string wrong = wrongAnswer(rt, ep, std::string(dt.label) + "_conv1x1");
-          !wrong.empty())
-      {
-        XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(), row.c_str(), wrong.c_str());
-        test.skip(row, ResultStatus::Error, wrong, desc, dims);
-        continue;
-      }
+        const Shape &v = kShapes[f];
+        ConvLane &ln = lanes[f];
+        const std::string tagText = ep.providerKey + "/" + row + " " + v.form;
+        const char *tag = tagText.c_str();
+        // A failed size is logged whatever the row ends up saying: above a
+        // measured one, the row publishes the sizes below it (as in gemm.cpp).
+        auto logFailure = [&](const char *what, const std::string &why) {
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld %s: %s\n", tag, (long long)sp, (long long)sp, what,
+                       why.empty() ? "no reason given" : why.c_str());
+        };
 
-      double best = 0.0;
-      int64_t bestSpatial = 0;
-      std::string ranWider; // set when the provider widened the arithmetic
-      double lastRate = 0.0;
-      double prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
-      int strikes = 0;
-      int rungs = 0;
-      std::string firstErr;
-      ResultStatus errStatus = ResultStatus::Unsupported;
-      // Feature maps the provider's runtime sent to another compute unit
-      // (onnx_session.h, offDevice): climbed past below the first measured
-      // rung, the end of the ladder above it -- as in gemm.cpp.
-      int offDeviceBelow = 0;
-      int64_t firstSpatial = 0, offDeviceAbove = 0;
-      // A failed size is logged whatever the row ends up saying: above a
-      // measured one, the row publishes the sizes below it (as in gemm.cpp).
-      auto logFailure = [&](int64_t sp, const char *what, const std::string &why) {
-        XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld %s: %s\n",
-                     ep.providerKey.c_str(), row.c_str(), (long long)sp,
-                     (long long)sp, what,
-                     why.empty() ? "no reason given" : why.c_str());
-      };
-
-      for (int64_t sp = kMinSpatial; sp <= kMaxSpatial; sp *= 2)
-      {
-        if (xpupeak::cancelRequested())
-          break;
         // The feature map and the filter are constants (onnxHeldBytes); the
         // scaled copy of the map and the result, a quarter of it at stride
         // 2, are activations.
         const uint64_t elemBytes = (uint64_t)onnxElemBytes(dt.dtype, 1);
-        const uint64_t map =
-            (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp * elemBytes;
-        const uint64_t filter = (uint64_t)kChannels *
-                                (uint64_t)(v.depthwise ? 1 : kChannels) *
-                                (uint64_t)(v.kernel * v.kernel) * elemBytes;
-        const uint64_t bytes = onnxHeldBytes(
-            ep, map + filter, map + map / (uint64_t)(v.stride * v.stride));
+        const uint64_t map = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp * elemBytes;
+        const uint64_t filter =
+            (uint64_t)kChannels * (uint64_t)kChannels * (uint64_t)(v.kernel * v.kernel) * elemBytes;
+        const uint64_t bytes = onnxHeldBytes(ep, map + filter, map + map / (uint64_t)(v.stride * v.stride));
         const uint64_t budget = maxRungBytes();
         if (bytes > budget)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld needs %llu MB of a %llu MB "
-                       "budget, stopping\n",
-                       ep.providerKey.c_str(), row.c_str(),
-                       (long long)sp, (long long)sp,
-                       (unsigned long long)(bytes >> 20),
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld needs %llu MB of a %llu MB budget, stopping\n", tag,
+                       (long long)sp, (long long)sp, (unsigned long long)(bytes >> 20),
                        (unsigned long long)(budget >> 20));
-          break;
+          race.drop(second);
+          continue;
         }
-        if (lastRate > 0.0 && convFlops(v, sp) / lastRate > kMaxIterUs)
+        if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kMaxIterUs)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld would take too long, "
-                       "stopping\n",
-                       ep.providerKey.c_str(), row.c_str(),
-                       (long long)sp, (long long)sp);
-          break;
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld would take too long, stopping\n", tag, (long long)sp,
+                       (long long)sp);
+          race.drop(second);
+          continue;
         }
         // On a GPU a pass is also held to what one run may keep the device
         // busy (gpuRunCapUs): a driver resets a GPU held too long.
-        if (lastRate > 0.0 && runCapUs > 0.0 &&
-            convFlops(v, sp) / lastRate > runCapUs)
+        if (ln.lastRate > 0.0 && runCapUs > 0.0 && convFlops(v, sp) / ln.lastRate > runCapUs)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld would keep the GPU busy "
-                       "~%.2f s a pass, past --max-time-ml-gpu (%.2f s), "
-                       "stopping\n",
-                       ep.providerKey.c_str(), row.c_str(), (long long)sp,
-                       (long long)sp, convFlops(v, sp) / lastRate / 1.0e6,
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld would keep the GPU busy ~%.2f s a pass, past "
+                       "--max-time-ml-gpu (%.2f s), stopping\n",
+                       tag, (long long)sp, (long long)sp, convFlops(v, sp) / ln.lastRate / 1.0e6,
                        runCapUs / 1.0e6);
-          break;
+          race.drop(second);
+          continue;
         }
         // The compile cap, checked before paying for the build
         // (mlPredictCreateUs); the first size always builds.
-        const double predictedCreateUs = xpupeak::mlPredictCreateUs(
-            prevCreateUs, prevPrevCreateUs, /*confirming=*/strikes > 0);
-        if (sp > kMinSpatial && prevCreateUs > 0.0 &&
-            predictedCreateUs > kOnnxMaxCreateUs)
+        const double predictedCreateUs =
+            xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, /*confirming=*/ln.strikes > 0);
+        if (sp > kMinSpatial && ln.prevCreateUs > 0.0 && predictedCreateUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld predicted create %.1f s%s > "
-                       "%.1f s, stopping\n",
-                       ep.providerKey.c_str(), row.c_str(),
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld predicted create %.1f s%s > %.1f s, stopping\n", tag,
                        (long long)sp, (long long)sp, predictedCreateUs / 1.0e6,
-                       strikes > 0 ? " (after a size that did not gain)" : "",
-                       kOnnxMaxCreateUs / 1.0e6);
-          break;
+                       ln.strikes > 0 ? " (after a size that did not gain)" : "", kOnnxMaxCreateUs / 1.0e6);
+          race.drop(second);
+          continue;
         }
 
-        // The first rung that runs is profiled: one run tells us the width
+        // The first size that runs is profiled: one run tells us the width
         // the Conv kernel actually consumed.  A provider without an fp16
         // convolution runs the fp16 row in fp32 behind an inserted cast and
         // the two precision rows then land on each other -- the CPU EP's do,
         // to three figures -- which is worth saying rather than leaving to be
         // noticed.
-        const bool profileThis = (rungs == 0);
+        const bool profileThis = (ln.rungs == 0);
         auto createStart = std::chrono::steady_clock::now();
         ConvSetup c = makeSetup(rt, ep, dt.dtype, v, sp, profileThis);
         auto createEnd = std::chrono::steady_clock::now();
-        double createUs = std::chrono::duration<double, std::micro>(
-                              createEnd - createStart).count();
-        XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld session create %.1f s\n",
-                     ep.providerKey.c_str(), row.c_str(),
-                     (long long)sp, (long long)sp, createUs / 1.0e6);
+        const double createUs = std::chrono::duration<double, std::micro>(createEnd - createStart).count();
+        XPUPEAK_VLOG("convolution[%s]: %lldx%lld session create %.1f s\n", tag, (long long)sp, (long long)sp,
+                     createUs / 1.0e6);
         if (!c.session)
         {
-          if (firstErr.empty())
-            firstErr = c.error;
+          ln.fail(c.error, ResultStatus::Unsupported);
           if (c.offDevice)
           {
-            XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld %s\n", ep.providerKey.c_str(),
-                         row.c_str(), (long long)sp, (long long)sp, c.error.c_str());
-            if (rungs > 0)
+            XPUPEAK_VLOG("convolution[%s]: %lldx%lld %s\n", tag, (long long)sp, (long long)sp, c.error.c_str());
+            if (ln.rungs > 0)
             {
-              offDeviceAbove = sp;
-              break;
+              ln.offDeviceAbove = sp;
+              race.drop(second);
+              continue;
             }
-            prevPrevCreateUs = prevCreateUs;
-            prevCreateUs = createUs;
-            if (++offDeviceBelow < kOnnxOffDevicePatience)
+            ln.prevPrevCreateUs = ln.prevCreateUs;
+            ln.prevCreateUs = createUs;
+            if (++ln.offDeviceBelow < kOnnxOffDevicePatience)
               continue;
           }
           else
-            logFailure(sp, "session failed", c.error);
-          break;
+            logFailure("session failed", c.error);
+          race.drop(second);
+          continue;
         }
 
-        const double per_iter_us =
-            warmAndProbe([&](unsigned n) { return timeRuns(rt, c, n); }, warmupCount);
+        const double per_iter_us = warmAndProbe([&](unsigned n) { return timeRuns(rt, c, n); }, warmupCount);
         if (profileThis)
         {
           std::string ranIn;
@@ -464,26 +489,21 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           const char *want = onnxProfileTypeName(dt.dtype);
           if (want[0] && !ranIn.empty() && ranIn != want)
           {
-            XPUPEAK_VLOG("convolution[%s/%s]: ran in %s, not %s\n",
-                         ep.providerKey.c_str(), row.c_str(), ranIn.c_str(), want);
-            ranWider = ranIn;
+            XPUPEAK_VLOG("convolution[%s]: ran in %s, not %s\n", tag, ranIn.c_str(), want);
+            ln.ranWider = ranIn;
           }
         }
         if (per_iter_us <= 0.0)
         {
-          logFailure(sp, "run failed", c.error);
-          if (firstErr.empty())
-          {
-            firstErr = c.error.empty() ? "run failed" : c.error;
-            errStatus = ResultStatus::Error;
-          }
+          logFailure("run failed", c.error);
+          ln.fail(c.error.empty() ? "run failed" : c.error, ResultStatus::Error);
           destroySetup(rt, c);
-          break;
+          race.drop(second);
+          continue;
         }
 
-        unsigned int iters = pickIters(per_iter_us, kSizeBudgetUs,
-                                       forceIters ? specifiedIters : 0,
-                                       xpupeak::kMlMaxIters);
+        const unsigned int iters =
+            pickIters(per_iter_us, kSizeBudgetUs, forceIters ? specifiedIters : 0, xpupeak::kMlMaxIters);
         // The probe was one whole pass; when the budget affords only one, it
         // already is the measurement.
         double mean_us = (iters > 1) ? timeRuns(rt, c, iters) : per_iter_us;
@@ -496,140 +516,160 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
         if (mean_us <= 0.0)
         {
-          logFailure(sp, "timed runs failed", c.error);
-          if (firstErr.empty())
-          {
-            firstErr = c.error.empty() ? "run failed" : c.error;
-            errStatus = ResultStatus::Error;
-          }
+          logFailure("timed runs failed", c.error);
+          ln.fail(c.error.empty() ? "run failed" : c.error, ResultStatus::Error);
         }
         // What the timed runs computed (onnxNonFiniteReason), read once they
-        // are over.  A wrong answer withholds the whole row, as in gemm.cpp.
+        // are over.  A wrong answer from either shape withholds the whole
+        // row, as in gemm.cpp.
         const std::string wrong =
-            (mean_us > 0.0)
-                ? onnxNonFiniteReason(c.outBuf.data(), kChannels, dt.dtype,
-                                      "on a " + std::to_string(sp) + "x" +
-                                          std::to_string(sp) + " feature map")
-                : std::string();
+            (mean_us > 0.0) ? onnxNonFiniteReason(c.outBuf.data(), kChannels, dt.dtype,
+                                                  "on a " + std::to_string(sp) + "x" + std::to_string(sp) +
+                                                      " feature map as " + v.note)
+                            : std::string();
         destroySetup(rt, c);
         if (mean_us <= 0.0)
-          break;
+        {
+          race.drop(second);
+          continue;
+        }
         if (!wrong.empty())
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(),
-                       row.c_str(), wrong.c_str());
-          best = 0.0;
-          firstErr = wrong;
-          errStatus = ResultStatus::Error;
+          XPUPEAK_VLOG("convolution[%s]: %s\n", tag, wrong.c_str());
+          rowWrong = wrong;
           break;
         }
 
-        rungs++;
-        if (firstSpatial == 0)
-          firstSpatial = sp;
+        ln.rungs++;
+        if (ln.firstSpatial == 0)
+          ln.firstSpatial = sp;
+        if (ln.firstUs == 0.0)
+          ln.firstUs = mean_us;
+        workBound[f] = mean_us >= kRaceWorkFactor * ln.firstUs;
         const double flops = convFlops(v, sp);
-        const double rate = flops * 1.0e6 / mean_us;
-        lastRate = flops / mean_us;
-        XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld -> %.3f\n",
-                     ep.providerKey.c_str(), row.c_str(),
-                     (long long)sp, (long long)sp, rate);
+        const double r = flops * 1.0e6 / mean_us;
+        ln.lastRate = flops / mean_us;
+        rate[f] = r;
+        XPUPEAK_VLOG("convolution[%s]: %lldx%lld -> %.3f (%.1f us)\n", tag, (long long)sp, (long long)sp, r,
+                     mean_us);
 
         // Climb to the plateau (kOnnxPlateauGain, one grace size).
-        if (rate > best * kOnnxPlateauGain)
+        if (r > ln.best * kOnnxPlateauGain)
         {
-          strikes = 0;
-          best = rate;
-          bestSpatial = sp;
+          ln.strikes = 0;
+          ln.best = r;
+          ln.bestSpatial = sp;
         }
         else
         {
-          if (rate > best)
+          if (r > ln.best)
           {
-            best = rate;
-            bestSpatial = sp;
+            ln.best = r;
+            ln.bestSpatial = sp;
           }
-          if (ladderDropEnds(rate, best, 4.0 * mean_us))
+          if (ladderDropEnds(r, ln.best, 4.0 * mean_us))
           {
-            XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld fell to %.0f%% of the best, and the next "
-                         "size would take ~%.0f s a pass, stopping\n",
-                         ep.providerKey.c_str(), row.c_str(), (long long)sp, (long long)sp,
-                         100.0 * rate / best, 4.0 * mean_us / 1.0e6);
-            break;
+            XPUPEAK_VLOG("convolution[%s]: %lldx%lld fell to %.0f%% of the best, and the next size would take "
+                         "~%.0f s a pass, stopping\n",
+                         tag, (long long)sp, (long long)sp, 100.0 * r / ln.best, 4.0 * mean_us / 1.0e6);
+            race.drop(second);
+            continue;
           }
-          if (++strikes >= kOnnxPlateauStrikes)
+          if (++ln.strikes >= kOnnxPlateauStrikes)
           {
-            XPUPEAK_VLOG("convolution[%s/%s]: plateau past %lldx%lld\n",
-                         ep.providerKey.c_str(), row.c_str(),
-                         (long long)bestSpatial, (long long)bestSpatial);
-            break;
+            XPUPEAK_VLOG("convolution[%s]: plateau past %lldx%lld\n", tag, (long long)ln.bestSpatial,
+                         (long long)ln.bestSpatial);
+            race.drop(second);
+            continue;
           }
         }
 
-        // Measured, not predicted.  The gate at the top of the loop
-        // extrapolates the next size's cost from this one's rate, which is
-        // blind to a provider that falls off a cliff between rungs; this one
-        // asks only whether the pass just timed took longer than a pass is
-        // allowed to, and the next feature map is four times the work.
+        // Measured, not predicted.  The gates above extrapolate the next
+        // size's cost from this one's rate, which is blind to a provider
+        // that falls off a cliff between sizes; this one asks only whether
+        // the pass just timed took longer than a pass is allowed to, and the
+        // next feature map is four times the work.
         if (per_iter_us > kMaxIterUs)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld measured %.1f s per pass, "
-                       "stopping\n",
-                       ep.providerKey.c_str(), row.c_str(),
-                       (long long)sp, (long long)sp, per_iter_us / 1.0e6);
-          break;
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld measured %.1f s per pass, stopping\n", tag, (long long)sp,
+                       (long long)sp, per_iter_us / 1.0e6);
+          race.drop(second);
+          continue;
         }
         if (runCapUs > 0.0 && per_iter_us > runCapUs)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld measured %.2f s a pass, "
-                       "past --max-time-ml-gpu (%.2f s), stopping\n",
-                       ep.providerKey.c_str(), row.c_str(), (long long)sp,
-                       (long long)sp, per_iter_us / 1.0e6, runCapUs / 1.0e6);
-          break;
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld measured %.2f s a pass, past --max-time-ml-gpu (%.2f s), "
+                       "stopping\n",
+                       tag, (long long)sp, (long long)sp, per_iter_us / 1.0e6, runCapUs / 1.0e6);
+          race.drop(second);
+          continue;
         }
-
         // A size that compiled past the cap anyway is kept, and ends the
-        // ladder.
+        // climb.
         if (sp != kMinSpatial && createUs > kOnnxMaxCreateUs)
         {
-          XPUPEAK_VLOG("convolution[%s/%s]: %lldx%lld create %.1f s > %.1f s, stopping\n",
-                       ep.providerKey.c_str(), row.c_str(),
-                       (long long)sp, (long long)sp,
-                       createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
-          break;
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld create %.1f s > %.1f s, stopping\n", tag, (long long)sp,
+                       (long long)sp, createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
+          race.drop(second);
+          continue;
         }
-        prevPrevCreateUs = prevCreateUs;
-        prevCreateUs = createUs;
+        ln.prevPrevCreateUs = ln.prevCreateUs;
+        ln.prevCreateUs = createUs;
       }
 
-      if (best > 0.0)
+      if (rate[0] > 0.0 && rate[1] > 0.0 && workBound[0] && workBound[1])
       {
-        logger::EmitOptions o;
-        o.dims = dims;
-        const std::string side = std::to_string(bestSpatial);
-        o.description = desc + "  Fastest at a " + side + "x" + side +
-                        " feature map";
-        if (!ranWider.empty())
-          o.description += ", run in " + ranWider + " (no " +
-                           std::string(dt.label) + " kernel)";
-        if (offDeviceBelow > 0 && offDeviceAbove > 0)
-          o.description += "; maps below " + std::to_string(firstSpatial) +
-                           " and from " + std::to_string(offDeviceAbove) +
-                           " square ran on another unit";
-        else if (offDeviceBelow > 0)
-          o.description += "; maps below " + std::to_string(firstSpatial) +
-                           " square ran on another unit";
-        else if (offDeviceAbove > 0)
-          o.description += "; from " + std::to_string(offDeviceAbove) +
-                           " square it ran on another unit";
-        o.description += ".";
-        test.emit(row, (float)best, o);
+        const bool open[2] = {race.runs(false), race.runs(true)};
+        race.dropTrailing(rate);
+        for (int f = 0; f < 2; f++)
+          if (open[f] && !race.runs(f == 1))
+            XPUPEAK_VLOG("convolution[%s/%s]: %s trails %s by %.2fx at %lldx%lld, out of the race\n",
+                         ep.providerKey.c_str(), row.c_str(), kShapes[f].form, kShapes[1 - f].form,
+                         rate[1 - f] / rate[f], (long long)sp, (long long)sp);
       }
-      else
+    }
+
+    const int w = lanes[1].best > lanes[0].best ? 1 : 0;
+    const ConvLane &win = lanes[w];
+    XPUPEAK_VLOG("convolution[%s/%s]: %s best %.3f at %lld, %s best %.3f at %lld\n", ep.providerKey.c_str(),
+                 row.c_str(), kShapes[0].form, lanes[0].best, (long long)lanes[0].bestSpatial, kShapes[1].form,
+                 lanes[1].best, (long long)lanes[1].bestSpatial);
+    if (rowWrong.empty() && win.best > 0.0)
+    {
+      logger::EmitOptions o;
+      o.dims = dims;
+      o.dims.set({xpupeak::Dim::Form, kShapes[w].form});
+      const std::string side = std::to_string(win.bestSpatial);
+      o.description = desc + "  Fastest as " + kShapes[w].note + ", at a " + side + "x" + side + " feature map";
+      if (!win.ranWider.empty())
+        o.description += ", run in " + win.ranWider + " (no " + std::string(dt.label) + " kernel)";
+      if (win.offDeviceBelow > 0 && win.offDeviceAbove > 0)
+        o.description += "; maps below " + std::to_string(win.firstSpatial) + " and from " +
+                         std::to_string(win.offDeviceAbove) + " square ran on another unit";
+      else if (win.offDeviceBelow > 0)
+        o.description += "; maps below " + std::to_string(win.firstSpatial) + " square ran on another unit";
+      else if (win.offDeviceAbove > 0)
+        o.description += "; from " + std::to_string(win.offDeviceAbove) + " square it ran on another unit";
+      o.description += ".";
+      test.emit(row, (float)win.best, o);
+    }
+    else
+    {
+      // The reason a row gives is a non-finite read-back's, else a run's
+      // failure over a refusal, else the first shape's.
+      std::string why = rowWrong;
+      ResultStatus status = ResultStatus::Error;
+      if (why.empty())
       {
-        test.skip(row, onnxFailureStatus(firstErr, errStatus),
-                  firstErr.empty() ? "convolution unsupported" : firstErr,
-                  desc, dims);
+        const ConvLane &l = (lanes[1].errStatus == ResultStatus::Error &&
+                             lanes[0].errStatus != ResultStatus::Error) || lanes[0].firstErr.empty()
+                                ? lanes[1]
+                                : lanes[0];
+        why = l.firstErr;
+        status = l.errStatus;
       }
+      test.skip(row, onnxFailureStatus(why, status), why.empty() ? "convolution unsupported" : why, desc,
+                dims);
     }
   }
 
