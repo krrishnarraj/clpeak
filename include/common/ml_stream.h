@@ -1,0 +1,449 @@
+#ifndef XPUPEAK_ML_STREAM_H
+#define XPUPEAK_ML_STREAM_H
+
+// The ML runtimes' main-memory read rate: the rule the ONNX Runtime, Core ML
+// and LiteRT backends share for their global-memory-bandwidth `read` row.
+//
+// The probe is each backend's (its memory_bandwidth.cpp): a matrix-vector
+// product against a resident weight, the shape of generating a token -- two
+// operations per weight, nothing large returned.  What is shared is what is
+// timed and what is reported.  The weight doubles from 64 MB to 4 GB, and each
+// rung times one run whole, as every ML rung is timed, with no floor taken
+// off.  The reading is the slope of time over bytes once it is straight:
+//
+//   S_k      64 MB << k, while the backend says the rung fits (its *HeldBytes()
+//            against memoryBudget()), its build is predicted inside the create
+//            bound, and on a GPU one run inside gpuRunCapUs()
+//   t_k      one run at S_k
+//   b_k      (S_k - S_{k-1}) / (t_k - t_{k-1}), the marginal rate
+//   plateau  the first k at which b_{k-1} and b_k, from three rungs timed in a
+//            row, agree within kMlStreamPlateauTie
+//   reading  (S_k - S_{k-2}) / (t_k - t_{k-2}), the slope over the plateau
+//
+// A cost every run pays -- a submission, a prediction's setup, the output's
+// copy -- is the same at every rung and cancels in the difference, on
+// whichever unit it was paid, where a floor graph small enough to cost
+// nothing else can land on another unit (Core ML's planner keeps one off the
+// Neural Engine) or cost as much as a rung (a 13.5 TB/s "rate" on LiteRT's
+// WebGPU).  A cache cannot inflate the reading either: a rung still partly
+// cached has the smaller time, which makes the next difference larger and
+// that marginal rate lower, and a cache that keeps a fixed part of the
+// weight across runs cancels in the difference like any fixed cost.  And the
+// plateau finds main memory without being told where it is: a 32 MB L2 is
+// behind it by 256 MB, a 96-128 MB cache by 1 GB, a phone's system cache of
+// a few MB at the first rungs.  A ladder that ends with no plateau is a skip
+// that names its last marginal rates and what ended it, never a cache's rate
+// under main memory's name.
+//
+// Bytes are the weight's at its stored width, the decode row's rule; the
+// vectors are under 0.1% of them and are not counted.
+//
+// Spellings of the probe race (MultiFormRace, form_race.h): element widths,
+// a matmul against a 1x1 convolution, Core ML's weight layouts.  Every form
+// still in the race times each rung, so each climbs a ladder of its own, and
+// the race settles on the marginal rates the forms read at the same rung.  A
+// form stops climbing at its plateau, and the row is the best plateau any
+// form reached, naming that form.
+
+#include <common/diagnostics.h>
+#include <common/form_race.h>
+#include <common/ml_ladder.h>
+#include <common/run_cancel.h>
+#include <common/run_document.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace xpupeak
+{
+
+constexpr uint64_t kMlStreamFirstBytes = 64ull << 20;   // the first rung
+constexpr int kMlStreamRungs = 7;                       // 64 MB .. 4 GB
+constexpr double kMlStreamPlateauTie = 1.10;            // two marginal rates that agree
+
+// A form that has timed nothing climbs past a refusal only this far (64, 128
+// and 256 MB).  A planner keeps small work off a unit that takes larger --
+// Core ML gives the Neural Engine a 128 MB matrix-vector product and keeps an
+// 8 MB one on the CPU -- but a unit that refused 256 MB refuses the shape,
+// and each further try is one more compile of a larger model.
+constexpr int kMlStreamRefusalRungs = 3;
+
+// Doubling the weight doubles the bytes a run streams, so one run of the next
+// rung is predicted at twice this one's -- an over-estimate by the fixed cost
+// it carries, the safe side of a bound.
+constexpr double kMlStreamRunGrowth = 2.0;
+
+inline uint64_t mlStreamRungBytes(int k)
+{
+  return kMlStreamFirstBytes << k;
+}
+
+// The next rung's build, predicted from the last two.  A rung is twice the
+// weight, half the step of a matmul ladder's doubled dimension
+// (mlPredictCreateUs, ml_ladder.h), and the same rule at half its exponent:
+// 2x until a build is past kMlCreateGrowthFloor, then the growth already
+// seen, bounded to 2-4x so one noisy pair cannot predict a runaway.
+inline double mlStreamPredictCreateUs(double prevUs, double prevPrevUs)
+{
+  double growth = 2.0;
+  if (prevPrevUs > 0.0 && prevUs > kMlCreateGrowthFloor)
+  {
+    growth = prevUs / prevPrevUs;
+    growth = growth < 2.0 ? 2.0 : (growth > 4.0 ? 4.0 : growth);
+  }
+  return prevUs * growth;
+}
+
+// What a backend's timing callback returns for one rung in one form.
+struct MlStreamTiming
+{
+  double us = -1.0;      // one run, timed as every ML rung is; <= 0 when there is none
+  double buildUs = 0.0;  // building the session, for the create bound and a tied race
+  // When there is no timing: Unsupported, the runtime declined the graph or
+  // its placement; Error, it took the graph and the run failed.  And why, in
+  // the runtime's own words.
+  ResultStatus status = ResultStatus::Unsupported;
+  std::string reason;
+};
+
+// The bounds a rung is held to besides memory, each 0 for none.
+struct MlStreamBounds
+{
+  double createUs = 0.0;  // one session's build (kMlMaxCreateUs, kOnnxMaxCreateUs)
+  double runUs = 0.0;     // one run (gpuRunCapUs())
+};
+
+// What the ladder found.  With a plateau: the reading, the form that reached
+// it, and the rungs and marginal rates that make it.  Without: the status and
+// the reason of the row's skip.
+struct MlStreamResult
+{
+  bool measured = false;
+  bool cancelled = false;   // --cancel (the GUI's Stop) ended it: nothing to file
+  size_t form = 0;
+  double bps = 0.0;
+  uint64_t fromBytes = 0;   // S_{k-2}
+  uint64_t toBytes = 0;     // S_k
+  double marginalBps[2] = {0.0, 0.0};   // b_{k-1}, b_k
+  ResultStatus status = ResultStatus::Ok;
+  std::string reason;
+};
+
+// "64 MB", "1 GB": a rung's size, in the binary units its weights fill.
+inline std::string mlStreamBytesText(uint64_t bytes)
+{
+  char buf[32];
+  if (bytes >= (1ull << 30) && bytes % (1ull << 30) == 0)
+    std::snprintf(buf, sizeof(buf), "%llu GB", (unsigned long long)(bytes >> 30));
+  else
+    std::snprintf(buf, sizeof(buf), "%llu MB", (unsigned long long)(bytes >> 20));
+  return buf;
+}
+
+// "412 GB/s", "50.1 GB/s", "1.11 TB/s".
+inline std::string mlStreamRateText(double bps)
+{
+  char buf[32];
+  const double g = bps / 1.0e9;
+  if (g >= 1000.0)
+    std::snprintf(buf, sizeof(buf), "%.2f TB/s", g / 1000.0);
+  else if (g >= 100.0)
+    std::snprintf(buf, sizeof(buf), "%.0f GB/s", g);
+  else if (g >= 10.0)
+    std::snprintf(buf, sizeof(buf), "%.1f GB/s", g);
+  else
+    std::snprintf(buf, sizeof(buf), "%.2f GB/s", g);
+  return buf;
+}
+
+// The reading's description, naming the rungs it was read between.
+inline std::string mlStreamNote(const MlStreamResult &r)
+{
+  return "Main-memory read rate of a resident weight through a matrix-vector product: the "
+         "slope of one run's time between " +
+         mlStreamBytesText(r.fromBytes) + " and " + mlStreamBytesText(r.toBytes) +
+         " of weights, where two marginal rates (" + mlStreamRateText(r.marginalBps[0]) +
+         ", " + mlStreamRateText(r.marginalBps[1]) +
+         ") agree, so a cost every run pays and any cache are left out.";
+}
+
+namespace ml_stream_detail
+{
+
+struct Ladder
+{
+  std::vector<double> us = std::vector<double>(kMlStreamRungs, -1.0);
+  std::vector<double> buildUs = std::vector<double>(kMlStreamRungs, 0.0);
+  bool climbing = true;
+  bool timed = false;       // some rung was timed
+  int plateau = -1;         // k of the plateau
+  std::string ended;        // what ended the ladder, with no plateau
+  ResultStatus failStatus = ResultStatus::Unsupported;
+  std::string failReason;   // the latest refusal, for a ladder that timed nothing
+};
+
+inline double marginal(const Ladder &l, int k)
+{
+  if (k < 1 || l.us[k] <= 0.0 || l.us[k - 1] <= 0.0 || l.us[k] <= l.us[k - 1])
+    return 0.0;
+  return (double)(mlStreamRungBytes(k) - mlStreamRungBytes(k - 1)) /
+         ((l.us[k] - l.us[k - 1]) * 1.0e-6);
+}
+
+inline bool agree(double a, double b)
+{
+  if (a <= 0.0 || b <= 0.0)
+    return false;
+  return (a > b ? a / b : b / a) <= kMlStreamPlateauTie;
+}
+
+// "the last marginal rates were 412 GB/s (256 MB to 512 MB) and 520 GB/s
+// (512 MB to 1 GB)", or as many as there were.
+inline std::string lastRates(const Ladder &l)
+{
+  int k = kMlStreamRungs - 1;
+  while (k >= 0 && l.us[k] <= 0.0)
+    k--;
+  std::vector<int> ks;
+  for (int j = k; j >= 1 && ks.size() < 2 && l.us[j - 1] > 0.0; j--)
+    ks.insert(ks.begin(), j);
+  auto one = [&](int j) {
+    const double b = marginal(l, j);
+    return (b > 0.0 ? mlStreamRateText(b) : std::string("no rise in time")) + " (" +
+           mlStreamBytesText(mlStreamRungBytes(j - 1)) + " to " +
+           mlStreamBytesText(mlStreamRungBytes(j)) + ")";
+  };
+  if (ks.empty())
+    return "no marginal rate (" + mlStreamBytesText(mlStreamRungBytes(k < 0 ? 0 : k)) +
+           " alone was timed)";
+  if (ks.size() == 1)
+    return "one marginal rate, " + one(ks[0]);
+  return "the last marginal rates were " + one(ks[0]) + " and " + one(ks[1]);
+}
+
+// "2.4 s", "180 ms".
+inline std::string seconds(double us)
+{
+  char buf[32];
+  if (us >= 1.0e6)
+    std::snprintf(buf, sizeof(buf), "%.1f s", us * 1.0e-6);
+  else
+    std::snprintf(buf, sizeof(buf), "%.0f ms", us * 1.0e-3);
+  return buf;
+}
+
+} // namespace ml_stream_detail
+
+// Climb the ladder in every form and report the best plateau.
+//
+//   forms   the spellings' names, as the row's `form` will say them; one is
+//           a ladder with nothing to race
+//   bounds  the create and run bounds
+//   time    MlStreamTiming(uint64_t bytes, size_t form): build the probe with
+//           `bytes` of weights in `form`, prove where it runs, and time one run
+//   fits    std::string(uint64_t bytes, size_t form): empty when the rung fits
+//           the memory budget, else why not, which ends that form's ladder
+//   tag     the device, for --verbose
+template <class Time, class Fits>
+MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlStreamBounds &bounds,
+                               Time &&time, Fits &&fits, const char *tag)
+{
+  using namespace ml_stream_detail;
+  MlStreamResult res;
+  const size_t n = forms.size();
+  std::vector<Ladder> lad(n);
+  MultiFormRace race(n);
+
+  for (int k = 0; k < kMlStreamRungs; k++)
+  {
+    if (cancelRequested())
+    {
+      res.cancelled = true;
+      return res;
+    }
+    const uint64_t bytes = mlStreamRungBytes(k);
+    const std::string at = mlStreamBytesText(bytes);
+    std::vector<double> rate(n, 0.0), build(n, 0.0);
+    bool anyClimbing = false;
+    for (size_t f = 0; f < n; f++)
+    {
+      Ladder &l = lad[f];
+      if (!l.climbing || !race.runs(f))
+        continue;
+      auto end = [&](const std::string &why) {
+        l.climbing = false;
+        l.ended = why;
+        XPUPEAK_VLOG("memory-bandwidth[%s]: %s ends: %s\n", tag, forms[f].c_str(), why.c_str());
+      };
+      const std::string tooBig = fits(bytes, f);
+      if (!tooBig.empty())
+      {
+        end("the ladder ended at " + at + ": " + tooBig);
+        continue;
+      }
+      if (k > 0 && l.us[k - 1] > 0.0)
+      {
+        const double runUs = l.us[k - 1] * kMlStreamRunGrowth;
+        if (bounds.runUs > 0.0 && runUs > bounds.runUs)
+        {
+          end("the ladder ended at " + at + ": one run is predicted at " + seconds(runUs) +
+              ", past the " + seconds(bounds.runUs) + " bound on one GPU run");
+          continue;
+        }
+        const double createUs = mlStreamPredictCreateUs(l.buildUs[k - 1], k > 1 ? l.buildUs[k - 2] : 0.0);
+        if (bounds.createUs > 0.0 && createUs > bounds.createUs)
+        {
+          end("the ladder ended at " + at + ": its build is predicted at " + seconds(createUs) +
+              ", past the " + seconds(bounds.createUs) + " bound");
+          continue;
+        }
+      }
+
+      anyClimbing = true;
+      const MlStreamTiming m = time(bytes, f);
+      if (m.us <= 0.0)
+      {
+        const std::string why = m.reason.empty() ? std::string("the run failed") : m.reason;
+        XPUPEAK_VLOG("memory-bandwidth[%s]: %s %s: %s\n", tag, forms[f].c_str(), at.c_str(), why.c_str());
+        // A planner that keeps small work off a unit is not a unit that
+        // cannot take it: below its first timed rung a refusal is climbed
+        // past (include/common/AGENTS.md, ML runtimes), as far as
+        // kMlStreamRefusalRungs.  Past it, or for a run that failed, the
+        // ladder ends.
+        if (!l.timed)
+        {
+          l.failStatus = m.status;
+          l.failReason = why;
+          if (m.status == ResultStatus::Unsupported && k + 1 < kMlStreamRefusalRungs)
+            continue;
+        }
+        end("the ladder ended at " + at + ": " + why);
+        continue;
+      }
+      l.timed = true;
+      l.us[k] = m.us;
+      l.buildUs[k] = m.buildUs;
+      const double b = marginal(l, k);
+      XPUPEAK_VLOG("memory-bandwidth[%s]: %s %s: %.1f us a run, build %.2f s, marginal %s\n", tag,
+                   forms[f].c_str(), at.c_str(), m.us, m.buildUs * 1.0e-6,
+                   b > 0.0 ? mlStreamRateText(b).c_str() : "-");
+      if (b > 0.0)
+      {
+        rate[f] = b;
+        build[f] = m.buildUs;
+      }
+      if (k >= 2 && agree(marginal(l, k - 1), b))
+      {
+        l.plateau = k;
+        l.climbing = false;
+        XPUPEAK_VLOG("memory-bandwidth[%s]: %s plateau %s to %s\n", tag, forms[f].c_str(),
+                     mlStreamBytesText(mlStreamRungBytes(k - 2)).c_str(), at.c_str());
+        continue;
+      }
+      // A rung timed past a bound keeps its reading and ends the ladder.
+      if (bounds.runUs > 0.0 && m.us > bounds.runUs)
+        end("the ladder ended after " + at + ", whose run took " + seconds(m.us) + ", past the " +
+            seconds(bounds.runUs) + " bound on one GPU run");
+      else if (bounds.createUs > 0.0 && m.buildUs > bounds.createUs)
+        end("the ladder ended after " + at + ", whose build took " + seconds(m.buildUs) +
+            ", past the " + seconds(bounds.createUs) + " bound");
+    }
+    if (!anyClimbing)
+      break;
+
+    std::vector<bool> wasOpen(n);
+    for (size_t f = 0; f < n; f++)
+      wasOpen[f] = race.runs(f);
+    race.settle(rate, build);
+    for (size_t f = 0; f < n; f++)
+      if (wasOpen[f] && !race.runs(f))
+        XPUPEAK_VLOG("memory-bandwidth[%s]: the race drops %s at %s\n", tag, forms[f].c_str(), at.c_str());
+  }
+  for (Ladder &l : lad)
+    if (l.climbing && l.plateau < 0 && l.ended.empty())
+      l.ended = "the ladder ended at its last rung, " +
+                mlStreamBytesText(mlStreamRungBytes(kMlStreamRungs - 1));
+
+  // The best plateau any form reached.
+  for (size_t f = 0; f < n; f++)
+  {
+    const Ladder &l = lad[f];
+    if (l.plateau < 0)
+      continue;
+    const int k = l.plateau;
+    const double bps = (double)(mlStreamRungBytes(k) - mlStreamRungBytes(k - 2)) /
+                       ((l.us[k] - l.us[k - 2]) * 1.0e-6);
+    if (res.measured && bps <= res.bps)
+      continue;
+    res.measured = true;
+    res.form = f;
+    res.bps = bps;
+    res.fromBytes = mlStreamRungBytes(k - 2);
+    res.toBytes = mlStreamRungBytes(k);
+    res.marginalBps[0] = marginal(l, k - 1);
+    res.marginalBps[1] = marginal(l, k);
+  }
+  if (res.measured)
+  {
+    XPUPEAK_VLOG("memory-bandwidth[%s]: %s reads %s\n", tag, forms[res.form].c_str(),
+                 mlStreamRateText(res.bps).c_str());
+    return res;
+  }
+
+  // No plateau.  A form that timed something says what its ladder read and
+  // what ended it; one that timed nothing gives the runtime's words.  Forms
+  // the race dropped lost to one still in it, and are not mentioned.
+  // When every form was refused for the same reason it is given once.
+  std::string timedWhy;
+  std::vector<std::pair<std::string, std::string>> refusals;   // form, reason
+  bool anyError = false;
+  for (size_t f = 0; f < n; f++)
+  {
+    const Ladder &l = lad[f];
+    if (l.timed && !race.runs(f))
+      continue;
+    if (l.timed)
+      timedWhy += (timedWhy.empty() ? "" : "; ") + (n > 1 ? forms[f] + ": " : std::string()) +
+                  lastRates(l) + ", and " + l.ended;
+    else
+    {
+      anyError = anyError || l.failStatus == ResultStatus::Error;
+      // A ladder the memory budget ended before its first rung has no
+      // refusal of its own: what ended it is the reason.
+      refusals.emplace_back(forms[f], l.failReason.empty() ? l.ended : l.failReason);
+    }
+  }
+  if (!timedWhy.empty())
+  {
+    res.status = ResultStatus::Unsupported;
+    res.reason = "no main-memory plateau: " + timedWhy;
+  }
+  else
+  {
+    bool same = true;
+    for (const auto &r : refusals)
+      same = same && r.second == refusals.front().second;
+    std::string why;
+    for (const auto &r : refusals)
+    {
+      if (same)
+      {
+        why = r.second;
+        break;
+      }
+      why += (why.empty() ? "" : "; ") + r.first + ": " + r.second;
+    }
+    res.status = anyError ? ResultStatus::Error : ResultStatus::Unsupported;
+    res.reason = why.empty() ? std::string("no rung could be built") : why;
+  }
+  XPUPEAK_VLOG("memory-bandwidth[%s]: %s\n", tag, res.reason.c_str());
+  return res;
+}
+
+} // namespace xpupeak
+
+#endif // XPUPEAK_ML_STREAM_H
