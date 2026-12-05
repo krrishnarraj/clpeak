@@ -32,12 +32,14 @@
 // the same HTP then read 35 TOPS int8 and 10.2 TFLOPS fp16, from 29.4 and
 // 9.05.
 //
-// One test, `gemm`: the same chained model on whichever formats the
+// One test, `gemm`: the same chained model in every arithmetic type the
 // provider accepts, the int8 one raced with its layers spelled as 1x1
 // convolutions (kIntVariants says why).  The int8 QDQ reading is measured
 // in ops rather than flops and carries that unit itself.  int8 is
 // the dtype most NPUs are actually built for, so an NPU whose only measured
-// readings are the int8 ones is the expected shape, not a gap.
+// readings are the int8 ones is the expected shape, not a gap.  The
+// weight-only formats have no row here (gemm_setup.h): their arithmetic is
+// fp16's, and where their bytes matter is the transformer block's decode.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -1128,13 +1130,10 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
     // The view the product is reduced in, raced once per provider for the
     // dtype the reduction sees (onnxGemmReduceView): the quantized forms and
-    // NVFP4 reduce a dequantized fp32 product, the weight-only rows an fp16
-    // one, and a plain row its own type unless the probe had to cast it.  A
-    // convolution row reduces its 4-D product in no view at all.
-    const int reducedDtype = (v.nvfp4 || v.qdq || pr.reduceInFloat)
-                                 ? ONNX_DT_FLOAT
-                             : (v.blockSize > 0) ? ONNX_DT_FLOAT16
-                                                 : v.dtype;
+    // NVFP4 reduce a dequantized fp32 product, and a plain row its own type
+    // unless the probe had to cast it.  A convolution row reduces its 4-D
+    // product in no view at all.
+    const int reducedDtype = (v.nvfp4 || v.qdq || pr.reduceInFloat) ? ONNX_DT_FLOAT : v.dtype;
     OnnxReduceView view =
         v.conv1x1 ? (onnxPrefersRank4Reduce(rt, ep) ? OnnxReduceView::Rank4
                                                     : OnnxReduceView::Rows)
@@ -1216,7 +1215,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   for (size_t i = 0; i < kFpVariantCount; i++)
   {
     if (xpupeak::cancelRequested()) break;
-    write(measure(kFpVariants[i]));
+    if (!isWeightOnly(kFpVariants[i]))
+      write(measure(kFpVariants[i]));
   }
   // The int8 chain as MatMul layers and as 1x1 convolutions, each over its
   // whole ladder, and the faster reported with what the other read; neither
@@ -1242,6 +1242,10 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                                                   : "  As MatMuls") +
                               " it read " + std::to_string(less) + "% less.";
       }
+    // The format's accuracy row reads the spelling that won
+    // (numeric_error.cpp); the first spelling's label is the format's.
+    if (best.status == ResultStatus::Ok)
+      noteRaceWinner(this, ep, kIntVariants[0].label, kIntVariants[win].label);
     write(best);
   }
 

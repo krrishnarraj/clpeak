@@ -32,11 +32,14 @@
 #include <common/reading_id.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -52,6 +55,9 @@ struct Variant
   const char *note;
 };
 
+// One row per format a rate row reports: gemm's data types, then the
+// transformer block's stored widths.  fp8_weight, the same bytes as
+// int8_weight, has its check (answerCheck) and no row.
 const Variant kVariants[] = {
     {LitertFormat::Fp32, "Full 32-bit precision: hundreds of ppm would mean a narrower type was used."},
     {LitertFormat::Fp16,
@@ -69,9 +75,11 @@ const Variant kVariants[] = {
     {LitertFormat::Int4Weight,
      "4-bit weights in blocks of 32 against float activations, counting the activations' rounding where "
      "the kernel quantizes them."},
-    {LitertFormat::Fp8Weight,
-     "8-bit float (E4M3) weights, one scale per output column, against float activations."},
 };
+
+// (run, accelerator, format) -> the form the format's gemm race won
+// (litertNoteRaceWinner): what its accuracy row reads.
+std::map<std::tuple<const void *, int, int>, LitertForm> g_raceWinners;
 
 // How this backend's answer checks name things (include/common/answer_check.h).
 const xpupeak::AnswerWords kWords = {"this accelerator's", "numeric-error", "the host's reference",
@@ -228,6 +236,21 @@ std::string wrongRowReason(const LitertPeak::AnswerCheck &c)
   return xpupeak::wrongAnswerRowReason(c, kWords, kRowConsequence);
 }
 
+// What sets form `a` apart from form `from`, in a note's words: "as a 1x1
+// convolution with 8-bit kernels".
+std::string formDiff(const LitertForm &a, const LitertForm &from)
+{
+  std::string s;
+  auto add = [&](const char *w) { s += std::string(s.empty() ? "" : " ") + w; };
+  if (a.conv1x1 != from.conv1x1)
+    add(a.conv1x1 ? "as a 1x1 convolution" : "as FULLY_CONNECTED");
+  if (a.gpuInt8Kernels != from.gpuInt8Kernels)
+    add(a.gpuInt8Kernels ? "with 8-bit kernels" : "without 8-bit kernels");
+  if (a.gpuIrModel != from.gpuIrModel)
+    add(a.gpuIrModel ? "through the IrModel pipeline" : "through the GraphFloat32 pipeline");
+  return s;
+}
+
 // A form, in the words a reason or a note gives it after the format's label.
 std::string formWords(const LitertForm &form)
 {
@@ -244,6 +267,15 @@ std::string formWords(const LitertForm &form)
 }
 
 } // namespace
+
+// Declared where it is called, in gemm.cpp.
+void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
+                          const LitertForm &form);
+void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
+                          const LitertForm &form)
+{
+  g_raceWinners[std::make_tuple(peak, (int)dev.accel, (int)f)] = form;
+}
 
 const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, const litert_device_info_t &dev,
                                                        LitertFormat f, const LitertForm &form)
@@ -520,11 +552,18 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
     const LitertPlan plan = litertPlanFor(v.f, dev.accel);
     // The gemm row's coordinates and id: the format this accuracy is the
     // price of.
-    const Dims dims = litertFormatDims(v.f, plan);
+    Dims dims = litertFormatDims(v.f, plan);
     const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
-    // The row reads FULLY_CONNECTED with the GPU's 8-bit kernels disallowed,
-    // in the inputs and outputs the format answers right with (resolveIo).
-    const LitertForm form = resolveIo(rt, dev, v.f, LitertForm());
+    // The row reads the form the format's rate row raced fastest in this
+    // run (gemm.cpp), or with no race to go by, FULLY_CONNECTED with the
+    // GPU's 8-bit kernels disallowed -- either in the inputs and outputs the
+    // format answers right with (resolveIo).
+    LitertForm asked;
+    auto won = g_raceWinners.find(std::make_tuple((const void *)this, (int)dev.accel, (int)v.f));
+    if (won != g_raceWinners.end())
+      asked = won->second;
+    asked.floatIo = false;
+    const LitertForm form = resolveIo(rt, dev, v.f, asked);
     const AnswerCheck &c = answerCheck(rt, dev, v.f, form);
     std::string note = v.note;
     if (c.ppm < 0.0 && !c.wrong())
@@ -532,41 +571,60 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
       test.skip(id, c.status, c.error, note, dims);
       continue;
     }
-    // One sentence after the format's: an integer format the accelerator
+    // Where gemm races int8's layer spelling, the one read, in the words
+    // gemm's row gives the winner.
+    if (v.f == LitertFormat::Int8Qdq)
+      dims.set({xpupeak::Dim::Form, form.conv1x1 ? "conv1x1" : "matmul"});
+    // One sentence after the format's: the form read where gemm's race
+    // picked another than the first; an integer format the accelerator
     // answered only with float inputs and outputs, and what its own int8 or
     // int16 ones gave; then the other forms the rate rows race -- int8's
     // layers as 1x1 convolutions (gemm.cpp), and on the GPU its 8-bit
     // kernels and its IrModel pipeline.
-    std::string extra;
+    auto same = [](const LitertForm &a, const LitertForm &b) {
+      return a.conv1x1 == b.conv1x1 && a.gpuInt8Kernels == b.gpuInt8Kernels && a.gpuIrModel == b.gpuIrModel;
+    };
+    std::vector<std::string> parts;
+    if (won != g_raceWinners.end() && !same(form, LitertForm()))
+      parts.push_back(formDiff(form, LitertForm()) + ", the form gemm ran fastest");
     if (form.floatIo)
     {
       LitertForm own = form;
       own.floatIo = false;
-      extra = "Float inputs and outputs, as " +
-              std::string(plan.act == xpupeak_tflite::TfType::I16 ? "int16" : "int8") + " ones gave " +
-              reading(v.f, own);
+      parts.push_back("float inputs and outputs, as " +
+                      std::string(plan.act == xpupeak_tflite::TfType::I16 ? "int16" : "int8") + " ones gave " +
+                      reading(v.f, own));
     }
     const bool conv = v.f == LitertFormat::Int8Qdq;
-    std::vector<std::pair<std::string, std::string>> alts;   // (reading, how)
+    std::vector<LitertForm> others = {LitertForm()};
     if (conv)
-      alts.push_back({reading(v.f, resolveIo(rt, dev, v.f, LitertForm{true, false, false})), "as a 1x1 convolution"});
+      others.push_back(LitertForm{true, false, false});
     if (plan.gpuInt8KernelChoice)
-      alts.push_back({reading(v.f, resolveIo(rt, dev, v.f, LitertForm{false, true, false})),
-                      "with 8-bit kernels"});
+      others.push_back(LitertForm{false, true, false});
     if (conv && plan.gpuInt8KernelChoice)
-      alts.push_back({reading(v.f, resolveIo(rt, dev, v.f, LitertForm{true, true, false})), "both ways"});
+      others.push_back(LitertForm{true, true, false});
     if (plan.gpuPipelineChoice)
-      alts.push_back({reading(v.f, resolveIo(rt, dev, v.f, LitertForm{false, false, false, true})),
-                      "through the IrModel pipeline"});
+      others.push_back(LitertForm{false, false, false, true});
+    std::vector<std::pair<std::string, std::string>> alts;   // (reading, how)
+    for (const LitertForm &o : others)
+      if (!same(o, form))
+        alts.push_back({reading(v.f, resolveIo(rt, dev, v.f, o)), formDiff(o, form)});
     if (!alts.empty())
     {
-      extra += extra.empty() ? "Other forms gave " : "; other forms gave ";
+      std::string gave = "other forms gave ";
       for (size_t i = 0; i < alts.size(); i++)
-        extra += std::string(i == 0 ? "" : (i + 1 == alts.size() ? " and " : ", ")) + alts[i].first + " " +
-                 alts[i].second;
+        gave += std::string(i == 0 ? "" : (i + 1 == alts.size() ? " and " : ", ")) + alts[i].first + " " +
+                alts[i].second;
+      parts.push_back(gave);
     }
-    if (!extra.empty())
+    if (!parts.empty())
+    {
+      std::string extra;
+      for (size_t i = 0; i < parts.size(); i++)
+        extra += (i == 0 ? "" : "; ") + parts[i];
+      extra[0] = (char)std::toupper((unsigned char)extra[0]);
       note += "  " + extra + ".";
+    }
     // A wrong answer is no precision figure: the row is an Error carrying
     // it, beside the rate rows it withheld.
     if (c.wrong())

@@ -23,14 +23,15 @@
 // accelerator up to 8% more in fp32 and the same elsewhere, where a single
 // multiply already ran near the GPU's peak.
 //
-// One test, `gemm`: the same chain in every format a LiteRT model
-// ships in.  Each accelerator runs a format as it can and the
+// One test, `gemm`: the same chain in every arithmetic type a LiteRT model
+// computes in -- fp32, fp16 (and on the GPU fp16 with fp32 accumulation),
+// bf16, int8 and int16x8.  Each accelerator runs a format as it can and the
 // row says which kernel that was: XNNPACK names its GEMM by the types it
-// packed ("Fully Connected (NC, QD8, F32, QB4W)" is 4-bit weights against
-// dynamically quantized int8 activations), the GPU accelerator names the
-// shader ("convolution1x1(conv_wave_matrix)" is a simdgroup-matrix kernel).
-// A weight-only row whose kernel multiplies int8 that way counts ops, not
-// flops (litertRateUnit).
+// packed, the GPU accelerator names the shader
+// ("convolution1x1(conv_wave_matrix)" is a simdgroup-matrix kernel).
+// The weight-only formats have no row: a compute-bound chain spends its
+// time on the multiply whatever the weights are stored in, and where their
+// bytes matter is the transformer block's decode, which measures them.
 //
 // The int8 row races two spellings of its layers (xpupeak::MultiFormRace):
 // FULLY_CONNECTED, and a 1x1 CONV_2D over a grid of as many positions as
@@ -40,9 +41,8 @@
 // the convolutions at 38 TOPS against 35, ONNX Runtime 1.24.4's built-in
 // QNN at 36 against 5, and TensorRT at 142 against 135, while fp16 lost or
 // tied on every provider tried -- so only int8 races.  On a GPU the int8
-// rows (int8_qdq, and int8_weight, which the kernels were written for) also
-// race the accelerator's 8-bit FULLY_CONNECTED and convolution kernels,
-// which it uses only when allowed: allowed, a Pixel 7a's Mali ran the
+// row also races the accelerator's 8-bit FULLY_CONNECTED and convolution
+// kernels, which it uses only when allowed: allowed, a Pixel 7a's Mali ran the
 // int8_qdq chain at 1.24 TOPS against 702 GOPS, as int8 multiplies
 // (`convolution_int8(conv_generic)`) rather than a float kernel between
 // quantize and dequantize passes, and the Metal accelerator has none.  So
@@ -143,10 +143,6 @@ const Variant kVariants[] = {
     {LitertFormat::Bf16, "bfloat16 weights and arithmetic."},
     {LitertFormat::Int8Qdq, "Full-integer int8: 8-bit activations and weights."},
     {LitertFormat::Int16x8, "Full-integer int16x8: 16-bit activations over 8-bit weights."},
-    {LitertFormat::Int8Weight, "8-bit weights, one scale per output column, against float activations."},
-    {LitertFormat::Int4Weight, "4-bit weights in blocks of 32 against float activations."},
-    {LitertFormat::Fp8Weight,
-     "8-bit float (E4M3) weights, one scale per output column, against float activations."},
 };
 
 // The forms a format's chain is raced in on this accelerator (LitertForm):
@@ -225,6 +221,11 @@ std::string winnerWords(const std::vector<LitertForm> &forms, const LitertPlan &
 
 } // namespace
 
+// The form a format's race won on this run's device, which its accuracy row
+// reads; defined beside that row, in numeric_error.cpp.
+void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
+                          const LitertForm &form);
+
 int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg)
 {
   // The longest one run may be predicted to take: on a GPU, --max-time-ml-gpu
@@ -232,11 +233,11 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
 
   logger::TestSpec testSpec{"flops",
-      "Matrix-multiply rate on this accelerator, one model format per row: "
+      "Matrix-multiply rate on this accelerator, one data type per row: "
       "sixteen chained square matmuls in one dispatch, swept over layer width "
       "and reported at its best.  Each row names the kernel that ran, and a "
       "format LiteRT hands back to the CPU reports unsupported.",
-      TestShape::Heterogeneous, "model format"};
+      TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
   // 3.0.0 timed one multiply per dispatch (the header says what moved).
   testSpec.revision = 2;
@@ -640,8 +641,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
     const Lane &win = lanes[w];
     if (wrongRow.empty() && win.best > 0.0)
     {
-      // In the unit litertRateUnit gives the format and the winner's kernel:
-      // a weight-only one's in ops where it multiplied int8.
+      // In the unit litertRateUnit gives the format and the winner's kernel.
       o.unit = std::strcmp(litertRateUnit(plan, win.kernel, dev.accel), "ops") == 0 ? "ops" : "";
       const std::string winner = raced ? winnerWords(forms, plan, w) : std::string();
       o.description += "  Fastest at " + std::to_string(win.bestDim) + "-wide layers" + winner;
@@ -657,6 +657,9 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       // backend's words for its two int8 rows.
       if (forms.front().conv1x1 != forms.back().conv1x1)
         o.dims.set({xpupeak::Dim::Form, forms[w].conv1x1 ? "conv1x1" : "matmul"});
+      // The format's accuracy row reads the form that won (numeric_error.cpp).
+      if (raced)
+        litertNoteRaceWinner(this, dev, v.f, forms[w]);
       test.emit(id, (float)win.best, o);
     }
     else

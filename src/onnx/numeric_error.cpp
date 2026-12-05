@@ -27,10 +27,12 @@
 //
 // Every measurement here is also the answer check the rate rows ask before
 // they publish (OnnxPeak::answerCheck, include/common/answer_check.h): one
-// per gemm row -- nvfp4's with no accuracy row of its own -- and one per
-// convolution precision, the product written as a 1x1 convolution.  A wrong
-// answer withholds the rate rows and files this row as an Error carrying its
-// figure.
+// per gemm format and spelling -- nvfp4's with no accuracy row of its own --
+// one per weight format the transformer block stores, and one per
+// convolution precision, the product written as a 1x1 convolution.  A
+// format gemm races in two spellings has one row, reading the winner's
+// check.  A wrong answer withholds the rate rows and files this row as an
+// Error carrying its figure.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -40,8 +42,10 @@
 
 #include <common/reading_id.h>
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -80,59 +84,66 @@ struct Variant
   // The gemm probe entry that says whether the provider runs the format:
   // the gemm row's own, or the convolution checks' precision.
   const char *probe;
-  // The row's description; null for a check with no row of its own.
+  // The row the check is read under: its own label for a row of its own,
+  // its format's where it is one spelling of a format gemm races, null for
+  // a check with no row.
+  const char *row;
+  // The row's description, on the row's own entry.
   const char *note;
 };
 
+// One row per format a rate row reports: gemm's data types, then the
+// transformer block's stored widths.
 const Variant kVariants[] = {
-  {"fp32", ONNX_DT_FLOAT, Kind::Plain, false, "fp32",
+  {"fp32", ONNX_DT_FLOAT, Kind::Plain, false, "fp32", "fp32",
    "fp32 against fp32, so near zero; well above single digits means the "
    "provider quietly computes it narrower."},
-  {"fp16", ONNX_DT_FLOAT16, Kind::Plain, false, "fp16",
+  {"fp16", ONNX_DT_FLOAT16, Kind::Plain, false, "fp16", "fp16",
    "fp16 operands and answer.  A provider that also keeps the running total "
    "at 16 bits adds error of its own."},
-  {"bf16", ONNX_DT_BFLOAT16, Kind::Plain, false, "bf16",
+  {"bf16", ONNX_DT_BFLOAT16, Kind::Plain, false, "bf16", "bf16",
    "bfloat16 operands and answer: three fewer mantissa bits than fp16, so a "
    "larger error on in-range values like these."},
-  {"fp8_e4m3", ONNX_DT_FLOAT8E4M3FN, Kind::Qdq, false, "fp8_e4m3",
+  {"fp8_e4m3", ONNX_DT_FLOAT8E4M3FN, Kind::Qdq, false, "fp8_e4m3", "fp8_e4m3",
    "fp8 e4m3, quantized in and out.  Uniform values like these favour int8, "
    "since they never use the range float8 spends its bits on."},
-  {"fp8_e5m2", ONNX_DT_FLOAT8E5M2, Kind::Qdq, false, "fp8_e5m2",
+  {"fp8_e5m2", ONNX_DT_FLOAT8E5M2, Kind::Qdq, false, "fp8_e5m2", "fp8_e5m2",
    "fp8 e5m2, quantized in and out: one fewer mantissa bit than e4m3, so "
    "about twice its error."},
-  {"fp4_e2m1", ONNX_DT_FLOAT4E2M1, Kind::Qdq, false, "fp4_e2m1",
+  {"fp4_e2m1", ONNX_DT_FLOAT4E2M1, Kind::Qdq, false, "fp4_e2m1", "fp4_e2m1",
    "fp4 e2m1, quantized in and out: two fewer mantissa bits than e4m3, so "
    "roughly four times its error."},
   // No row: keeping NVFP4's answer in four bits needs a blocked
   // QuantizeLinear, which segfaults TensorRT (NOTES.md), and
   // without it the figure would read as though four bits cost nothing.  The
   // check reads the product whole, which is all a check needs.
-  {"nvfp4", ONNX_DT_FLOAT4E2M1, Kind::Nvfp4, false, "nvfp4", nullptr},
+  {"nvfp4", ONNX_DT_FLOAT4E2M1, Kind::Nvfp4, false, "nvfp4", nullptr, nullptr},
+  // gemm races the int8 chain as MatMuls and as 1x1 convolutions and
+  // reports the faster (gemm_setup.cpp, kIntVariants), so the format has one
+  // row, which reads the spelling that won.
+  {"int8_qdq", ONNX_DT_INT8, Kind::Qdq, false, "int8_qdq", "int8_qdq",
+   "Full-integer int8: 8-bit activations and weights, the answer kept in 8 "
+   "bits."},
+  {"int8_qdq_conv1x1", ONNX_DT_INT8, Kind::Qdq, true, "int8_qdq_conv1x1", "int8_qdq", nullptr},
   // Weight-only: the reference takes the same codes at their exact scaled
   // values, so what is left is the kernel's cost, which no rate row shows.
-  {"fp4_weight", ONNX_DT_FLOAT4E2M1, Kind::WeightOnly, false, "fp4_weight",
-   "4-bit float weights in blocks of 32 against 16-bit activations.  Near "
-   "the fp16 row means a 16-bit multiply; far above it, activations "
-   "quantized to integers."},
-  {"int4_weight", ONNX_DT_INT4, Kind::WeightOnly, false, "int4_weight",
-   "4-bit integer weights in blocks of 32 against 16-bit activations.  Near "
-   "the fp16 row means a 16-bit multiply; far above it, activations "
-   "quantized to integers."},
-  {"int8_weight", ONNX_DT_INT8, Kind::WeightOnly, false, "int8_weight",
+  // gemm has no weight-only rows (gemm_setup.h); these are the block's.
+  {"int8_weight", ONNX_DT_INT8, Kind::WeightOnly, false, "int8_weight", "int8_weight",
    "8-bit integer weights in blocks of 32 against 16-bit activations.  Near "
    "the fp16 row means a 16-bit multiply; far above it, activations "
    "quantized to integers."},
-  {"int8_qdq", ONNX_DT_INT8, Kind::Qdq, false, "int8_qdq",
-   "Full-integer int8: 8-bit activations and weights, the answer kept in 8 "
-   "bits."},
-  {"int8_qdq_conv1x1", ONNX_DT_INT8, Kind::Qdq, true, "int8_qdq_conv1x1",
-   "The int8 row's product as a quantized 1x1 convolution, the answer kept "
-   "in 8 bits."},
+  {"int4_weight", ONNX_DT_INT4, Kind::WeightOnly, false, "int4_weight", "int4_weight",
+   "4-bit integer weights in blocks of 32 against 16-bit activations.  Near "
+   "the fp16 row means a 16-bit multiply; far above it, activations "
+   "quantized to integers."},
+  // No row: fp4_weight stores the bytes int4_weight does, so it adds no
+  // measurement of its own; the check stays while the block still asks it.
+  {"fp4_weight", ONNX_DT_FLOAT4E2M1, Kind::WeightOnly, false, "fp4_weight", nullptr, nullptr},
   // The convolution rows' checks (conv.cpp): each precision's product as a
   // 1x1 convolution, the conv1x1 row's operator and the nearest one to the
   // other shapes'.
-  {"fp32_conv1x1", ONNX_DT_FLOAT, Kind::Plain, true, "fp32", nullptr},
-  {"fp16_conv1x1", ONNX_DT_FLOAT16, Kind::Plain, true, "fp16", nullptr},
+  {"fp32_conv1x1", ONNX_DT_FLOAT, Kind::Plain, true, "fp32", nullptr, nullptr},
+  {"fp16_conv1x1", ONNX_DT_FLOAT16, Kind::Plain, true, "fp16", nullptr, nullptr},
 };
 
 const Variant *findVariant(const std::string &label)
@@ -143,11 +154,17 @@ const Variant *findVariant(const std::string &label)
   return nullptr;
 }
 
+// Whether `v` is the entry a row of its own is written from.
+bool ownRow(const Variant &v)
+{
+  return v.row && std::strcmp(v.row, v.label) == 0;
+}
+
 // What a rate row's reason calls the format a check stands for.
 std::string whatOf(const Variant &v)
 {
-  if (!v.note && v.conv1x1)
-    return std::string(v.probe) + " written as a 1x1 convolution";
+  if (v.conv1x1)
+    return std::string(v.row ? v.row : v.probe) + " written as a 1x1 convolution";
   return v.label;
 }
 
@@ -590,8 +607,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
     }
     if (v.dtype == ONNX_DT_INT8)
       // Which scheme fused, for the row description.
-      c.note = (aDtype == ONNX_DT_UINT8) ? "  Measured with unsigned activations."
-                                         : "  Measured with signed activations.";
+      c.note = (aDtype == ONNX_DT_UINT8) ? "unsigned activations" : "signed activations";
     // The quantized path returns fp32 already dequantized.
     got.resize((size_t)kDim * kDim);
     std::memcpy(got.data(), raw.data(), got.size() * sizeof(float));
@@ -764,16 +780,52 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
   for (const Variant &v : kVariants)
   {
-    if (!v.note)
-      continue;   // a check the rate rows ask, with no row of its own
+    if (!ownRow(v))
+      continue;   // a check with no row, or a spelling its format's row reads
     if (xpupeak::cancelRequested())
       break;
 
+    // The spelling the row reads, where gemm races two: the winner this
+    // run's gemm recorded, or with no race to go by -- gemm not run, or
+    // every spelling refused -- the first that gemm did not catch folding
+    // and that answers right, then the first that answered at all.
+    const Variant *read = &v;
+    std::vector<const Variant *> spellings;
+    for (const Variant &s : kVariants)
+      if (s.row && std::strcmp(s.row, v.label) == 0)
+        spellings.push_back(&s);
+    bool won = false;
+    if (spellings.size() > 1)
+    {
+      if (const Variant *w = findVariant(onnxgemm::raceWinner(this, ep, v.label)))
+      {
+        read = w;
+        won = true;
+      }
+      else
+      {
+        auto usable = [&](const Variant *s, bool needRight) {
+          if (onnxGemmFolded(ep, s->label))
+            return false;
+          const AnswerCheck &c = answerCheck(rt, ep, s->label);
+          return needRight ? c.ppm >= 0.0 && !c.wrong() : c.ppm >= 0.0 || c.wrong();
+        };
+        const Variant *pick = nullptr;
+        for (int needRight = 1; needRight >= 0 && !pick; needRight--)
+          for (const Variant *s : spellings)
+            if (!pick && usable(s, needRight == 1))
+              pick = s;
+        if (pick)
+          read = pick;
+      }
+    }
+
     logger::EmitOptions o;
     o.description = v.note;
-    o.dims = gemmDims(v.label);
-    // The gemm row's id, from the same dims (gemm.cpp).
-    const std::string id = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Form});
+    o.dims = gemmDims(read->label);
+    // The gemm row's id, from the same dims (gemm.cpp): a format's word,
+    // whose form, where it has one, is the spelling read.
+    const std::string id = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
 
     // Paired suppression: gemm's ladder proved this provider folded the
     // resident operands for this label, so its rate was refused as
@@ -783,10 +835,10 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // publish one half of the pair alone.  The record is this process's: a
     // run resumed after gemm finished in the part before has none, and
     // publishes the accuracy alone.
-    if (onnxGemmFolded(ep, v.label))
+    if (onnxGemmFolded(ep, read->label))
     {
       XPUPEAK_VLOG("numeric-error[%s/%s]: suppressed (gemm folded)\n",
-                   ep.providerKey.c_str(), v.label);
+                   ep.providerKey.c_str(), read->label);
       test.skip(id, ResultStatus::Unsupported,
                 "suppressed: onnx-gemm folded the operands for this datatype, "
                 "so no rate was published for the pair",
@@ -794,8 +846,35 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       continue;
     }
 
-    const AnswerCheck &c = answerCheck(rt, ep, v.label);
-    o.description += c.note;
+    const AnswerCheck &c = answerCheck(rt, ep, read->label);
+    // One sentence on how it was measured, where it was: the int8 scheme
+    // that fused, and where gemm races two spellings, the one read and what
+    // another answered.
+    std::string how;
+    if (!c.note.empty())
+      how = "measured with " + c.note;
+    if (spellings.size() > 1 && (c.ppm >= 0.0 || c.wrong()))
+    {
+      how += std::string(how.empty() ? "" : ", ") + (read->conv1x1 ? "as 1x1 convolutions" : "as MatMuls") +
+             (won ? ", the spelling gemm ran faster" : "");
+      for (const Variant *s : spellings)
+      {
+        const AnswerCheck &oc = answerCheck(rt, ep, s->label);
+        if (s == read || (oc.ppm < 0.0 && !oc.wrong()))
+          continue;
+        char fig[48];
+        if (oc.wrong())
+          std::snprintf(fig, sizeof fig, "a wrong answer");
+        else
+          std::snprintf(fig, sizeof fig, "%.0f ppm", oc.ppm);
+        how += std::string(" (as ") + (s->conv1x1 ? "1x1 convolutions" : "MatMuls") + ", " + fig + ")";
+      }
+    }
+    if (!how.empty())
+    {
+      how[0] = (char)std::toupper((unsigned char)how[0]);
+      o.description += "  " + how + ".";
+    }
     // A wrong answer is no precision figure: the row is an Error carrying
     // it, beside the rate rows it withheld.
     if (c.wrong())
