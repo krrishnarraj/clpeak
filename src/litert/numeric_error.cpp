@@ -549,6 +549,10 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
   {
     if (xpupeak::cancelRequested())
       break;
+    // As in gemm.cpp: off the GPU, fp32 accumulation is no choice, and has
+    // no row of its own beside fp16's.
+    if (v.f == LitertFormat::Fp16Acc32 && dev.accel != LitertAccel::Gpu)
+      continue;
     const LitertPlan plan = litertPlanFor(v.f, dev.accel);
     // The gemm row's coordinates and id: the format this accuracy is the
     // price of.
