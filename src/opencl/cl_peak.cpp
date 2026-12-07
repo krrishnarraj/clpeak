@@ -504,19 +504,19 @@ int clPeak::runAll()
                        "operands.", {{Dim::Dtype, DType::Int24}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_int));
 
-        runComputeTest(queue, prog(Benchmark::ComputeChar),
-                       buildError(Benchmark::ComputeChar),
-                       devInfo, cfg, Benchmark::ComputeChar,
-                       "compute_char", "ops",
-                       "Peak 8-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int8}},
-                       COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_char));
-
         runComputeTest(queue, prog(Benchmark::ComputeShort),
                        buildError(Benchmark::ComputeShort),
                        devInfo, cfg, Benchmark::ComputeShort,
                        "compute_short", "ops",
                        "Peak 16-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int16}},
                        COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_short));
+
+        runComputeTest(queue, prog(Benchmark::ComputeChar),
+                       buildError(Benchmark::ComputeChar),
+                       devInfo, cfg, Benchmark::ComputeChar,
+                       "compute_char", "ops",
+                       "Peak 8-bit integer arithmetic rate.", {{Dim::Dtype, DType::Int8}},
+                       COMPUTE_INT_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_char));
 
         // int8 inputs into an int32 accumulator: the family's usual.
         runComputeTest(queue, prog(Benchmark::ComputeInt8DP),
