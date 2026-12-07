@@ -199,8 +199,9 @@ enum class LitertActivation { None, Silu, Softmax, LayerNorm };
 clpeak_tflite::TfliteBytes litertActivationModel(const LitertPlan &p, int64_t rows, int64_t cols,
                                                  LitertActivation act);
 
-// The transfer graphs: X [1, elems] as a model input.  ToDevice gathers one
-// element back; RoundTrip returns X squared in full.
+// The transfer graphs: X shaped as a 4-D BHWC tensor [1, H, W, C] holding
+// `elems` elements as a model input.  ToDevice slices one element back;
+// RoundTrip returns X squared in full.
 enum class LitertTransfer { ToDevice, RoundTrip };
 clpeak_tflite::TfliteBytes litertTransferModel(const LitertPlan &p, LitertTransfer dir, int64_t elems);
 
