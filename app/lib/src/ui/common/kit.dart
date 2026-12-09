@@ -1767,7 +1767,7 @@ class CValueTile extends StatelessWidget {
   }
 }
 
-/// A compare's run letter (A or B) on its run's colour, in five sizes.
+/// A compare's run letter (A to D) on its run's colour, in five sizes.
 enum CBadgeSize {
   xs(18, 10),
   sm(20, 10.5),
@@ -1781,7 +1781,8 @@ enum CBadgeSize {
   final double fontSize;
 }
 
-/// A round letter badge: A on run A's blue, B on run B's orange.
+/// A round letter badge: A on run A's blue, B on run B's orange, C on teal,
+/// D on purple.
 class CLetterBadge extends StatelessWidget {
   const CLetterBadge(
     this.letter, {

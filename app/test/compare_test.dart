@@ -1190,7 +1190,8 @@ void main() {
       final laptop = await store.importContent(_laptop, fileName: 'm1.json');
       final desktop =
           await store.importContent(_desktop, fileName: 'sf1-ub.xpupeak.json');
-      final c = (await store.compareRuns(laptop, desktop, catalog: _catalog))!;
+      final c = (await store.compareRuns([laptop, desktop], catalog: _catalog))!
+          .to(1);
       final direct = _compare(_laptop, _desktop);
       expect([for (final p in c.pairs) '${p.a.id}-${p.b.id}:${p.pairedBy.name}'],
           [for (final p in direct.pairs) '${p.a.id}-${p.b.id}:${p.pairedBy.name}']);
@@ -1202,7 +1203,8 @@ void main() {
         expect([for (final r in p.onlyB) r.key.id], [for (final r in q.onlyB) r.key.id]);
       }
       // The same row twice is one run against itself.
-      final self = (await store.compareRuns(desktop, desktop, catalog: _catalog))!;
+      final self = (await store.compareRuns([desktop, desktop], catalog: _catalog))!
+          .to(1);
       _expectAllTies(self);
     });
 
@@ -1350,6 +1352,204 @@ void main() {
         'transformer-block|flops|context=2048|dtype=fp16',
         'a-newer-family|flops',
       ]);
+    });
+  });
+
+  group('more than two runs', () {
+    ManyCompare many(List<String> texts) =>
+        ManyCompare.of([for (final t in texts) _run(t)], catalog: _catalog);
+
+    /// [text] with every reading of its first test with readings multiplied
+    /// by [factor]: the same machine, measured again.
+    String moved(String text, double factor) {
+      final copy = jsonDecode(text) as Map<String, dynamic>;
+      for (final d in copy['devices'] as List) {
+        for (final t in (d as Map)['tests'] as List) {
+          final metrics = (t as Map)['metrics'] as List? ?? const [];
+          if (metrics.isEmpty) continue;
+          for (final m in metrics) {
+            final v = (m as Map)['value'];
+            if (v is num) m['value'] = v * factor;
+          }
+          return jsonEncode(copy);
+        }
+      }
+      return jsonEncode(copy);
+    }
+
+    int? winnerOf(Verdict v) => v.methodChanged || v.readsSame
+        ? null
+        : (v.winner == CompareSide.a ? 0 : (v.winner == null ? null : 1));
+
+    test('two runs read as the pair compare reads them', () {
+      final m = many([_laptop, _desktop]);
+      final c = m.to(1);
+      expect(m.lanes.length, c.pairs.length);
+      expect([for (final g in m.unpairedBase) g.id],
+          [for (final g in c.unpairedA) g.id]);
+      for (final (i, l) in m.lanes.indexed) {
+        final p = c.pairs[i];
+        expect(identical(l.base, p.a), isTrue);
+        expect([for (final r in l.keys.shared) r.key.id],
+            [for (final r in p.both) r.key.id]);
+        expect([for (final r in l.keys.only[0]) r.key.id],
+            [for (final r in p.onlyA) r.key.id]);
+        expect([for (final r in l.keys.only[1]) r.key.id],
+            [for (final r in p.onlyB) r.key.id]);
+        for (final (j, r) in l.keys.shared.indexed) {
+          final v = p.both[j].verdict;
+          expect(r.standing.winner, winnerOf(v), reason: r.key.id);
+          expect(r.standing.methodChanged, v.methodChanged);
+          if (r.standing.winner != null) expect(r.standing.lead, v.factor);
+        }
+        for (final h in l.headlines) {
+          final x = p.headlines.firstWhere((y) => identical(y.headline, h.headline));
+          expect(h.values, [x.a, x.b]);
+          if (x.verdict != null) expect(h.standing.winner, winnerOf(x.verdict!));
+        }
+        for (final (k, b) in l.backends.indexed) {
+          expect(b.backend, p.backends[k].backend);
+          expect([for (final r in b.keys.shared) r.key.id],
+              [for (final r in p.backends[k].both) r.key.id]);
+        }
+      }
+    });
+
+    test('the best of three leads the next best', () {
+      final m = many(
+          [_oneLatency(3e-6), _oneLatency(2e-6), _oneLatency(1e-6)]);
+      final r = m.lanes.single.keys.shared.single;
+      expect(r.standing.count, 3);
+      expect(r.standing.winner, 2);
+      expect(r.standing.lead, closeTo(2, 1e-12));
+      // Higher is better: the first leads.
+      final h = many([
+        _oneLatency(3e-6, direction: 'higher_is_better'),
+        _oneLatency(2e-6, direction: 'higher_is_better'),
+        _oneLatency(1e-6, direction: 'higher_is_better'),
+      ]).lanes.single.keys.shared.single.standing;
+      expect(h.winner, 0);
+      expect(h.lead, closeTo(1.5, 1e-12));
+    });
+
+    test('the best two reading the same marks none', () {
+      final s = many([
+        _oneLatency(2e-6),
+        _oneLatency(1e-6),
+        _oneLatency(1.0004e-6),
+      ]).lanes.single.keys.shared.single.standing;
+      expect(s.winner, isNull);
+      expect(s.lead, isNull);
+      expect(s.methodChanged, isFalse);
+    });
+
+    test('a value at zero has a winner but no lead', () {
+      final s = many([_oneLatency(0), _oneLatency(1e-6), _oneLatency(2e-6)])
+          .lanes
+          .single
+          .keys
+          .shared
+          .single
+          .standing;
+      expect(s.winner, 0);
+      expect(s.lead, isNull);
+    });
+
+    test('two revisions among any of the values: method changed', () {
+      final s = many([
+        _oneLatency(2e-6),
+        _oneLatency(1.5e-6),
+        _oneLatency(1e-6, revision: 2),
+      ]).lanes.single.keys.shared.single.standing;
+      expect(s.methodChanged, isTrue);
+      expect(s.winner, isNull);
+      // Each reading by reading too.
+      final d = many([
+        _oneLatency(2e-6),
+        _oneLatency(1.5e-6),
+        _oneLatency(1e-6, revision: 2),
+      ]).lanes.single.devices.single;
+      expect(d.readings.single.standing.methodChanged, isTrue);
+    });
+
+    test('a run whose processor pairs with none of A\'s leaves a gap', () {
+      // The laptop, sf1-ub (no Neural Engine), the laptop again.
+      final m = many([_laptop, _desktop, _laptop]);
+      final npu = m.lanes.firstWhere((l) => l.base.id == 'npu0');
+      expect(npu.partner(1), isNull);
+      expect(npu.partner(2), isNotNull);
+      expect(m.unpairedBase, isEmpty);
+      for (final r in npu.keys.shared) {
+        expect(r.value(1), isNull);
+        expect(r.value(0), isNotNull);
+        expect(r.value(2), isNotNull);
+      }
+      // What the desktop has that pairs with nothing of the laptop's.
+      expect([for (final g in m.unpairedOf(1)) g.id],
+          [for (final g in m.to(1).unpairedB) g.id]);
+    });
+
+    test('one machine three times: reading by reading, by device', () {
+      final m = many([_laptop, moved(_laptop, 1.1), moved(_laptop, 0.9)]);
+      expect(m.against.every((c) => c.pairs.every((p) =>
+          p.mode == CompareMode.readings)), isTrue);
+      final devices = [for (final l in m.lanes) ...l.devices];
+      expect(devices, isNotEmpty);
+      for (final d in devices) {
+        expect(d.readings.every((r) => r.standing.count == 3), isTrue);
+        expect(d.only.every((o) => o.isEmpty), isTrue);
+      }
+      // The moved readings rank, each by the direction it reads in.
+      final first = devices
+          .expand((d) => d.readings)
+          .where((r) => r.standing.winner != null)
+          .toList();
+      expect(first, isNotEmpty);
+      for (final r in first) {
+        final higher = r.values[0]!.direction != Direction.lowerIsBetter;
+        expect(r.standing.winner, higher ? 1 : 2);
+        expect(r.standing.lead, closeTo(higher ? 1.1 : 1 / 0.9, 1e-9));
+      }
+    });
+
+    test('another base: the runs reorder, pairings follow through A', () {
+      final runs = [_run(_laptop), _run(_desktop), _run(_laptop)];
+      final m = ManyCompare.of(runs, catalog: _catalog);
+      final b = m.withBase(1);
+      expect(b.runs, [runs[1], runs[0], runs[2]]);
+      // sf1-ub against the laptop: the first pairing turned round.
+      expect(
+          {for (final p in b.to(1).pairs) '${p.a.id}-${p.b.id}'},
+          {for (final p in m.to(1).pairs) '${p.b.id}-${p.a.id}'});
+      // sf1-ub against the laptop again: through the laptop's processors.
+      expect(
+          {for (final p in b.to(2).pairs) '${p.a.id}-${p.b.id}'},
+          {for (final p in m.to(1).pairs) '${p.b.id}-${p.a.id}'});
+      // Two runs: the swap.
+      final two = ManyCompare.of(runs.sublist(0, 2), catalog: _catalog);
+      expect(two.withBase(1).runs, [runs[1], runs[0]]);
+    });
+
+    test('a person\'s pairing, and removing runs', () {
+      final runs = [_run(_laptop), _run(_desktop), _run(_laptop)];
+      final m = ManyCompare.of(runs, catalog: _catalog);
+      final npu = m.base.measures.groups.firstWhere((g) => g.id == 'npu0');
+      final dgpu = runs[1].measures.groups.firstWhere((g) => g.kind == 'gpu');
+      final paired = m.withPair(1, npu, dgpu);
+      final lane = paired.lanes.firstWhere((l) => identical(l.base, npu));
+      expect(identical(lane.partner(1), dgpu), isTrue);
+      expect(lane.pairedBy, contains(PairedBy.person));
+      expect(identical(paired.withoutPair(1, npu).lanes
+          .firstWhere((l) => identical(l.base, npu)).partner(1), null), isTrue);
+
+      final less = m.without(1);
+      expect(less.runs, [runs[0], runs[2]]);
+      final noBase = m.without(0);
+      expect(noBase.runs, [runs[1], runs[2]]);
+      expect(() => less.without(1), throwsStateError);
+      expect(
+          () => ManyCompare.of([...runs, ...runs], catalog: _catalog),
+          throwsArgumentError);
     });
   });
 }

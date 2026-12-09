@@ -22,27 +22,171 @@ class _Item {
 Color _wash(CP t, Color over) =>
     Color.alphaBlend(t.surface2.withValues(alpha: t.isDark ? 0.7 : 0.6), over);
 
-/// How the two values of a verdict are set: the better one bold on its
-/// run's tint, the other light.  Where the two read the same, were measured
-/// another way, or are not like for like ([comparable]), neither is marked.
+/// How a row's values are set ([Standing]): the best one bold on its run's
+/// tint with how far it leads the next best, the others light.  Where the
+/// best two read the same, were measured another way, or are not like for
+/// like ([comparable]), none is marked.
 class _Marks {
-  const _Marks._(this.winner);
+  const _Marks._(this.winner, this.lead);
 
-  /// One side's value alone: nothing to mark.
-  const _Marks.none() : winner = null;
+  /// One run's value alone: nothing to mark.
+  const _Marks.none()
+      : winner = null,
+        lead = null;
 
-  factory _Marks.of(Verdict? v, {bool comparable = true}) => _Marks._(
-      v == null || !comparable || v.methodChanged || v.readsSame
-          ? null
-          : v.winner);
+  factory _Marks.of(Standing? s, {bool comparable = true}) =>
+      s == null || !comparable || s.winner == null
+          ? const _Marks.none()
+          : _Marks._(s.winner, s.lead);
 
-  final CompareSide? winner;
+  final int? winner;
+  final double? lead;
 
-  bool on(CompareSide side) => winner == side;
+  bool on(int run) => winner == run;
 
-  FontWeight weight(CompareSide side) => winner == null
+  FontWeight weight(int run) => winner == null
       ? FontWeight.w600
-      : (winner == side ? FontWeight.w800 : FontWeight.w500);
+      : (winner == run ? FontWeight.w800 : FontWeight.w500);
+
+  /// The pill beside [run]'s value: its lead where it is the best; null
+  /// elsewhere, and where a value is not above zero (no ratio).
+  String? leadOn(int run) =>
+      on(run) && lead != null ? leadText(lead!) : null;
+}
+
+/// How far the best value leads the next best (`+18%`), in a small pill on
+/// its run's colour beside the number.
+class _Lead extends StatelessWidget {
+  const _Lead(this.text, {required this.run, this.small = false});
+
+  final String text;
+  final int run;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    final hue = t.run(runLetter(run));
+    return Container(
+      key: const ValueKey('compare-lead'),
+      padding: EdgeInsets.symmetric(horizontal: small ? 6 : 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: hue.fill,
+        borderRadius: BorderRadius.circular(CP.rPill),
+      ),
+      child: Text(text,
+          style: t.small.copyWith(
+            fontSize: small ? 10.5 : 11.5,
+            fontWeight: FontWeight.w800,
+            height: 1.25,
+            color: hue.onFill,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          )),
+    );
+  }
+}
+
+/// A number, and beside it its lead where it has one, wrapping under it in
+/// a narrow column.
+Widget _withLead(Widget number, String? lead, int run, {bool small = false}) =>
+    lead == null
+        ? number
+        : Wrap(
+            spacing: 6,
+            runSpacing: 3,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [number, _Lead(lead, run: run, small: small)],
+          );
+
+/// Each run's cell of a row: in value columns of [column] on a wide row; on
+/// a narrow one, two side by side, or more one under the other, each behind
+/// its run's badge.
+class _Cells extends StatelessWidget {
+  const _Cells(
+      {required this.cells, required this.wide, required this.column});
+
+  final List<Widget> cells;
+  final bool wide;
+  final double column;
+
+  @override
+  Widget build(BuildContext context) {
+    if (wide) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (i, c) in cells.indexed) ...[
+            if (i > 0) const SizedBox(width: 16),
+            SizedBox(width: column, child: c),
+          ],
+        ],
+      );
+    }
+    if (cells.length <= 2) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (i, c) in cells.indexed) ...[
+            if (i > 0) const SizedBox(width: 10),
+            Expanded(child: c),
+          ],
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, c) in cells.indexed)
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: CLetterBadge(runLetter(i), size: CBadgeSize.xs),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: c),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Tiles of each run's value: two side by side, or more two to a row, each
+/// under its run's badge and [labels] where given.
+Widget _tileSet(List<Widget> tiles,
+    {List<String>? labels, required bool wide, TextStyle? labelStyle}) {
+  final gap = wide ? 10.0 : 8.0;
+  Widget slot(int i) => labels == null
+      ? tiles[i]
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _Badged(runLetter(i), labels[i],
+                style: labelStyle, size: CBadgeSize.xs, gap: 6),
+            const SizedBox(height: 5),
+            tiles[i],
+          ],
+        );
+  final rows = <Widget>[];
+  for (var i = 0; i < tiles.length; i += 2) {
+    if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
+    rows.add(Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: slot(i)),
+        SizedBox(width: gap),
+        Expanded(
+            child: i + 1 < tiles.length ? slot(i + 1) : const SizedBox()),
+      ],
+    ));
+  }
+  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
 }
 
 /// A part of a card: one row of a list built lazily, which draws its own
@@ -131,19 +275,19 @@ class _SliceEdge extends CustomPainter {
       old.rule != rule;
 }
 
-/// One side's value in a row: the number, on its run's tint where it is
-/// the better one, and what it came from beneath.
+/// One run's value in a row: the number, on its run's tint and with its
+/// lead where it is the best, and what it came from beneath.
 class _ValueCell extends StatelessWidget {
   const _ValueCell({
     required this.value,
-    required this.side,
+    required this.run,
     required this.marks,
     this.caption = '',
     this.size = 17,
   });
 
   final CompareValue? value;
-  final CompareSide side;
+  final int run;
   final _Marks marks;
   final String caption;
   final double size;
@@ -157,19 +301,24 @@ class _ValueCell extends StatelessWidget {
           style: t.figure(size, weight: FontWeight.w500, color: t.muted));
     }
     final text = valueText(v);
-    final on = marks.on(side);
+    final on = marks.on(run);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        CValue(
-          value: text.value,
-          unit: text.unit,
-          size: size,
-          weight: marks.weight(side),
-          unitColor: t.ink,
-          highlight: on ? t.run(side == CompareSide.a ? 'A' : 'B').tint : null,
-          padded: true,
+        _withLead(
+          CValue(
+            value: text.value,
+            unit: text.unit,
+            size: size,
+            weight: marks.weight(run),
+            unitColor: t.ink,
+            highlight: on ? t.run(runLetter(run)).tint : null,
+            padded: true,
+          ),
+          marks.leadOn(run),
+          run,
+          small: size < 17,
         ),
         if (caption.isNotEmpty)
           Text(caption,
@@ -179,19 +328,19 @@ class _ValueCell extends StatelessWidget {
   }
 }
 
-/// One side's headline: a value tile, on its run's tint where it is the
-/// better one.
+/// One run's headline: a value tile, on its run's tint and with its lead
+/// where it is the best.
 class _Tile extends StatelessWidget {
   const _Tile({
     required this.value,
-    required this.side,
+    required this.run,
     required this.marks,
     required this.caption,
     this.size = 26,
   });
 
   final CompareValue? value;
-  final CompareSide side;
+  final int run;
   final _Marks marks;
   final String caption;
   final double size;
@@ -200,34 +349,36 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final v = value;
-    if (v == null) {
-      return Container(
-        padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-        decoration: BoxDecoration(
-          color: t.well,
-          borderRadius: BorderRadius.circular(CP.rRow),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
+    final on = marks.on(run);
+    final text = v == null ? null : valueText(v);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+      decoration: BoxDecoration(
+        color: on ? t.run(runLetter(run)).tint : t.well,
+        borderRadius: BorderRadius.circular(CP.rRow),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (text == null)
             Text('—',
-                style:
-                    t.figure(size, weight: FontWeight.w600, color: t.muted)),
-            if (caption.isNotEmpty) Text(caption, style: t.smallMuted),
-          ],
-        ),
-      );
-    }
-    final text = valueText(v);
-    final on = marks.on(side);
-    return CValueTile(
-      value: text.value,
-      unit: text.unit,
-      caption: caption,
-      size: size,
-      weight: marks.weight(side),
-      highlight: on ? t.run(side == CompareSide.a ? 'A' : 'B').tint : null,
+                style: t.figure(size, weight: FontWeight.w600, color: t.muted))
+          else
+            _withLead(
+              CValue(
+                value: text.value,
+                unit: text.unit,
+                size: size,
+                weight: marks.weight(run),
+                unitColor: t.ink,
+              ),
+              marks.leadOn(run),
+              run,
+            ),
+          if (caption.isNotEmpty) Text(caption, style: t.smallMuted),
+        ],
+      ),
     );
   }
 }
@@ -251,24 +402,27 @@ class _TileLabel extends StatelessWidget {
   }
 }
 
-/// A card of headlines, A's value beside B's: a pair's, or one processor's
-/// in two runs of one machine ([sameMode]), whose values are marked only
-/// where they are readings of one measure ([likeForLike]).
+/// A card of headlines, each run's value side by side: a lane's, or one
+/// processor's in runs of one machine ([sameMode]), whose values are marked
+/// only where they are readings of one measure ([ManyHeadline.oneKey]).
 class _HeadCard extends StatelessWidget {
   const _HeadCard({
     required this.headlines,
     required this.sameMode,
     required this.wide,
+    required this.runs,
     this.kind,
     this.title,
     this.caps,
-    this.a,
-    this.b,
+    this.labels,
   });
 
-  final List<HeadlineCompare> headlines;
+  final List<ManyHeadline> headlines;
   final bool sameMode;
   final bool wide;
+
+  /// How many runs the compare holds.
+  final int runs;
 
   /// The kind chip at the head (`GPU`).
   final String? kind;
@@ -279,9 +433,8 @@ class _HeadCard extends StatelessWidget {
   /// A capitals head in place of the kind (the phone's HEADLINES).
   final String? caps;
 
-  /// What each column is: the processor, or the run's day.
-  final String? a;
-  final String? b;
+  /// What each run's column is: its processor, or when it ran.
+  final List<String>? labels;
 
   @override
   Widget build(BuildContext context) {
@@ -289,6 +442,7 @@ class _HeadCard extends StatelessWidget {
     final tile = wide ? 26.0 : 22.0;
     final columnStyle = t.body
         .copyWith(fontSize: wide ? 13 : 12.5, fontWeight: FontWeight.w700);
+    final two = runs == 2;
     final head = <Widget>[
       if (caps != null)
         Padding(
@@ -310,26 +464,24 @@ class _HeadCard extends StatelessWidget {
                       fontWeight: FontWeight.w700)),
           ],
         ),
-      if (a != null && b != null)
+      if (labels != null && two)
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-                child: _Badged('A', a!,
-                    style: columnStyle,
-                    size: wide ? CBadgeSize.sm : CBadgeSize.xs)),
-            SizedBox(width: wide ? 10 : 8),
-            Expanded(
-                child: _Badged('B', b!,
-                    style: columnStyle,
-                    size: wide ? CBadgeSize.sm : CBadgeSize.xs)),
+            for (final (i, l) in labels!.indexed) ...[
+              if (i > 0) SizedBox(width: wide ? 10 : 8),
+              Expanded(
+                  child: _Badged(runLetter(i), l,
+                      style: columnStyle,
+                      size: wide ? CBadgeSize.sm : CBadgeSize.xs)),
+            ],
           ],
         ),
     ];
-    Widget row(int i, HeadlineCompare h) {
-      final both = h.a != null && h.b != null;
-      final like = !sameMode || !both || likeForLike(h);
-      final marks = _Marks.of(h.verdict, comparable: like);
+    Widget row(int i, ManyHeadline h) {
+      final present = [for (final v in h.values) ?v];
+      final like = !sameMode || present.length < 2 || h.oneKey;
+      final marks = _Marks.of(h.standing, comparable: like);
       return Container(
         padding: const EdgeInsets.only(top: 10),
         decoration: BoxDecoration(
@@ -341,29 +493,20 @@ class _HeadCard extends StatelessWidget {
           children: [
             _TileLabel(headlineLabel(h.headline), small: !wide),
             const SizedBox(height: 6),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _Tile(
-                    value: h.a,
-                    side: CompareSide.a,
+            _tileSet(
+              [
+                for (final (r, v) in h.values.indexed)
+                  _Tile(
+                    value: v,
+                    run: r,
                     marks: marks,
-                    caption: h.a == null ? 'Not measured' : headCaption(h.a!),
-                    size: tile,
+                    caption: v == null ? 'Not measured' : headCaption(v),
+                    size: two ? tile : tile - 3,
                   ),
-                ),
-                SizedBox(width: wide ? 10 : 8),
-                Expanded(
-                  child: _Tile(
-                    value: h.b,
-                    side: CompareSide.b,
-                    marks: marks,
-                    caption: h.b == null ? 'Not measured' : headCaption(h.b!),
-                    size: tile,
-                  ),
-                ),
               ],
+              labels: two ? null : labels,
+              labelStyle: columnStyle,
+              wide: wide,
             ),
             if (!like) ...[
               const SizedBox(height: 6),
@@ -371,7 +514,7 @@ class _HeadCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Text(
                   'Not like for like: different measures '
-                  '(${unlikeWhy(h.a!, h.b!)})',
+                  '(${unlikeWhyAll(present)})',
                   style: t.caption.copyWith(fontSize: wide ? 12.5 : 12),
                 ),
               ),
@@ -391,7 +534,8 @@ class _HeadCard extends StatelessWidget {
         children: [
           for (final w in head) ...[w, const SizedBox(height: 10)],
           if (headlines.isEmpty)
-            Text('No headline measured on either side.', style: t.caption)
+            Text(two ? 'No headline measured on either side.'
+                : 'No headline measured in any run.', style: t.caption)
           else
             for (final (i, h) in headlines.indexed) ...[
               if (i > 0) const SizedBox(height: 10),
@@ -471,23 +615,26 @@ class _Note extends StatelessWidget {
   }
 }
 
-/// The two columns' heads above a list: what the rows are, then each run.
+/// The value columns' heads above a list: what the rows are, then each
+/// run.
 class _ColumnHead extends StatelessWidget {
   const _ColumnHead({
     required this.label,
-    required this.a,
-    required this.b,
+    required this.labels,
     required this.wide,
     required this.chevron,
+    required this.column,
   });
 
   final String label;
-  final String a;
-  final String b;
+  final List<String> labels;
   final bool wide;
 
   /// Leave the rows' chevron its column.
   final bool chevron;
+
+  /// A value column's width on a wide row.
+  final double column;
 
   @override
   Widget build(BuildContext context) {
@@ -497,9 +644,9 @@ class _ColumnHead extends StatelessWidget {
       fontWeight: FontWeight.w700,
       letterSpacing: wide ? 11.5 * 0.08 : 11 * 0.06,
     );
-    Widget side(String letter, String text) => Row(
+    Widget side(int run, String text) => Row(
           children: [
-            CLetterBadge(letter, size: CBadgeSize.xs),
+            CLetterBadge(runLetter(run), size: CBadgeSize.xs),
             const SizedBox(width: 7),
             Expanded(
               child: Text(text,
@@ -508,13 +655,31 @@ class _ColumnHead extends StatelessWidget {
           ],
         );
     if (!wide) {
+      final pad = EdgeInsets.fromLTRB(17, 0, chevron ? 39 : 17, 0);
+      if (labels.length > 2) {
+        // Each row puts its badges beside its values: say what each is.
+        return Padding(
+          padding: pad,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, l) in labels.indexed)
+                Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 0 : 4),
+                  child: side(i, l),
+                ),
+            ],
+          ),
+        );
+      }
       return Padding(
-        padding: EdgeInsets.fromLTRB(17, 0, chevron ? 39 : 17, 0),
+        padding: pad,
         child: Row(
           children: [
-            Expanded(child: side('A', a)),
-            const SizedBox(width: 10),
-            Expanded(child: side('B', b)),
+            for (final (i, l) in labels.indexed) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(child: side(i, l)),
+            ],
           ],
         ),
       );
@@ -524,10 +689,10 @@ class _ColumnHead extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label, style: style)),
-          const SizedBox(width: 16),
-          SizedBox(width: _valueColumn, child: side('A', a)),
-          const SizedBox(width: 16),
-          SizedBox(width: _valueColumn, child: side('B', b)),
+          for (final (i, l) in labels.indexed) ...[
+            const SizedBox(width: 16),
+            SizedBox(width: column, child: side(i, l)),
+          ],
           if (chevron) const SizedBox(width: 16 + 18),
         ],
       ),
@@ -535,8 +700,12 @@ class _ColumnHead extends StatelessWidget {
   }
 }
 
-/// A value column's width in a wide row.
-const _valueColumn = 170.0;
+/// A value column's width on a wide row of [runs] runs.
+double _valueColumn(int runs) => runs <= 2 ? 170 : (runs == 3 ? 160 : 150);
+
+/// The narrowest content that sets [runs] runs' values in columns of their
+/// own.
+double _rowsWideAt(int runs) => 260 + runs * 180;
 
 /// Cards in columns at least [minWidth] wide, as many as fit, each row as
 /// tall as its tallest.
@@ -593,12 +762,14 @@ class _Grid extends StatelessWidget {
   }
 }
 
-// ── The two runs ───────────────────────────────────────────────────────────
+// ── The runs ───────────────────────────────────────────────────────────
 
 /// One run of the compare on its run's tint: its badge, what tells it apart,
-/// and Change, which goes back to History to pick another.
+/// and Change, which goes back to History to pick another -- with more than
+/// two runs, Make A, which makes it the base, and Remove.
 class _RunCard extends StatelessWidget {
   const _RunCard({
+    super.key,
     required this.letter,
     required this.heading,
     required this.tag,
@@ -606,6 +777,8 @@ class _RunCard extends StatelessWidget {
     required this.line2,
     required this.onChange,
     required this.compact,
+    this.onMakeBase,
+    this.onRemove,
   });
 
   final String letter;
@@ -617,6 +790,8 @@ class _RunCard extends StatelessWidget {
   final String line2;
   final VoidCallback onChange;
   final bool compact;
+  final VoidCallback? onMakeBase;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -673,10 +848,27 @@ class _RunCard extends StatelessWidget {
                 ],
               ),
             ),
-            CButton(
-                label: 'Change',
-                kind: CButtonKind.quiet,
-                onPressed: onChange),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                CButton(
+                    label: 'Change',
+                    kind: CButtonKind.quiet,
+                    onPressed: onChange),
+                if (onMakeBase != null)
+                  CButton(
+                      key: ValueKey('compare-make-base:$letter'),
+                      label: 'Make A',
+                      kind: CButtonKind.quiet,
+                      onPressed: onMakeBase),
+                if (onRemove != null)
+                  CButton(
+                      key: ValueKey('compare-remove:$letter'),
+                      label: 'Remove',
+                      kind: CButtonKind.quiet,
+                      onPressed: onRemove),
+              ],
+            ),
           ],
         ),
       ),
@@ -769,27 +961,42 @@ class _SwapButton extends StatelessWidget {
 
 /// What kind of compare this is, and what the colours mean.
 class _Banner extends StatelessWidget {
-  const _Banner({required this.same, required this.wide});
+  const _Banner({required this.same, required this.wide, required this.runs});
 
   final bool same;
   final bool wide;
+  final int runs;
 
   static const _sameBody =
       'The same processors in both runs, so each reading is set against the '
       'same reading of the other run. What differs is run-to-run variation, '
       'or a driver or setting that changed.';
+  static const _sameBodyMany =
+      'The same processors in every run, so each reading is set against the '
+      'same reading of the other runs. What differs is run-to-run variation, '
+      'or a driver or setting that changed.';
   static const _crossBody =
       'Processors pair by kind. By processor, each side shows its best from '
       'any backend. By backend, each side shows its best through that one '
       'backend.';
-  static const _legend =
-      'The better value is bold, on its run’s colour. Within 0.05% counts as '
-      'the same, and so is neither.';
+  static const _crossBodyMany =
+      'Processors pair by kind, each run’s with A’s. By processor, each run '
+      'shows its best from any backend. By backend, each run shows its best '
+      'through that one backend.';
+
+  String get _legend => runs == 2
+      ? 'The better value is bold, on its run’s colour, with how far it leads '
+          'the other. Within 0.05% counts as the same, and so is neither.'
+      : 'The best value is bold, on its run’s colour, with how far it leads '
+          'the next best. Within 0.05% of each other, the best two count as '
+          'the same, and neither is marked.';
 
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final body = same ? _sameBody : _crossBody;
+    final body = same
+        ? (runs == 2 ? _sameBody : _sameBodyMany)
+        : (runs == 2 ? _crossBody : _crossBodyMany);
     if (!wide) {
       return Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -802,7 +1009,7 @@ class _Banner extends StatelessWidget {
           children: [
             Text(body, style: t.prose.copyWith(fontSize: 12.5, height: 1.5)),
             const SizedBox(height: 8),
-            const _Legend(small: true),
+            _Legend(small: true, runs: runs),
             const SizedBox(height: 8),
             Text(_legend, style: t.prose.copyWith(fontSize: 12.5, height: 1.45)),
           ],
@@ -821,7 +1028,7 @@ class _Banner extends StatelessWidget {
     final key = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _Legend(small: false),
+        _Legend(small: false, runs: runs),
         const SizedBox(height: 6),
         Text(_legend, style: t.prose.copyWith(fontSize: 13, height: 1.45)),
       ],
@@ -851,11 +1058,12 @@ class _Banner extends StatelessWidget {
   }
 }
 
-/// A and B, each by its badge and a swatch of its tint.
+/// Each run, by its badge and a swatch of its tint.
 class _Legend extends StatelessWidget {
-  const _Legend({required this.small});
+  const _Legend({required this.small, required this.runs});
 
   final bool small;
+  final int runs;
 
   @override
   Widget build(BuildContext context) {
@@ -870,16 +1078,19 @@ class _Legend extends StatelessWidget {
         );
     final badge = small ? CBadgeSize.sm : CBadgeSize.md;
     return ExcludeSemantics(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        spacing: small ? 15 : 18,
+        runSpacing: 6,
         children: [
-          CLetterBadge('A', size: badge),
-          SizedBox(width: small ? 7 : 8),
-          swatch(t.runA.tint),
-          SizedBox(width: small ? 15 : 18),
-          CLetterBadge('B', size: badge),
-          SizedBox(width: small ? 7 : 8),
-          swatch(t.runB.tint),
+          for (var i = 0; i < runs; i++)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CLetterBadge(runLetter(i), size: badge),
+                SizedBox(width: small ? 7 : 8),
+                swatch(t.run(runLetter(i)).tint),
+              ],
+            ),
         ],
       ),
     );
@@ -888,17 +1099,15 @@ class _Legend extends StatelessWidget {
 
 // ── Rows ───────────────────────────────────────────────────────────────────
 
-/// A measure both sides have: what it is, each side's value, and on a tap
-/// where each came from.
+/// A measure two or more runs have: what it is, each run's value, and on
+/// a tap where each came from.
 class _MeasureRow extends StatelessWidget {
   const _MeasureRow({
     required this.label,
     required this.words,
-    required this.a,
-    required this.b,
-    required this.verdict,
-    required this.captionA,
-    required this.captionB,
+    required this.values,
+    required this.standing,
+    required this.captions,
     required this.open,
     required this.onToggle,
     required this.wide,
@@ -906,11 +1115,9 @@ class _MeasureRow extends StatelessWidget {
 
   final String label;
   final String words;
-  final CompareValue a;
-  final CompareValue b;
-  final Verdict verdict;
-  final String captionA;
-  final String captionB;
+  final List<CompareValue?> values;
+  final Standing standing;
+  final List<String> captions;
   final bool open;
   final VoidCallback onToggle;
   final bool wide;
@@ -918,7 +1125,7 @@ class _MeasureRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final marks = _Marks.of(verdict);
+    final marks = _Marks.of(standing);
     final size = wide ? 17.0 : 16.0;
     final what = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -928,7 +1135,7 @@ class _MeasureRow extends StatelessWidget {
             style: t.label.copyWith(fontSize: wide ? 14.5 : 14, height: 1.3)),
         if (words.isNotEmpty)
           Text(words, style: t.caption.copyWith(fontSize: wide ? 12.5 : 12)),
-        if (verdict.methodChanged)
+        if (standing.methodChanged)
           Text(
             wide
                 ? 'Method changed between the runs: not compared'
@@ -938,18 +1145,19 @@ class _MeasureRow extends StatelessWidget {
           ),
       ],
     );
-    final cellA = _ValueCell(
-        value: a,
-        side: CompareSide.a,
-        marks: marks,
-        caption: captionA,
-        size: size);
-    final cellB = _ValueCell(
-        value: b,
-        side: CompareSide.b,
-        marks: marks,
-        caption: captionB,
-        size: size);
+    final cells = _Cells(
+      wide: wide,
+      column: _valueColumn(values.length),
+      cells: [
+        for (final (i, v) in values.indexed)
+          _ValueCell(
+              value: v,
+              run: i,
+              marks: marks,
+              caption: v == null ? '' : captions[i],
+              size: size),
+      ],
+    );
     final chevron = Transform.rotate(
       angle: open ? math.pi : 0,
       child: CGlyph(CGlyphs.chevronDown, size: 18, color: t.muted, stroke: 2.2),
@@ -959,9 +1167,7 @@ class _MeasureRow extends StatelessWidget {
             children: [
               Expanded(child: what),
               const SizedBox(width: 16),
-              SizedBox(width: _valueColumn, child: cellA),
-              const SizedBox(width: 16),
-              SizedBox(width: _valueColumn, child: cellB),
+              cells,
               const SizedBox(width: 16),
               chevron,
             ],
@@ -971,18 +1177,7 @@ class _MeasureRow extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    what,
-                    const SizedBox(height: 6),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: cellA),
-                        const SizedBox(width: 10),
-                        Expanded(child: cellB),
-                      ],
-                    ),
-                  ],
+                  children: [what, const SizedBox(height: 6), cells],
                 ),
               ),
               const SizedBox(width: 8),
@@ -1021,15 +1216,14 @@ class _MeasureRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _Badged('A', sourceOf(a),
-                    size: CBadgeSize.xs,
-                    gap: 10,
-                    style: t.body.copyWith(fontSize: wide ? 13 : 12)),
-                const SizedBox(height: 7),
-                _Badged('B', sourceOf(b),
-                    size: CBadgeSize.xs,
-                    gap: 10,
-                    style: t.body.copyWith(fontSize: wide ? 13 : 12)),
+                for (final (i, v) in values.indexed)
+                  if (v != null) ...[
+                    if (i > 0) const SizedBox(height: 7),
+                    _Badged(runLetter(i), sourceOf(v),
+                        size: CBadgeSize.xs,
+                        gap: 10,
+                        style: t.body.copyWith(fontSize: wide ? 13 : 12)),
+                  ],
               ],
             ),
           ),
@@ -1166,61 +1360,78 @@ Widget _fold({
 
 // ── Re-pairing ─────────────────────────────────────────────────────────────
 
-/// The person's pick in [_PartnerDialog]: a processor of the other run, or
-/// none.
+/// The person's pick in [_PartnerDialog]: a processor of [run], or none
+/// there.
 class _Partner {
-  const _Partner(this.group);
+  const _Partner(this.run, this.group);
 
+  final int run;
   final ProcessorMeasures? group;
 }
 
-/// Which of the other run's processors to pair one with.
-class _PartnerDialog extends StatelessWidget {
-  const _PartnerDialog({
-    required this.name,
-    required this.others,
-    required this.current,
-    required this.paired,
+/// One run's processors to pick from in [_PartnerDialog].
+class _PartnerChoices {
+  const _PartnerChoices({
+    required this.run,
+    required this.groups,
+    this.current,
+    this.title,
   });
 
-  final String name;
-  final List<ProcessorMeasures> others;
+  final int run;
+  final List<ProcessorMeasures> groups;
+
+  /// The one it is paired with there now.
   final ProcessorMeasures? current;
-  final bool paired;
+
+  /// The run's heading, where there is more than one run to pick from.
+  final String? title;
+}
+
+/// Which processor of another run to pair one with, or none.
+class _PartnerDialog extends StatelessWidget {
+  const _PartnerDialog({required this.name, required this.choices});
+
+  final String name;
+  final List<_PartnerChoices> choices;
 
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final rows = <Widget>[
-      for (final (i, g) in others.indexed)
-        CRow(
-          rule: paired || i < others.length - 1,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          onTap: () => Navigator.pop(context, _Partner(g)),
-          child: Row(
-            children: [
-              CKindLabel(g.kind.isEmpty ? 'device' : g.kind,
-                  neutral: true, small: true),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(g.name.isEmpty ? g.id : g.name,
-                    style: t.body.copyWith(fontWeight: FontWeight.w600)),
-              ),
-              if (identical(g, current))
-                CGlyph(CGlyphs.check, size: 18, color: t.ink, stroke: 2.4),
-            ],
+    List<Widget> rows(_PartnerChoices c) {
+      final paired = c.current != null;
+      return [
+        for (final (i, g) in c.groups.indexed)
+          CRow(
+            rule: paired || i < c.groups.length - 1,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            onTap: () => Navigator.pop(context, _Partner(c.run, g)),
+            child: Row(
+              children: [
+                CKindLabel(g.kind.isEmpty ? 'device' : g.kind,
+                    neutral: true, small: true),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(g.name.isEmpty ? g.id : g.name,
+                      style: t.body.copyWith(fontWeight: FontWeight.w600)),
+                ),
+                if (identical(g, c.current))
+                  CGlyph(CGlyphs.check, size: 18, color: t.ink, stroke: 2.4),
+              ],
+            ),
           ),
-        ),
-      if (paired)
-        CRow(
-          rule: false,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          onTap: () => Navigator.pop(context, const _Partner(null)),
-          child: Text('Leave it unpaired',
-              style: t.body
-                  .copyWith(fontWeight: FontWeight.w600, color: t.muted)),
-        ),
-    ];
+        if (paired)
+          CRow(
+            rule: false,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            onTap: () => Navigator.pop(context, _Partner(c.run, null)),
+            child: Text('Leave it unpaired',
+                style: t.body
+                    .copyWith(fontWeight: FontWeight.w600, color: t.muted)),
+          ),
+      ];
+    }
+
     return CDialog(
       title: 'Pair ${name.isEmpty ? 'this processor' : name} with',
       actions: [
@@ -1231,12 +1442,26 @@ class _PartnerDialog extends StatelessWidget {
         ),
       ],
       child: SingleChildScrollView(
-        child: CPanel(
-          radius: CP.rPanel,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: rows,
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, c) in choices.indexed) ...[
+              if (c.title != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(4, i == 0 ? 0 : 14, 4, 8),
+                  child: _Badged(runLetter(c.run), c.title!,
+                      size: CBadgeSize.xs,
+                      style: t.body.copyWith(fontWeight: FontWeight.w700)),
+                ),
+              CPanel(
+                radius: CP.rPanel,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: rows(c),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

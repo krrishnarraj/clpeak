@@ -1,32 +1,33 @@
 part of 'compare_screen.dart';
 
-// One machine twice: each processor's headlines in each run, then every
-// reading both runs took, backend by backend and device by device.  No
-// processors strip -- every processor is its own partner -- and no derived
-// numbers: the two readings, the better one marked.
+// One machine several times: each processor's headlines in each run, then
+// every reading two or more runs took, backend by backend and device by
+// device.  No processors strip -- every processor is its own partner.  The
+// readings, the best one marked with how far it leads the next.
 
-const _sameHeadNote = "Each processor's peaks in each run. Where the two "
-    'came from different tests, they are not like for like.';
+const _sameHeadNote = "Each processor's peaks in each run. Where they came "
+    'from different tests, they are not like for like.';
 
-/// A device both runs saw, and the pair of processors it is a view of.
-typedef _SameDevice = ({PairCompare pair, DeviceCompare device});
+/// A device two or more runs saw, and the lane of processors it is a view
+/// of.
+typedef _SameDevice = ({Lane lane, ManyDevice device});
 
 extension _Same on _CompareScreenState {
-  /// Every device both runs saw, by backend in A's run order, each
+  /// Every device another run saw too, by backend in A's run order, each
   /// backend's in A's order.
   Map<String, List<_SameDevice>> _sameDevices() {
-    final runs = _c.a.document.runs;
+    final runs = _c.base.document.runs;
     final out = <String, List<_SameDevice>>{
       for (final r in runs) r.backend: [],
     };
-    for (final p in _c.pairs) {
-      for (final d in p.devices) {
-        out.putIfAbsent(d.backend, () => []).add((pair: p, device: d));
+    for (final l in _c.lanes) {
+      for (final d in l.devices) {
+        out.putIfAbsent(d.backend, () => []).add((lane: l, device: d));
       }
     }
     for (final list in out.values) {
-      list.sort(
-          (x, y) => runs.indexOf(x.device.a).compareTo(runs.indexOf(y.device.a)));
+      list.sort((x, y) =>
+          runs.indexOf(x.device.base).compareTo(runs.indexOf(y.device.base)));
     }
     out.removeWhere((_, list) => list.isEmpty);
     return out;
@@ -34,9 +35,19 @@ extension _Same on _CompareScreenState {
 
   List<_Item> _sameItems({required bool wide, required bool rowsWide}) {
     final c = _c;
-    final (whenA, whenB) = sideWhen(c.a, c.b);
+    final whens = sideLabels(c.runs);
     final items = <_Item>[];
+    final inAll = _n == 2 ? 'in both runs' : 'in two or more runs';
 
+    Widget card(Lane l) => _HeadCard(
+          kind: kindLabel(l.base.kind),
+          title: l.base.name,
+          labels: whens,
+          headlines: l.headlines,
+          runs: _n,
+          sameMode: true,
+          wide: wide,
+        );
     if (wide) {
       items
         ..add(_Item(
@@ -44,32 +55,13 @@ extension _Same on _CompareScreenState {
                 const CSectionHeader(title: 'Headlines', note: _sameHeadNote),
             top: 34))
         ..add(_Item(
-            (ctx) => _Grid(minWidth: 320, children: [
-                  for (final p in c.pairs)
-                    _HeadCard(
-                      kind: kindLabel(p.a.kind),
-                      title: p.a.name,
-                      a: whenA,
-                      b: whenB,
-                      headlines: p.headlines,
-                      sameMode: true,
-                      wide: true,
-                    ),
-                ]),
+            (ctx) => _Grid(
+                minWidth: _n == 2 ? 320 : 420,
+                children: [for (final l in c.lanes) card(l)]),
             top: 12));
     } else {
-      for (final (i, p) in c.pairs.indexed) {
-        items.add(_Item(
-            (ctx) => _HeadCard(
-                  kind: kindLabel(p.a.kind),
-                  title: p.a.name,
-                  a: whenA,
-                  b: whenB,
-                  headlines: p.headlines,
-                  sameMode: true,
-                  wide: false,
-                ),
-            top: i == 0 ? 16 : 12));
+      for (final (i, l) in c.lanes.indexed) {
+        items.add(_Item((ctx) => card(l), top: i == 0 ? 16 : 12));
       }
     }
 
@@ -80,15 +72,17 @@ extension _Same on _CompareScreenState {
     ].fold(0, (a, b) => a + b);
     items.addAll(_detailHead(
       title: 'Reading by reading',
-      note: '${plural(total, 'reading')} in both runs, by backend and device',
-      phoneNote: '${plural(total, 'reading')} in both runs',
+      note: '${plural(total, 'reading')} $inAll, by backend and device',
+      phoneNote: '${plural(total, 'reading')} $inAll',
       wide: wide,
       cross: false,
     ));
     if (byBackend.isEmpty) {
       items.add(_Item(
-          (ctx) =>
-              const CEmptyBox(text: 'No reading was taken in both runs.'),
+          (ctx) => CEmptyBox(
+              text: _n == 2
+                  ? 'No reading was taken in both runs.'
+                  : 'No reading was taken in two runs.'),
           top: 16));
       return items;
     }
@@ -115,35 +109,38 @@ extension _Same on _CompareScreenState {
 
     // What one run alone has: a backend, named whole, or a device of one --
     // under its backend's tab, or under every tab where that backend, which
-    // both runs have, has none, so no device is ever out of sight.
+    // another run has too, has none, so no device is ever out of sight.
+    final shared = c.backends;
     bool shown(DeviceRun d) =>
         d.backend == be ||
-        (!byBackend.containsKey(d.backend) && c.backends.contains(d.backend));
-    final onlyA = [
-      ...c.backendsOnlyA.map(backendTitle),
-      for (final p in c.pairs)
-        for (final d in p.devicesOnlyA)
-          if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
+        (!byBackend.containsKey(d.backend) && shared.contains(d.backend));
+    final only = [
+      [
+        ...c.backendsOnlyBase.map(backendTitle),
+        for (final l in c.lanes)
+          for (final d in l.devicesOnlyBase)
+            if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
+      ],
+      for (var i = 1; i < _n; i++)
+        [
+          ...c.backendsOnlyOf(i).map(backendTitle),
+          for (final l in c.lanes)
+            for (final d in l.devicesOnlyOf(i))
+              if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
+        ],
     ];
-    final onlyB = [
-      ...c.backendsOnlyB.map(backendTitle),
-      for (final p in c.pairs)
-        for (final d in p.devicesOnlyB)
-          if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
-    ];
-    if (onlyA.isNotEmpty || onlyB.isNotEmpty) {
+    if (only.any((l) => l.isNotEmpty)) {
       items.add(_Item(
           (ctx) => _Notes(wide: wide, notes: [
-                if (onlyA.isNotEmpty)
-                  ('A', 'Only in the $whenA run: ${onlyA.join(', ')}'),
-                if (onlyB.isNotEmpty)
-                  ('B', 'Only in the $whenB run: ${onlyB.join(', ')}'),
+                for (final (i, l) in only.indexed)
+                  if (l.isNotEmpty)
+                    (runLetter(i), 'Only in the ${whens[i]} run: ${l.join(', ')}'),
               ]),
           top: 10));
     }
 
     final si = (_sub[be] ?? 0).clamp(0, devices.length - 1);
-    String chipName(DeviceCompare d) =>
+    String chipName(ManyDevice d) =>
         d.occurrence == 0 ? d.name : '${d.name} (${d.occurrence + 1})';
     if (devices.length > 1) {
       items.add(_Item(
@@ -154,7 +151,7 @@ extension _Same on _CompareScreenState {
                     CDeviceChip(
                       key: ValueKey('compare-device:$be:$i'),
                       label: chipName(d.device),
-                      kind: d.pair.a.kind,
+                      kind: d.lane.base.kind,
                       count: '${d.device.readings.length}',
                       selected: i == si,
                       onTap: () => _set(() => _sub[be] = i),
@@ -165,16 +162,19 @@ extension _Same on _CompareScreenState {
           inset: wide));
     }
 
-    final (:pair, :device) = devices[si];
-    final platform = device.a.platform;
+    final (:lane, :device) = devices[si];
+    final platform = device.base.platform;
     items.add(_Item(
         (ctx) => CSectionHeader(
               title: chipName(device),
               note: [
-                kindLabel(pair.a.kind),
+                kindLabel(lane.base.kind),
                 if (platform.isNotEmpty && platform != be) platform,
-                if (device.renamed) '${device.b.device} in the $whenB run',
-                '${plural(device.readings.length, 'reading')} in both runs',
+                for (var i = 1; i < _n; i++)
+                  if (device.deviceOf(i) case final d?
+                      when d.device != device.name)
+                    '${d.device} in the ${whens[i]} run',
+                '${plural(device.readings.length, 'reading')} $inAll',
               ].join(' · '),
               level: 3,
             ),
@@ -182,11 +182,10 @@ extension _Same on _CompareScreenState {
 
     final scope = 'S:$be:${device.name}:${device.occurrence}';
     if (device.readings.isNotEmpty) {
-      items.add(_columns('READING', whenA, whenB,
-          rowsWide: rowsWide, chevron: false));
+      items.add(_columns('READING', whens, rowsWide: rowsWide, chevron: false));
       // The readings, test by test, in one card: a head per test, then its
       // readings, each a slice of the card so the list stays lazy.
-      final tests = <List<ReadingCompare>>[];
+      final tests = <List<ManyReading>>[];
       for (final r in device.readings) {
         if (tests.isEmpty || tests.last.first.testKey != r.testKey) {
           tests.add([]);
@@ -194,7 +193,7 @@ extension _Same on _CompareScreenState {
         tests.last.add(r);
       }
       for (final (gi, rows) in tests.indexed) {
-        final test = rows.first.a.test;
+        final test = rows.first.test;
         items.add(_Item(
             (ctx) => _Slice(
                   first: gi == 0,
@@ -205,7 +204,7 @@ extension _Same on _CompareScreenState {
                   ),
                 ),
             top: gi == 0 ? 8 : 0,
-            key: ValueKey('$scope:${test.key}')));
+            key: ValueKey('$scope:${test.key}:$gi')));
         for (final (ri, r) in rows.indexed) {
           final end = ri == rows.length - 1;
           items.add(_Item(
@@ -247,14 +246,10 @@ extension _Same on _CompareScreenState {
         ];
     items.addAll(_folds(
       scope: scope,
-      labelA: 'Only in the $whenA run',
-      labelB: 'Only in the $whenB run',
-      countA: plural(device.onlyA.length, 'reading'),
-      countB: plural(device.onlyB.length, 'reading'),
-      hasA: device.onlyA.isNotEmpty,
-      hasB: device.onlyB.isNotEmpty,
-      rowsA: () => rowsOf(device.onlyA),
-      rowsB: () => rowsOf(device.onlyB),
+      label: (i) => 'Only in the ${whens[i]} run',
+      count: (i) => plural(device.only[i].length, 'reading'),
+      has: (i) => device.only[i].isNotEmpty,
+      rows: (i) => rowsOf(device.only[i]),
     ));
     return items;
   }
@@ -293,13 +288,13 @@ class _TestHead extends StatelessWidget {
   }
 }
 
-/// One reading both runs took: its id, A's value and B's, the better one
-/// marked -- or, measured two ways, neither.
+/// One reading two or more runs took: its id and each run's value, the
+/// best one marked -- or, measured two ways, none.
 class _ReadingRow extends StatelessWidget {
   const _ReadingRow(
       {required this.reading, required this.wide, required this.end});
 
-  final ReadingCompare reading;
+  final ManyReading reading;
   final bool wide;
 
   /// The last of its test's, with the test's bottom margin under it.
@@ -309,22 +304,30 @@ class _ReadingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final r = reading;
-    final marks = _Marks.of(r.verdict);
-    Widget cell(CompareValue v, CompareSide side) {
+    final marks = _Marks.of(r.standing);
+    Widget cell(CompareValue? v, int run) {
+      if (v == null) {
+        return Text('—',
+            style: t.figure(wide ? 16 : 15,
+                weight: FontWeight.w500, color: t.muted));
+      }
       final text = valueText(v);
       // Loose, so the tint hugs the number rather than filling the column.
       return Align(
         alignment: Alignment.centerLeft,
-        child: CValue(
-          value: text.value,
-          unit: text.unit,
-          size: wide ? 16 : 15,
-          weight: marks.weight(side),
-          unitColor: t.ink,
-          highlight: marks.on(side)
-              ? t.run(side == CompareSide.a ? 'A' : 'B').tint
-              : null,
-          padded: true,
+        child: _withLead(
+          CValue(
+            value: text.value,
+            unit: text.unit,
+            size: wide ? 16 : 15,
+            weight: marks.weight(run),
+            unitColor: t.ink,
+            highlight: marks.on(run) ? t.run(runLetter(run)).tint : null,
+            padded: true,
+          ),
+          marks.leadOn(run),
+          run,
+          small: true,
         ),
       );
     }
@@ -337,11 +340,16 @@ class _ReadingRow extends StatelessWidget {
         Text(r.readingId,
             style: t.caption.copyWith(
                 fontSize: wide ? 13.5 : 12.5, fontWeight: FontWeight.w600)),
-        if (r.verdict.methodChanged)
+        if (r.standing.methodChanged)
           Text('method changed: not compared',
               style: t.caption.copyWith(
                   fontSize: wide ? 12.5 : 12, fontStyle: FontStyle.italic)),
       ],
+    );
+    final cells = _Cells(
+      wide: wide,
+      column: _valueColumn(r.values.length),
+      cells: [for (final (i, v) in r.values.indexed) cell(v, i)],
     );
     if (wide) {
       return Padding(
@@ -350,9 +358,7 @@ class _ReadingRow extends StatelessWidget {
           children: [
             Expanded(child: label),
             const SizedBox(width: 16),
-            SizedBox(width: _valueColumn, child: cell(r.a, CompareSide.a)),
-            const SizedBox(width: 16),
-            SizedBox(width: _valueColumn, child: cell(r.b, CompareSide.b)),
+            cells,
           ],
         ),
       );
@@ -361,17 +367,7 @@ class _ReadingRow extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(16, 5, 16, end ? 13 : 5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          label,
-          const SizedBox(height: 3),
-          Row(
-            children: [
-              Expanded(child: cell(r.a, CompareSide.a)),
-              const SizedBox(width: 10),
-              Expanded(child: cell(r.b, CompareSide.b)),
-            ],
-          ),
-        ],
+        children: [label, const SizedBox(height: 3), cells],
       ),
     );
   }

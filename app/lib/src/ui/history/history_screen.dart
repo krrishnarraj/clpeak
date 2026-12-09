@@ -1,7 +1,7 @@
 /// History: every saved run, newest first by month, the runs the app died
 /// in among them -- and the one way into a compare: Compare runs, which
-/// turns the list into a pick of two (the first A, the second B) under a
-/// floating bar that says what kind of compare the two make.
+/// turns the list into a pick of two to four runs (the first A, then B, C
+/// and D) under a floating bar that says what kind of compare they make.
 library;
 
 import 'dart:io';
@@ -51,16 +51,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
   final _search = TextEditingController();
   String _query = '';
 
-  /// Picking two runs to compare, and the two picked: A first, then B.
+  /// Picking runs to compare, and those picked, by letter: A first, then B,
+  /// C and D.  A null is a letter left to choose again (a run unpicked, or
+  /// Change on its card), which the next pick fills.
   bool _picking = false;
-  RunSummary? _pickA;
-  RunSummary? _pickB;
+  final _picks = <RunSummary?>[];
 
-  /// The compare of the two picks, read as soon as both are picked: it is
-  /// what says whether they are one machine's.
+  /// The compare of the picks, read as soon as two or more are picked with
+  /// no letter left empty: it is what says whether they are one machine's.
   String? _preparedFor;
-  Future<RunCompare?>? _prepared;
-  RunCompare? _ready;
+  Future<ManyCompare?>? _prepared;
+  ManyCompare? _ready;
 
   @override
   void initState() {
@@ -104,51 +105,69 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   // ── Picking two runs ─────────────────────────────────────────────────────
 
-  String? get _pickKey {
-    final a = _pickA, b = _pickB;
-    return a == null || b == null ? null : '${a.id}\u0000${b.id}';
+  /// The picks, ready to compare: two or more, none left empty.
+  List<RunSummary>? get _picked {
+    if (_picks.length < 2 || _picks.contains(null)) return null;
+    return [for (final p in _picks) p!];
+  }
+
+  String? get _pickKey => _picked?.map((p) => p.id).join('\u0000');
+
+  /// [run]'s letter in the pick; null where it is not picked.
+  String? _letterOf(RunSummary run) {
+    final i = _picks.indexWhere((p) => p?.id == run.id);
+    return i < 0 ? null : runLetter(i);
   }
 
   void _startPicking() => setState(() => _picking = true);
 
   void _stopPicking() => setState(() {
         _picking = false;
-        _pickA = _pickB = null;
+        _picks.clear();
       });
 
-  /// A tap on a row while picking: unpicks a picked one, fills the empty
-  /// side, A first; a third pick drops the oldest, so B becomes A.
+  /// A tap on a row while picking: unpicks a picked one, leaving its letter
+  /// to choose again; fills the first letter left empty, else the next; and
+  /// past [maxCompareRuns], says so.
   void _togglePick(RunSummary run) {
+    final i = _picks.indexWhere((p) => p?.id == run.id);
+    if (i < 0 && !_picks.contains(null) && _picks.length >= maxCompareRuns) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Up to $maxCompareRuns runs. Unpick one to pick '
+              'another.')));
+      return;
+    }
     setState(() {
-      if (_pickA?.id == run.id) {
-        _pickA = null;
-      } else if (_pickB?.id == run.id) {
-        _pickB = null;
-      } else if (_pickA == null) {
-        _pickA = run;
-      } else if (_pickB == null) {
-        _pickB = run;
+      if (i >= 0) {
+        _picks[i] = null;
       } else {
-        _pickA = _pickB;
-        _pickB = run;
+        final hole = _picks.indexOf(null);
+        if (hole >= 0) {
+          _picks[hole] = run;
+        } else {
+          _picks.add(run);
+        }
+      }
+      while (_picks.isNotEmpty && _picks.last == null) {
+        _picks.removeLast();
       }
     });
     _prepare();
   }
 
-  /// Read the two picks into a compare, once per pair of picks.
-  Future<RunCompare?>? _prepare() {
+  /// Read the picks into a compare, once per set of picks.
+  Future<ManyCompare?>? _prepare() {
     final key = _pickKey;
-    if (key == null) return null;
+    final picked = _picked;
+    if (key == null || picked == null) return null;
     if (key == _preparedFor && _prepared != null) return _prepared;
-    final a = _pickA!, b = _pickB!;
     final history = context.read<RunHistoryStore>();
     _preparedFor = key;
     _ready = null;
     final future = () async {
       try {
         final catalog = await HeadlineCatalog.bundled();
-        return await history.compareRuns(a, b, catalog: catalog);
+        return await history.compareRuns(picked, catalog: catalog);
       } catch (_) {
         return null;
       }
@@ -183,16 +202,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
       _stopPicking();
       return;
     }
-    // Change on a run card: back to the pick, the other run kept on its
-    // side, this side's to choose again.
+    // Change on a run card: back to the pick, the other runs kept in their
+    // places, this one's to choose again; Add a run: all kept, and the next
+    // letter to choose.
     setState(() {
       _picking = true;
-      if (change.side == CompareSide.a) {
-        _pickA = null;
-        _pickB = change.keep;
-      } else {
-        _pickB = null;
-        _pickA = change.keep;
+      _picks
+        ..clear()
+        ..addAll(change.keep);
+      while (_picks.isNotEmpty && _picks.last == null) {
+        _picks.removeLast();
       }
     });
   }
@@ -397,9 +416,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 );
               }
               final run = e.run!;
-              final letter = _pickA?.id == run.id
-                  ? 'A'
-                  : (_pickB?.id == run.id ? 'B' : null);
+              final letter = _letterOf(run);
               return _RunRow(
                 summary: run,
                 origin: contents.origins[run.id],
@@ -474,11 +491,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   right: pad,
                   bottom: wide ? 20 : 16,
                   child: _PickBar(
-                    a: _pickA,
-                    b: _pickB,
+                    picks: _picks,
                     hint: ready == null
-                        ? 'The first run you pick is A, the second B'
-                        : isSameHardware(ready)
+                        ? 'The first run you pick is A, the second B; up '
+                            'to $maxCompareRuns runs'
+                        : allSameHardware(ready)
                             ? 'Same hardware: compared reading by reading, '
                                 'backend by backend'
                             : 'Different hardware: compared by processor, '
@@ -743,15 +760,16 @@ class _PickHint extends StatelessWidget {
           : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Text(
         wide
-            ? 'Pick two runs: the first is A, the second B. Two runs of the '
-                'same hardware compare reading by reading, backend by '
+            ? 'Pick two to $maxCompareRuns runs: the first is A, the next B, '
+                'then C and D. A is the baseline the others pair with. Runs '
+                'of the same hardware compare reading by reading, backend by '
                 'backend, to show how much each result moves from run to '
                 'run. Runs on different hardware compare by processor, and '
-                'by backend where both ran one. Imported runs work like '
+                'by backend where they ran one. Imported runs work like '
                 'your own.'
-            : 'Pick two runs: the first is A, the second B. Same hardware '
-                'compares reading by reading; different hardware, by '
-                'processor and by backend.',
+            : 'Pick two to $maxCompareRuns runs: the first is A, the next B, '
+                'then C and D. Same hardware compares reading by reading; '
+                'different hardware, by processor and by backend.',
         style: t.body.copyWith(fontSize: wide ? 14 : 13.5, height: 1.45),
       ),
     );
@@ -1399,20 +1417,19 @@ class _RowMenu extends StatelessWidget {
 // ── The pick bar ───────────────────────────────────────────────────────────
 
 /// The floating bar of a pick in progress: each pick's badge and "name,
-/// day", or what to choose next; a line on what the two make; Cancel (the
+/// day", or what to choose next; a line on what they make; Cancel (the
 /// phone's is in the header) and Compare, which waits for two.
 class _PickBar extends StatelessWidget {
   const _PickBar({
-    required this.a,
-    required this.b,
+    required this.picks,
     required this.hint,
     required this.onCancel,
     required this.onCompare,
     required this.wide,
   });
 
-  final RunSummary? a;
-  final RunSummary? b;
+  /// The runs picked, by letter; null for a letter left to choose.
+  final List<RunSummary?> picks;
   final String hint;
   final VoidCallback? onCancel;
   final VoidCallback? onCompare;
@@ -1430,7 +1447,17 @@ class _PickBar extends StatelessWidget {
           picked: run != null,
           wide: wide,
         );
-    final picks = [pick('A', a, false), pick('B', b, a == null)];
+    // Every letter picked or left empty, and the two a compare needs; the
+    // first empty letter is the one to choose, the rest come after it.
+    final shown = [
+      ...this.picks,
+      for (var i = this.picks.length; i < 2; i++) null,
+    ];
+    final first = shown.indexOf(null);
+    final picks = [
+      for (final (i, run) in shown.indexed)
+        pick(runLetter(i), run, first >= 0 && i > first),
+    ];
     final hintText = Text(hint,
         style: t.small.copyWith(
             fontSize: wide ? 12.5 : 11.5,
@@ -1458,11 +1485,11 @@ class _PickBar extends StatelessWidget {
                 children: [
                   if (wide)
                     Wrap(spacing: 18, runSpacing: 4, children: picks)
-                  else ...[
-                    picks[0],
-                    const SizedBox(height: 3),
-                    picks[1],
-                  ],
+                  else
+                    for (final (i, p) in picks.indexed) ...[
+                      if (i > 0) const SizedBox(height: 3),
+                      p,
+                    ],
                   SizedBox(height: wide ? 4 : 3),
                   hintText,
                 ],

@@ -24,6 +24,28 @@ bool isSameHardware(RunCompare c) =>
     c.unpairedB.isEmpty &&
     c.pairs.every((p) => p.mode == CompareMode.readings);
 
+/// Several runs of the same hardware: the base and each other run are
+/// ([isSameHardware]).
+bool allSameHardware(ManyCompare c) => c.against.every(isSameHardware);
+
+/// A run's letter by its place in a compare: `A`, `B`, `C`, `D`.
+String runLetter(int run) => String.fromCharCode(0x41 + run);
+
+/// `two`, `three`, `four`: how many runs a compare holds, in words.
+String countWord(int n) => switch (n) {
+      2 => 'two',
+      3 => 'three',
+      4 => 'four',
+      _ => '$n',
+    };
+
+/// How far the best value leads the next best ([Standing.lead]), as the
+/// pill beside it says: `+3.2%` under 10%, `+46%` above.
+String leadText(double factor) {
+  final pct = (factor - 1) * 100;
+  return pct < 9.95 ? '+${pct.toStringAsFixed(1)}%' : '+${pct.round()}%';
+}
+
 /// This machine, as its owner calls it ("this Mac", "this PC"), as the
 /// sidebar's recent runs word it; [capital] for a chip or a tag.
 String thisMachine({bool capital = false}) {
@@ -49,6 +71,18 @@ String sideName(CompareRun side) {
   if (s != null) return runName(s);
   final name = side.document.meta?.systemName ?? '';
   return name.isNotEmpty ? name : 'Run';
+}
+
+/// Its user renamed it in History: then its name, rather than when it
+/// ran, is what tells it apart from another run of one machine.
+bool isRenamed(CompareRun side) => side.summary?.name.isNotEmpty ?? false;
+
+/// The machine a side ran on: its History row's, else its file's.
+String machineName(CompareRun side) {
+  final s = side.summary;
+  if (s != null && s.systemName.isNotEmpty) return s.systemName;
+  final name = side.document.meta?.systemName ?? '';
+  return name.isNotEmpty ? name : (s?.displayTitle ?? 'Run');
 }
 
 /// When a side ran, from its History row, else from its file; null where
@@ -77,16 +111,24 @@ String clock(DateTime t) =>
 /// `19 Nov 2026, 04:43`.
 String dayAndTime(DateTime t) => '${formatDay(t)}, ${clock(t)}';
 
-/// What tells two runs of one machine apart in a column head and a fold:
-/// their days (`19 Nov`), or on one day their times (`19 Nov, 04:43`).
-(String, String) sideWhen(CompareRun a, CompareRun b) {
-  final ta = sideStarted(a), tb = sideStarted(b);
-  if (ta == null || tb == null) return (sideName(a), sideName(b));
-  final oneDay =
-      ta.year == tb.year && ta.month == tb.month && ta.day == tb.day;
-  return oneDay
-      ? ('${dayMonth(ta)}, ${clock(ta)}', '${dayMonth(tb)}, ${clock(tb)}')
-      : (dayMonth(ta), dayMonth(tb));
+/// What tells runs of one machine apart in a column head and a fold: the
+/// name its user gave a run, else when it ran -- the day (`19 Nov`), or
+/// where two ran on one day, the day and time (`19 Nov, 04:43`).
+List<String> sideLabels(List<CompareRun> runs) {
+  final times = [for (final r in runs) sideStarted(r)];
+  if (times.any((t) => t == null)) {
+    return [for (final r in runs) sideName(r)];
+  }
+  final days = [for (final t in times) dayMonth(t!)];
+  final oneDay = days.toSet().length < days.length;
+  return [
+    for (final (i, r) in runs.indexed)
+      isRenamed(r)
+          ? r.summary!.name
+          : oneDay
+              ? '${dayMonth(times[i]!)}, ${clock(times[i]!)}'
+              : days[i],
+  ];
 }
 
 /// A family (a Benchmark, by its flag name) as a person reads it; a family
@@ -166,6 +208,17 @@ String unlikeWhy(CompareValue a, CompareValue b) {
     return '${dataTypeLabel(da)} against ${dataTypeLabel(db)}';
   }
   return '${wordsOf(a)} against ${wordsOf(b)}';
+}
+
+/// [unlikeWhy] over every value a headline has across several runs:
+/// `INT8 against INT16`.
+String unlikeWhyAll(List<CompareValue> values) {
+  if (values.length == 2) return unlikeWhy(values[0], values[1]);
+  final dtypes = [for (final v in values) v.measured?.dtype ?? ''];
+  if (dtypes.every((d) => d.isNotEmpty) && dtypes.toSet().length > 1) {
+    return dtypes.toSet().map(dataTypeLabel).join(' against ');
+  }
+  return values.map(wordsOf).toSet().join(' against ');
 }
 
 /// Why two processors are side by side, as the processors strip says it.

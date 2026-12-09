@@ -33,7 +33,7 @@ class KindHue {
   final Color onAccent;
 }
 
-/// One run of a compare, A or B.  Colour is never text: [fill] fills the
+/// One run of a compare, A to D.  Colour is never text: [fill] fills the
 /// run's letter badge, [tint] its card and the soft highlight behind its
 /// better value, so the numbers stay ink in either theme.
 @immutable
@@ -52,7 +52,8 @@ class RunHue {
 
 /// XpuPeak's design tokens: a white (near-black) ground with neutral UI, a
 /// pale tinted card per processor kind (CPU blue, GPU green, NPU violet), and
-/// two run colours for a compare (A blue, B orange), used only as fills.
+/// run colours for a compare (A blue, B orange, C teal, D purple), used
+/// only as fills.
 /// One typeface, Sora, with tabular figures in numbers; rounded geometry
 /// with 1 px hairlines and no elevation.
 ///
@@ -84,6 +85,8 @@ class CP {
     required this.otherKind,
     required this.runA,
     required this.runB,
+    required this.runC,
+    required this.runD,
   });
 
   /// The page ground.
@@ -147,9 +150,12 @@ class CP {
   /// neutral.
   final KindHue otherKind;
 
-  /// The two runs of a compare.
+  /// The runs of a compare: A and B, and the third and fourth where there
+  /// are more than two.
   final RunHue runA;
   final RunHue runB;
+  final RunHue runC;
+  final RunHue runD;
 
   /// The hue of a processor kind or device type, as the file spells it
   /// (`cpu`, `GPU`, …); a kind without a colour of its own is neutral.
@@ -160,8 +166,13 @@ class CP {
         _ => otherKind,
       };
 
-  /// A run's hue by its letter: `A` blue, `B` orange.
-  RunHue run(String letter) => letter.toUpperCase() == 'B' ? runB : runA;
+  /// A run's hue by its letter: `A` blue, `B` orange, `C` teal, `D` purple.
+  RunHue run(String letter) => switch (letter.toUpperCase()) {
+        'B' => runB,
+        'C' => runC,
+        'D' => runD,
+        _ => runA,
+      };
 
   /// The dot of something found and working (a runtime that loaded).
   Color get ok => gpu.accent;
@@ -232,6 +243,16 @@ class CP {
       onFill: Color(0xFF111114),
       tint: Color(0xFFFFE4C7),
     ),
+    runC: RunHue(
+      fill: Color(0xFF14A898),
+      onFill: Color(0xFF111114),
+      tint: Color(0xFFCDF2EC),
+    ),
+    runD: RunHue(
+      fill: Color(0xFF8B5CF6),
+      onFill: Color(0xFFFFFFFF),
+      tint: Color(0xFFEBE2FF),
+    ),
   );
 
   static const _dark = CP._(
@@ -297,6 +318,16 @@ class CP {
       fill: Color(0xFFF5A456),
       onFill: Color(0xFF0F1013),
       tint: Color(0xFF3D2B18),
+    ),
+    runC: RunHue(
+      fill: Color(0xFF3FD0BE),
+      onFill: Color(0xFF0F1013),
+      tint: Color(0xFF15332F),
+    ),
+    runD: RunHue(
+      fill: Color(0xFFB197FC),
+      onFill: Color(0xFF0F1013),
+      tint: Color(0xFF2C2147),
     ),
   );
 

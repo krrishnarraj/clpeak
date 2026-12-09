@@ -136,10 +136,13 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `TestResult.collapsible` (`run_document.dart`)
 - Peaks and measure keys? → `RunMeasures.of` (`lib/src/model/measures.dart`); the
   headline catalog: `HeadlineCatalog` (`headlines.dart`) over `assets/measures.json`
-- Comparing two runs? → `RunCompare.of` (`lib/src/model/compare.dart`), read from
-  History by `compareRuns` (`lib/src/services/compare_loading.dart`)
-- The compare screen, and picking two runs? → `CompareScreen` (`lib/src/ui/compare/`,
-  `isSameHardware` in `compare_words.dart`); History's `_PickBar` (`history_screen.dart`)
+- Comparing runs? → two: `RunCompare.of` (`lib/src/model/compare.dart`); two to
+  `maxCompareRuns` (4), A the base: `ManyCompare.of` and `Standing`
+  (`lib/src/model/compare_many.dart`), read from History by `compareRuns`
+  (`lib/src/services/compare_loading.dart`)
+- The compare screen, and picking its runs? → `CompareScreen` (`lib/src/ui/compare/`,
+  `allSameHardware` and `sideLabels` in `compare_words.dart`); History's `_PickBar`
+  (`history_screen.dart`)
 - The results screen? → `LiveResultsScreen` / `SavedResultsScreen`
   (`lib/src/ui/results/results_screen.dart`) over `ResultsBody`; Summary: `summary_view.dart`
 - A test's explanation, readings not taken, diagnostics? → `_InfoGlyph`,
@@ -183,9 +186,10 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 "Soft tint": a white ground (near-black in dark mode) with neutral UI, and a
 pale tinted card per processor kind with dark text on it -- CPU blue, GPU
 green, NPU violet; deep tints with light text in dark mode; any other kind
-neutral.  A compare's two runs are A blue and B orange, and there colour is
-only ever a fill -- the letter badges, the run cards, a soft tint behind the
-better value, which is also bold -- so numbers stay ink.  One typeface,
+neutral.  A compare's runs are A blue, B orange, C teal and D purple, and
+there colour is only ever a fill -- the letter badges, the run cards, a soft
+tint behind the best value, which is also bold, and the pill beside it that
+says how far it leads the next best -- so numbers stay ink.  One typeface,
 Sora (bundled in `assets/fonts/sora/`, SIL OFL, listed with the licences),
 numbers in tabular figures, big bold headings.  Rounded geometry (cards
 24–26 px, rows and inner panels 16–22, pills), 1 px hairlines, and no

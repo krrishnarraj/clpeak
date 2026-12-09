@@ -20,7 +20,11 @@
 ///
 /// The two backend views, [PairCompare.backends] and [BackendCompare], are
 /// the app's alone -- `--compare` prints neither -- and add no rule: they
-/// judge the measure engine's per-backend bests as a pair's.
+/// judge the measure engine's per-backend bests as a pair's.  So is a
+/// compare of more than two runs ([ManyCompare], compare_many.dart): the
+/// first run against each of the others by these rules, merged by the first
+/// run's processors, each row's best value and its lead over the next best
+/// judged as two runs' values are ([Standing]).
 ///
 /// Processors pair by kind, then by model ([processorModel]), and a person
 /// may pair them otherwise ([RunCompare.withPair]).  Where the two values
@@ -41,6 +45,8 @@ import 'result_model.dart';
 import 'run_document.dart';
 import 'run_summary.dart';
 import 'vocabulary.dart';
+
+part 'compare_many.dart';
 
 /// The two sides of a compare: A, the run it was opened from or picked
 /// first, and B.

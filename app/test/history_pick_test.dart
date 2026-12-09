@@ -98,7 +98,7 @@ Future<void> _settle(WidgetTester tester, Finder until) async {
 }
 
 void main() {
-  testWidgets('pick two runs, and Compare opens them', (tester) async {
+  testWidgets('pick two to four runs, and Compare opens them', (tester) async {
     tester.view.physicalSize = const Size(1280, 2000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -160,7 +160,7 @@ void main() {
     expect(find.text('Cancel'), findsWidgets);
     expect(find.text('Choose run A'), findsOneWidget);
     expect(find.text('then run B'), findsOneWidget);
-    expect(find.text('The first run you pick is A, the second B'),
+    expect(find.text('The first run you pick is A, the second B; up to 4 runs'),
         findsOneWidget);
     // Compare waits for two: nothing opens.
     await tester.tap(find.byKey(const ValueKey('pick-bar-compare')));
@@ -183,21 +183,25 @@ void main() {
             'backend'),
         findsOneWidget);
 
-    // A third pick drops the oldest: the laptop is A now, its earlier run B,
-    // and the two are one machine.
-    await tester.tap(_row(_laptopName).last);
-    await _settle(
-        tester,
-        find.text('Same hardware: compared reading by reading, backend by '
-            'backend'));
-    expect(_pick('$_desktopName, 9 Nov'), findsNothing);
-    expect(_pick('$_laptopName, 2 Nov'), findsOneWidget);
-
-    // Unpicking B leaves A, and B to choose.
+    // A third pick is C: the laptop's earlier run, beside the other two.
     await tester.tap(_row(_laptopName).last);
     await tester.pump();
-    expect(find.text('Choose run B'), findsOneWidget);
+    expect(_pick('$_desktopName, 9 Nov'), findsOneWidget);
+    expect(_pick('$_laptopName, 2 Nov'), findsOneWidget);
+    expect(find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.label == 'Run C: $_laptopName'),
+        findsWidgets);
+
+    // Unpicking A leaves its letter to choose again; the next pick fills it.
     await tester.tap(_row(_desktopName));
+    await tester.pump();
+    expect(find.text('Choose run A'), findsOneWidget);
+    await tester.tap(_row(_desktopName));
+    await tester.pump();
+    expect(find.text('Choose run A'), findsNothing);
+
+    // Unpicking C, the last, leaves A and B.
+    await tester.tap(_row(_laptopName).last);
     await _settle(
         tester,
         find.text('Different hardware: compared by processor, and by '
@@ -214,9 +218,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CompareScreen), findsNothing);
     expect(find.text('Choose run A'), findsOneWidget);
-    expect(_pick('$_desktopName, 9 Nov'), findsOneWidget);
+    expect(_pick('$_laptopName, 9 Nov'), findsOneWidget);
+    expect(_pick('$_desktopName, 9 Nov'), findsNothing);
     await tester.tap(_row(_laptopName).last);
     await _settle(tester, _pick('$_laptopName, 2 Nov'));
+
+    // Add a run: back to the pick with both kept, C to choose.
+    await tester.tap(find.byKey(const ValueKey('pick-bar-compare')));
+    await _settle(tester, find.byType(CompareScreen));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('compare-add-run')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CompareScreen), findsNothing);
+    expect(_pick('$_laptopName, 2 Nov'), findsOneWidget);
+    expect(_pick('$_laptopName, 9 Nov'), findsOneWidget);
+    await tester.tap(_row(_desktopName));
+    await _settle(tester, _pick('$_desktopName, 9 Nov'));
     await tester.tap(find.byKey(const ValueKey('pick-bar-compare')));
     await _settle(tester, find.byType(CompareScreen));
     await tester.pumpAndSettle();

@@ -18,14 +18,19 @@ extension CompareLoading on RunHistoryStore {
     return doc == null ? null : CompareRun(doc, summary: summary);
   }
 
-  /// [a] against [b], paired as `pairProcessors` pairs them -- one run
-  /// twice, where both are one row; null where either cannot be read.
-  Future<RunCompare?> compareRuns(RunSummary a, RunSummary b,
+  /// [runs], the first the base, each other one paired with it as
+  /// `pairProcessors` pairs them -- one run twice, where two are one row;
+  /// null where any cannot be read.
+  Future<ManyCompare?> compareRuns(List<RunSummary> runs,
       {required HeadlineCatalog catalog}) async {
-    final runA = await loadForCompare(a);
-    if (runA == null) return null;
-    final runB = a.id == b.id ? runA : await loadForCompare(b);
-    if (runB == null) return null;
-    return RunCompare.of(runA, runB, catalog: catalog);
+    final loaded = <String, CompareRun>{};
+    final out = <CompareRun>[];
+    for (final s in runs) {
+      final run = loaded[s.id] ?? await loadForCompare(s);
+      if (run == null) return null;
+      loaded[s.id] = run;
+      out.add(run);
+    }
+    return ManyCompare.of(out, catalog: catalog);
   }
 }
