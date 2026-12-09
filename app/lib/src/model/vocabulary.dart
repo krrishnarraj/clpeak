@@ -17,7 +17,7 @@ library;
 /// Element types, block-scaled formats as values of their own (an MX or NV
 /// block carries its scales, so `mxfp4` is not `fp4_e2m1` with a dim), and
 /// integer types.  A mixed format is described with dims -- `weights`,
-/// `acc`, `kv`, `quant`, `sparsity` -- never with a value of its own.
+/// `acc`, `quant`, `sparsity` -- never with a value of its own.
 const dataTypes = <String>[
   // Float
   'fp64', 'fp32', 'tf32', 'fp16', 'bf16',
@@ -128,8 +128,8 @@ const dimKeys = <String, DimKeyInfo>{
       defaultValue: '1'),
   'op': DimKeyInfo('op', DimClass.identity, DimKind.word, DimDefault.none,
       words: [
-        'read', 'write', 'copy', 'triad', 'fdiv', 'fsqrt', 'silu', //
-        'softmax', 'layernorm', 'dispatch', 'roundtrip', 'mispredict',
+        'read', 'write', 'copy', 'triad', 'fdiv', 'fsqrt', 'dispatch', //
+        'roundtrip', 'mispredict',
       ]),
   'direction': DimKeyInfo(
       'direction', DimClass.identity, DimKind.word, DimDefault.none,
@@ -137,11 +137,6 @@ const dimKeys = <String, DimKeyInfo>{
   'memory': DimKeyInfo(
       'memory', DimClass.identity, DimKind.word, DimDefault.none,
       words: ['pinned', 'pageable']),
-  'working_set': DimKeyInfo(
-      'working_set', DimClass.identity, DimKind.integer, DimDefault.none),
-  'layer': DimKeyInfo(
-      'layer', DimClass.identity, DimKind.word, DimDefault.none,
-      words: ['conv3x3s2', 'conv1x1', 'depthwise3x3']),
   'pixel_format': DimKeyInfo(
       'pixel_format', DimClass.identity, DimKind.word, DimDefault.none,
       words: ['rgba32f', 'rgba16f', 'rgba8', 'r32f']),
@@ -153,9 +148,6 @@ const dimKeys = <String, DimKeyInfo>{
   'contention': DimKeyInfo('contention', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'none', words: ['none', 'all']),
-  'workload': DimKeyInfo(
-      'workload', DimClass.identity, DimKind.word, DimDefault.none,
-      words: ['trivial_op', 'small_matmul', 'model_create']),
   'width': DimKeyInfo(
       'width', DimClass.variant, DimKind.integer, DimDefault.none),
   'chains': DimKeyInfo(
@@ -177,8 +169,6 @@ const dimKeys = <String, DimKeyInfo>{
   'problem_size': DimKeyInfo(
       'problem_size', DimClass.variant, DimKind.integer, DimDefault.none),
   // Appended after the seed list
-  'kv': DimKeyInfo(
-      'kv', DimClass.identity, DimKind.dataType, DimDefault.sameAsDtype),
   'bound': DimKeyInfo('bound', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'throughput', words: ['throughput', 'latency']),

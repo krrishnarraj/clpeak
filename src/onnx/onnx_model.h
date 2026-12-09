@@ -452,32 +452,21 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
 // input and weights are constants, the result is reduced to one value per
 // output channel, and a runtime scalar keeps the graph live.  NCHW layout,
 // padding chosen so the output's side is the input's divided by `stride`.
-//
-// `group` == 1 is an ordinary convolution; `group` == channels is a depthwise
-// one, which has the same shape but a fraction of the arithmetic and is where
-// accelerators built around dense multiply-accumulate arrays tend to fall
-// down.
+// A dense convolution: every output channel reads every input channel.
 std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
-                                  int64_t kernel, int64_t stride, int64_t group,
+                                  int64_t kernel, int64_t stride,
                                   int dtype, const std::string &xRaw,
                                   const std::string &wRaw);
 
-// The non-matmul operations a transformer layer is padded with.  `None` is
-// the reference graph: the same constant read and reduced with no operation
-// applied, so subtracting its time leaves the operation's own cost.
-enum class OnnxActivation { None, Silu, Softmax, LayerNorm };
-
-// One activation applied to a resident [rows, cols] constant of `dtype` (fp16
-// or fp32), reduced to a single row on the way out.  Built like the other
-// throughput models: the operand never crosses the host boundary, and a
-// runtime scalar scales it *before* the operation, so nothing in the graph
-// is constant and a vendor compiler cannot evaluate it at build time.  The
-// reference graph (`None`) carries the same scaling multiply, so the
-// subtraction removes it along with the read and the reduction.
-std::string onnxResidentActivationModel(int64_t rows, int64_t cols, int dtype,
-                                        OnnxActivation act,
-                                        const std::string &xRaw,
-                                        OnnxReduceView view = OnnxReduceView::Rows);
+// A resident [rows, cols] constant of `dtype` (fp16 or fp32), scaled by a
+// runtime scalar and reduced to a single row in `view` -- the graph the
+// reduce-view race times (onnx_probe.cpp).  The operand never crosses the
+// host boundary, and the scalar scales it *before* the reduction, so nothing
+// in the graph is constant and a vendor compiler cannot evaluate it at build
+// time.
+std::string onnxResidentReduceModel(int64_t rows, int64_t cols, int dtype,
+                                    const std::string &xRaw,
+                                    OnnxReduceView view = OnnxReduceView::Rows);
 
 // Which direction a transfer model exercises.
 enum class OnnxTransfer { ToDevice, RoundTrip, ComputeOnly };
@@ -540,13 +529,6 @@ struct OnnxBlockShape
   // provider takes both -- see kInt8Schemes in gemm.cpp -- so the caller
   // probes and keeps whichever fuses.  Ignored unless `qdq`.
   int     qActDtype = ONNX_DT_INT8;
-
-  // How the decode KV cache is stored.  0 means `actDtype`, which is what
-  // every other row uses; a quantized type puts a DequantizeLinear in front of
-  // both attention matmuls.  This is a third axis, independent of the
-  // projections: serving stacks quantize the cache separately because at long
-  // context it outweighs the weights.
-  int     kvDtype = 0;
 
   // How the output is reduced to the row that leaves the device.
   OnnxReduceView reduceView = OnnxReduceView::Rows;

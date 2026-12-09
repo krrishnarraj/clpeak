@@ -75,8 +75,8 @@ std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
   // the graph classic TensorRT *declines*, with "CHECK(output_quantize_axis_
   // .has_value()) failed": a float4 path that wants a quantization axis,
   // which only block scaling has.  The RTX library does not survive its own
-  // check.  The block-scaled float4 rows (nvfp4, fp4_weight) are a different
-  // graph -- the one that check asks for -- and are still put to it.
+  // check.  The block-scaled float4 row (nvfp4) is a different graph -- the
+  // one that check asks for -- and is still put to it.
   if (ep.providerKey == "NvTensorRTRTXExecutionProvider" &&
       dtype == ONNX_DT_FLOAT4E2M1 && qdq)
     return "TensorRT for RTX takes the process down (an access violation in "

@@ -622,7 +622,6 @@ int coremlStoredDtype(CoremlWeight w)
   case CoremlWeight::Int8Qdq:     return CML_INT8;
   case CoremlWeight::Int4Block:   return CML_INT4;
   case CoremlWeight::Int4Lut:     return CML_UINT4;
-  case CoremlWeight::Fp8Block:    return CML_FP8E4M3;
   }
   return CML_FP16;
 }
@@ -639,8 +638,6 @@ uint64_t coremlWeightBytes(CoremlWeight w, int64_t K, int64_t N)
     return (n + 1) / 2 + (n / (uint64_t)kCoremlWeightBlock) * 2;  // per-block fp16 scale
   case CoremlWeight::Int4Lut:
     return (n + 1) / 2 + 16 * 2;                                  // one 16-entry table
-  case CoremlWeight::Fp8Block:
-    return n + (n / (uint64_t)kCoremlWeightBlock) * 2;
   default:
     return coremlElemBytes(coremlStoredDtype(w), (int64_t)n);
   }
@@ -652,7 +649,6 @@ int coremlSpecForWeight(CoremlWeight w)
   {
   case CoremlWeight::Int4Block:
   case CoremlWeight::Int4Lut:   return 9;
-  case CoremlWeight::Fp8Block:  return 10;
   default:                      return 8;
   }
 }
@@ -672,7 +668,6 @@ const char *coremlWeightLabel(CoremlWeight w)
   case CoremlWeight::Int8Channel: return "int8_weight";
   case CoremlWeight::Int4Block:   return "int4_weight";
   case CoremlWeight::Int4Lut:     return "int4_lut";
-  case CoremlWeight::Fp8Block:    return "fp8_weight";
   case CoremlWeight::Int8Qdq:     return "int8_qdq";
   }
   return "?";
@@ -696,8 +691,6 @@ Dims coremlWeightDims(CoremlWeight w)
   // rows differ only in how a level is found, which `quant` says.
   case CoremlWeight::Int4Lut:
     return {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Int4}, {Dim::Quant, dim::Quant::Lut}};
-  case CoremlWeight::Fp8Block:
-    return {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Fp8E4m3}, {Dim::Quant, dim::Quant::Block}};
   case CoremlWeight::Int8Qdq: return {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}};
   }
   return {};
@@ -831,15 +824,13 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
   }
 
   case CoremlWeight::Int4Block:
-  case CoremlWeight::Fp8Block:
   {
     // One symmetric scale per block of kCoremlWeightBlock rows in each column.
     const int64_t B = kCoremlWeightBlock;
     const int64_t nb = K / B;
-    const bool fp8 = (w == CoremlWeight::Fp8Block);
-    std::string packed(fp8 ? count : (count + 1) / 2, '\0');
+    std::string packed((count + 1) / 2, '\0');
     std::string scales((size_t)coremlElemBytes(act, nb * N), '\0');
-    const double top = fp8 ? 448.0 : 7.0;
+    const double top = 7.0;
     for (int64_t b = 0; b < nb; b++)
       for (int64_t j = 0; j < N; j++)
       {
@@ -854,25 +845,14 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
         for (int64_t i = b * B; i < (b + 1) * B; i++)
         {
           const size_t k = at(i, j);
-          const float v = value(i, j) / scale;
-          if (fp8)
-          {
-            const uint8_t code = xpupeak::floatToFp8E4M3(v);
-            packed[k] = (char)code;
-            if (dequantized)
-              (*dequantized)[(size_t)i * N + j] = dequantizedTo(scale, xpupeak::fp8E4M3ToFloat(code), act);
-          }
-          else
-          {
-            int q = (int)std::lround(v);
-            q = std::max(-8, std::min(7, q));
-            storeNibble(packed, (int64_t)k, (uint8_t)(q & 0xf));
-            if (dequantized)
-              (*dequantized)[(size_t)i * N + j] = dequantizedTo(scale, (float)q, act);
-          }
+          int q = (int)std::lround(value(i, j) / scale);
+          q = std::max(-8, std::min(7, q));
+          storeNibble(packed, (int64_t)k, (uint8_t)(q & 0xf));
+          if (dequantized)
+            (*dequantized)[(size_t)i * N + j] = dequantizedTo(scale, (float)q, act);
         }
       }
-    p.blockwiseDequantize({outName, act, dims}, fp8 ? CML_FP8E4M3 : CML_INT4, dims, packed,
+    p.blockwiseDequantize({outName, act, dims}, CML_INT4, dims, packed,
                           act, transposed ? CoremlDims{N, nb} : CoremlDims{nb, N}, scales);
     return outName;
   }
@@ -1145,43 +1125,24 @@ CoremlProgram coremlPlainConv1x1Model(int spec, int64_t M, int64_t K, int64_t N,
   return p;
 }
 
-CoremlProgram coremlGemvModel(int spec, int64_t d, int64_t cols, uint32_t seed)
-{
-  (void)spec;
-  CoremlProgram p(coremlSpecNeeded(CoremlWeight::Fp16));
-  // Uniform over +/-sqrt(3/d) so the result keeps the vector's magnitude: a
-  // d-deep fp16 dot product of larger values would saturate.
-  const float lim = std::sqrt(3.0f / (float)d);
-  p.reserveWeights(coremlElemBytes(CML_FP16, d * cols));
-  p.input("x", CML_FP16, {1, d});
-  p.constTensor("W", CML_FP16, {d, cols}, coremlFillFloats(CML_FP16, d * cols, seed, 2.0f * lim));
-  p.op("matmul",
-       {{"x", "x"}, {"y", "W"}, {"transpose_x", p.constBool("tx", false)},
-        {"transpose_y", p.constBool("ty", false)}},
-       {"y", CML_FP16, {1, cols}});
-  p.output("y", CML_FP16, {1, cols});
-  return p;
-}
-
 CoremlProgram coremlConvModel(int spec, int64_t channels, int64_t spatial,
-                              int64_t kernel, int64_t stride, int64_t group, int dtype)
+                              int64_t kernel, int64_t stride, int dtype)
 {
   (void)spec;
   CoremlProgram p(coremlSpecNeeded(CoremlWeight::Fp16));
-  const int64_t inPerGroup = channels / group;
   const int64_t outSide = spatial / stride;
   p.reserveWeights(coremlElemBytes(dtype, channels * spatial * spatial) +
-                   coremlElemBytes(dtype, channels * inPerGroup * kernel * kernel));
+                   coremlElemBytes(dtype, channels * channels * kernel * kernel));
   p.input("s", dtype, {1});
   p.constTensor("X0", dtype, {1, channels, spatial, spatial},
                 coremlFillFloats(dtype, channels * spatial * spatial, 0x9e3779b9u));
   p.op("mul", {{"x", "X0"}, {"y", "s"}}, {"X", dtype, {1, channels, spatial, spatial}});
-  p.constTensor("Wt", dtype, {channels, inPerGroup, kernel, kernel},
-                coremlFillFloats(dtype, channels * inPerGroup * kernel * kernel, 0x7f4a7c15u,
+  p.constTensor("Wt", dtype, {channels, channels, kernel, kernel},
+                coremlFillFloats(dtype, channels * channels * kernel * kernel, 0x7f4a7c15u,
                                  // Keep a 3x3 x 256 sum from growing past
                                  // fp16 range: shrink the weights with the
                                  // fan-in.
-                                 2.0f / std::sqrt((float)(inPerGroup * kernel * kernel))));
+                                 2.0f / std::sqrt((float)(channels * kernel * kernel))));
   // `pad` is documented as custom-padding only, but the parser requires it
   // whatever `pad_type` says ("Required param 'pad' is missing"); coremltools
   // always emits the zeros.
@@ -1191,44 +1152,10 @@ CoremlProgram coremlConvModel(int spec, int64_t channels, int64_t spatial,
         {"pad_type", p.constString("pad_type", "same")},
         {"pad", p.constInts("pad", {0, 0, 0, 0})},
         {"dilations", p.constInts("dilations", {1, 1})},
-        {"groups", p.constInt("groups", (int32_t)group)}},
+        {"groups", p.constInt("groups", 1)}},
        {"Y", dtype, {1, channels, outSide, outSide}});
   reduceMax(p, "out", "Y", {2, 3}, false, dtype, {1, channels});
   p.output("out", dtype, {1, channels});
-  return p;
-}
-
-CoremlProgram coremlActivationModel(int spec, int64_t rows, int64_t cols,
-                                    CoremlActivation act)
-{
-  (void)spec;
-  CoremlProgram p(coremlSpecNeeded(CoremlWeight::Fp16));
-  p.input("s", CML_FP16, {1});
-  p.constTensor("X0", CML_FP16, {rows, cols}, coremlFillFloats(CML_FP16, rows * cols, 0x6a09e667u, 4.0f));
-  p.op("mul", {{"x", "X0"}, {"y", "s"}}, {"X", CML_FP16, {rows, cols}});
-  std::string y = "X";
-  switch (act)
-  {
-  case CoremlActivation::None:
-    break;
-  case CoremlActivation::Silu:
-    p.op("silu", {{"x", "X"}}, {"Y", CML_FP16, {rows, cols}});
-    y = "Y";
-    break;
-  case CoremlActivation::Softmax:
-    p.op("softmax", {{"x", "X"}, {"axis", p.constInt("axis", -1)}}, {"Y", CML_FP16, {rows, cols}});
-    y = "Y";
-    break;
-  case CoremlActivation::LayerNorm:
-    p.op("layer_norm",
-         {{"x", "X"}, {"axes", p.constInts("axes", {1})},
-          {"epsilon", p.constFloat("eps", CML_FP16, 1.0e-5f)}},
-         {"Y", CML_FP16, {rows, cols}});
-    y = "Y";
-    break;
-  }
-  reduceMax(p, "out", y, {0}, true, CML_FP16, {1, cols});
-  p.output("out", CML_FP16, {1, cols});
   return p;
 }
 
@@ -1386,10 +1313,8 @@ CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh)
   p.op("transpose", {{"x", "Qr"}, {"perm", permHeads}}, {"Qh", act, {H, S, Dh}});
 
   // ---- Attention ---------------------------------------------------------
-  // Decode reads a constant cache; prefill builds K/V from this pass.  The
-  // cache is stored in `act` unless the int8 row asks otherwise, in which
-  // case it is dequantized on the way into attention -- a weight
-  // decompression, which is how Core ML treats any constant.
+  // Decode reads a constant cache, stored in `act`; prefill builds K/V from
+  // this pass.
   //
   // The key's layout follows the attention spelling.  The fused op takes
   // keys as [H, ctx, Dh] and that is how a converted model stores its
@@ -1399,40 +1324,15 @@ CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh)
   // would do: transposing the cache per token is a pass over it, and on
   // the M1 Pro's Neural Engine that pass was the whole difference between
   // the two backends' decode rows (4.5 against 3.4 ms at 8192 of context).
-  const bool keyTransposed = !sh.fusedAttention && !sh.int8Kv;
+  const bool keyTransposed = !sh.fusedAttention;
   std::string Kh, Vh;
   if (decode)
   {
-    if (sh.int8Kv)
-    {
-      // Quantized per tensor: the cache spends the whole int8 range and one
-      // scale quarters it back to the [-0.25, 0.25) the fp16 cache holds.
-      auto cache = [&](const std::string &name, uint32_t seed)
-      {
-        const int64_t rows = H * ctx;
-        std::string packed((size_t)rows * Dh, '\0');
-        for (int64_t i = 0; i < rows; i++)
-          for (int64_t j = 0; j < Dh; j++)
-          {
-            int q = (int)std::lround(coremlWeightAt(i, j, seed) * 2.0f * 127.0f);
-            q = std::max(-127, std::min(127, q));
-            packed[(size_t)i * Dh + j] = (char)(int8_t)q;
-          }
-        const float scale = xpupeak::halfToFloat(xpupeak::floatToHalf(0.25f / 127.0f));
-        p.affineDequantize({name, act, {H, ctx, Dh}}, CML_INT8, packed,
-                           coremlFloatScalar(scale, act), 1, act, 0);
-      };
-      cache("Kc", 0x88888888u);
-      cache("Vc", 0x99999999u);
-    }
+    if (keyTransposed)
+      p.constTensor("Kc", act, {H, Dh, ctx}, coremlFillFloats(act, H * ctx * Dh, 0x88888888u, mag));
     else
-    {
-      if (keyTransposed)
-        p.constTensor("Kc", act, {H, Dh, ctx}, coremlFillFloats(act, H * ctx * Dh, 0x88888888u, mag));
-      else
-        p.constTensor("Kc", act, {H, ctx, Dh}, coremlFillFloats(act, H * ctx * Dh, 0x88888888u, mag));
-      p.constTensor("Vc", act, {H, ctx, Dh}, coremlFillFloats(act, H * ctx * Dh, 0x99999999u, mag));
-    }
+      p.constTensor("Kc", act, {H, ctx, Dh}, coremlFillFloats(act, H * ctx * Dh, 0x88888888u, mag));
+    p.constTensor("Vc", act, {H, ctx, Dh}, coremlFillFloats(act, H * ctx * Dh, 0x99999999u, mag));
     Kh = "Kc";
     Vh = "Vc";
   }

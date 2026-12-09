@@ -168,8 +168,11 @@ void main() {
           'matrix-compute|flops|dtype=fp16');
       expect(_keyOf(laptop, 'Vulkan', 'matrix-compute@cooperative matrix', 'fp16 acc_fp16'),
           'matrix-compute|flops|acc=fp16|dtype=fp16');
-      expect(_keyOf(laptop, 'CoreML', 'gemm', 'int8_weight'),
-          'gemm|flops|dtype=fp16|weights=int8');
+      // How the weights are scaled is variant: the block's int8_weight is
+      // keyed by its activations' and its weights' types alone.
+      expect(
+          _keyOf(laptop, 'CoreML', 'transformer-block.prefill', 'int8_weight'),
+          'transformer-block|flops|context=512|dtype=fp16|phase=prefill|weights=int8');
       // The reading's own quantity, over its test's; how the weights are
       // scaled is variant, so int8_qdq shares a native int8 gemm's key.
       expect(_keyOf(laptop, 'ONNX', 'gemm', 'int8_qdq'), 'gemm|ops|dtype=int8');
@@ -178,7 +181,7 @@ void main() {
           'int8-dot-product-compute|ops');
       expect(_keyOf(laptop, 'CPU', 'memory-latency', 'DRAM x8'),
           'memory-latency|seconds|in_flight=8|level=dram');
-      expect(_keyOf(laptop, 'CoreML', 'transformer-block.prefill', 'fp16 s512'),
+      expect(_keyOf(laptop, 'CoreML', 'transformer-block.prefill', 'fp16'),
           'transformer-block|flops|context=512|dtype=fp16|phase=prefill');
 
       expect(_keyOf(desktop, 'CUDA', 'matrix-compute@WMMA / mma.sync', 'nvfp4 2:4'),

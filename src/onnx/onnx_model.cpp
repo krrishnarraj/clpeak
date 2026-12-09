@@ -437,26 +437,6 @@ std::string onnxTrivialMulModel(int64_t width)
   return g.build();
 }
 
-// A [count] vector of one value in `dtype` (fp32 or fp16), as raw bytes.
-static std::string constVector(int64_t count, float v, int dtype)
-{
-  std::string raw((size_t)onnxElemBytes(dtype, count), '\0');
-  if (dtype == ONNX_DT_FLOAT)
-  {
-    float *f = reinterpret_cast<float *>(&raw[0]);
-    for (int64_t i = 0; i < count; i++)
-      f[i] = v;
-  }
-  else
-  {
-    uint16_t *h = reinterpret_cast<uint16_t *>(&raw[0]);
-    const uint16_t hv = xpupeak::floatToHalf(v);
-    for (int64_t i = 0; i < count; i++)
-      h[i] = hv;
-  }
-  return raw;
-}
-
 // Zero point for a quantized element type, as its own one-byte encoding.
 // int8 and the float8 types are symmetric so it is a literal zero; uint8
 // centres on 128.  ONNX requires the float8 zero point to be zero, which 0x00
@@ -909,19 +889,18 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
 }
 
 std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
-                                  int64_t kernel, int64_t stride, int64_t group,
+                                  int64_t kernel, int64_t stride,
                                   int dtype, const std::string &xRaw,
                                   const std::string &wRaw)
 {
   const int64_t pad = (kernel - 1) / 2;   // an output side of spatial / stride
-  const int64_t inPerGroup = channels / group;
 
   OnnxGraph g;
   g.reserveInitializers(xRaw.size() + wRaw.size());
   g.setOpset(onnxOpsetForDtype(dtype));
   g.input("S", dtype, {});
   g.initializer("X0", dtype, {1, channels, spatial, spatial}, xRaw);
-  g.initializer("W",  dtype, {channels, inPerGroup, kernel, kernel}, wRaw);
+  g.initializer("W",  dtype, {channels, channels, kernel, kernel}, wRaw);
 
   g.node("Mul", {"X0", "S"}, {"X"});
   g.node("Conv", {"X", "W"}, {"Y"},
@@ -929,7 +908,7 @@ std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
           OnnxAttr::list("pads", {pad, pad, pad, pad}),
           OnnxAttr::list("strides", {stride, stride}),
           OnnxAttr::list("dilations", {1, 1}),
-          OnnxAttr::num("group", group)});
+          OnnxAttr::num("group", 1)});
 
   // Down to one value per output channel: the result is otherwise as large as
   // the input and would be measured crossing the host boundary rather than
@@ -939,55 +918,20 @@ std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
   return g.build();
 }
 
-std::string onnxResidentActivationModel(int64_t rows, int64_t cols, int dtype,
-                                        OnnxActivation act,
-                                        const std::string &xRaw,
-                                        OnnxReduceView view)
+std::string onnxResidentReduceModel(int64_t rows, int64_t cols, int dtype,
+                                    const std::string &xRaw, OnnxReduceView view)
 {
   OnnxGraph g;
   g.reserveInitializers(xRaw.size());
-  // The runtime scalar scales the resident tensor *before* the operation.
+  // The runtime scalar scales the resident tensor *before* the reduction.
   // Scaling the reduced result instead leaves everything up to the reduction
   // a constant expression, and a vendor compiler evaluates it at build time
-  // -- OpenVINO did, and so did Core ML for the reference graph (a flat
-  // 46 us at every size), which left the rows measuring dispatch against
-  // dispatch.  The multiply is in the reference graph too, so it subtracts
-  // out of every row along with the read and the reduction.
+  // -- OpenVINO did, and so did Core ML (a flat 46 us at every size).
   g.input("S", dtype, {});
   g.initializer("X0", dtype, {rows, cols}, xRaw);
   g.node("Mul", {"X0", "S"}, {"X"});
 
-  std::string out = "X";
-  switch (act)
-  {
-  case OnnxActivation::None:
-    break;
-
-  case OnnxActivation::Silu:
-    // x * sigmoid(x): the gate in a SwiGLU feed-forward.
-    g.node("Sigmoid", {"X"}, {"Sg"});
-    g.node("Mul", {"X", "Sg"}, {"A"});
-    out = "A";
-    break;
-
-  case OnnxActivation::Softmax:
-    g.node("Softmax", {"X"}, {"A"}, {OnnxAttr::num("axis", -1)});
-    out = "A";
-    break;
-
-  case OnnxActivation::LayerNorm:
-  {
-    // Opset 17 has LayerNormalization as one node, scale and bias supplied.
-    g.initializer("Ln_scale", dtype, {cols}, constVector(cols, 1.0f, dtype));
-    g.initializer("Ln_bias",  dtype, {cols}, constVector(cols, 0.0f, dtype));
-    g.node("LayerNormalization", {"X", "Ln_scale", "Ln_bias"}, {"A"},
-           {OnnxAttr::num("axis", -1)});
-    out = "A";
-    break;
-  }
-  }
-
-  g.reduceRows(out, "Y", rows, cols, view);
+  g.reduceRows("X", "Y", rows, cols, view);
   g.output("Y", dtype, onnxReducedDims(view, cols));
   return g.build();
 }
@@ -1057,7 +1001,7 @@ namespace
 // block chains seven of them and downstream of attention the SwiGLU squares
 // the magnitudes (`G * sigmoid(G) * U`): at [-0.5, 0.5) the 5504-deep down
 // projection overflows fp16 at every prompt length, and every
-// fp16-arithmetic variant (fp16, int4_weight, int8_weight, fp4_weight) would
+// fp16-arithmetic variant (fp16, int4_weight, int8_weight) would
 // ReduceMax into inf.  The deterministic generator makes the absmax walk
 // exhaustive rather than sampled: at the halved range the largest value
 // anywhere in the block is 1954, at the 64-token prompt (1156 at 512 tokens
@@ -1113,21 +1057,6 @@ std::string floatScalar(float v, int dtype)
   return s;
 }
 
-// The KV cache, quantized per tensor.  Values are stored spending the whole
-// range and the scale quarters them back, so the dequantized cache holds the
-// same [-0.25, 0.25) the floating-point one does -- the row then differs from
-// its fp16 sibling in how the cache was *stored* and in nothing else.
-std::string quantBlockWeights(int64_t rows, int64_t cols, uint32_t seed,
-                              int dtype)
-{
-  std::string raw((size_t)onnxElemBytes(dtype, rows * cols), '\0');
-  for (int64_t i = 0; i < rows; i++)
-    for (int64_t j = 0; j < cols; j++)
-      onnxStoreQuantElem(&raw[0], i * cols + j, dtype,
-                         onnxMixedWeightAt(i, j, seed) * 2.0f);
-  return raw;
-}
-
 // Quantization scale for a K-deep dot product's result: four sigma of the sum
 // mapped onto the widest 8-bit code, exactly as gemm.cpp's qdqOutputScale
 // does.  Each projection has its own K, so each gets its own.  Like gemm's,
@@ -1167,19 +1096,6 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
     int opset = std::max(onnxOpsetForDtype(act), onnxOpsetForDtype(sh.wDtype));
     if (sh.qdq)
       opset = std::max(opset, onnxOpsetForDtype(sh.qActDtype));
-    // A quantized cache dequantized by a *half-precision* scale needs opset 19
-    // on the strength of the scale alone.  int8 is expressible at 17 and
-    // onnxOpsetForDtype says so, but DequantizeLinear did not accept anything
-    // but an fp32 scale until 19, and a graph that declares 17 is refused with
-    // "Type 'tensor(float16)' of input parameter (kv_scale) ... is invalid" --
-    // a message about the scale, in a graph whose point is the cache.  The
-    // weight-only path never hit this because its own block_size attribute
-    // already forces 21.
-    if (sh.kvDtype)
-    {
-      opset = std::max(opset, onnxOpsetForDtype(sh.kvDtype));
-      if (act != ONNX_DT_FLOAT) opset = std::max(opset, 19);
-    }
     if (sh.wBlock > 0) opset = std::max(opset, 21);
     g.setOpset(opset);
   }
@@ -1391,30 +1307,8 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
   // K side is stored/produced already transposed to [H, Dh, ctx] so the
   // score matmul needs no extra transpose at run time.
   //
-  // The cache stays in `actDtype` in every variant.  Quantizing it is a third
-  // axis and a different measurement -- an unfused dequantize would read the
-  // whole cache back at full width on every token, which is the shape nobody
-  // deploys.
-  if (decode && sh.kvDtype && sh.kvDtype != act)
-  {
-    // A quantized cache, dequantized on the way into attention.  Nothing sits
-    // between the DequantizeLinear and the MatMul, the arrangement ORT needs
-    // to recognise a quantized matmul at all -- but there is no quantized
-    // *batched* matmul for it to recognise, which is the question this row
-    // exists to ask rather than an oversight.  Whether the provider folds the
-    // dequantize into its attention kernel or reads the whole cache back at
-    // full width every token is what the caller's fusion check reports.
-    g.initializer("kv_scale", act, {},
-                  floatScalar(onnxQuantScaleFor(sh.kvDtype) / 4.0f, act));
-    g.initializer("kv_zp", sh.kvDtype, {}, quantZeroPoint(sh.kvDtype));
-    g.initializer("Kc_q", sh.kvDtype, {H, Dh, ctx},
-                  quantBlockWeights(H * Dh, ctx, 0x88888888u, sh.kvDtype));
-    g.initializer("Vc_q", sh.kvDtype, {H, ctx, Dh},
-                  quantBlockWeights(H * ctx, Dh, 0x99999999u, sh.kvDtype));
-    g.node("DequantizeLinear", {"Kc_q", "kv_scale", "kv_zp"}, {"Kc"});
-    g.node("DequantizeLinear", {"Vc_q", "kv_scale", "kv_zp"}, {"Vc"});
-  }
-  else if (decode)
+  // The cache stays in `actDtype` in every variant.
+  if (decode)
   {
     g.initializer("Kc", act, {H, Dh, ctx},
                   blockWeights(H * Dh, ctx, 0x88888888u, act));
@@ -1526,10 +1420,9 @@ void onnxFillBlockedWeights(std::string &packed, std::string &scales,
                             uint32_t seed, int wDtype)
 {
   // Each format spends its block on its own widest magnitude: int4 reaches 7,
-  // int8 reaches 127, and float4's largest code is 6.
-  const bool  isFp4 = (wDtype == ONNX_DT_FLOAT4E2M1);
+  // int8 reaches 127.
   const bool  isI4  = (wDtype == ONNX_DT_INT4);
-  const float top   = isFp4 ? 6.0f : (isI4 ? 7.0f : 127.0f);
+  const float top   = isI4 ? 7.0f : 127.0f;
 
   packed.assign((size_t)onnxElemBytes(wDtype, K * N), '\0');
   const int64_t blocks = K / blockSize;
@@ -1558,9 +1451,7 @@ void onnxFillBlockedWeights(std::string &packed, std::string &scales,
         const float   w = onnxMixedWeightAt(i, j, seed);
         const float   t = w / scale;
         const int     q = (int)(t + (t < 0.0f ? -0.5f : 0.5f));
-        if (isFp4)
-          onnxStoreNibble(&packed[0], i * N + j, floatToFp4E2M1(t));
-        else if (isI4)
+        if (isI4)
           onnxStoreInt4(&packed[0], i * N + j, q);
         else
           packed[(size_t)(i * N + j)] =

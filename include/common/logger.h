@@ -209,8 +209,8 @@ public:
     int revision = 1;
 
     // The facet that sets this test apart from another of its family on the
-    // same device (xpupeak::TestFacet): the transformer block's prefill,
-    // decode and latency, and nothing else.  It follows the family in the id
+    // same device (xpupeak::TestFacet): the transformer block's prefill and
+    // decode, and nothing else.  It follows the family in the id
     // (`transformer-block.decode`) and the title ("Transformer block,
     // decode").
     xpupeak::TestFacet facet = xpupeak::TestFacet::None;

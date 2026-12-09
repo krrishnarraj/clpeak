@@ -120,7 +120,6 @@ struct TfOptions
     FullyConnected,   // act, keepNumDims, asymmetricQuantizeInputs, quantizedBiasType
     BatchMatMul,      // adjX, adjY, asymmetricQuantizeInputs
     Conv2d,           // padding, strideW/H, act, dilationW/H, quantizedBiasType
-    DepthwiseConv2d,  // padding, strideW/H, depthMultiplier, act, dilationW/H
     Softmax,          // beta
     Mul,              // act
     Add,              // act
@@ -142,7 +141,6 @@ struct TfOptions
   TfPadding padding = TfPadding::Same;
   int32_t strideW = 1, strideH = 1;
   int32_t dilationW = 1, dilationH = 1;
-  int32_t depthMultiplier = 1;
   float beta = 1.0f;
   bool keepDims = false;
   std::vector<int32_t> newShape;

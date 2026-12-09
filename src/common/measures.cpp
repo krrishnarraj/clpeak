@@ -156,27 +156,6 @@ std::vector<std::string> stringsOf(const JsonValue &v)
     return out;
 }
 
-std::string bytesWords(const std::string &v)
-{
-    char *end = nullptr;
-    const long long n = std::strtoll(v.c_str(), &end, 10);
-    if (v.empty() || !end || *end) return v;
-    const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
-    double size = static_cast<double>(n);
-    int i = 0;
-    while (size >= 1024 && i < 4)
-    {
-        size /= 1024;
-        i++;
-    }
-    char buf[64];
-    if (size == std::trunc(size))
-        std::snprintf(buf, sizeof(buf), "%lld %s", static_cast<long long>(size), units[i]);
-    else
-        std::snprintf(buf, sizeof(buf), "%.1f %s", size, units[i]);
-    return buf;
-}
-
 std::string underscoresAsSpaces(std::string s)
 {
     std::replace(s.begin(), s.end(), '_', ' ');
@@ -188,16 +167,7 @@ std::string dimWords(const std::string &key, const std::string &v)
 {
     if (key == "dtype") return "";
     if (key == "weights") return dataTypeLabel(v) + " weights";
-    if (key == "kv") return dataTypeLabel(v) + " KV cache";
     if (key == "acc") return dataTypeLabel(v) + " accumulate";
-    if (key == "quant")
-    {
-        if (v == "qdq") return "QDQ";
-        if (v == "lut") return "lookup-table weights";
-        if (v == "block") return "block-scaled";
-        if (v == "channel") return "per-channel scales";
-        return v;
-    }
     if (key == "sparsity") return v == "2:4" ? "2:4 structured sparsity" : v + " sparsity";
     if (key == "scope") return v == "core" ? "one core" : v;
     if (key == "level")
@@ -218,9 +188,7 @@ std::string dimWords(const std::string &key, const std::string &v)
     if (key == "in_flight") return v + " in flight";
     if (key == "threads_per_core") return v + " threads per core";
     if (key == "contention") return v == "all" ? "contended" : v;
-    if (key == "working_set") return bytesWords(v);
-    if (key == "op" || key == "phase" || key == "layer" || key == "pattern" ||
-        key == "pixel_format" || key == "workload")
+    if (key == "op" || key == "phase" || key == "pattern" || key == "pixel_format")
         return underscoresAsSpaces(v);
     return underscoresAsSpaces(key) + " " + v;
 }
@@ -588,7 +556,7 @@ std::vector<std::string> describeReading(const MeasuredReading &r)
 {
     std::vector<std::string> parts;
     if (!r.dtype.empty()) parts.push_back(dataTypeLabel(r.dtype));
-    static const char *const lead[] = {"weights", "kv", "acc", "quant", "sparsity", "scope"};
+    static const char *const lead[] = {"weights", "acc", "sparsity", "scope"};
     std::vector<std::string> keys;
     for (const char *k : lead)
         if (r.key.find(k)) keys.push_back(k);

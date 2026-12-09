@@ -56,8 +56,7 @@ struct Variant
 };
 
 // One row per format a rate row reports: gemm's data types, then the
-// transformer block's stored widths.  fp8_weight, the same bytes as
-// int8_weight, has its check (answerCheck) and no row.
+// transformer block's stored widths.
 const Variant kVariants[] = {
     {LitertFormat::Fp32, "Full 32-bit precision: hundreds of ppm would mean a narrower type was used."},
     {LitertFormat::Fp16,

@@ -222,7 +222,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         }
 
         std::string err;
-        auto s = CoremlSession::create(dev, coremlConvModel(spec, kChannels, sp, v.kernel, v.stride, 1, dt.dtype),
+        auto s = CoremlSession::create(dev, coremlConvModel(spec, kChannels, sp, v.kernel, v.stride, dt.dtype),
                                        err);
         if (!s)
         {

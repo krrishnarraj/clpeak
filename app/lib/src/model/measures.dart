@@ -324,7 +324,7 @@ String dataTypeLabel(String t) => t.toUpperCase().replaceAll('_', ' ');
 List<String> describeReading(MeasuredReading r) {
   final parts = <String>[if (r.dtype.isNotEmpty) dataTypeLabel(r.dtype)];
   final identity = r.key.identity;
-  const lead = ['weights', 'kv', 'acc', 'quant', 'sparsity', 'scope'];
+  const lead = ['weights', 'acc', 'sparsity', 'scope'];
   for (final key in [
     ...lead.where(identity.containsKey),
     ...identity.keys.where((k) => !lead.contains(k)),
@@ -341,15 +341,7 @@ List<String> describeReading(MeasuredReading r) {
 String _dimWords(String key, String v) => switch (key) {
       'dtype' => '',
       'weights' => '${dataTypeLabel(v)} weights',
-      'kv' => '${dataTypeLabel(v)} KV cache',
       'acc' => '${dataTypeLabel(v)} accumulate',
-      'quant' => switch (v) {
-          'qdq' => 'QDQ',
-          'lut' => 'lookup-table weights',
-          'block' => 'block-scaled',
-          'channel' => 'per-channel scales',
-          _ => v,
-        },
       'sparsity' => v == '2:4' ? '2:4 structured sparsity' : '$v sparsity',
       'scope' => v == 'core' ? 'one core' : v,
       'level' => v.toUpperCase(),
@@ -364,25 +356,6 @@ String _dimWords(String key, String v) => switch (key) {
       'in_flight' => '$v in flight',
       'threads_per_core' => '$v threads per core',
       'contention' => v == 'all' ? 'contended' : v,
-      'working_set' => _bytes(v),
-      'op' || 'phase' || 'layer' || 'pattern' || 'pixel_format' =>
-        v.replaceAll('_', ' '),
-      'workload' => v.replaceAll('_', ' '),
+      'op' || 'phase' || 'pattern' || 'pixel_format' => v.replaceAll('_', ' '),
       _ => '${key.replaceAll('_', ' ')} $v',
     };
-
-String _bytes(String v) {
-  final n = int.tryParse(v);
-  if (n == null) return v;
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  var size = n.toDouble();
-  var i = 0;
-  while (size >= 1024 && i < units.length - 1) {
-    size /= 1024;
-    i++;
-  }
-  final text = size == size.truncateToDouble()
-      ? '${size.toInt()}'
-      : size.toStringAsFixed(1);
-  return '$text ${units[i]}';
-}

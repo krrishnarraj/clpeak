@@ -28,7 +28,6 @@ const char *litertFormatLabel(LitertFormat f)
   case LitertFormat::Int16x8: return "int16x8";
   case LitertFormat::Int8Weight: return "int8_weight";
   case LitertFormat::Int4Weight: return "int4_weight";
-  case LitertFormat::Fp8Weight: return "fp8_weight";
   }
   return "?";
 }
@@ -60,9 +59,6 @@ Dims litertFormatDims(LitertFormat f, const LitertPlan &p)
   case LitertFormat::Int4Weight:
     d = {{Dim::Dtype, DType::Fp32}, {Dim::Weights, DType::Int4}, {Dim::Quant, dim::Quant::Block}};
     break;
-  case LitertFormat::Fp8Weight:
-    d = {{Dim::Dtype, DType::Fp32}, {Dim::Weights, DType::Fp8E4m3}, {Dim::Quant, dim::Quant::Channel}};
-    break;
   }
   // The GPU's fp16 policy keeps the running sums in fp16 too: on an M1 Pro
   // and a Pixel 7a its fp16 row reads 4690 ppm where fp16_acc32's reads 388.
@@ -82,8 +78,8 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
   // type(INT16) is not supported" followed by the process dying).  A
   // benchmark that takes the whole run down with it to prove that would be
   // proving the wrong thing, so those formats never reach such a GPU.
-  // 2.3.0 (ABI 1.1.0) declines bfloat16 and float8 and returns, and its
-  // refusal is the row's reason; int16 aborts it still (below).
+  // 2.3.0 (ABI 1.1.0) declines bfloat16 and returns, and its refusal is
+  // the row's reason; int16 aborts it still (below).
   const LitertRuntime *rt = litertRuntime();
   const bool gpuDeclinesTypes = rt && rt->abi11;
   p.gpuPipelineChoice = accel == LitertAccel::Gpu && rt && rt->abi11;
@@ -195,13 +191,6 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     }
     p.weight = TfType::I4;
     p.weightBlock = 32;
-    p.dynamicQuant = true;
-    break;
-  case LitertFormat::Fp8Weight:
-    if (accel == LitertAccel::Gpu)
-      gpuAborts("float8");
-    p.weight = TfType::F8E4M3;
-    p.perChannel = true;
     p.dynamicQuant = true;
     break;
   }
@@ -348,7 +337,7 @@ struct Fill
   int64_t rows, cols;   // element (i, j) = litertValueAt(i, j, seed) * magnitude
   uint32_t seed;
   float magnitude;
-  float scale;          // integer / fp8 types: value / scale, rounded and clamped
+  float scale;          // integer types: value / scale, rounded and clamped
   int qmax;
   bool halfRounded;     // fp32 values pre-rounded to fp16 (LitertPlan::halfRounded)
 };
@@ -438,14 +427,6 @@ void fillTensor(uint8_t *dst, size_t bytes, void *ctx)
     });
     break;
   }
-  case TfType::F8E4M3:
-    forEachRow(f.rows, cols, [&](int64_t i) {
-      const uint32_t key = rowKey(i, f.seed);
-      uint8_t *row = dst + i * cols;
-      for (int64_t j = 0; j < cols; j++)
-        row[j] = xpupeak::floatToFp8E4M3(valueIn(key, j) * f.magnitude / f.scale);
-    });
-    break;
   case TfType::I8:
   {
     int8_t *p = reinterpret_cast<int8_t *>(dst);
@@ -512,7 +493,6 @@ float storedValue(const Fill &f, int64_t i, int64_t j)
   case TfType::F32: return f.halfRounded ? roundHalf(v) : v;
   case TfType::F16: return xpupeak::halfToFloat(xpupeak::floatToHalf(v));
   case TfType::BF16: return xpupeak::bf16ToFloat(xpupeak::floatToBf16(v));
-  case TfType::F8E4M3: return xpupeak::fp8E4M3ToFloat(xpupeak::floatToFp8E4M3(v / f.scale)) * f.scale;
   case TfType::I8:
   case TfType::I16:
   case TfType::I4:
@@ -617,18 +597,6 @@ int addWeight(Recipe &r, const LitertPlan &p, int64_t N, int64_t K, uint32_t see
   int tensor;
   if (wt == TfType::F32 || wt == TfType::F16 || wt == TfType::BF16)
     tensor = r.floatWeight(p, shape, "W", N, K, seed, 1.0f);
-  else if (wt == TfType::F8E4M3)
-  {
-    // One scale per row; codes span a comfortable part of the format's range
-    // (values up to 0.5 land at up to 8.0 in the format).
-    const float scale = 1.0f / 16.0f;
-    const int buf = r.constant(N, K, wt, seed, 1.0f, scale);
-    TfQuant q;
-    q.scale.assign((size_t)N, scale);
-    q.zeroPoint.assign((size_t)N, 0);
-    q.quantizedDim = 0;
-    tensor = r.m.addTensor(0, shape, wt, "W", buf, q);
-  }
   else
   {
     const float scale = litertWeightScale(bitsOf(wt));
@@ -770,17 +738,16 @@ TfOptions mulOptions()
   return o;
 }
 
-int convVersion(const LitertPlan &p, bool depthwise)
+int convVersion(const LitertPlan &p)
 {
   // op_version.cc: int8 in/out with int8 weights -> 3; int8 in with int4
-  // weights -> 7; float in with int8 per-channel weights -> 5 (conv) / 6
-  // (depthwise); else 1.
+  // weights -> 7; float in with int8 per-channel weights -> 5; else 1.
   if (p.act == TfType::I8 && p.weight == TfType::I8)
     return 3;
   if (p.act == TfType::I8 && p.weight == TfType::I4)
     return 7;
   if (p.act == TfType::F32 && p.weight == TfType::I8)
-    return depthwise ? 6 : 5;
+    return 5;
   return 1;
 }
 
@@ -898,14 +865,6 @@ TfliteBytes litertMatMulChainModel(const LitertPlan &p, int64_t D, int layers, i
       return r.floatWeight(p, wShape, name, N, K, seed, mag);
     TfQuant q;
     q.quantizedDim = 0;
-    if (wt == TfType::F8E4M3)
-    {
-      // litertMatMulModel's 1/16 at magnitude 1: the same codes, rescaled.
-      const float scale = mag / 16.0f;
-      q.scale.assign((size_t)N, scale);
-      q.zeroPoint.assign((size_t)N, 0);
-      return r.m.addTensor(0, wShape, wt, name, r.constant(N, K, wt, seed, mag, scale), q);
-    }
     wScale = litertWeightScale(bitsOf(wt)) * mag;
     const int buf = r.constant(N, K, wt, seed, mag, wScale, qmaxOf(wt));
     if (p.weightBlock > 0)
@@ -934,7 +893,7 @@ TfliteBytes litertMatMulChainModel(const LitertPlan &p, int64_t D, int layers, i
     const int b = conv1x1 || bias ? addZeroBias(r, p, D, inScale, wScale) : -1;
     const int out = r.m.addTensor(0, shape(D), p.act, name, 0, actQuant(p, outScale));
     if (conv1x1)
-      r.m.addOp(0, TfOp::Conv2d, convVersion(p, false), {in, w, b}, {out}, conv1x1Options());
+      r.m.addOp(0, TfOp::Conv2d, convVersion(p), {in, w, b}, {out}, conv1x1Options());
     else
       r.m.addOp(0, TfOp::FullyConnected, litertFcVersion(p, bias), {in, w, b}, {out}, fcOptions(p));
     return out;
@@ -988,7 +947,7 @@ TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t M, int64_t K, in
       conv1x1 ? convGrid(M, N) : std::vector<int32_t>{1, (int32_t)M, (int32_t)N};
   const int y = r.m.addTensor(0, yShape, p.act, "y", 0, yq);
   if (conv1x1)
-    r.m.addOp(0, TfOp::Conv2d, convVersion(p, false), {x, w, b}, {y}, conv1x1Options());
+    r.m.addOp(0, TfOp::Conv2d, convVersion(p), {x, w, b}, {y}, conv1x1Options());
   else
     r.m.addOp(0, TfOp::FullyConnected, litertFcVersion(p, bias), {x, w, b}, {y}, fcOptions(p));
   r.m.setInputs(0, {xIn});
@@ -1020,80 +979,6 @@ TfliteBytes litertGemvModel(const LitertPlan &p, int64_t K, int64_t N, uint32_t 
   r.m.setInputs(0, {x});
   r.m.setOutputs(0, {y});
   return r.m.build(describe(p, "gemv"));
-}
-
-TfliteBytes litertActivationModel(const LitertPlan &p, int64_t rows, int64_t cols,
-                                  LitertActivation act)
-{
-  Recipe r;
-  r.halfRounded = p.halfRounded;
-  const std::vector<int32_t> shape = {1, (int32_t)rows, (int32_t)cols};
-  // Magnitude 4: softmax and the normalisation need a spread to work on.
-  const int x0 = r.actConstant(p, shape, "X0", rows, cols, 0x6a09e667u, 4.0f);
-  int sIn;
-  const int s = addScalar(r, p, sIn);
-  const int x = r.m.addTensor(0, shape, p.act, "X", 0);
-  r.m.addOp(0, TfOp::Mul, mulVersion(p), {x0, s}, {x}, mulOptions());
-  int y = x;
-  switch (act)
-  {
-  case LitertActivation::None:
-    break;
-  case LitertActivation::Silu:
-  {
-    const int sig = r.m.addTensor(0, shape, p.act, "sig", 0);
-    y = r.m.addTensor(0, shape, p.act, "Y", 0);
-    r.m.addOp(0, TfOp::Logistic, 1, {x}, {sig});
-    r.m.addOp(0, TfOp::Mul, mulVersion(p), {x, sig}, {y}, mulOptions());
-    break;
-  }
-  case LitertActivation::Softmax:
-  {
-    y = r.m.addTensor(0, shape, p.act, "Y", 0);
-    TfOptions o;
-    o.kind = TfOptions::Kind::Softmax;
-    o.beta = 1.0f;
-    r.m.addOp(0, TfOp::Softmax, 1, {x}, {y}, o);
-    break;
-  }
-  case LitertActivation::LayerNorm:
-  {
-    // The decomposition every converter emits: mean, centre, variance,
-    // rsqrt, rescale -- seven operators over the row.
-    const std::vector<int32_t> rowShape = {1, (int32_t)rows, 1};
-    const int axes = r.m.addTensor(0, {1}, TfType::I32, "ln_axes", r.ints({2}));
-    const int mu = r.m.addTensor(0, rowShape, p.act, "mu", 0);
-    const int xc = r.m.addTensor(0, shape, p.act, "xc", 0);
-    const int sq = r.m.addTensor(0, shape, p.act, "sq", 0);
-    const int var = r.m.addTensor(0, rowShape, p.act, "var", 0);
-    const std::string epsBytes = litertScalarBytes(p.act, 1.0e-5f);
-    r.halfBuffers.push_back(std::vector<uint16_t>((epsBytes.size() + 1) / 2, 0));
-    std::memcpy(r.halfBuffers.back().data(), epsBytes.data(), epsBytes.size());
-    const int epsBuf = r.m.addBuffer(r.halfBuffers.back().data(), epsBytes.size());
-    const int eps = r.m.addTensor(0, {1}, p.act, "eps", epsBuf);
-    const int ve = r.m.addTensor(0, rowShape, p.act, "ve", 0);
-    const int inv = r.m.addTensor(0, rowShape, p.act, "inv", 0);
-    y = r.m.addTensor(0, shape, p.act, "Y", 0);
-    r.m.addOp(0, TfOp::Mean, 1, {x, axes}, {mu}, reduceOptions());
-    TfOptions sub;
-    sub.kind = TfOptions::Kind::Sub;
-    r.m.addOp(0, TfOp::Sub, 1, {x, mu}, {xc}, sub);
-    r.m.addOp(0, TfOp::Square, 1, {xc}, {sq});
-    r.m.addOp(0, TfOp::Mean, 1, {sq, axes}, {var}, reduceOptions());
-    TfOptions add;
-    add.kind = TfOptions::Kind::Add;
-    r.m.addOp(0, TfOp::Add, 1, {var, eps}, {ve}, add);
-    r.m.addOp(0, TfOp::Rsqrt, 1, {ve}, {inv});
-    r.m.addOp(0, TfOp::Mul, mulVersion(p), {xc, inv}, {y}, mulOptions());
-    break;
-  }
-  }
-  const int ax = r.m.addTensor(0, {1}, TfType::I32, "axes", r.ints({1}));
-  const int out = r.m.addTensor(0, {1, 1, (int32_t)cols}, p.act, "out", 0);
-  r.m.addOp(0, TfOp::ReduceMax, reduceVersion(p), {y, ax}, {out}, reduceOptions());
-  r.m.setInputs(0, {sIn});
-  r.m.setOutputs(0, {out});
-  return r.m.build(describe(p, "activation"));
 }
 
 TfliteBytes litertTransferModel(const LitertPlan &p, LitertTransfer dir, int64_t elems)
@@ -1152,22 +1037,20 @@ uint64_t litertWeightBytes(const LitertPlan &p, int64_t N, int64_t K)
 namespace
 {
 
-// A 4-D filter in the plan's weight format: [outC, k, k, inPerGroup] for
-// CONV_2D, [1, k, k, channels] for DEPTHWISE_CONV_2D.  The weights are
-// shrunk with the fan-in so a 3x3 x 256 sum stays inside fp16.  Blockwise
-// scales are a FULLY_CONNECTED notion, so the int4 block plan degrades to
-// per-channel here (the accuracy of that is not what a conv row measures).
-int addFilter(Recipe &r, const LitertPlan &p, int64_t channels, int64_t kernel, bool depthwise)
+// A 4-D filter in the plan's weight format, [outC, k, k, inC].  The weights
+// are shrunk with the fan-in so a 3x3 x 256 sum stays inside fp16.
+// Blockwise scales are a FULLY_CONNECTED notion, so the int4 block plan
+// degrades to per-channel here (the accuracy of that is not what a conv row
+// measures).
+int addFilter(Recipe &r, const LitertPlan &p, int64_t channels, int64_t kernel)
 {
-  const int64_t inPerGroup = depthwise ? 1 : channels;
-  const int64_t fanIn = inPerGroup * kernel * kernel;
+  const int64_t fanIn = channels * kernel * kernel;
   const float mag = 2.0f / std::sqrt((float)fanIn);
-  const std::vector<int32_t> shape = depthwise
-      ? std::vector<int32_t>{1, (int32_t)kernel, (int32_t)kernel, (int32_t)channels}
-      : std::vector<int32_t>{(int32_t)channels, (int32_t)kernel, (int32_t)kernel, (int32_t)inPerGroup};
-  // As a 2-D fill: rows = outC (or 1, depthwise), cols = the rest.
-  const int64_t rows = depthwise ? 1 : channels;
-  const int64_t cols = depthwise ? kernel * kernel * channels : fanIn;
+  const std::vector<int32_t> shape = {(int32_t)channels, (int32_t)kernel, (int32_t)kernel,
+                                      (int32_t)channels};
+  // As a 2-D fill: rows = outC, cols = the rest.
+  const int64_t rows = channels;
+  const int64_t cols = fanIn;
   const TfType wt = p.weight;
   if (wt == TfType::F32 || wt == TfType::F16 || wt == TfType::BF16)
     return r.floatWeight(p, shape, "W", rows, cols, 0x7f4a7c15u, mag);
@@ -1176,14 +1059,14 @@ int addFilter(Recipe &r, const LitertPlan &p, int64_t channels, int64_t kernel, 
   TfQuant q;
   q.scale.assign((size_t)channels, scale);
   q.zeroPoint.assign((size_t)channels, 0);
-  q.quantizedDim = depthwise ? 3 : 0;
+  q.quantizedDim = 0;
   return r.m.addTensor(0, shape, wt, "W", buf, q);
 }
 
 } // namespace
 
 TfliteBytes litertConvModel(const LitertPlan &p, int64_t channels, int64_t spatial, int64_t kernel,
-                            int64_t stride, bool depthwise)
+                            int64_t stride)
 {
   Recipe r;
   r.halfRounded = p.halfRounded;
@@ -1199,10 +1082,10 @@ TfliteBytes litertConvModel(const LitertPlan &p, int64_t channels, int64_t spati
   const int x = r.m.addTensor(0, shape, p.act, "X", 0, aq);
   r.m.addOp(0, TfOp::Mul, mulVersion(p), {x0, s}, {x}, mulOptions());
 
-  const int w = addFilter(r, p, channels, kernel, depthwise);
+  const int w = addFilter(r, p, channels, kernel);
   const float wScale = isInteger(p.act)
                            ? litertWeightScale(bitsOf(p.weight)) *
-                                 (2.0f / std::sqrt((float)((depthwise ? 1 : channels) * kernel * kernel)))
+                                 (2.0f / std::sqrt((float)(channels * kernel * kernel)))
                            : 1.0f;
   const int bias = addZeroBias(r, p, channels, aScale, wScale);
   // The output's scale: a fan-in-deep dot product of the activations and
@@ -1211,18 +1094,17 @@ TfliteBytes litertConvModel(const LitertPlan &p, int64_t channels, int64_t spati
   const int32_t outSide = (int32_t)(spatial / stride);
   const int y = r.m.addTensor(0, {1, outSide, outSide, (int32_t)channels}, p.act, "Y", 0, yq);
   TfOptions co;
-  co.kind = depthwise ? TfOptions::Kind::DepthwiseConv2d : TfOptions::Kind::Conv2d;
+  co.kind = TfOptions::Kind::Conv2d;
   co.padding = TfPadding::Same;
   co.strideW = co.strideH = (int32_t)stride;
-  co.depthMultiplier = 1;
-  r.m.addOp(0, depthwise ? TfOp::DepthwiseConv2d : TfOp::Conv2d, convVersion(p, depthwise), {x, w, bias}, {y}, co);
+  r.m.addOp(0, TfOp::Conv2d, convVersion(p), {x, w, bias}, {y}, co);
 
   const int ax = r.m.addTensor(0, {2}, TfType::I32, "axes", r.ints({1, 2}));
   const int out = r.m.addTensor(0, {1, 1, 1, (int32_t)channels}, p.act, "out", 0, yq);
   r.m.addOp(0, TfOp::ReduceMax, reduceVersion(p), {y, ax}, {out}, reduceOptions());
   r.m.setInputs(0, {sIn});
   r.m.setOutputs(0, {addOutput(r, p, out, {1, 1, 1, (int32_t)channels}, "out")});
-  return r.m.build(describe(p, depthwise ? "depthwise conv" : "conv"));
+  return r.m.build(describe(p, "conv"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1352,16 +1234,6 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
       const TfType wt = p.weight;
       if (wt == TfType::F32 || wt == TfType::F16 || wt == TfType::BF16)
         w = r.floatWeight(p, {(int32_t)N, (int32_t)K}, "W_" + name, N, K, seed, mag);
-      else if (wt == TfType::F8E4M3)
-      {
-        const float scale = 1.0f / 16.0f;
-        TfQuant q;
-        q.scale.assign((size_t)N, scale);
-        q.zeroPoint.assign((size_t)N, 0);
-        q.quantizedDim = 0;
-        w = r.m.addTensor(0, {(int32_t)N, (int32_t)K}, wt, "W_" + name,
-                          r.constant(N, K, wt, seed, mag, scale), q);
-      }
       else
       {
         const float scale = litertWeightScale(bitsOf(wt)) * mag;
@@ -1437,19 +1309,7 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
   const std::vector<int32_t> &cacheShape = sh.composite ? shdCache : hsdCache;
   const int64_t cacheRows = sh.composite ? ctx * H : H * ctx;   // rows of Dh either way
   auto cache = [&](const std::string &name, uint32_t seed) -> int {
-    if (!sh.int8Kv)
-      return r.actConstant(fp, cacheShape, name, cacheRows, Dh, seed, mag);
-    // Quantized per tensor: the cache spends the whole int8 range and one
-    // scale quarters it back to the [-0.25, 0.25) the float cache holds.
-    const float scale = 0.25f / 127.0f;
-    TfQuant cq;
-    cq.scale = {scale};
-    cq.zeroPoint = {0};
-    const int packed = r.m.addTensor(0, cacheShape, TfType::I8, name + "_q",
-                                     r.constant(cacheRows, Dh, TfType::I8, seed, mag, scale, 127), cq);
-    const int deq = tensor(cacheShape, name);
-    r.m.addOp(0, TfOp::Dequantize, 2, {packed}, {deq});
-    return deq;
+    return r.actConstant(fp, cacheShape, name, cacheRows, Dh, seed, mag);
   };
   auto transposeHeads = [&](int sg, int t, const std::vector<int32_t> &to, const std::string &name) {
     const int perm = r.m.addTensor(sg, {4}, TfType::I32, name + "_perm", r.ints({0, 2, 1, 3}));

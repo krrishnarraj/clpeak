@@ -2,7 +2,7 @@
 #define XPUPEAK_READING_ID_H
 
 // A reading's id, spelled from its dims: `fp16 acc_fp16`, `fp8_e4m3 2:4`,
-// `L1 ST`, `DRAM x8`, `rgba32f`, `int8_qdq`, `int4_weight kv2048`.  The
+// `L1 ST`, `DRAM x8`, `rgba32f`, `int8_qdq`, `fp16 kv2048`.  The
 // words are the vocabulary's, never typed beside the dim that says the same,
 // so one measurement has one name on every backend and a reading's id cannot
 // say what its dims do not.  An id is informational: a reader never parses
@@ -31,15 +31,13 @@ namespace xpupeak
 // backends' readings add the dims of a mixed format, which take the word
 // the three share for it --
 //
-//   narrow weights against wider activations   int8_weight, int4_weight,
-//                                              fp8_weight, fp4_weight
+//   narrow weights against wider activations   int8_weight, int4_weight
 //   integer activations and weights, QDQ'd     int8_qdq
 //   int16 activations against int8 weights     int16x8
-//   the KV cache narrower than the arithmetic  int8_kv
 //
-// -- built from `dtype`, `weights`, `quant` and `kv`, so a block reading on
+// -- built from `dtype`, `weights` and `quant`, so a block reading on
 // one of them divides by a gemm reading on another.  A weight type is named
-// by its kind and width alone (fp8_e4m3 weights are `fp8_weight`): the
+// by its kind and width alone (fp8_e4m3 weights would be `fp8_weight`): the
 // encoding is the dim's to say, and so is how the weights are scaled:
 // `quant` is a variant dim, and sixteen levels found through a table are
 // four bits a weight as blocked int4's are, so Core ML's lookup-table
@@ -64,7 +62,6 @@ inline std::string formatWord(const Dims &d)
     const std::string dtype = text(Dim::Dtype);
     const std::string weights = text(Dim::Weights);
     const std::string quant = text(Dim::Quant);
-    const std::string kv = text(Dim::Kv);
     const bool qdq = quant == dim::toString(dim::Quant::Qdq);
     if (!weights.empty())
     {
@@ -77,8 +74,6 @@ inline std::string formatWord(const Dims &d)
             return dtype;
         return weights.substr(0, weights.find('_')) + "_weight";
     }
-    if (!kv.empty())
-        return kv + "_kv";
     DType t;
     if (qdq && fromString(dtype, t) && isInteger(t))
         return dtype + "_" + quant;
@@ -96,7 +91,6 @@ inline std::string formatWord(const Dims &d)
 //                          reading's `family` (a Benchmark's flag; with
 //                          none, the usual accumulator of its data type)
 //   level                  in capitals: L1, SLC, DRAM
-//   working_set            <n>mb, or <n>kb under a whole MiB
 //   context                s<n> in prefill, kv<n> in decode, by `phase`
 //   width, chains,
 //   in_flight              x<n>
@@ -108,8 +102,8 @@ inline std::string readingId(const Dims &d, const std::vector<Dim> &named,
 {
     static const Dim kOrder[] = {
         Dim::Dtype, Dim::Acc, Dim::Sparsity,
-        Dim::Op, Dim::Layer, Dim::Workload,
-        Dim::PixelFormat, Dim::Level, Dim::WorkingSet, Dim::Direction, Dim::Memory,
+        Dim::Op,
+        Dim::PixelFormat, Dim::Level, Dim::Direction, Dim::Memory,
         Dim::Phase, Dim::Context,
         Dim::Pattern, Dim::Contention,
         Dim::Width, Dim::Chains, Dim::InFlight,
@@ -147,13 +141,6 @@ inline std::string readingId(const Dims &d, const std::vector<Dim> &named,
                 for (char &c : word)
                     c = (char)std::toupper((unsigned char)c);
                 break;
-            case Dim::WorkingSet:
-            {
-                const long long bytes = (long long)v->number;
-                word = bytes % (1ll << 20) == 0 ? std::to_string(bytes >> 20) + "mb"
-                                                : std::to_string(bytes >> 10) + "kb";
-                break;
-            }
             case Dim::Context:
             {
                 const DimValue *phase = value(Dim::Phase);

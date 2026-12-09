@@ -48,13 +48,7 @@ const Variant kFpVariants[] = {
      "multiply per dispatch, not a chain.",
      /*blockSize=*/16, /*nvfp4=*/true},
     // The weight-only formats: probed, with no gemm row (gemm_setup.h says
-    // why).  int8_weight and int4_weight are the transformer block's stored
-    // widths; fp4_weight stays only while the block still asks for it.
-    {ONNX_DT_FLOAT4E2M1, false, "fp4_weight",
-     {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Fp4E2m1}, {Dim::Quant, dim::Quant::Block}},
-     "4-bit float weights in blocks of 32 against 16-bit "
-     "activations.",
-     /*blockSize=*/32, false},
+    // why).  They are the transformer block's stored widths.
     {ONNX_DT_INT4, false, "int4_weight",
      {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Int4}, {Dim::Quant, dim::Quant::Block}},
      "4-bit integer weights in blocks of 32 against 16-bit "
