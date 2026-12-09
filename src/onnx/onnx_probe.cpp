@@ -859,9 +859,7 @@ OnnxReduceView onnxGemmReduceView(const OrtRuntime &rt, const onnx_ep_info_t &ep
   // batches after a warm-up, as the shape probe times its graphs; -1 when it
   // could not be built or run.
   auto timeView = [&](OnnxReduceView view) -> double {
-    std::string model = onnxResidentActivationModel(n, n, dtype,
-                                                    OnnxActivation::None, xRaw,
-                                                    view);
+    std::string model = onnxResidentReduceModel(n, n, dtype, xRaw, view);
     auto ses = onnxCreateSession(rt, ep, model, /*keepConstantsUnfolded=*/true);
     std::string().swap(model);
     if (!ses.session)

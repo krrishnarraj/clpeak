@@ -20,7 +20,7 @@ No backend-specific includes live here.
 - Describing a device, or showing one? → see *What a backend describes at beginDevice()* below; `device_info.h` (the description), `device_text.h` (the presenter)
 - Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
 - Classifying or documenting a test? → see *What a backend authors at beginTest()* below
-- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `float_formats.h`, `form_race.h` and `ml_ladder.h`
+- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `float_formats.h`, `form_race.h`, `ml_ladder.h` and `ml_stream.h`
 
 ## What a backend describes at `beginDevice()`
 
@@ -77,8 +77,8 @@ measures; a debug build stops at one opened under none. A test holds one
 family's readings. Two tests of one family on one device are told apart by
 their `variant` (`gemm@rocBLAS`, `gemm@hipBLASLt`), or, where they measure
 different quantities, by a facet (`TestSpec::facet`): the transformer
-block's `transformer-block.prefill`, `.decode` and `.latency`, the only
-family that has one.
+block's `transformer-block.prefill` and `.decode`, the only family that
+has one.
 
 ### `dims` — what a reading measured
 
@@ -110,9 +110,9 @@ Rules that span every backend:
   when their family, quantity and non-default identity dims match, so a
   missing `acc: fp16` merges an fp16-accumulate reading into the fp32 one. A
   multi-type family's readings always carry `dtype`.
-- **Variant dims are free.** `width`, `chains`, `isa`, `simd_bits`, `impl`,
-  `form`, `tile`, `problem_size` say how a number was reached; the best is
-  taken over them.
+- **Variant dims are free.** `quant`, `width`, `chains`, `isa`, `simd_bits`,
+  `impl`, `form`, `tile`, `problem_size` say how a number was reached; the
+  best is taken over them.
 - **Author freely; the result is written canonical.** A dim at its default
   may be authored (`{Dim::Dtype, DType::Fp32}` on an fp32 test): a result
   drops it, holds on the test what every reading shares, and declares each
@@ -285,20 +285,26 @@ compiles whole graphs, and they measure it one way.  These rules hold in all
 three; each backend's `AGENTS.md` says only how it differs, and the reasons
 sit beside the code named here.
 
-- **The same tests on every unit.** An execution provider, a compute unit or
-  an accelerator is one device, and the three run the same micro-graphs under
-  the same `Benchmark` values, so the same test ids (`gemm`,
-  `transformer-block.decode`), every test is heterogeneous,
-  and a format the three share has one word (`fp16`, `int8_qdq`,
-  `int8_weight`, `int4_weight`), so a block reading on one divides by a gemm
-  reading on another.  A reading's id is spelled from its dims
+- **The same tests on every unit, one row per peak.** An execution
+  provider, a compute unit or an accelerator is one device, and the three
+  run the same micro-graphs under the same `Benchmark` values, so the same
+  test ids: `gemm` and `convolution` (one row per arithmetic type),
+  `numeric-error` (one per format a rate row reports),
+  `transformer-block.prefill` at a 512-token prompt and `.decode` at a
+  2048-token context (one row per format each), `global-memory-bandwidth`
+  (one `read` row), `kernel-launch-latency` (one `roundtrip` row) and
+  `transfer-bandwidth`.  Every test is heterogeneous, and a format the
+  three share has one word (`fp16`, `int8_qdq`, `int8_weight`,
+  `int4_weight`), so a block reading on one divides by a gemm reading on
+  another.  A ladder's sizes, a race's losers and a duration that restates
+  a rate are never rows: the peak is the row, and its description names the
+  size it was reached at.  A reading's id is spelled from its dims
   (`readingId()`, `reading_id.h`): the format's word, then the keys that
-  tell it apart in its test, which the call site names -- `fp16 acc_fp16`,
-  `fp32 conv1x1`, `int4_weight kv2048`, `fp16 decode kv512 sdpa`,
-  `silu 8mb`.  gemm is a chain of sixteen distinct square layers fed by a
-  64-wide live seed, and the block one fixed decoder layer (2048 wide,
-  16 heads, SwiGLU 5504), in every backend: a change to one is made to all
-  three.
+  tell it apart in its test, which the call site names -- `fp16`,
+  `fp16 acc_fp16`, `int8_qdq`, `read`, `roundtrip`.  gemm is a chain of
+  sixteen distinct square layers fed by a 64-wide live seed, and the block
+  one fixed decoder layer (2048 wide, 16 heads, SwiGLU 5504), in every
+  backend: a change to one is made to all three.
 - **Models are bytes, written by hand.**  ONNX protobuf (`onnx_model.cpp`), an
   ML Program and its weight blob (`coreml_model.cpp`), a `.tflite` FlatBuffer
   (`tflite_model.cpp`): no converter, no shipped asset, the same bytes on
@@ -331,8 +337,9 @@ sit beside the code named here.
   LiteRT's other graphs, with `mlPredictCreateUs()`; their conv ladders also
   end on a compile cliff, `kMlCreateGrowthFactor`).  On a GPU or a CPU a
   gemm ladder's first size is predicted from a 512-wide scout chain
-  (`kScoutDim`, `mlLadderScouts()`), which is never a rung, and the block
-  predicts a precision's prompts from that precision's own points.  There is
+  (`kScoutDim`, `mlLadderScouts()`), which is never a rung, and on a GPU the
+  block predicts a format's 512-token prompt from a 64-token scout, never a
+  row, unless another format's rate already leaves room.  There is
   no wall-clock deadline: a sweep cut short by an invented number is not
   comparable.  A test counts its sessions as well as its iterations, since an
   NPU compile can take minutes.
@@ -342,9 +349,19 @@ sit beside the code named here.
   an allocation.  What is checked against it is the backend's count:
   `onnxHeldBytes()` and `litertHeldBytes()` count three copies of the
   constants, `coremlHeldBytes()` two, each plus every intermediate tensor.
-  A fixed rung list (activation, resident-tensor bandwidth) has only that
-  check to decline its largest rung, and the block, whose geometry cannot
-  shrink, checks each variant up front.
+  The main-memory ladder asks it of each rung before the rung is built, and
+  the block, whose geometry cannot shrink, checks each variant up front.
+- **Main memory is the slope of a plateau, not a floor subtracted**
+  (`mlStreamPlateau()`, `ml_stream.h`, called by each backend's
+  `memory_bandwidth.cpp`).  A resident matrix-vector product doubles its
+  weight from 64 MB, each rung timed whole; the reading is the slope over
+  the first three rungs in a row whose two marginal rates agree, so a cost
+  every run pays cancels and a cache cannot inflate it, and a ladder that
+  ends with no plateau is a skip.  Its spellings race (element width, a
+  matmul against a 1x1 convolution, Core ML's layouts), bytes are the
+  weight's at its stored width, and the row is `{op: read}` -- the key the
+  native backends' and the CPU's `read` rows have, so an NPU's main memory
+  reaches `peak-memory-bandwidth`.
 - **A number from another unit is never published under this one's name.**
   Each runtime keeps the CPU as a silent fallback, so every session on an
   accelerator proves where its work ran, by the runtime's own evidence,
@@ -371,31 +388,41 @@ sit beside the code named here.
   reasons are `answer_check.h`).  It is memoised per device and format, and
   per form where a backend races forms, and measured by whichever test asks
   first -- gemm, before each ladder, since the rate tests run before the
-  accuracy one.  A conv row asks its precision's product written as a 1x1
-  convolution -- the conv1x1 row's operator and the nearest there is to the
-  other shapes, whose own kernels go unchecked -- and a block variant asks
-  its projections' format.  An answer at or past `kWrongAnswerPpm`, or with
+  accuracy one; a block format with no gemm row (the weight-only ones) asks
+  it itself.  A conv row asks its precision's product written as a 1x1
+  convolution -- the 1x1 form's operator and the nearest there is to the
+  3x3's, whose own kernel goes unchecked -- and a block variant asks its
+  projections' format.  An answer at or past `kWrongAnswerPpm`, or with
   NaN or infinity anywhere, withholds every rate row of its format as an
   `Error` naming the figure, and the accuracy row is an `Error` carrying it;
   a form that answers wrong leaves its race instead.  A check that could not
   be measured gates nothing.
-- **The accuracy rows read the arithmetic, not the format.**  Every gemm row
-  has an accuracy row of the same label and dims (ONNX's `nvfp4` alone has
-  none, `NOTES.md`), and its reference multiplies the values the device was
-  handed, already rounded, so the operands' rounding cancels: a row reads
-  what the kernel and the width of its answer cost.
+- **The accuracy rows read the arithmetic, not the format.**  One accuracy
+  row per format a rate row reports -- every gemm type (ONNX's `nvfp4` alone
+  has none, `NOTES.md`) and every block weight format -- with that row's
+  label and dims; where the format's spellings race, the row reads the
+  winner's answer and names it (`form`, or Core ML's `quant`).  Its
+  reference multiplies the values the device was handed, already rounded,
+  so the operands' rounding cancels: a row reads what the kernel and the
+  width of its answer cost.
 - **The decode row counts the bytes the model stores**: the projection
   weights in their stored format plus the cache at its stored width
   (`weightBytes()` + `kvBytes()` in each `block.cpp`), never fp16-equivalent
-  bytes.  A narrow format reading fp16's GB/s moved its weights faster; its
-  gain is a duration, in the latency rows.
+  bytes.  A narrow format reading fp16's GB/s moved its weights faster; a
+  presenter that wants the token's duration divides the bytes the test
+  states by the rate.
 - **Race the spellings and name the winner; key nothing on a name.**  Where
   a runtime takes two ways of writing the same work and which runs faster
   depends on the unit, the test times both point by point and reports the
-  faster, naming it in the row (`xpupeak::FormRace` / `MultiFormRace`,
-  `form_race.h`, close a race once its readings settle it): Core ML's weight
-  layouts, LiteRT's int8 forms, GPU kernels and graph pipelines, ONNX's
-  reduction view and the block's `int8_qdq` float width.  Everything that
+  faster, naming it in the row's `form` (`xpupeak::FormRace` /
+  `MultiFormRace`, `form_race.h`, close a race once its readings settle it):
+  the 3x3 stride-2 convolution against the 1x1, the block's attention
+  (fused, explicit, LiteRT's composite) in fp16 and Core ML's int4 table
+  against its blocked int4, the memory probe's spellings, launch latency's
+  trivial graph against a small matmul, Core ML's weight layouts, LiteRT's
+  int8 forms, GPU kernels and graph pipelines, ONNX's int8 MatMul against
+  1x1 convolution, its reduction view and the block's `int8_qdq` float
+  width.  Everything that
   moves a number is measured; a table that names a provider, a unit or a
   vendor says only how to register it, what to call it, or which graph
   crashes it (`NOTES.md`).
@@ -431,7 +458,7 @@ sit beside the code named here.
 | `run_compare.h` | Two runs side by side: `CompareRun`, `pairProcessors()` / `processorModel()`, `RunCompare::of()` (`PairCompare`: headlines, keys both have, one side's alone, devices reading by reading), `Verdict` / `judge()`, `measureKeyOrder()`; `ReadingBaseline` and `loadCompareBaseline()`, the `--compare` baseline every backend's logger shares |
 | `hardware_link.h` | The linker: `linkHardware()` (the run, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `parseProcessorId()` |
 | `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: flag, title, category, method, data type, accumulator rule) and `TestFacet`, processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID and MIDR tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
-| `reading_id.h` | `readingId()` -- a reading's id, spelled from its dims in one fixed order, the keys that tell it apart in its test named by the call site (`fp16 acc_fp16`, `L1 ST`, `silu 8mb`); an accumulator at its family's default names nothing -- and `formatWord()`, a data type's word, or the word the ML backends share for a mixed format (`int8_weight`, `int4_lut`, `int8_qdq`, `int16x8`, `int8_kv`) |
+| `reading_id.h` | `readingId()` -- a reading's id, spelled from its dims in one fixed order, the keys that tell it apart in its test named by the call site (`fp16 acc_fp16`, `L1 ST`, `DRAM x8`); an accumulator at its family's default names nothing -- and `formatWord()`, a data type's word, or the word the ML backends share for a mixed format (`int8_weight`, `int4_weight` whatever its `quant`, `int8_qdq`, `int16x8`) |
 | `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix |
 | `json.h` | Minimal JSON DOM parser (the writers stream text), and `jsonSerialize()`, which writes a parsed value back: what keeps an `ext` whole |
 | `path_scrub.h` | `scrubPaths()` / `scrubArgv()`: a path without the user's or the install's name in it, for every log entry and a shared file's argv (docs/format-v4.md § Never recorded) |
@@ -447,6 +474,7 @@ sit beside the code named here.
 | `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp`. Also the read-back of a rate row's own reduced row: `nonFiniteReason()`, the bit test for NaN and infinity and the reason it withholds a timing with, each backend naming its unit |
 | `float_formats.h` | The narrow formats the ONNX Runtime, Core ML and LiteRT models store, to and from fp32 bit for bit: fp16 (`floatToHalf()` / `halfToFloat()`, the hardware's on AArch64, with `floatToHalfBits()` / `halfBitsToFloat()` the definition and `halfConversionsAgree()` the check), bfloat16, float8 E4M3FN and E5M2. One rounding everywhere: nearest-even, subnormals kept, float8 saturating at its largest finite value. Also `hash32()`, the integer mix the operand values come from |
 | `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two); `warmAndProbe()` (a rung's warm-up and probe), `ladderDropEnds()`, `gpuRunCapUs()` and `mlLadderScouts()` |
+| `ml_stream.h` | `mlStreamPlateau()` -- the ML runtimes' main-memory rule: the 64 MB-doubling rungs, the marginal rate, the plateau test (`kMlStreamPlateauTie`), the race over a backend's probe spellings, the skip when no plateau is found; `mlStreamNote()`, the row's description. A backend passes "time one run of S weight bytes in form f" and "does S fit" |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver; `dynIsLoaded()` asks whether a library is already mapped, loading nothing (on POSIX it drops only the reference its own query took). No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it). `dynBind()` resolves one entry point of a loader's X-macro list into its function pointer, collecting the required ones it lacks |
 | `runtime_library.h` | `xpupeak::RuntimeLibrary` -- the library a runtime a person can choose is loaded from (ONNX Runtime, LiteRT, WebGPU): the choice, fixed by the first library that loads, with a later one `pending()` until the next start; a chosen file opened by its absolute path alone, else the backend's default search (`open()`), and why an attempt failed. `macLibrarySearch()`, the macOS places a library name is tried in. Each backend keeps its own search list, symbol table, version probe and mutex |
 | `backend_registry.h` | `BackendEntry` and `backendRegistry()`: every backend in this build, sorted by `Backend` -- the one list both hosts iterate; an entry's `configure` sets the run's options for the runtime the backend loads, its `runtimeStatus` writes that runtime's state for the app's settings. `backendEntry<P>()` fills an entry from a backend class, for the function its public entry header declares (`vulkanBackend()`, `include/vulkan/vulkan_backend.h`), so the registry sees no backend class or SDK header |

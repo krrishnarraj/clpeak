@@ -20,7 +20,7 @@
 // submitted, and a probe that timed a submission would size the batch for
 // a run a hundred times shorter than the real one -- on a phone that turned
 // a one-second budget into ten.  `syncEach` waits after every run instead,
-// for the latency rows, where a result read back is the unit of work.
+// for the launch-latency row, where a result read back is the unit of work.
 
 #include <common/answer_check.h>
 #include "litert_peak.h"

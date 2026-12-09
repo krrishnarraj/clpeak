@@ -43,7 +43,6 @@ enum class LitertFormat
   Int16x8,     // int16 activations over int8 per-channel weights, int16 result
   Int8Weight,  // int8 per-channel weights against float activations (dynamic-range quantization)
   Int4Weight,  // int4 blockwise weights (32 per scale) against float activations
-  Fp8Weight,   // fp8 (E4M3) weights against float activations, if any kernel exists
 };
 
 const char *litertFormatLabel(LitertFormat f);
@@ -190,13 +189,6 @@ xpupeak_tflite::TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t 
 // y [1, 1, N] = x [1, 1, K] (input) * W [N, K]: the streaming shape.
 xpupeak_tflite::TfliteBytes litertGemvModel(const LitertPlan &p, int64_t K, int64_t N, uint32_t seedW);
 
-// The between-the-matmuls operations, over a resident [1, rows, cols]
-// tensor scaled by `s`; None is the reference graph that only scales and
-// reduces.
-enum class LitertActivation { None, Silu, Softmax, LayerNorm };
-xpupeak_tflite::TfliteBytes litertActivationModel(const LitertPlan &p, int64_t rows, int64_t cols,
-                                                  LitertActivation act);
-
 // The transfer graphs: X [1, elems] as a model input.  ToDevice gathers one
 // element back; RoundTrip returns X squared in full.
 enum class LitertTransfer { ToDevice, RoundTrip };
@@ -206,17 +198,17 @@ xpupeak_tflite::TfliteBytes litertTransferModel(const LitertPlan &p, LitertTrans
 xpupeak_tflite::TfliteBytes litertTrivialModel(const LitertPlan &p, int64_t width);
 
 // 2-D convolution over a resident [1, spatial, spatial, channels] feature
-// map scaled by `s`, with a [channels, k, k, channels/group] filter in the
-// plan's weight format (depthwise when group == channels) at `stride`, SAME
-// padding, its spatial / stride output reduced to [1, 1, 1, channels].
+// map scaled by `s`, with a dense [channels, k, k, channels] filter in the
+// plan's weight format at `stride`, SAME padding, its spatial / stride
+// output reduced to [1, 1, 1, channels].
 xpupeak_tflite::TfliteBytes litertConvModel(const LitertPlan &p, int64_t channels, int64_t spatial,
-                                            int64_t kernel, int64_t stride, bool depthwise);
+                                            int64_t kernel, int64_t stride);
 
 // One transformer decoder block: `seq` tokens in one pass (prefill) when
 // kvLen is 0, else one token against a resident cache of kvLen entries
 // (decode).  The seven projections are in the plan's weight format; the
 // attention, softmax, SwiGLU and residuals stay in the plan's activation
-// type.  `int8Kv` stores the decode cache as int8 dequantized on the way in.
+// type, and so does the decode cache.
 // The activations are a resident constant scaled by the runtime scalar `s`
 // (a long prompt's, a seed widened by one more multiply).
 struct LitertBlockShape
@@ -227,7 +219,6 @@ struct LitertBlockShape
   int64_t ffnHidden = 5504;
   int64_t seq = 512;
   int64_t kvLen = 0;
-  bool int8Kv = false;
   // Attention as the odml.scaled_dot_product_attention composite (a
   // STABLEHLO_COMPOSITE whose decomposition subgraph is the explicit
   // matmul / scale / softmax / matmul), the spelling AI Edge Torch and

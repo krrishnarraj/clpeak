@@ -334,22 +334,6 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
     r.type = BuiltinOptionsType::Conv2DOptions;
     return r;
 
-  case K::DepthwiseConv2d:
-    // DepthwiseConv2DOptions: padding(0), stride_w(1), stride_h(2),
-    // depth_multiplier(3), fused_activation_function(4),
-    // dilation_w_factor(5)=1, dilation_h_factor(6)=1
-    b.startTable();
-    b.addScalar<int8_t>(0, (int8_t)o.padding, 0);
-    b.addScalar<int32_t>(1, o.strideW, 0);
-    b.addScalar<int32_t>(2, o.strideH, 0);
-    b.addScalar<int32_t>(3, o.depthMultiplier, 0);
-    b.addScalar<int8_t>(4, (int8_t)o.act, 0);
-    b.addScalar<int32_t>(5, o.dilationW, 1);
-    b.addScalar<int32_t>(6, o.dilationH, 1);
-    r.off = b.endTable();
-    r.type = BuiltinOptionsType::DepthwiseConv2DOptions;
-    return r;
-
   case K::Softmax:
     // SoftmaxOptions: beta(0)
     b.startTable();

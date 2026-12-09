@@ -79,8 +79,7 @@ struct Variant
 // the decompression (dequantizedTo, in coreml_model.cpp), and the exact
 // table lookup should match it.  Sixteen levels are four bits a weight
 // whether a block scale or a table finds them, so int4_weight's two forms
-// are one row (include/common/reading_id.h); fp8_weight, the same bytes as
-// int8_weight, has its check and no row.
+// are one row (include/common/reading_id.h).
 const Variant kVariants[] = {
     {CoremlWeight::Fp16,
      "16-bit weights and arithmetic; near 200 ppm means fp32 accumulation, ten times that fp16 accumulation."},

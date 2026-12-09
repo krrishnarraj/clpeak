@@ -196,8 +196,7 @@ namespace
       fillTensor(wRaw, dtype, kChannels * kChannels * v.kernel * v.kernel,
                  0x243f6a88u);
       std::string model = onnxResidentConvModel(kChannels, spatial, v.kernel,
-                                                v.stride, /*group=*/1, dtype,
-                                                xRaw, wRaw);
+                                                v.stride, dtype, xRaw, wRaw);
       xRaw.clear();
       xRaw.shrink_to_fit();
       wRaw.clear();

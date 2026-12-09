@@ -74,19 +74,17 @@ DType usualAccumulator(DType t);
 //   Variant  -- an implementation choice, over which the best reading is
 //               taken: a vector width, an ISA, a library, a race's winner.
 //
-// Where one word means both, it is two keys: a GEMM's `problem_size` is
-// variant, a bandwidth test's `working_set` is identity.  An identity key's
+// Where one word means both, it is two keys.  An identity key's
 // default is what an absent key means; a key with none is not applicable
 // where absent, and keyed wherever present.  A reader that meets a key it
 // does not know treats it as identity, so it never merges what it does not
 // understand.
 enum class Dim : unsigned char {
     Dtype, Weights, Acc, Quant, Sparsity, Scope, ThreadsPerCore, Level,
-    Pattern, InFlight, Op, Direction, Memory, WorkingSet, Layer, PixelFormat,
-    Phase, Context, Contention, Workload,
+    Pattern, InFlight, Op, Direction, Memory, PixelFormat,
+    Phase, Context, Contention,
     Width, Chains, Isa, SimdBits, Impl, Form, Tile, ProblemSize,
     // Appended after the seed list
-    Kv,                 // a transformer block's KV-cache data type (`int8_kv`)
     Bound,              // what limits a compute kernel (SMT scaling's one-chain rows)
     COUNT
 };
@@ -111,7 +109,7 @@ enum class DimDefault : unsigned char {
 };
 
 struct DimKeyInfo {
-    const char *key;            // "dtype", "working_set"
+    const char *key;            // "dtype", "level"
     DimClass    cls;
     DimKind     kind;
     DimDefault  def;
@@ -146,16 +144,13 @@ enum class Scope : unsigned char { Core, Device, COUNT };
 enum class Level : unsigned char { L1, L2, L3, Slc, Dram, COUNT };
 enum class Pattern : unsigned char { Random, Linear, PageStride, Predictable, COUNT };
 enum class Op : unsigned char {
-    Read, Write, Copy, Triad, Fdiv, Fsqrt, Silu, Softmax, Layernorm,
-    Dispatch, Roundtrip, Mispredict, COUNT
+    Read, Write, Copy, Triad, Fdiv, Fsqrt, Dispatch, Roundtrip, Mispredict, COUNT
 };
 enum class Direction : unsigned char { H2d, D2h, Roundtrip, COUNT };
 enum class Memory : unsigned char { Pinned, Pageable, COUNT };
-enum class Layer : unsigned char { Conv3x3s2, Conv1x1, Depthwise3x3, COUNT };
 enum class PixelFormat : unsigned char { Rgba32f, Rgba16f, Rgba8, R32f, COUNT };
 enum class Phase : unsigned char { Prefill, Decode, COUNT };
 enum class Contention : unsigned char { None, All, COUNT };
-enum class Workload : unsigned char { TrivialOp, SmallMatmul, ModelCreate, COUNT };
 enum class Isa : unsigned char {
     Scalar, Sse2, Ssse3, Sse4_2, Avx, Avx2, Avx512, Avx10, Amx,
     Neon, Sve, Sve2, Sme, Sme2, COUNT
@@ -177,11 +172,9 @@ template <> struct WordOf<Pattern>     { static constexpr Dim key = Dim::Pattern
 template <> struct WordOf<Op>          { static constexpr Dim key = Dim::Op; };
 template <> struct WordOf<Direction>   { static constexpr Dim key = Dim::Direction; };
 template <> struct WordOf<Memory>      { static constexpr Dim key = Dim::Memory; };
-template <> struct WordOf<Layer>       { static constexpr Dim key = Dim::Layer; };
 template <> struct WordOf<PixelFormat> { static constexpr Dim key = Dim::PixelFormat; };
 template <> struct WordOf<Phase>       { static constexpr Dim key = Dim::Phase; };
 template <> struct WordOf<Contention>  { static constexpr Dim key = Dim::Contention; };
-template <> struct WordOf<Workload>    { static constexpr Dim key = Dim::Workload; };
 template <> struct WordOf<Isa>         { static constexpr Dim key = Dim::Isa; };
 template <> struct WordOf<Impl>        { static constexpr Dim key = Dim::Impl; };
 template <> struct WordOf<Bound>       { static constexpr Dim key = Dim::Bound; };
@@ -239,11 +232,11 @@ const FamilyInfo &familyInfo(Benchmark b);
 bool familyFromString(const std::string &flag, Benchmark &out);
 
 // What sets two tests of one family on one device apart when they measure
-// different quantities: the transformer block's prefill (FLOPS), decode (B/s)
-// and latency (s).  It follows the family in the test's id after a dot
+// different quantities: the transformer block's prefill (FLOPS) and decode
+// (B/s).  It follows the family in the test's id after a dot
 // (`transformer-block.decode`) and in its title after a comma ("Transformer
 // block, decode").  None, the rule, adds nothing.
-enum class TestFacet : unsigned char { None, Prefill, Decode, Latency, COUNT };
+enum class TestFacet : unsigned char { None, Prefill, Decode, COUNT };
 const char *toString(TestFacet f);      // "" for None
 bool        fromString(const std::string &s, TestFacet &out);
 

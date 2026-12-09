@@ -26,8 +26,8 @@ stay measured.  Lifting either is deleting its `if`.
 - **Gate**: `onnxProviderFenceReason()`, the `NvTensorRTRTXExecutionProvider`
   branch.
 - **Withheld**: `gemm` and `numeric-error` row `fp4_e2m1`, the
-  per-tensor float4 QDQ matmul.  The block-scaled float4 rows (`nvfp4`,
-  `fp4_weight`) are a different graph and are still put to the provider.
+  per-tensor float4 QDQ matmul.  The block-scaled float4 row (`nvfp4`) is a
+  different graph and is still put to the provider.
 - **Fault**: `GetCapability` takes the whole graph and the engine build ends
   the process with an access violation (exit 0xC0000005).  Classic TensorRT
   declines the same graph (`CHECK(output_quantize_axis_.has_value())
@@ -44,10 +44,11 @@ stay measured.  Lifting either is deleting its `if`.
 
 - **Gate**: `onnxProviderFenceReason()`, the `TensorrtExecutionProvider`
   branch, keyed on int8 with a block size.
-- **Withheld**: `gemm` row `int8_weight`, and the transformer block's
-  `int8_weight` rows (`transformer-block.prefill`, `transformer-block.decode`,
-  `transformer-block.latency`), which take the gemm probe's verdict.  `int4_weight`,
-  `fp4_weight` and `int8_qdq` are other graphs and are still put to it.
+- **Withheld**: the transformer block's `int8_weight` rows
+  (`transformer-block.prefill`, `transformer-block.decode`), which take the
+  gemm probe's verdict, and the `numeric-error` row `int8_weight`, whose
+  check asks the gate itself.  `int4_weight` and `int8_qdq` are other graphs
+  and are still put to it.
 - **Fault**: `DequantizeLinear` of int8 codes with one fp16 scale per 32 rows
   (opset 21, `block_size=32`, `axis=0`) is not declined, although
   `IDequantizeLayer`'s documentation lists block scales for FP4, FP8 and INT4
@@ -64,19 +65,18 @@ stay measured.  Lifting either is deleting its `if`.
   had timed NaN at every rung.
 - **Seen**: TensorRT 11.2.1 (`trtexec` alone returns the NaNs), ONNX Runtime
   1.30.0 built with the TensorRT provider, RTX 5060, 2026-09-27.
-  `int4_weight` on the same provider matches the CPU provider to 0.15%;
-  `fp4_weight` was not checked, since neither the CPU nor the CUDA provider
-  has a float4 kernel to check it against.  Whether TensorRT for RTX shares
-  the fold is untested.
+  `int4_weight` on the same provider matches the CPU provider to 0.15%.
+  Whether TensorRT for RTX shares the fold is untested.
 - **To lift**: delete the branch, then check the numbers rather than the exit
   code -- a build that completes proves nothing here.  A 128-wide blocked
   int8 matmul (int8 `[128,128]` weights, fp16 `[4,128]` scales,
   `block_size=32`, `axis=0`, fp16 activations) through `trtexec
   --exportOutput` must come back finite and agree with the CPU provider;
-  11.2.1 returns 128 NaNs.  Then run `xpupeak --onnx --gemm --verbose` on the
-  TensorRT device: a release that still returns NaN fails the row as an
-  error there instead of publishing a rate, but only the comparison above
-  catches an answer that is finite and wrong.
+  11.2.1 returns 128 NaNs.  Then run `xpupeak --onnx --numeric-error
+  --transformer-block --verbose` on the TensorRT device: a release that still
+  returns NaN fails the accuracy row as an error there instead of publishing
+  a figure, but only the comparison above catches an answer that is finite
+  and wrong.
 
 ### TensorRT: a blocked float4 `QuantizeLinear` (`nvfp4` has no accuracy row)
 
@@ -113,11 +113,11 @@ stay measured.  Lifting either is deleting its `if`.
 - **Gate**: `variantFence()` in `src/onnx/block.cpp`, asked at the top of
   `validateVariant` -- before the fusion probe, which is the session that
   dies.
-- **Withheld**: on `DmlExecutionProvider`, every `int8_weight` row of the
-  block test (`transformer-block.prefill`, `transformer-block.decode`,
-  `transformer-block.latency`).  The whole variant goes because one probe session
-  gates all of them and it is prefill-shaped whichever row asked.
-  `gemm`, conv and the accuracy rows still measure the format.
+- **Withheld**: on `DmlExecutionProvider`, both `int8_weight` rows of the
+  block test (`transformer-block.prefill`, `transformer-block.decode`).  The
+  whole variant goes because one probe session gates both and it is
+  prefill-shaped whichever row asked.  The `numeric-error` row still
+  measures the format.
 - **Fault**: seven `DequantizeLinear`(int8, one fp16 scale per 32 rows: opset
   21, `block_size=32`, `axis=0`) feeding 2048-wide MatMuls ends the process
   with an integer divide by zero (exit 0xC0000094) inside session creation,
@@ -132,7 +132,7 @@ stay measured.  Lifting either is deleting its `if`.
   11 25H2, 2026-09-21.  Nothing after it ran -- not the rest of the block,
   not the later tests, not the CPU provider's rows.
 - **Wider than the fault, and why**: it needs this provider *and* this graph
-  *and* that GPU -- the `int8_weight` matmul ladder runs on the same A380,
+  *and* that GPU -- the `int8_weight` matmul ladder ran on the same A380,
   and an RTX 4060, a UHD 630, an Adreno X1-45 and the DirectML CPU all run
   this block.  XpuPeak cannot key on the third: DirectML is registered with no
   device id, ORT picks the adapter, and a built-in provider's
@@ -153,18 +153,16 @@ stay measured.  Lifting either is deleting its `if`.
 
 - **Gate**: `decodeFence` in `src/coreml/block.cpp`, on
   `coremlOsMajorVersion() >= 27` (`src/coreml/coreml_peak.mm`).
-- **Withheld**: `transformer-block.decode` and the decode rows of
-  `transformer-block.latency` -- on the CPU unit for every weight format, on the
-  GPU unit for the fp16-weight variants (`fp16`, `fp16_explicit`,
-  `int8_kv`), whose M=1 projections the planner hands to BNNS.  Prefill of
-  the same block compiles everywhere; the Neural Engine, which takes the
-  whole graph, runs every form.
+- **Withheld**: `transformer-block.decode` -- on the CPU unit for every
+  weight format, on the GPU unit for `fp16` (both its forms, fused and
+  explicit attention), whose M=1 projections the planner hands to BNNS.
+  Prefill of the same block compiles everywhere; the Neural Engine, which
+  takes the whole graph, runs every form.
 - **Fault**: a segfault inside `bnns::GraphCompile`, reached through
   Espresso's CPU-backend lowering pass (`MILCompilerForBnns`).  A signal in a
   system library; nothing to catch.
-- **Seen**: macOS 27.0 (26A428), M1 Pro; 26.6 ran everything (int4_weight's
-  kv2048 point compiled on 27.0, its next did not).  The gate is on the OS
-  major version, so iOS 27 gets it too, untested there.
+- **Seen**: macOS 27.0 (26A428), M1 Pro; 26.6 ran everything.  The gate is
+  on the OS major version, so iOS 27 gets it too, untested there.
 - **To lift**: on a later release, drop the gate (or narrow it to the range
   of releases known to crash) and run `xpupeak --coreml --transformer-block`
   on the CPU and GPU compute units (`--devices coreml:1,coreml:2`).
@@ -173,7 +171,7 @@ stay measured.  Lifting either is deleting its `if`.
 
 Each is fenced in `litertPlanFor()`, `litert_session.cpp`,
 `litert_peak.cpp` or `block.cpp`, with the fault in the row's reason.
-2.3.0 fixed the bfloat16 and float8 aborts, the Metal residency leak and the
+2.3.0 fixed the bfloat16 abort, the Metal residency leak and the
 crash without OpenCL; those gates now stand only for an older runtime handed
 in with `--litert-lib` (`LitertRuntime::abi11` false: no
 `LiteRtCompiledModelIsNonCpuFullyAccelerated`, ABI 1.0.0), and go when
@@ -198,25 +196,24 @@ XpuPeak stops running those.
   --gemm --numeric-error` on the GPU device: the chain, not the single
   matmul, is the graph that found it.
 
-### bf16 and fp8_weight are never sent to a pre-2.3.0 GPU
+### bf16 is never sent to a pre-2.3.0 GPU
 
-- **Gate**: `litertPlanFor()`, the `gpuAborts` branches, on an ABI 1.0.0
+- **Gate**: `litertPlanFor()`, the `gpuAborts` branch, on an ABI 1.0.0
   runtime only.
-- **Withheld**: on the GPU device, `gemm` and `numeric-error`
-  rows `bf16` and `fp8_weight`; `litert_block_*` rows `bf16` and
-  `fp8_weight`.
-- **Fault**: the graph reader's type `CHECK` above, on bfloat16 and float8
-  tensors.
-- **Seen**: 2.2.0.  2.3.0 declines both, through both pipelines, in the
+- **Withheld**: on the GPU device, `gemm`, `numeric-error`,
+  `transformer-block.prefill` and `transformer-block.decode` rows `bf16`.
+- **Fault**: the graph reader's type `CHECK` above, on bfloat16 tensors.
+- **Seen**: 2.2.0.  2.3.0 declines it, through both pipelines, in the
   matmul, the chain and the block (M1 Pro, 2026-10-14).
-- **To lift**: delete the `gpuAborts` calls once pre-2.3.0 runtimes are not
+- **To lift**: delete the `gpuAborts` call once pre-2.3.0 runtimes are not
   run.
 
 ### Blockwise int4_weight is never sent to the GPU
 
 - **Gate**: `litertPlanFor()`, the `Int4Weight` branch.
-- **Withheld**: on the GPU device, `gemm`, `numeric-error` and
-  `litert_block_*` rows `int4_weight`.
+- **Withheld**: on the GPU device, `numeric-error`,
+  `transformer-block.prefill` and `transformer-block.decode` rows
+  `int4_weight`.
 - **Fault**: the weight conversion transposes the packed nibbles with an
   8-bit 16x16 transpose microkernel
   (`xnn_x8_transposec_ukernel__16x16_reuse_dec_zip_neon`, called from
@@ -230,19 +227,20 @@ XpuPeak stops running those.
   (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) before trusting a run
   that merely completes: the overrun completed several runs first.
 
-### The composite block variant's decode rows are not sent to the GPU
+### The composite attention form's decode is not sent to the GPU
 
 - **Gate**: `decodeFence()` in `src/litert/block.cpp`.
-- **Withheld**: on the GPU device, `transformer-block.decode`
-  `fp16 acc_fp16 kv2048 sdpa` and `transformer-block.latency`
-  `fp16 acc_fp16 decode kv* sdpa`.  Its prefill rows run.
+- **Withheld**: a form, not a row: on the GPU device, the composite
+  attention form of `transformer-block.decode`'s `fp16 acc_fp16` race.  The
+  explicit form runs the row, and the composite still races in prefill.
 - **Fault**: the graph reader `CHECK`-fails `CanReadValue(node_input_index)`
   (`object_reader.cc`) on a `STABLEHLO_COMPOSITE` whose operand is a constant
   tensor, which decode's K/V cache is.
 - **Seen**: 2.2.0 and 2.3.0.  2.3.0's IrModel pipeline does not abort, but
   its answer is NaN, which the non-finite guard would withhold anyway.
 - **To lift**: delete `decodeFence` and run `xpupeak --litert
-  --transformer-block` on the GPU device.
+  --transformer-block --verbose` on the GPU device: the decode race then
+  names the composite among its forms.
 
 ### Constant tensor sharing is never sent to the WebGPU accelerator
 
@@ -250,10 +248,10 @@ XpuPeak stops running those.
   where the GPU options are written: `enable_constant_tensors_sharing` is
   left out when the device's GPU backend is WebGPU.
 - **Withheld**: the option, not a row.  `int8_weight`'s form with the
-  GPU's 8-bit kernels (`gemm`, `numeric-error`,
-  `litert_block_*`) is sent with it to the other accelerators and without
-  it to this one, where the kernels run anyway: the accuracy matmul reads
-  3926 ppm with them allowed, against 1212 without.
+  GPU's 8-bit kernels (`numeric-error`, the transformer block) is sent with
+  it to the other accelerators and without it to this one, where the
+  kernels run anyway: the accuracy matmul reads 3926 ppm with them allowed,
+  against 1212 without.
 - **Fault**: `LiteRtCreateCompiledModel` segfaults inside
   `libLiteRtWebGpuAccelerator.so` for any model compiled with sharing on:
   the `int8_weight` matmul, and a one-node fp32 graph alike.  Nothing after
@@ -271,14 +269,15 @@ XpuPeak stops running those.
   the 8-bit kernels is the first model compiled with sharing; a reading or
   a refusal is a fixed accelerator, a run that ends there is not.
 
-### The composite block variant is not sent to the WebGPU accelerator
+### The composite attention form is not sent to the WebGPU accelerator
 
-- **Gate**: `variantFence()` in `src/litert/block.cpp`, asked at the top of
-  `validateVariant`.
-- **Withheld**: on the WebGPU device, every `fp16_composite` row of
-  `transformer-block.prefill`, `transformer-block.decode` and `transformer-block.latency`.
-  On the other GPU accelerators only the decode rows are withheld (the
-  composite entry above); their prefill rows run.
+- **Gate**: `variantFence()` in `src/litert/block.cpp`, asked for each form
+  before it is built.
+- **Withheld**: a form, not a row: on the WebGPU device, the composite
+  attention form of `fp16 acc_fp16` in `transformer-block.prefill` and
+  `transformer-block.decode`.  The explicit form runs both rows, and each
+  says the composite was withheld.  On the other GPU accelerators only its
+  decode is withheld (the composite entry above).
 - **Fault**: `LiteRtCreateCompiledModel` segfaults inside
   `libLiteRtWebGpuAccelerator.so` on any graph holding the
   `odml.scaled_dot_product_attention` `STABLEHLO_COMPOSITE`, prefill's
@@ -292,10 +291,10 @@ XpuPeak stops running those.
   610.57.04, Dawn on Vulkan), 2026-10-17; 2.2.0's dies on the same graph.
   The Metal accelerator (M1 Pro) runs the prefill rows.
 - **To lift**: delete the `variantFence` call and run `xpupeak --litert
-  --transformer-block` on the WebGPU device: the composite's 64-token
-  prefill is the first graph after the fp16 rows.  Prefill rows that run,
-  or a refusal, are a fixed accelerator; the decode rows still answer to
-  the composite entry above.
+  --transformer-block --verbose` on the WebGPU device: the composite's
+  64-token scout is the first composite graph built.  A prefill race that
+  times the composite, or a refusal, is a fixed accelerator; its decode
+  still answers to the composite entry above.
 
 ### A pre-2.3.0 GPU device is withheld when no OpenCL library can be loaded
 

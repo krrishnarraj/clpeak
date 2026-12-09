@@ -275,11 +275,11 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
 
         if (ln.rungs == 0 && ln.kernel.empty())
           ln.kernel = litertProfiledKernel(
-              rt, dev, [&] { return litertConvModel(fp, kChannels, sp, v.kernel, v.stride, false); },
+              rt, dev, [&] { return litertConvModel(fp, kChannels, sp, v.kernel, v.stride); },
               litertConfigFor(fp, gf, true), fp);
 
         std::string err;
-        auto s = LitertSession::create(rt, dev, litertConvModel(fp, kChannels, sp, v.kernel, v.stride, false),
+        auto s = LitertSession::create(rt, dev, litertConvModel(fp, kChannels, sp, v.kernel, v.stride),
                                        litertConfigFor(fp, gf), err);
         if (!s)
         {

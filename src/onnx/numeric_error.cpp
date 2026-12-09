@@ -136,9 +136,6 @@ const Variant kVariants[] = {
    "4-bit integer weights in blocks of 32 against 16-bit activations.  Near "
    "the fp16 row means a 16-bit multiply; far above it, activations "
    "quantized to integers."},
-  // No row: fp4_weight stores the bytes int4_weight does, so it adds no
-  // measurement of its own; the check stays while the block still asks it.
-  {"fp4_weight", ONNX_DT_FLOAT4E2M1, Kind::WeightOnly, false, "fp4_weight", nullptr, nullptr},
   // The convolution rows' checks (conv.cpp): each precision's product as a
   // 1x1 convolution, the conv1x1 row's operator and the nearest one to the
   // other shapes'.
@@ -310,9 +307,8 @@ std::vector<float> dequantizeBlocked(const std::string &packed, const std::strin
       float code;
       switch (wDtype)
       {
-      case ONNX_DT_INT4:       code = (float)onnxLoadInt4(packed.data(), i); break;
-      case ONNX_DT_FLOAT4E2M1: code = fp4E2M1ToFloat(onnxLoadNibble(packed.data(), i)); break;
-      default:                 code = (float)(int8_t)packed[(size_t)i]; break;
+      case ONNX_DT_INT4: code = (float)onnxLoadInt4(packed.data(), i); break;
+      default:           code = (float)(int8_t)packed[(size_t)i]; break;
       }
       out[(size_t)i] = code * xpupeak::halfToFloat(sc[(k / block) * N + n]);
     }

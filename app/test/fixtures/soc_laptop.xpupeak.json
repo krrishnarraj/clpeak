@@ -812,11 +812,6 @@
               "value": 1.1e+13
             },
             {
-              "id": "int8_weight",
-              "dims": {"dtype": "fp16", "weights": "int8"},
-              "value": 1.06e+13
-            },
-            {
               "id": "int8_qdq",
               "dims": {"dtype": "int8", "quant": "qdq"},
               "status": "unsupported",
@@ -832,20 +827,15 @@
           "benchmark": "convolution",
           "category": "compute",
           "shape": "heterogeneous",
-          "axis": "convolution shape",
+          "axis": "data type",
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "2-D convolution through Core ML.",
+          "dims": {"dtype": "fp16", "form": "conv1x1"},
           "metrics": [
             {
-              "id": "fp16 conv3x3s2",
-              "dims": {"dtype": "fp16", "layer": "conv3x3s2"},
-              "value": 7.9e+12
-            },
-            {
-              "id": "fp16 conv1x1",
-              "dims": {"dtype": "fp16", "layer": "conv1x1"},
+              "id": "fp16",
               "value": 8.6e+12
             }
           ]
@@ -856,16 +846,22 @@
           "benchmark": "transformer-block",
           "category": "ai",
           "shape": "heterogeneous",
-          "axis": "prompt length",
+          "axis": "data type",
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "One decoder block over a 512-token prompt.",
+          "dims": {"phase": "prefill", "context": 512},
           "metrics": [
             {
-              "id": "fp16 s512",
-              "dims": {"dtype": "fp16", "phase": "prefill", "context": 512},
+              "id": "fp16",
+              "dims": {"dtype": "fp16", "form": "sdpa"},
               "value": 5.4e+12
+            },
+            {
+              "id": "int8_weight",
+              "dims": {"dtype": "fp16", "weights": "int8", "quant": "channel"},
+              "value": 7.1e+12
             }
           ]
         },
@@ -875,14 +871,15 @@
           "benchmark": "kernel-launch-latency",
           "category": "latency",
           "shape": "heterogeneous",
+          "axis": "operation",
           "direction": "lower_is_better",
           "quantity": "seconds",
           "unit": "s",
           "description": "The fixed cost of one prediction.",
+          "dims": {"op": "roundtrip", "form": "trivial_op"},
           "metrics": [
             {
-              "id": "trivial_op",
-              "dims": {"workload": "trivial_op"},
+              "id": "roundtrip",
               "value": 0.000212
             }
           ]

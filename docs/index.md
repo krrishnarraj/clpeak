@@ -34,14 +34,14 @@ can be compared side by side.
 - **Vendor libraries:** cuBLASLt, hipBLASLt, MPS, oneMKL, Accelerate and BNNS,
   so a hand-written kernel can be checked against the tuned path.
 - **Bandwidth:** device, local/shared, image and host-transfer bandwidth; CPU
-  cache and DRAM bandwidth per level; resident-weight and transfer bandwidth
+  cache and DRAM bandwidth per level; main-memory and transfer bandwidth
   through the AI runtimes.
 - **Latency:** kernel-launch round trip, memory latency per cache level,
-  atomics, branch mispredicts and store-to-load forwarding; dispatch cost
+  atomics, branch mispredicts and store-to-load forwarding; the round trip
   through the AI runtimes.
-- **AI workloads:** matmul and convolution peaks per data type, activations,
-  and one transformer decoder block (prefill, decode and per-token latency)
-  across weight formats from fp32 down to int4. Each rate comes with its
+- **AI workloads:** matmul and convolution peaks per data type, and one
+  transformer decoder block (prefill and decode) across weight formats from
+  fp32 down to int4. Each rate comes with its
   numeric error against an fp32 reference, so a faster format shows what it
   costs in accuracy.
 - **CPU extras:** AES, SHA and CRC32-C rates, string scanning and UTF-8

@@ -195,7 +195,6 @@ enum class CoremlWeight
   Int8Channel, // int8, one fp scale per output column (constexpr_affine_dequantize)
   Int4Block,   // int4, one fp scale per block of kWeightBlock along K
   Int4Lut,     // 4-bit indices into a 16-entry lookup table (palettized)
-  Fp8Block,    // float8 E4M3, block scales like Int4Block -- attempted, iOS 26+
   Int8Qdq,     // int8 weights and int8 activations (quantize/dequantize)
 };
 
@@ -317,23 +316,11 @@ CoremlProgram coremlPlainMatMulModel(int spec, int64_t M, int64_t K, int64_t N,
 CoremlProgram coremlPlainConv1x1Model(int spec, int64_t M, int64_t K, int64_t N, int dtype,
                                       std::vector<float> *weights);
 
-// y[1, cols] = x[1, d] * W[d, cols] in fp16: one matrix-vector product
-// against a resident weight, the operation generating a token performs.
-CoremlProgram coremlGemvModel(int spec, int64_t d, int64_t cols, uint32_t seed);
-
 // Throughput-shaped 2-D convolution over a resident [1, C, S, S] input and a
-// [C, C/group, k, k] weight at `stride`, "same" padding (an S / stride side
+// dense [C, C, k, k] weight at `stride`, "same" padding (an S / stride side
 // out), result reduced per channel.
 CoremlProgram coremlConvModel(int spec, int64_t channels, int64_t spatial,
-                              int64_t kernel, int64_t stride, int64_t group, int dtype);
-
-enum class CoremlActivation { None, Silu, Softmax, LayerNorm };
-
-// One activation over a resident [rows, cols] fp16 constant scaled by a
-// runtime value, reduced to one row on the way out.  `None` is the reference
-// graph: the same read, scale and reduction with no operation applied.
-CoremlProgram coremlActivationModel(int spec, int64_t rows, int64_t cols,
-                                    CoremlActivation act);
+                              int64_t kernel, int64_t stride, int dtype);
 
 enum class CoremlTransfer { Resident, ToDevice, RoundTrip };
 
@@ -373,10 +360,9 @@ struct CoremlBlockShape
   int64_t seq;      // tokens processed this pass (prefill: many, decode: 1)
   int64_t kvLen;    // decode only: length of the cached context (0 = prefill)
 
-  // Precision is a pair: the projection weight format (which fixes the
-  // arithmetic width) and, separately, how the decode KV cache is stored.
+  // The projection weight format, which fixes the arithmetic width; the
+  // decode KV cache is stored in that width.
   CoremlWeight weights = CoremlWeight::Fp16;
-  bool int8Kv = false;   // decode: the cache as int8, dequantized into attention
 
   // Attention as Core ML's fused scaled_dot_product_attention (iOS 18+) or
   // as explicit matmul / softmax / matmul.  Set by the caller from the spec.

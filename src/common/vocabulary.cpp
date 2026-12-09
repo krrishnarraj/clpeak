@@ -54,15 +54,13 @@ const char *const kSparsity[]    = {"dense", "2:4"};
 const char *const kScope[]       = {"core", "device"};
 const char *const kLevel[]       = {"l1", "l2", "l3", "slc", "dram"};
 const char *const kPattern[]     = {"random", "linear", "page_stride", "predictable"};
-const char *const kOp[]          = {"read", "write", "copy", "triad", "fdiv", "fsqrt", "silu",
-                                    "softmax", "layernorm", "dispatch", "roundtrip", "mispredict"};
+const char *const kOp[]          = {"read", "write", "copy", "triad", "fdiv", "fsqrt", "dispatch",
+                                    "roundtrip", "mispredict"};
 const char *const kDirection[]   = {"h2d", "d2h", "roundtrip"};
 const char *const kMemory[]      = {"pinned", "pageable"};
-const char *const kLayer[]       = {"conv3x3s2", "conv1x1", "depthwise3x3"};
 const char *const kPixelFormat[] = {"rgba32f", "rgba16f", "rgba8", "r32f"};
 const char *const kPhase[]       = {"prefill", "decode"};
 const char *const kContention[]  = {"none", "all"};
-const char *const kWorkload[]    = {"trivial_op", "small_matmul", "model_create"};
 const char *const kIsa[]         = {"scalar", "sse2", "ssse3", "sse4_2", "avx", "avx2", "avx512",
                                     "avx10", "amx", "neon", "sve", "sve2", "sme", "sme2"};
 const char *const kImpl[]        = {"cublaslt", "hipblaslt", "rocblas", "rocwmma", "onemkl", "mps",
@@ -76,11 +74,9 @@ XPUPEAK_VOCAB_LIST(dim::Pattern, kPattern);
 XPUPEAK_VOCAB_LIST(dim::Op, kOp);
 XPUPEAK_VOCAB_LIST(dim::Direction, kDirection);
 XPUPEAK_VOCAB_LIST(dim::Memory, kMemory);
-XPUPEAK_VOCAB_LIST(dim::Layer, kLayer);
 XPUPEAK_VOCAB_LIST(dim::PixelFormat, kPixelFormat);
 XPUPEAK_VOCAB_LIST(dim::Phase, kPhase);
 XPUPEAK_VOCAB_LIST(dim::Contention, kContention);
-XPUPEAK_VOCAB_LIST(dim::Workload, kWorkload);
 XPUPEAK_VOCAB_LIST(dim::Isa, kIsa);
 XPUPEAK_VOCAB_LIST(dim::Impl, kImpl);
 XPUPEAK_VOCAB_LIST(dim::Bound, kBound);
@@ -120,10 +116,6 @@ const DimKeyInfo kDims[] = {
      "which way the data moved between the host and the device"},
     {"memory", DC::Identity, DK::Word, DD::None, "",
      "the host memory a transfer used"},
-    {"working_set", DC::Identity, DK::Integer, DD::None, "",
-     "bytes the reading's data occupies"},
-    {"layer", DC::Identity, DK::Word, DD::None, "",
-     "a convolution layer's shape"},
     {"pixel_format", DC::Identity, DK::Word, DD::None, "",
      "an image's texel format"},
     {"phase", DC::Identity, DK::Word, DD::None, "",
@@ -132,8 +124,6 @@ const DimKeyInfo kDims[] = {
      "tokens: a prefill's sequence length, a decode's KV-cache length"},
     {"contention", DC::Identity, DK::Word, DD::Value, "none",
      "whether every other thread competed for the same data"},
-    {"workload", DC::Identity, DK::Word, DD::None, "",
-     "what a dispatch-latency reading submits"},
     {"width", DC::Variant, DK::Integer, DD::None, "",
      "vector width, in elements"},
     {"chains", DC::Variant, DK::Integer, DD::None, "",
@@ -150,8 +140,6 @@ const DimKeyInfo kDims[] = {
      "a matrix tile or instruction shape"},
     {"problem_size", DC::Variant, DK::Integer, DD::None, "",
      "a GEMM's edge, where a test sweeps sizes"},
-    {"kv", DC::Identity, DK::DataType, DD::SameAsDtype, "",
-     "a transformer block's KV-cache type"},
     {"bound", DC::Identity, DK::Word, DD::Value, "throughput",
      "what limits a compute kernel: enough independent chains to fill every pipe, or "
      "one chain whose every operation waits on the one before"},
@@ -181,11 +169,9 @@ WordList wordsOf(Dim d)
     case Dim::Op:          return words(kOp);
     case Dim::Direction:   return words(kDirection);
     case Dim::Memory:      return words(kMemory);
-    case Dim::Layer:       return words(kLayer);
     case Dim::PixelFormat: return words(kPixelFormat);
     case Dim::Phase:       return words(kPhase);
     case Dim::Contention:  return words(kContention);
-    case Dim::Workload:    return words(kWorkload);
     case Dim::Isa:         return words(kIsa);
     case Dim::Impl:        return words(kImpl);
     case Dim::Bound:       return words(kBound);
@@ -340,7 +326,7 @@ const char *const kMethods[] = {"vector", "matrix", "library", "graph", "memory"
                                 "crypto", "string"};
 XPUPEAK_VOCAB_LIST(FamilyMethod, kMethods);
 
-const char *const kFacets[] = {"", "prefill", "decode", "latency"};
+const char *const kFacets[] = {"", "prefill", "decode"};
 XPUPEAK_VOCAB_LIST(TestFacet, kFacets);
 
 // ── Hardware, system, backends ─────────────────────────────────────────────
