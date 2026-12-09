@@ -778,6 +778,32 @@ std::vector<int32_t> convGrid(int64_t M, int64_t channels)
   return {1, (int32_t)h, (int32_t)w, (int32_t)channels};
 }
 
+// A flat [1, elems] tensor maps to BHWC(1, 1, 1, elems) in LiteRT's GPU
+// delegates, putting millions of elements along the channel/Z axis.  At 8M+
+// elements that dispatches 131072+ Z workgroups, exceeding WebGPU and Vulkan's
+// 65535 per-dimension limit (WebGPU validation errors and OpenCL
+// CL_INVALID_WORK_GROUP_SIZE).  Shaping the same bytes as [1, H, W, C] with
+// C <= 4 (a single 4-channel slice) and balanced H vs W keeps every dispatch
+// dimension and 2-D texture extent at most 4096 through 64M elements while
+// keeping BHWC/PHWC4 layout conversion coalesced (larger C strides across W in
+// the linear buffer and lowers transfer bandwidth).  Assumes a power-of-two
+// elems (as litert-transfer-bw uses): odd factors stay in W.
+std::vector<int32_t> transferShape(int64_t elems)
+{
+  if (elems <= 0)
+    return {1, 1, 1, 1};
+  int64_t c = 1;
+  while (c < 4 && elems % (c * 2) == 0)
+    c *= 2;
+  int64_t h = 1, w = elems / c;
+  while (h < w && w % 2 == 0)
+  {
+    h *= 2;
+    w /= 2;
+  }
+  return {1, (int32_t)h, (int32_t)w, (int32_t)c};
+}
+
 TfOptions conv1x1Options()
 {
   TfOptions o;
@@ -984,17 +1010,17 @@ TfliteBytes litertGemvModel(const LitertPlan &p, int64_t K, int64_t N, uint32_t 
 TfliteBytes litertTransferModel(const LitertPlan &p, LitertTransfer dir, int64_t elems)
 {
   Recipe r;
-  const std::vector<int32_t> shape = {1, (int32_t)elems};
+  const std::vector<int32_t> shape = transferShape(elems);
   const int x = r.m.addTensor(0, shape, p.act, "X", 0);
   if (dir == LitertTransfer::ToDevice)
   {
     // Everything arrives; one element goes back.  A slice rather than a
     // reduction, so that on an accelerator with no real transfer the row
     // does not become its reduction rate.
-    const int begin = r.m.addTensor(0, {2}, TfType::I32, "begin", r.ints({0, 0}));
-    const int end = r.m.addTensor(0, {2}, TfType::I32, "end", r.ints({1, 1}));
-    const int strides = r.m.addTensor(0, {2}, TfType::I32, "strides", r.ints({1, 1}));
-    const int y = r.m.addTensor(0, {1, 1}, p.act, "Y", 0);
+    const int begin = r.m.addTensor(0, {4}, TfType::I32, "begin", r.ints({0, 0, 0, 0}));
+    const int end = r.m.addTensor(0, {4}, TfType::I32, "end", r.ints({1, 1, 1, 1}));
+    const int strides = r.m.addTensor(0, {4}, TfType::I32, "strides", r.ints({1, 1, 1, 1}));
+    const int y = r.m.addTensor(0, {1, 1, 1, 1}, p.act, "Y", 0);
     r.m.addOp(0, TfOp::StridedSlice, 1, {x, begin, end, strides}, {y});
     r.m.setInputs(0, {x});
     r.m.setOutputs(0, {y});
