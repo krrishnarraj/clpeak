@@ -44,13 +44,15 @@ namespace
 // The spellings raced (ml_stream.h): the matmul with its weight in either
 // order a model can store it (CoremlLayoutRace has why neither wins
 // everywhere), and the 1x1 convolution, whose weight has one order.  A tie
-// keeps the first listed unless a later one built twice as fast -- the
-// Neural Engine compiles [in, out] some ten times slower, rearranging every
-// weight first.  The GPU's and the CPU's compilers rearrange it too, on the
-// CPU, at a cost that grows far faster than the weight: from 2 GB the
-// [in, out] build is a compile cliff, which ends its ladder there
-// (kMlStreamCreateGrowthMax, ml_stream.h has the timings), where its 4 GB
-// build would not return in an hour.
+// keeps the first listed unless a later one built twice as fast, so [out, in]
+// comes first: every Core ML compiler on an M1 Pro rearranges an [in, out]
+// weight into it before anything runs -- the Neural Engine's some ten times
+// slower to build, the GPU's and the CPU's on the CPU, at a cost that grows
+// far faster than the weight -- and then runs the [out, in] program at its
+// rate.  From 2 GB the [in, out] build is a compile cliff, which ends its
+// ladder there (kMlStreamCreateGrowthMax, ml_stream.h has the timings), where
+// its 4 GB build would not return in an hour; a tie that kept it ended the
+// row at 2 GB with no plateau.
 struct Form
 {
   bool conv1x1;
@@ -58,8 +60,8 @@ struct Form
   const char *name;   // the row's `form`
 };
 const Form kForms[] = {
-    {false, false, "fp16 matmul [in, out]"},
     {false, true, "fp16 matmul [out, in]"},
+    {false, false, "fp16 matmul [in, out]"},
     {true, false, "fp16 conv1x1"},
 };
 
