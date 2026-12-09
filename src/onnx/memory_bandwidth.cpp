@@ -109,7 +109,11 @@ xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                  const xpupeak::MlBuildPlan &plan)
 {
   xpupeak::MlStreamTiming t;
-  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes)}, plan);
+  const std::string arith = std::string(form.dtype == ONNX_DT_FLOAT ? "fp32" : "fp16") +
+                            (form.conv1x1 ? " conv1x1" : "");
+  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes),
+                          xpupeak::mlStreamSize(arith, (double)(bytes / (uint64_t)onnxElemBytes(form.dtype, 1)))},
+                         plan);
   if (xpupeak::mlStreamRefused(build, t))
     return t;
   if (onnxDeviceLost())

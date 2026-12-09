@@ -589,6 +589,19 @@ namespace
     return decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq);
   }
 
+  // A point's graph, for the build guard's overrun rule (MlGraphSize): a
+  // prompt attends to its own rows, the token to a resident cache.  A
+  // quantized format's fp32 float parts are a raced form, an arithmetic of
+  // their own (mlGraphArith).
+  xpupeak::MlGraphSize pointSize(const Variant &v, bool decode, int64_t kvLen, int64_t prefillSeq)
+  {
+    const std::string arith =
+        std::string(v.label) + (v.qdq && v.actDtype == ONNX_DT_FLOAT ? " fp32-float" : "");
+    return decode ? xpupeak::mlBlockSize(arith, kDModel, kHeads, kFfnHidden, 1, (double)kvLen, (double)kvLen)
+                  : xpupeak::mlBlockSize(arith, kDModel, kHeads, kFfnHidden, (double)prefillSeq,
+                                         (double)prefillSeq, 0.0);
+  }
+
   // A point's build plan.  The prompt is predicted from this format's
   // 64-token build, where the test made one -- the GPU's scout, the
   // quantized formats' fusion probe -- at eight times it: the same weights
@@ -610,8 +623,14 @@ namespace
                         int qActDtype, bool profile)
   {
     BlockRun r;
-    xpupeak::MlBuild b({"transformer-block", v.label, pointKey(false, 0, kScoutSeq)},
+    xpupeak::MlBuild b({"transformer-block", v.label, pointKey(false, 0, kScoutSeq),
+                        pointSize(v, false, kDecodeKv, kScoutSeq)},
                        xpupeak::MlBuildPlan::first(kOnnxMaxBlockCreateUs));
+    if (b.refused())
+    {
+      r.error = b.reason();
+      return r;
+    }
     b.run([&] {
       r = makeRun(rt, ep, v, false, kDecodeKv, kScoutSeq, qActDtype, profile);
       return r.session != nullptr;
@@ -628,7 +647,7 @@ namespace
                  int64_t kvLen, int64_t prefillSeq,
                  const std::string &key, const xpupeak::MlBuildPlan &plan)
   {
-    xpupeak::MlBuild build({"transformer-block", v.label, key}, plan);
+    xpupeak::MlBuild build({"transformer-block", v.label, key, pointSize(v, decode, kvLen, prefillSeq)}, plan);
     if (build.refused())
     {
       error = build.reason();

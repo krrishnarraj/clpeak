@@ -119,7 +119,11 @@ xpupeak::MlStreamTiming timeRung(const coreml_device_info_t &dev, uint64_t bytes
                                  const xpupeak::MlBuildPlan &plan)
 {
   xpupeak::MlStreamTiming t;
-  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes)}, plan);
+  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes),
+                          xpupeak::mlStreamSize(form.conv1x1 ? std::string("fp16 conv1x1")
+                                                                : std::string("fp16 ") + coremlLayoutName(form.transposed),
+                                                 (double)(bytes / 2))},
+                         plan);
   if (xpupeak::mlStreamRefused(build, t))
     return t;
   int64_t K = 0, N = 0;

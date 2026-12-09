@@ -337,7 +337,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (mlLadderScouts(ep.deviceType) && !xpupeak::cancelRequested())
     {
       GemmSetup s;
-      xpupeak::MlBuild b({"gemm", tag, std::to_string(kScoutDim) + "^3 x" + std::to_string(layers) + " scout"},
+      xpupeak::MlBuild b({"gemm", tag, std::to_string(kScoutDim) + "^3 x" + std::to_string(layers) + " scout",
+                          xpupeak::mlChainSize(tag, (double)kScoutDim, (double)kScoutDim, layers)},
                          xpupeak::MlBuildPlan::first(kOnnxMaxCreateUs));
       if (b.run([&] {
             s = makeSetup(rt, ep, v, kScoutDim, /*profile=*/false, pr.actDtype, pr.reduceInFloat,
@@ -458,7 +459,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         xpupeak::MlBuild b({"gemm", tag,
                             std::to_string(D) + "^3 x" + std::to_string(layers) +
                                 (rv == OnnxReduceView::Rows ? std::string()
-                                                            : std::string(" (reduced ") + viewNameFor(rv) + ")")},
+                                                            : std::string(" (reduced ") + viewNameFor(rv) + ")"),
+                            xpupeak::mlChainSize(tag, (double)D, (double)D, layers)},
                            plan);
         if (b.refused())
         {
@@ -909,7 +911,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        predictedUs / 1.0e6);
           break;
         }
-        xpupeak::MlBuild b({"gemm", tag, size + " x" + std::to_string(layers)},
+        xpupeak::MlBuild b({"gemm", tag, size + " x" + std::to_string(layers),
+                            xpupeak::mlChainSize(tag, (double)M, (double)K, layers)},
                            xpupeak::MlBuildPlan::predicted(
                                xpupeak::mlPredictRowsCreateUs(prevTallCreateUs, M == 4 * squareDim ? 1.0 : 2.0),
                                kOnnxMaxCreateUs));

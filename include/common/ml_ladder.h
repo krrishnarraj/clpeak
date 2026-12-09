@@ -17,7 +17,9 @@
 // stops after a size whose compile went past it anyway -- keeping that
 // size's reading.  The first size is predicted from the ladder's scout
 // where it has one, and is otherwise a first build, whose time seeds the
-// prediction.  Both checks are the build guard's (ml_build.h).
+// prediction.  Both checks are the build guard's (ml_build.h), which also
+// predicts any size from an overrun of a graph it covers on the same
+// device, another format's or another test's.
 
 #include <common/benchmark_enums.h>
 #include <common/calibration.h>

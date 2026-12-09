@@ -265,7 +265,11 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     // build.
     const std::string scoutKey = "prefill_s" + std::to_string(kScoutSeq) + spelling;
     xpupeak::MlBuild build(
-        {"transformer-block", v.label, what},
+        {"transformer-block", v.label, what,
+         decode ? xpupeak::mlBlockSize(spelling.substr(1), kDModel, kHeads, kFfnHidden, 1, (double)kvLen,
+                                       (double)kvLen)
+                : xpupeak::mlBlockSize(spelling.substr(1), kDModel, kHeads, kFfnHidden, (double)prefillSeq,
+                                       (double)prefillSeq, 0.0)},
         (!decode && prefillSeq == kScoutSeq)
             ? xpupeak::MlBuildPlan::first(xpupeak::kMlMaxBlockCreateUs)
             : xpupeak::mlPlanFrom("transformer-block", v.label, scoutKey,

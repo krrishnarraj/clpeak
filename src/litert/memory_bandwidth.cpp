@@ -72,7 +72,9 @@ xpupeak::MlStreamTiming timeRung(const LitertRuntime &rt, const litert_device_in
                                  const xpupeak::MlBuildPlan &buildPlan)
 {
   xpupeak::MlStreamTiming t;
-  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes)}, buildPlan);
+  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes),
+                          xpupeak::mlStreamSize(form.conv1x1 ? "fp16 conv1x1" : "fp16", (double)(bytes / 2))},
+                         buildPlan);
   if (xpupeak::mlStreamRefused(build, t))
     return t;
   int64_t K = 0, N = 0;

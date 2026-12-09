@@ -216,12 +216,17 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // The compile cap, checked before paying for the build
         // (xpupeak::MlBuild, mlPredictCreateUs); the first size is a first
         // build.
-        xpupeak::MlBuild build({"convolution", row + " " + v.form, std::to_string(sp)},
+        xpupeak::MlBuild build({"convolution", row + " " + v.form, std::to_string(sp),
+                                xpupeak::mlConvSize(row, (double)kChannels, (double)sp, (double)v.kernel,
+                                                    (double)v.stride)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
                                                               /*confirming=*/ln.strikes > 0,
                                                               xpupeak::kMlMaxCreateUs));
         if (build.refused())
         {
+          // Before any size, the refusal is all this shape has to say.
+          if (ln.rungs == 0)
+            ln.fail(build.reason(), build.status());
           race.drop(second);
           continue;
         }

@@ -362,7 +362,18 @@ sit beside the code named here.
   refused at the token.  Every build is recorded in the device's
   `MlBuildHistory` (`MlBuildDevice`, around each device's run), which a rule
   reads by test, form and key or any predicate, and which totals build time
-  per test.
+  per test.  An overrun counts against what comes after it, across formats
+  and tests: every gemm, conv, block, memory and transfer build states its
+  graph's size (`MlGraphSize`, from `mlChainSize()`, `mlConvSize()`,
+  `mlBlockSize()`, `mlStreamSize()`, `mlTransferSize()`) -- its largest
+  tensor, its constants and its multiply-accumulates, in elements, in an
+  arithmetic (every plain float width is one; every other format, and every
+  spelling a test races at the same size -- a layout, a 1x1-convolution
+  matmul, an attention form, a GPU pipeline, a direction -- only itself)
+  -- and the guard predicts it at no less than the
+  slowest overrun on the device of a graph it covers in all three.  So a
+  first build of the same or a larger graph is refused unbuilt, naming that
+  build, and a graph smaller in any measure builds as it did.
 - **Memory is gated on what a session holds, not on the tensor.**  Every byte
   ceiling is `xpupeak::memoryBudget()`, a fraction of physical RAM: these
   backends run on phones, where the OS kills the process instead of failing
@@ -495,7 +506,7 @@ sit beside the code named here.
 | `float_formats.h` | The narrow formats the ONNX Runtime, Core ML and LiteRT models store, to and from fp32 bit for bit: fp16 (`floatToHalf()` / `halfToFloat()`, the hardware's on AArch64, with `floatToHalfBits()` / `halfBitsToFloat()` the definition and `halfConversionsAgree()` the check), bfloat16, float8 E4M3FN and E5M2. One rounding everywhere: nearest-even, subnormals kept, float8 saturating at its largest finite value. Also `hash32()`, the integer mix the operand values come from |
 | `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two), `mlPredictRowsCreateUs()` (a graph that grows only in its rows); `warmAndProbe()` (a rung's warm-up and probe), `ladderDropEnds()`, `gpuRunCapUs()` and `mlLadderScouts()` |
 | `ml_stream.h` | `mlStreamPlateau()` -- the ML runtimes' main-memory rule: the 64 MB-doubling rungs, the marginal rate, the plateau test (`kMlStreamPlateauTie`), the race over a backend's probe spellings, the skip when no plateau is found; `mlStreamNote()`, the row's description. A backend passes "build and time one run of S weight bytes in form f under this build plan" and "does S fit" |
-| `ml_build.h` | The ML runtimes' build guard: `MlBuildPlan` (`predicted()`, `first()`, `doubling()`), `MlBuild` (refuses a build predicted past its cap, times and records the one it makes, the uniform skip status and reason), `mlBuildUnguarded()` (each session constructor's check), and the per-device `MlBuildHistory` (`MlBuildDevice`, `mlBuildHistory()`, `latest()`, `latestBuilt()`, `buildUs()`, `mlPlanFrom()`) |
+| `ml_build.h` | The ML runtimes' build guard: `MlBuildPlan` (`predicted()`, `first()`, `doubling()`), `MlBuild` (refuses a build predicted past its cap, times and records the one it makes, the uniform skip status and reason), `mlBuildUnguarded()` (each session constructor's check), the per-device `MlBuildHistory` (`MlBuildDevice`, `mlBuildHistory()`, `latest()`, `latestBuilt()`, `slowestOverrunCoveredBy()`, `buildUs()`, `mlPlanFrom()`), and the graph sizes the overrun rule compares (`MlGraphSize`, `mlGraphArith()`, `mlChainSize()`, `mlConvSize()`, `mlBlockSize()`, `mlStreamSize()`, `mlTransferSize()`) |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver; `dynIsLoaded()` asks whether a library is already mapped, loading nothing (on POSIX it drops only the reference its own query took). No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it). `dynBind()` resolves one entry point of a loader's X-macro list into its function pointer, collecting the required ones it lacks |
 | `runtime_library.h` | `xpupeak::RuntimeLibrary` -- the library a runtime a person can choose is loaded from (ONNX Runtime, LiteRT, WebGPU): the choice, fixed by the first library that loads, with a later one `pending()` until the next start; a chosen file opened by its absolute path alone, else the backend's default search (`open()`), and why an attempt failed. `macLibrarySearch()`, the macOS places a library name is tried in. Each backend keeps its own search list, symbol table, version probe and mutex |
 | `backend_registry.h` | `BackendEntry` and `backendRegistry()`: every backend in this build, sorted by `Backend` -- the one list both hosts iterate; an entry's `configure` sets the run's options for the runtime the backend loads, its `runtimeStatus` writes that runtime's state for the app's settings. `backendEntry<P>()` fills an entry from a backend class, for the function its public entry header declares (`vulkanBackend()`, `include/vulkan/vulkan_backend.h`), so the registry sees no backend class or SDK header |

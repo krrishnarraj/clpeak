@@ -69,7 +69,9 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
   OrtSession *session = nullptr;
   {
-    xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems)}, plan);
+    xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems),
+                            xpupeak::mlTransferSize(std::string("fp16 ") + dirName(dir), (double)elems)},
+                           plan);
     if (build.refused())
     {
       r.error = build.reason();
