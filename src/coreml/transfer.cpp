@@ -69,7 +69,12 @@ Run measure(const coreml_device_info_t &dev, int spec, CoremlTransfer dir, int64
 {
   Run r;
   std::string err;
-  auto s = CoremlSession::create(dev, coremlTransferModel(spec, dir, rows, kK, kN, resultScaled), err);
+  // A transfer graph: a first build, never capped here.
+  xpupeak::MlBuild build({"transfer-bandwidth", "", std::to_string(rows) + " rows"},
+                         xpupeak::MlBuildPlan::first(0.0));
+  const CoremlProgram prog = coremlTransferModel(spec, dir, rows, kK, kN, resultScaled);
+  std::unique_ptr<CoremlSession> s;
+  build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
   if (!s)
   {
     r.error = err;

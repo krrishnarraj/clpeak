@@ -20,7 +20,7 @@ No backend-specific includes live here.
 - Describing a device, or showing one? → see *What a backend describes at beginDevice()* below; `device_info.h` (the description), `device_text.h` (the presenter)
 - Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
 - Classifying or documenting a test? → see *What a backend authors at beginTest()* below
-- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `float_formats.h`, `form_race.h`, `ml_ladder.h` and `ml_stream.h`
+- Changing the ONNX Runtime, Core ML or LiteRT backend? → see *ML runtimes* below: the rules the three share, beside `answer_check.h`, `float_formats.h`, `form_race.h`, `ml_build.h`, `ml_ladder.h` and `ml_stream.h`
 
 ## What a backend describes at `beginDevice()`
 
@@ -335,7 +335,8 @@ sit beside the code named here.
   `--max-time-ml-gpu`), and the compile (`ml_ladder.h`: `kMlMaxChainCreateUs`
   for gemm, `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` for Core ML's and
   LiteRT's other graphs, with `mlPredictCreateUs()`; their conv ladders also
-  end on a compile cliff, `kMlCreateGrowthFactor`).  On a GPU or a CPU a
+  end on a compile cliff, `kMlCreateGrowthFactor`), which the build guard
+  below holds.  On a GPU or a CPU a
   gemm ladder's first size is predicted from a 512-wide scout chain
   (`kScoutDim`, `mlLadderScouts()`), which is never a rung, and on a GPU the
   block predicts a format's 512-token prompt from a 64-token scout, never a
@@ -343,6 +344,25 @@ sit beside the code named here.
   no wall-clock deadline: a sweep cut short by an invented number is not
   comparable.  A test counts its sessions as well as its iterations, since an
   NPU compile can take minutes.
+- **Every session is built through one guard** (`xpupeak::MlBuild`,
+  `ml_build.h`): rung, fixed point, scout and probe alike, since an NPU
+  compile cannot be stopped once it starts.  A build names its plan --
+  predicted by an earlier build (`MlBuildPlan::predicted()`,
+  `doubling()`, `mlPlanFrom()`) or declared a first build
+  (`MlBuildPlan::first()`), with no third way -- and each backend's one
+  session constructor refuses to build outside a guard.  A build predicted
+  past its cap is refused unbuilt, `Unsupported` with the guard's words in
+  all three; one that overran anyway ends a ladder, keeping that size's
+  reading, and refuses a fixed point.  The first rung of a ladder is
+  predicted from its scout where it has one; the block's 512-token prompt
+  from the format's 64-token build at eight times it (rows grow, weights do
+  not: `mlPredictRowsCreateUs()`) and its token at that build's own time;
+  anything with no related build on the device is a first build.  A point
+  capped this way says nothing of the format, so it never marks the format
+  refused at the token.  Every build is recorded in the device's
+  `MlBuildHistory` (`MlBuildDevice`, around each device's run), which a rule
+  reads by test, form and key or any predicate, and which totals build time
+  per test.
 - **Memory is gated on what a session holds, not on the tensor.**  Every byte
   ceiling is `xpupeak::memoryBudget()`, a fraction of physical RAM: these
   backends run on phones, where the OS kills the process instead of failing
@@ -473,8 +493,9 @@ sit beside the code named here.
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
 | `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp`. Also the read-back of a rate row's own reduced row: `nonFiniteReason()`, the bit test for NaN and infinity and the reason it withholds a timing with, each backend naming its unit |
 | `float_formats.h` | The narrow formats the ONNX Runtime, Core ML and LiteRT models store, to and from fp32 bit for bit: fp16 (`floatToHalf()` / `halfToFloat()`, the hardware's on AArch64, with `floatToHalfBits()` / `halfBitsToFloat()` the definition and `halfConversionsAgree()` the check), bfloat16, float8 E4M3FN and E5M2. One rounding everywhere: nearest-even, subnormals kept, float8 saturating at its largest finite value. Also `hash32()`, the integer mix the operand values come from |
-| `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two); `warmAndProbe()` (a rung's warm-up and probe), `ladderDropEnds()`, `gpuRunCapUs()` and `mlLadderScouts()` |
-| `ml_stream.h` | `mlStreamPlateau()` -- the ML runtimes' main-memory rule: the 64 MB-doubling rungs, the marginal rate, the plateau test (`kMlStreamPlateauTie`), the race over a backend's probe spellings, the skip when no plateau is found; `mlStreamNote()`, the row's description. A backend passes "time one run of S weight bytes in form f" and "does S fit" |
+| `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two), `mlPredictRowsCreateUs()` (a graph that grows only in its rows); `warmAndProbe()` (a rung's warm-up and probe), `ladderDropEnds()`, `gpuRunCapUs()` and `mlLadderScouts()` |
+| `ml_stream.h` | `mlStreamPlateau()` -- the ML runtimes' main-memory rule: the 64 MB-doubling rungs, the marginal rate, the plateau test (`kMlStreamPlateauTie`), the race over a backend's probe spellings, the skip when no plateau is found; `mlStreamNote()`, the row's description. A backend passes "build and time one run of S weight bytes in form f under this build plan" and "does S fit" |
+| `ml_build.h` | The ML runtimes' build guard: `MlBuildPlan` (`predicted()`, `first()`, `doubling()`), `MlBuild` (refuses a build predicted past its cap, times and records the one it makes, the uniform skip status and reason), `mlBuildUnguarded()` (each session constructor's check), and the per-device `MlBuildHistory` (`MlBuildDevice`, `mlBuildHistory()`, `latest()`, `latestBuilt()`, `buildUs()`, `mlPlanFrom()`) |
 | `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver; `dynIsLoaded()` asks whether a library is already mapped, loading nothing (on POSIX it drops only the reference its own query took). No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it). `dynBind()` resolves one entry point of a loader's X-macro list into its function pointer, collecting the required ones it lacks |
 | `runtime_library.h` | `xpupeak::RuntimeLibrary` -- the library a runtime a person can choose is loaded from (ONNX Runtime, LiteRT, WebGPU): the choice, fixed by the first library that loads, with a later one `pending()` until the next start; a chosen file opened by its absolute path alone, else the backend's default search (`open()`), and why an attempt failed. `macLibrarySearch()`, the macOS places a library name is tried in. Each backend keeps its own search list, symbol table, version probe and mutex |
 | `backend_registry.h` | `BackendEntry` and `backendRegistry()`: every backend in this build, sorted by `Backend` -- the one list both hosts iterate; an entry's `configure` sets the run's options for the runtime the backend loads, its `runtimeStatus` writes that runtime's state for the app's settings. `backendEntry<P>()` fills an entry from a backend class, for the function its public entry header declares (`vulkanBackend()`, `include/vulkan/vulkan_backend.h`), so the registry sees no backend class or SDK header |

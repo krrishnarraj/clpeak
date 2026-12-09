@@ -88,17 +88,21 @@ struct Build
 
 Build probeBuild(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                  const Variant &v, int actDtype, bool reduceInFloat,
-                 int wgtDtype, OnnxLiveShape shape)
+                 int wgtDtype, OnnxLiveShape shape, const std::string &what)
 {
   Build b;
-  auto t0 = std::chrono::steady_clock::now();
   // Unverified placement (onnx_session.h): a 32-cube runs on Core ML's CPU
   // whatever unit was asked for, and this probe asks what builds and fuses,
-  // not where the ladder's sizes will run.
-  GemmSetup s = makeSetup(rt, ep, v, kProbeDim, /*profile=*/true, actDtype,
-                          reduceInFloat, wgtDtype, shape,
-                          /*verifyPlacement=*/false);
-  b.createUs = elapsedUs(t0);
+  // not where the ladder's sizes will run.  Each is a first build, held to
+  // the tiny cap below once it is made.
+  GemmSetup s;
+  xpupeak::MlBuild guard({"onnx-probe", v.label, what}, xpupeak::MlBuildPlan::first(kOnnxTinyMaxCreateUs));
+  guard.run([&] {
+    s = makeSetup(rt, ep, v, kProbeDim, /*profile=*/true, actDtype, reduceInFloat, wgtDtype, shape,
+                  /*verifyPlacement=*/false);
+    return s.session != nullptr;
+  });
+  b.createUs = guard.us();
   if (!s.session)
   {
     b.error = s.error;
@@ -242,16 +246,15 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
         {
           if (rif == 1 && needsFusion)
             break;
+          const std::string what = std::string(qs.name) + " " + shapeName(shape) +
+                                   ((reduceInFloat || rif == 1) ? " fp32-reduce " : " ") +
+                                   std::to_string(kProbeDim) + "^3";
           b = probeBuild(rt, ep, v, qs.actDtype, reduceInFloat || rif == 1,
-                         qs.wDtype, shape);
+                         qs.wDtype, shape, what);
           if (b.built && rif == 1)
             reduceInFloat = true;
-          XPUPEAK_VLOG("onnx-probe[%s/%s]: %s %s%s %lld^3 create %.1f s (%s)\n",
-                       ep.providerKey.c_str(), v.label, qs.name,
-                       shapeName(shape),
-                       (reduceInFloat || rif == 1) ? " fp32-reduce" : "",
-                       (long long)kProbeDim, b.createUs / 1.0e6,
-                       b.built ? onnxJoinOps(b.ops).c_str() : b.error.c_str());
+          XPUPEAK_VLOG("onnx-probe[%s/%s]: %s (%s)\n", ep.providerKey.c_str(), v.label,
+                       what.c_str(), b.built ? onnxJoinOps(b.ops).c_str() : b.error.c_str());
         }
         if (!b.built)
         {
@@ -496,7 +499,14 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
     }
     std::string model = onnxMatMulModel(1, k, n, dtype, w);
     std::string().swap(w);
-    auto ses = onnxCreateSession(rt, ep, model);
+    OnnxSessionResult ses;
+    xpupeak::MlBuild guard({"onnx-stream", dtype == ONNX_DT_FLOAT ? "fp32" : "fp16",
+                            std::to_string(k) + " x " + std::to_string(n)},
+                           xpupeak::MlBuildPlan::first(0.0));
+    guard.run([&] {
+      ses = onnxCreateSession(rt, ep, model);
+      return ses.session != nullptr;
+    });
     std::string().swap(model);
     if (!ses.session)
     {
@@ -860,7 +870,14 @@ OnnxReduceView onnxGemmReduceView(const OrtRuntime &rt, const onnx_ep_info_t &ep
   // could not be built or run.
   auto timeView = [&](OnnxReduceView view) -> double {
     std::string model = onnxResidentReduceModel(n, n, dtype, xRaw, view);
-    auto ses = onnxCreateSession(rt, ep, model, /*keepConstantsUnfolded=*/true);
+    OnnxSessionResult ses;
+    xpupeak::MlBuild guard({"onnx-reduce", view == OnnxReduceView::TwoStep ? "two-step" : "rows",
+                            std::to_string(n) + "^2"},
+                           xpupeak::MlBuildPlan::first(0.0));
+    guard.run([&] {
+      ses = onnxCreateSession(rt, ep, model, /*keepConstantsUnfolded=*/true);
+      return ses.session != nullptr;
+    });
     std::string().swap(model);
     if (!ses.session)
     {
@@ -1058,15 +1075,17 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   }
 
   {
-    auto t0 = std::chrono::steady_clock::now();
     // Placement is not the question here (onnx_session.h): Core ML runs a
     // 64-value multiply on the CPU under every configuration, and a
     // provider that builds it is alive.
-    auto ses = onnxCreateSession(rt, ep, onnxTrivialMulModel(),
-                                 /*keepConstantsUnfolded=*/false,
-                                 /*profile=*/false, /*keepQdqUnfused=*/false,
-                                 /*verifyPlacement=*/false);
-    const double us = elapsedUs(t0);
+    OnnxSessionResult ses;
+    xpupeak::MlBuild guard({"onnx-viable", tag, "trivial"}, xpupeak::MlBuildPlan::first(0.0));
+    guard.run([&] {
+      ses = onnxCreateSession(rt, ep, onnxTrivialMulModel(), /*keepConstantsUnfolded=*/false,
+                              /*profile=*/false, /*keepQdqUnfused=*/false, /*verifyPlacement=*/false);
+      return ses.session != nullptr;
+    });
+    const double us = guard.us();
     if (ses.session)
     {
       XPUPEAK_VLOG("onnx-viable[%s]: trivial %.1f ms (ok)\n", tag.c_str(),
@@ -1085,12 +1104,14 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   auto tryBuild = [&](const Variant &v, int actDtype, int wgtDtype) {
     if (xpupeak::cancelRequested())
       return false;
-    auto t0 = std::chrono::steady_clock::now();
-    GemmSetup s =
-        makeSetup(rt, ep, v, kProbeDim, /*profile=*/false, actDtype,
-                  /*reduceInFloat=*/false, wgtDtype,
-                  OnnxLiveShape::ResultScaled, /*verifyPlacement=*/false);
-    const double us = elapsedUs(t0);
+    GemmSetup s;
+    xpupeak::MlBuild guard({"onnx-viable", tag, v.label}, xpupeak::MlBuildPlan::first(0.0));
+    guard.run([&] {
+      s = makeSetup(rt, ep, v, kProbeDim, /*profile=*/false, actDtype, /*reduceInFloat=*/false, wgtDtype,
+                    OnnxLiveShape::ResultScaled, /*verifyPlacement=*/false);
+      return s.session != nullptr;
+    });
+    const double us = guard.us();
     const bool ok = (s.session != nullptr);
     if (!ok && firstErr.empty())
       firstErr = s.error;

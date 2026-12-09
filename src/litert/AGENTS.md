@@ -130,7 +130,9 @@ and the device detail, an NPU's `SoC model` where Android gives one.
   and once a profile on an accelerator names no kernel -- an NPU's dispatch
   is one operator to the profiler -- none is taken there again.
 - **Creation has a floor** (`litertCreateFloorUs()`), the part that does not
-  grow with the graph, which the compile predictions set apart.
+  grow with the graph, which the conv ladder's build prediction sets apart.
+  A profiled session is built through the guard as well, under the plan of
+  the graph it profiles.
 
 ## Models
 

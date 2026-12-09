@@ -105,11 +105,13 @@ OnnxCallerPin::OnnxCallerPin(const OrtRuntime &rt, const onnx_ep_info_t &ep)
   // this provider.  It creates them while it builds the session, and pins
   // each as it creates it.
   const std::vector<pid_t> before = threadIds();
-  OnnxSessionResult s = onnxCreateSession(rt, ep, onnxTrivialMulModel(),
-                                          /*keepConstantsUnfolded=*/false,
-                                          /*profile=*/false,
-                                          /*keepQdqUnfused=*/false,
-                                          /*verifyPlacement=*/false);
+  OnnxSessionResult s;
+  xpupeak::MlBuild build({"onnx-threads", "", "trivial"}, xpupeak::MlBuildPlan::first(0.0));
+  build.run([&] {
+    s = onnxCreateSession(rt, ep, onnxTrivialMulModel(), /*keepConstantsUnfolded=*/false,
+                          /*profile=*/false, /*keepQdqUnfused=*/false, /*verifyPlacement=*/false);
+    return s.session != nullptr;
+  });
   if (!s.session)
   {
     XPUPEAK_VLOG("onnx[%s]: no session to find the thread pool from (%s); the "

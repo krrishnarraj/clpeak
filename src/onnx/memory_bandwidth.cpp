@@ -105,9 +105,13 @@ constexpr unsigned int kRungBudgetUs = 1000000;
 // Build the product over `bytes` of weights in `form`, and time one run.
 xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                  uint64_t bytes, const Form &form, unsigned int warmup,
-                                 bool forceIters, unsigned int forced)
+                                 bool forceIters, unsigned int forced,
+                                 const xpupeak::MlBuildPlan &plan)
 {
   xpupeak::MlStreamTiming t;
+  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes)}, plan);
+  if (xpupeak::mlStreamRefused(build, t))
+    return t;
   if (onnxDeviceLost())
   {
     t.status = ResultStatus::Error;
@@ -122,9 +126,14 @@ xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   {
     std::string model = onnxMatMulModel(1, K, N, form.dtype, weightBytes(K, N, form.dtype),
                                         form.conv1x1);
-    const auto a = std::chrono::steady_clock::now();
-    OnnxSessionResult ses = onnxCreateSession(rt, ep, model);
-    t.buildUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - a).count();
+    OnnxSessionResult ses;
+    build.run([&] {
+      ses = onnxCreateSession(rt, ep, model);
+      return ses.session != nullptr;
+    });
+    t.buildUs = build.us();
+    if (build.overran())
+      t.overran = build.reason();
     if (!ses.session)
     {
       t.reason = ses.error.empty() ? std::string("the provider declined the graph") : ses.error;
@@ -246,8 +255,8 @@ int OnnxPeak::runMemoryBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   const uint64_t budget = xpupeak::memoryBudget(kBudgetCeiling);
   const xpupeak::MlStreamResult r = xpupeak::mlStreamPlateau(
       names, bounds,
-      [&](uint64_t bytes, size_t f) {
-        return timeRung(rt, ep, bytes, forms[f], warmupCount, forceIters, specifiedIters);
+      [&](uint64_t bytes, size_t f, const xpupeak::MlBuildPlan &plan) {
+        return timeRung(rt, ep, bytes, forms[f], warmupCount, forceIters, specifiedIters, plan);
       },
       [&](uint64_t bytes, size_t) {
         // The weight is held as any constant is (onnxHeldBytes); the

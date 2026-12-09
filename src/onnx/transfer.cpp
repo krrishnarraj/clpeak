@@ -18,6 +18,7 @@
 #include "onnx_model.h"
 #include "onnx_session.h"
 
+#include <common/ml_stream.h>
 #include <common/reading_id.h>
 
 #include <common/console_mute.h>
@@ -45,28 +46,42 @@ struct Run
   ResultStatus status = ResultStatus::Ok;
 };
 
+const char *dirName(OnnxTransfer dir)
+{
+  return dir == OnnxTransfer::ToDevice ? "h2d" : dir == OnnxTransfer::RoundTrip ? "roundtrip" : "compute-only";
+}
+
+// A size's build key in the history (xpupeak::MlBuild).
+std::string sizeKey(int64_t elems)
+{
+  return std::to_string(elems) + " elems";
+}
+
+// Each graph is a fixed point, held to the cap before (`plan`) and after
+// its build: one that overran is refused.
 Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             OnnxTransfer dir, int64_t elems,
-            unsigned int warmup, bool forceIters, unsigned int forced)
+            unsigned int warmup, bool forceIters, unsigned int forced,
+            const xpupeak::MlBuildPlan &plan)
 {
   Run r;
   const bool bigOut = (dir == OnnxTransfer::RoundTrip);
 
   OrtSession *session = nullptr;
   {
+    xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems)}, plan);
+    if (build.refused())
+    {
+      r.error = build.reason();
+      r.status = build.status();
+      return r;
+    }
     std::string model = onnxTransferModel(dir, elems);
-
-    auto createStart = std::chrono::steady_clock::now();
-    auto ses = onnxCreateSession(rt, ep, model);
-    auto createEnd = std::chrono::steady_clock::now();
-    double createUs = std::chrono::duration<double, std::micro>(
-                          createEnd - createStart).count();
-    const char *dirName = (dir == OnnxTransfer::ToDevice) ? "h2d"
-                          : (dir == OnnxTransfer::RoundTrip) ? "roundtrip"
-                                                             : "compute-only";
-    XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: %lld elems create %.1f s\n",
-                 ep.providerKey.c_str(), dirName,
-                 (long long)elems, createUs / 1.0e6);
+    OnnxSessionResult ses;
+    build.run([&] {
+      ses = onnxCreateSession(rt, ep, model);
+      return ses.session != nullptr;
+    });
     model.clear(); model.shrink_to_fit();
     if (!ses.session)
     {
@@ -74,17 +89,10 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       r.status = onnxFailureStatus(ses.error);
       return r;
     }
-    if (createUs > kOnnxMaxCreateUs)
+    if (build.overran())
     {
-      XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: create %.1f s > %.1f s, skipping\n",
-                   ep.providerKey.c_str(), dirName,
-                   createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
-      r.error = "session creation took " +
-                std::to_string((long long)(createUs / 1.0e6)) +
-                " s, exceeds " +
-                std::to_string((long long)(kOnnxMaxCreateUs / 1.0e6)) +
-                " s compilation budget";
-      r.status = ResultStatus::Unsupported;
+      r.error = build.reason();
+      r.status = build.status();
       rt.api->ReleaseSession(ses.session);
       return r;
     }
@@ -212,8 +220,18 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     if ((uint64_t)elems * 2ull > maxTensorBytes())
       break;
 
+    // Each size's build is predicted from the last two (a doubled tensor,
+    // mlStreamPredictCreateUs), the first is a first build.
+    const xpupeak::MlBuildHistory *h = xpupeak::mlBuildHistory();
+    const xpupeak::MlBuildRecord *prev = h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 2)) : nullptr;
+    const xpupeak::MlBuildRecord *prevPrev =
+        h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 4)) : nullptr;
     Run r = measure(rt, ep, OnnxTransfer::ToDevice, elems, warmupCount,
-                    forceIters, specifiedIters);
+                    forceIters, specifiedIters,
+                    xpupeak::MlBuildPlan::predicted(
+                        prev ? xpupeak::mlStreamPredictCreateUs(prev->buildUs, prevPrev ? prevPrev->buildUs : 0.0)
+                             : 0.0,
+                        kOnnxMaxCreateUs));
     if (r.us <= 0.0)
     {
       if (firstErr.empty())
@@ -307,8 +325,11 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   double roundUs = 0.0;
   if ((uint64_t)rtElems * 2ull <= maxTensorBytes() && !xpupeak::cancelRequested())
   {
+    // The same tensor's trip out predicts the round trip's build.
     Run r = measure(rt, ep, OnnxTransfer::RoundTrip, rtElems, warmupCount,
-                    forceIters, specifiedIters);
+                    forceIters, specifiedIters,
+                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", sizeKey(rtElems), 1.0,
+                                        kOnnxMaxCreateUs));
     if (r.us > 0.0)
     {
       roundUs = r.us;
@@ -351,7 +372,9 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     if (roundUs > 0.0 && !xpupeak::cancelRequested())
     {
       compute = measure(rt, ep, OnnxTransfer::ComputeOnly, rtElems,
-                        warmupCount, forceIters, specifiedIters);
+                        warmupCount, forceIters, specifiedIters,
+                        xpupeak::mlPlanFrom("transfer-bandwidth", "roundtrip", sizeKey(rtElems), 1.0,
+                                            kOnnxMaxCreateUs));
       if (compute.us > 0.0)
         computeUs = compute.us;
       XPUPEAK_VLOG("transfer-bandwidth[%s/compute-only]: %.0f us vs round trip "

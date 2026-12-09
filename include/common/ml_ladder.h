@@ -15,8 +15,9 @@
 // 16-71 s while running in milliseconds.  A ladder skips a size whose
 // compile the earlier sizes predict past its cap (mlPredictCreateUs), and
 // stops after a size whose compile went past it anyway -- keeping that
-// size's reading.  The first size is always built: its time seeds the
-// prediction.
+// size's reading.  The first size is predicted from the ladder's scout
+// where it has one, and is otherwise a first build, whose time seeds the
+// prediction.  Both checks are the build guard's (ml_build.h).
 
 #include <common/benchmark_enums.h>
 #include <common/calibration.h>
@@ -102,6 +103,20 @@ inline double mlPredictCreateUs(double prevUs, double prevPrevUs, bool confirmin
     growth = growth < 4.0 ? 4.0 : (growth > 16.0 ? 16.0 : growth);
   }
   return prevUs * growth;
+}
+
+// A build whose graph grows only in its rows -- the activations, never the
+// weights -- predicted from a build of the same graph `rowsFactor` times
+// shorter: in step with the rows, as a run would be.  It is the rule for
+// ONNX Runtime's tall gemm rungs (each doubles the rows of the one before,
+// the first does the best square rung's work) and for the transformer
+// block's 512-token prompt, eight times its 64-token build.  Where it has
+// been measured it is the low side of the truth: QNN's HTP built the fp16
+// block's 64-token prompt in 3.3 s and its 512-token prompt in 33.9, 10.3x
+// for 8x the rows -- a prediction that errs toward building.
+inline double mlPredictRowsCreateUs(double prevUs, double rowsFactor)
+{
+  return prevUs * rowsFactor;
 }
 
 } // namespace xpupeak

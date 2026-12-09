@@ -54,7 +54,11 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
 {
   Run r;
   std::string err;
-  auto s = LitertSession::create(rt, dev, std::move(model), litertConfigFor(plan), err);
+  // A trivial graph: a first build, never capped.
+  xpupeak::MlBuild build({"kernel-launch-latency", input, "trivial"}, xpupeak::MlBuildPlan::first(0.0));
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(model), litertConfigFor(plan), err)) != nullptr; });
   if (!s)
   {
     r.error = err;

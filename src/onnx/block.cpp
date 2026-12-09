@@ -582,36 +582,69 @@ namespace
     return onnxNonFiniteReason(data, (int64_t)count, dtype, where);
   }
 
+  // A point's build key in the history (xpupeak::MlBuild): "prefill_s512",
+  // "decode_kv2048".
+  std::string pointKey(bool decode, int64_t kvLen, int64_t prefillSeq)
+  {
+    return decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq);
+  }
+
+  // A point's build plan.  The prompt is predicted from this format's
+  // 64-token build, where the test made one -- the GPU's scout, the
+  // quantized formats' fusion probe -- at eight times it: the same weights
+  // over eight times the rows (mlPredictRowsCreateUs).  The token is one
+  // row against the same weights, predicted at that build's own time.
+  // Where the format has no 64-token build, nothing on this device predicts
+  // the point, and it is a first build.
+  xpupeak::MlBuildPlan pointPlan(const Variant &v, bool decode)
+  {
+    const std::string scout = pointKey(false, 0, kScoutSeq);
+    return xpupeak::mlPlanFrom("transformer-block", v.label, scout,
+                               decode ? 1.0 : xpupeak::mlPredictRowsCreateUs(1.0, (double)kPrefillSeq / kScoutSeq),
+                               kOnnxMaxBlockCreateUs);
+  }
+
+  // A 64-token build -- the scout, a fusion probe -- recorded as the
+  // format's (pointPlan).  Always a first build.
+  BlockRun makeScoutRun(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v,
+                        int qActDtype, bool profile)
+  {
+    BlockRun r;
+    xpupeak::MlBuild b({"transformer-block", v.label, pointKey(false, 0, kScoutSeq)},
+                       xpupeak::MlBuildPlan::first(kOnnxMaxBlockCreateUs));
+    b.run([&] {
+      r = makeRun(rt, ep, v, false, kDecodeKv, kScoutSeq, qActDtype, profile);
+      return r.session != nullptr;
+    });
+    return r;
+  }
+
   // Time one regime end to end.  Returns mean us/block, or negative with
-  // `error` set.
+  // `error` set.  `key` names the build in the history, `plan` predicts it.
   double measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                  const Variant &v, bool decode, int qActDtype,
                  unsigned int warmup, bool forceIters, unsigned int forced,
                  std::string &error, ResultStatus &status,
-                 int64_t kvLen, int64_t prefillSeq)
+                 int64_t kvLen, int64_t prefillSeq,
+                 const std::string &key, const xpupeak::MlBuildPlan &plan)
   {
-    auto createStart = std::chrono::steady_clock::now();
-    BlockRun r = makeRun(rt, ep, v, decode, kvLen, prefillSeq, qActDtype,
-                         /*profile=*/false);
-    auto createEnd = std::chrono::steady_clock::now();
-    double createUs = std::chrono::duration<double, std::micro>(
-                          createEnd - createStart).count();
-    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create %.1f s\n",
-                 ep.providerKey.c_str(), v.label,
-                 decode ? ("decode_kv" + std::to_string(kvLen)).c_str()
-                        : ("prefill_s" + std::to_string(prefillSeq)).c_str(),
-                 createUs / 1.0e6);
-    if (r.session && createUs > kOnnxMaxBlockCreateUs)
+    xpupeak::MlBuild build({"transformer-block", v.label, key}, plan);
+    if (build.refused())
     {
-      XPUPEAK_VLOG("transformer-block[%s/%s]: create %.1f s > %.1f s, skipping\n",
-                   ep.providerKey.c_str(), v.label,
-                   createUs / 1.0e6, kOnnxMaxBlockCreateUs / 1.0e6);
-      error = "session creation took " +
-              std::to_string((long long)(createUs / 1.0e6)) +
-              " s, exceeds " +
-              std::to_string((long long)(kOnnxMaxBlockCreateUs / 1.0e6)) +
-              " s compilation budget";
-      status = ResultStatus::Unsupported;
+      error = build.reason();
+      status = build.status();
+      return -1.0;
+    }
+    BlockRun r;
+    build.run([&] {
+      r = makeRun(rt, ep, v, decode, kvLen, prefillSeq, qActDtype, /*profile=*/false);
+      return r.session != nullptr;
+    });
+    // A fixed point built past its cap is refused, its build paid.
+    if (r.session && build.overran())
+    {
+      error = build.reason();
+      status = build.status();
       destroyRun(rt, r);
       return -1.0;
     }
@@ -807,8 +840,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
     if (refPrefillRate > 0.0 && flops / refPrefillRate * kBorrowedRateMargin <= runCapUs)
       return refPrefillRate;
-    BlockRun s = makeRun(rt, ep, v, false, kDecodeKv, kScoutSeq,
-                         vr.qActDtype, /*profile=*/false);
+    BlockRun s = makeScoutRun(rt, ep, v, vr.qActDtype, /*profile=*/false);
     double us = 0.0;
     if (s.session && timeRuns(rt, s, 1) > 0.0) // compile + warmup
       us = timeRuns(rt, s, 1);
@@ -965,7 +997,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           break;
         const int qAct = v.qdq ? schemes[si].actDtype : ONNX_DT_INT8;
         const char *what = v.qdq ? schemes[si].name : "weight-only";
-        BlockRun probe = makeRun(rt, ep, v, false, kDecodeKv, kScoutSeq, qAct, true);
+        BlockRun probe = makeScoutRun(rt, ep, v, qAct, /*profile=*/true);
         if (!probe.session)
         {
           if (firstErr.empty())
@@ -1047,7 +1079,8 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       return;
     }
     pt.us = measure(rt, ep, v, false, vr.qActDtype, warmupCount, forceIters,
-                    specifiedIters, pt.error, pt.status, kDecodeKv, kPrefillSeq);
+                    specifiedIters, pt.error, pt.status, kDecodeKv, kPrefillSeq,
+                    pointKey(false, kDecodeKv, kPrefillSeq), pointPlan(v, false));
     if (pt.us > 0.0)
       refPrefillRate = flops / pt.us;
   };
@@ -1170,9 +1203,14 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           if (validateVariant(v32, vr32))
           {
             Point pt32;
+            // Its build is predicted by the fp16 form's, as its run is.
             pt32.us = measure(rt, ep, v32, false, vr32.qActDtype, warmupCount,
                               forceIters, specifiedIters, pt32.error,
-                              pt32.status, kDecodeKv, kPrefillSeq);
+                              pt32.status, kDecodeKv, kPrefillSeq,
+                              pointKey(false, kDecodeKv, kPrefillSeq) + " fp32-float",
+                              xpupeak::mlPlanFrom("transformer-block", v.label,
+                                                  pointKey(false, kDecodeKv, kPrefillSeq), 1.0,
+                                                  kOnnxMaxBlockCreateUs));
             XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld %.1f us with fp16 "
                          "float parts, %.1f us with fp32\n",
                          ep.providerKey.c_str(), v.label,
@@ -1258,7 +1296,8 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         {
           // Fusion is already validated, and vr.qActDtype set.
           pt.us = measure(rt, ep, v, true, vr.qActDtype, warmupCount, forceIters,
-                          specifiedIters, pt.error, pt.status, kDecodeKv, kPrefillSeq);
+                          specifiedIters, pt.error, pt.status, kDecodeKv, kPrefillSeq,
+                          pointKey(true, kDecodeKv, kPrefillSeq), pointPlan(v, true));
           if (pt.us > 0.0)
             refDecodeRate = flops / pt.us;
         }

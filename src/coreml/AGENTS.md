@@ -187,7 +187,8 @@ converted model carries, and the explicit form over a key cache stored
 already transposed, the ONNX backend's (`coreml_model.cpp` says why the
 layout matters); the other formats use the fused op.  A spelling the
 prompt refused is not asked at decode, and a point the planner declined
-for its size stands as that point's row.  macOS 27 crashes compiling the
+for its size, or whose build was capped (`Point::capped`), stands as that
+point's row.  macOS 27 crashes compiling the
 decode form for the GPU and CPU units: `decodeFence`, and `NOTES.md` §
 Core ML backend.
 

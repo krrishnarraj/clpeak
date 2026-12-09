@@ -7,6 +7,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
+#include <common/ml_build.h>
 #include <common/ml_ladder.h>
 #include <common/peak.h>
 #include <onnx/onnx_backend.h>

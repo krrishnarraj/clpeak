@@ -171,6 +171,9 @@ struct Point
   bool plannerDeclined = false;
   bool wrong = false;         // the answer came back NaN or infinite
   bool slow = false;          // not timed: one run predicted past its bound
+  // Not timed: its build was predicted past the cap, or went past it
+  // (xpupeak::MlBuild).  What it cost, not what the unit can run.
+  bool capped = false;
   // No spelling ran, and the unit refused every one that was tried, not for
   // its size: a claim about the format, where a run that failed is one about
   // the run.
@@ -251,11 +254,34 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     CoremlBlockShape sh = shapeFor(sp, decode, kvLen, prefillSeq, spec);
     sh.transposedWeights = transposed;
     pt.transposed = transposed;
-    auto s = CoremlSession::create(dev, coremlBlockModel(spec, sh), err);
-    const std::string what = (decode ? "decode_kv" + std::to_string(kvLen)
-                                     : "prefill_s" + std::to_string(prefillSeq)) +
-                             " " + coremlWeightLabel(sp.w) + (sh.fusedAttention ? " sdpa " : " explicit ") +
-                             coremlLayoutName(transposed);
+    const std::string spelling = " " + std::string(coremlWeightLabel(sp.w)) +
+                                 (sh.fusedAttention ? " sdpa " : " explicit ") + coremlLayoutName(transposed);
+    const std::string what =
+        (decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq)) + spelling;
+    // The build's plan: a 64-token scout is a first build, and predicts this
+    // spelling's 512-token prompt at eight times its own (the same weights
+    // over eight times the rows, mlPredictRowsCreateUs) and its token at its
+    // own; with no scout, nothing here predicts the point and it is a first
+    // build.
+    const std::string scoutKey = "prefill_s" + std::to_string(kScoutSeq) + spelling;
+    xpupeak::MlBuild build(
+        {"transformer-block", v.label, what},
+        (!decode && prefillSeq == kScoutSeq)
+            ? xpupeak::MlBuildPlan::first(xpupeak::kMlMaxBlockCreateUs)
+            : xpupeak::mlPlanFrom("transformer-block", v.label, scoutKey,
+                                  decode ? 1.0
+                                         : xpupeak::mlPredictRowsCreateUs(1.0, (double)prefillSeq / kScoutSeq),
+                                  xpupeak::kMlMaxBlockCreateUs));
+    if (build.refused())
+    {
+      pt.error = build.reason();
+      pt.status = build.status();
+      pt.capped = true;
+      return;
+    }
+    const CoremlProgram prog = coremlBlockModel(spec, sh);
+    std::unique_ptr<CoremlSession> s;
+    build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
     if (!s)
     {
       XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
@@ -264,10 +290,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       pt.status = ResultStatus::Unsupported;
       return;
     }
-    const double createUs = coremlCreateUs(*s);
-    pt.createUs = createUs;
-    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create %.1f s\n", dev.displayName.c_str(), v.label, what.c_str(),
-                 createUs / 1.0e6);
+    pt.createUs = coremlCreateUs(*s);   // the race's tie rule weighs it
     if (!s->onDevice())
     {
       pt.error = coremlOffDeviceReason(dev, *s);
@@ -277,11 +300,12 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
                    pt.error.c_str());
       return;
     }
-    if (createUs > xpupeak::kMlMaxBlockCreateUs)
+    // A fixed point built past its cap is refused, its build paid.
+    if (build.overran())
     {
-      pt.error = "model creation took " + std::to_string((long long)(createUs / 1.0e6)) + " s, exceeds " +
-                 std::to_string((long long)(xpupeak::kMlMaxBlockCreateUs / 1.0e6)) + " s compilation budget";
-      pt.status = ResultStatus::Unsupported;
+      pt.error = build.reason();
+      pt.status = build.status();
+      pt.capped = true;
       return;
     }
     const int act = coremlActDtype(sp.w);
@@ -356,7 +380,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     if (ok[0] || ok[1])
     {
       const bool t = ok[1];
-      if (tried[!t] && !one[!t].plannerDeclined)
+      if (tried[!t] && !one[!t].plannerDeclined && !one[!t].capped)
         race.drop(!t);
       pt = one[t];
       pt.slowestUs = pt.us;
@@ -428,7 +452,8 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     // kept back for its size -- is not asked again at the token.
     if (!decode && !scout)
       for (size_t i = 0; i < n; i++)
-        if (ran[i] && one[i].us <= 0.0 && one[i].status == ResultStatus::Unsupported && !one[i].plannerDeclined)
+        if (ran[i] && one[i].us <= 0.0 && one[i].status == ResultStatus::Unsupported && !one[i].plannerDeclined &&
+            !one[i].capped)
           vr.spellings[i].refused = true;
     if (w != n)
     {
@@ -446,7 +471,8 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       if (ran[i])
       {
         declined = declined || one[i].plannerDeclined;
-        refused = refused && one[i].status == ResultStatus::Unsupported && !one[i].plannerDeclined;
+        refused = refused && one[i].status == ResultStatus::Unsupported && !one[i].plannerDeclined &&
+                  !one[i].capped;
         if (r == n || (one[i].plannerDeclined && !one[r].plannerDeclined))
           r = i;
       }

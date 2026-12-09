@@ -183,9 +183,11 @@ nothing, and the status says so.
 
 ## Sessions
 
-Every session comes from `onnxCreateSession()` (`onnx_session.cpp`); its
-flags -- `keepConstantsUnfolded`, `profile`, `keepQdqUnfused`,
-`verifyPlacement`, `keepQdqInPlace` -- are documented in `onnx_session.h`.
+Every session comes from `onnxCreateSession()` (`onnx_session.cpp`), inside
+an `xpupeak::MlBuild` (`include/common/ml_build.h`), without which it
+refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
+`keepQdqUnfused`, `verifyPlacement`, `keepQdqInPlace` -- are documented in
+`onnx_session.h`.
 
 - **The CPU-fallback guard.**  Every non-CPU session sets
   `session.disable_cpu_ep_fallback=1`, so a graph the EP cannot take whole
@@ -345,7 +347,11 @@ and accuracy rows' supported sets stay symmetric.
   times the rows, doubling while they gain.
 - **The block** on a GPU predicts a format's 512-token prompt from a
   64-token scout, never a row, unless another format's rate leaves
-  `kBorrowedRateMargin` of room under the cap (`firstPromptRate`).
+  `kBorrowedRateMargin` of room under the cap (`firstPromptRate`).  Its
+  builds are predicted from the format's 64-token build -- that scout, or a
+  quantized format's fusion probe (`pointPlan`) -- and the prompt with fp32
+  float parts from the fp16 form's; a float format off a GPU has none, and
+  its points are first builds.
 - **`transfer-bandwidth`**: `h2d` reports its largest size, and counts as a
   copy only where the time grew with the tensor; `roundtrip` is one
   measurement at the smallest size, and `d2h` the round trip less a third

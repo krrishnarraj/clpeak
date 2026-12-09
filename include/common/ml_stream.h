@@ -47,6 +47,7 @@
 
 #include <common/diagnostics.h>
 #include <common/form_race.h>
+#include <common/ml_build.h>
 #include <common/ml_ladder.h>
 #include <common/run_cancel.h>
 #include <common/run_document.h>
@@ -98,22 +99,38 @@ inline double mlStreamPredictCreateUs(double prevUs, double prevPrevUs)
   return prevUs * growth;
 }
 
-// What a backend's timing callback returns for one rung in one form.
+// What a backend's timing callback returns for one rung in one form.  It
+// builds through xpupeak::MlBuild with the plan the ladder hands it, and
+// says what the guard said.
 struct MlStreamTiming
 {
   double us = -1.0;      // one run, timed as every ML rung is; <= 0 when there is none
-  double buildUs = 0.0;  // building the session, for the create bound and a tied race
+  double buildUs = 0.0;  // building the session, for the next rung's plan and a tied race
   // When there is no timing: Unsupported, the runtime declined the graph or
   // its placement; Error, it took the graph and the run failed.  And why, in
   // the runtime's own words.
   ResultStatus status = ResultStatus::Unsupported;
   std::string reason;
+  bool refused = false;   // the guard refused the build unmade; `reason` is its
+  std::string overran;    // the guard's reason when the build went past its cap
 };
+
+// The guard's verdict on a rung's build, filled into `t`: true when the build
+// was refused and `t` is the whole answer.
+inline bool mlStreamRefused(const MlBuild &b, MlStreamTiming &t)
+{
+  if (!b.refused())
+    return false;
+  t.refused = true;
+  t.status = b.status();
+  t.reason = b.reason();
+  return true;
+}
 
 // The bounds a rung is held to besides memory, each 0 for none.
 struct MlStreamBounds
 {
-  double createUs = 0.0;  // one session's build (kMlMaxCreateUs, kOnnxMaxCreateUs)
+  double createUs = 0.0;  // one session's build (kMlMaxChainCreateUs, kOnnxMaxCreateUs)
   double runUs = 0.0;     // one run (gpuRunCapUs())
 };
 
@@ -243,8 +260,9 @@ inline std::string seconds(double us)
 //   forms   the spellings' names, as the row's `form` will say them; one is
 //           a ladder with nothing to race
 //   bounds  the create and run bounds
-//   time    MlStreamTiming(uint64_t bytes, size_t form): build the probe with
-//           `bytes` of weights in `form`, prove where it runs, and time one run
+//   time    MlStreamTiming(uint64_t bytes, size_t form, const MlBuildPlan &plan):
+//           build the probe with `bytes` of weights in `form` through
+//           MlBuild under `plan`, prove where it runs, and time one run
 //   fits    std::string(uint64_t bytes, size_t form): empty when the rung fits
 //           the memory budget, else why not, which ends that form's ladder
 //   tag     the device, for --verbose
@@ -294,17 +312,23 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
               ", past the " + seconds(bounds.runUs) + " bound on one GPU run");
           continue;
         }
-        const double createUs = mlStreamPredictCreateUs(l.buildUs[k - 1], k > 1 ? l.buildUs[k - 2] : 0.0);
-        if (bounds.createUs > 0.0 && createUs > bounds.createUs)
-        {
-          end("the ladder ended at " + at + ": its build is predicted at " + seconds(createUs) +
-              ", past the " + seconds(bounds.createUs) + " bound");
-          continue;
-        }
       }
 
+      // The build's plan: the last two rungs' builds predict it, and the
+      // first rung timed is a first build.
+      const MlBuildPlan plan =
+          (k > 0 && l.us[k - 1] > 0.0)
+              ? MlBuildPlan::predicted(
+                    mlStreamPredictCreateUs(l.buildUs[k - 1], k > 1 ? l.buildUs[k - 2] : 0.0),
+                    bounds.createUs)
+              : MlBuildPlan::first(bounds.createUs);
+      const MlStreamTiming m = time(bytes, f, plan);
+      if (m.refused)
+      {
+        end("the ladder ended at " + at + ": " + m.reason);
+        continue;
+      }
       anyClimbing = true;
-      const MlStreamTiming m = time(bytes, f);
       if (m.us <= 0.0)
       {
         const std::string why = m.reason.empty() ? std::string("the run failed") : m.reason;
@@ -348,9 +372,8 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
       if (bounds.runUs > 0.0 && m.us > bounds.runUs)
         end("the ladder ended after " + at + ", whose run took " + seconds(m.us) + ", past the " +
             seconds(bounds.runUs) + " bound on one GPU run");
-      else if (bounds.createUs > 0.0 && m.buildUs > bounds.createUs)
-        end("the ladder ended after " + at + ", whose build took " + seconds(m.buildUs) +
-            ", past the " + seconds(bounds.createUs) + " bound");
+      else if (!m.overran.empty())
+        end("the ladder ended after " + at + ": " + m.overran);
     }
     if (!anyClimbing)
       break;

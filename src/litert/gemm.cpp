@@ -178,6 +178,7 @@ struct Lane
   double best = 0.0;
   int64_t bestDim = 0;
   double lastRate = 0.0, prevCreateUs = 0.0, prevPrevCreateUs = 0.0, prevUs = 0.0;
+  double scoutCreateUs = 0.0;   // predicts the first rung's build
   int64_t prevD = 0;
   double firstUs = 0.0, lastUs = 0.0;
   int64_t firstDim = 0, lastDim = 0;
@@ -249,8 +250,11 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   {
     const LitertPlan fp = litertPlanFor(LitertFormat::Fp32, dev.accel);
     std::string err;
-    auto s = LitertSession::create(rt, dev, litertMatMulModel(fp, kFloorDim, kFloorDim, kFloorDim),
-                                   litertConfigFor(fp), err);
+    xpupeak::MlBuild build({"gemm", "fp32", std::to_string(kFloorDim) + "^3 floor"},
+                           xpupeak::MlBuildPlan::first(xpupeak::kMlMaxChainCreateUs));
+    auto bytes = litertMatMulModel(fp, kFloorDim, kFloorDim, kFloorDim);
+    std::unique_ptr<LitertSession> s;
+    build.run([&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(fp), err)) != nullptr; });
     if (s && s->onDevice() && litertBindScalar(*s, fp, err))
     {
       auto m = litertMeasure(*s, warmupCount, 200000, false, 0, 50);
@@ -329,9 +333,17 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         continue;
       const LitertPlan fp = litertFormPlan(plan, forms[f]);
       std::string err;
-      auto s = LitertSession::create(rt, dev,
-                                     litertMatMulChainModel(fp, kScoutDim, kChainLayers, kSeedWidth, forms[f].conv1x1),
-                                     litertConfigFor(fp, forms[f]), err);
+      xpupeak::MlBuild build({"gemm", label,
+                              std::to_string(kScoutDim) + "-wide x" + std::to_string(kChainLayers) + " " + what(f) +
+                                  " scout"},
+                             xpupeak::MlBuildPlan::first(xpupeak::kMlMaxChainCreateUs));
+      auto bytes = litertMatMulChainModel(fp, kScoutDim, kChainLayers, kSeedWidth, forms[f].conv1x1);
+      std::unique_ptr<LitertSession> s;
+      if (build.run([&] {
+            return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(fp, forms[f]), err)) !=
+                   nullptr;
+          }))
+        lanes[f].scoutCreateUs = build.us();
       double us = -1.0;
       if (s && !s->onDevice())
         err = s->offDevice();
@@ -411,22 +423,27 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           race.drop(f);
           continue;
         }
-        // The compile cap, checked before paying for the build; the first
-        // size always builds, since its time seeds the prediction.
-        if (D > ln.startDim && ln.prevCreateUs > 0.0)
+        // The compile cap, checked before paying for the build
+        // (xpupeak::MlBuild): each size predicted from the form's last two
+        // builds (mlPredictCreateUs), the first from its scout's, one
+        // doubling narrower or the same width, and with neither a first
+        // build.
+        const std::string key = std::to_string(D) + "-wide x" + std::to_string(kChainLayers) + " " + form;
+        const xpupeak::MlBuildPlan buildPlan =
+            ln.prevCreateUs > 0.0
+                ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, ln.strikes > 0,
+                                                 xpupeak::kMlMaxChainCreateUs)
+                : xpupeak::MlBuildPlan::predicted(
+                      D == kScoutDim ? ln.scoutCreateUs : xpupeak::mlPredictCreateUs(ln.scoutCreateUs, 0.0, false),
+                      xpupeak::kMlMaxChainCreateUs);
+        xpupeak::MlBuild build({"gemm", label, key}, buildPlan);
+        if (build.refused())
         {
-          const double predictedUs =
-              xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, ln.strikes > 0);
-          if (predictedUs > xpupeak::kMlMaxChainCreateUs)
-          {
-            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s predicted create %.1f s (prev %.1f s%s) > "
-                         "%.1f s, stopping\n",
-                         dev.displayName.c_str(), label, (long long)D, form.c_str(), predictedUs / 1.0e6,
-                         ln.prevCreateUs / 1.0e6, ln.strikes > 0 ? ", after a size that did not gain" : "",
-                         xpupeak::kMlMaxChainCreateUs / 1.0e6);
-            race.drop(f);
-            continue;
-          }
+          // Before any rung, the scout's prediction is all the row has to say.
+          if (ln.rungs == 0)
+            ln.fail(build.reason(), build.status());
+          race.drop(f);
+          continue;
         }
 
         // A form's first rung is also profiled once, in a session of its
@@ -437,16 +454,18 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         {
           ln.kernel = litertProfiledKernel(
               rt, dev, [&] { return litertMatMulChainModel(fp, D, kChainLayers, kSeedWidth, forms[f].conv1x1); },
-              litertConfigFor(fp, forms[f], true), fp);
+              litertConfigFor(fp, forms[f], true), fp, {"gemm", label, key + " profiled"}, buildPlan);
           if (!ln.kernel.empty())
             XPUPEAK_VLOG("gemm[%s/%s]: %s kernel '%s'\n", dev.displayName.c_str(), label, form.c_str(),
                          ln.kernel.c_str());
         }
 
         std::string err;
-        auto s = LitertSession::create(rt, dev,
-                                       litertMatMulChainModel(fp, D, kChainLayers, kSeedWidth, forms[f].conv1x1),
-                                       litertConfigFor(fp, forms[f]), err);
+        auto bytes = litertMatMulChainModel(fp, D, kChainLayers, kSeedWidth, forms[f].conv1x1);
+        std::unique_ptr<LitertSession> s;
+        build.run([&] {
+          return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(fp, forms[f]), err)) != nullptr;
+        });
         if (!s)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s create failed: %s\n", dev.displayName.c_str(), label,
@@ -455,9 +474,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           race.drop(f);   // larger sizes need strictly more of everything
           continue;
         }
-        const double cu = s->createUs;
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s create %.3f s\n", dev.displayName.c_str(), label,
-                     (long long)D, kChainLayers, form.c_str(), cu / 1.0e6);
+        const double cu = s->createUs;   // the race's build cost (readyUs)
+        const double bu = build.us();    // the cap's, and the next size's plan
         if (!s->onDevice())
         {
           const std::string why = s->offDevice();
@@ -594,16 +612,15 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         }
         // A size that compiled past the cap anyway is kept, and ends this
         // form's climb.  The first may exceed it once: its time seeds the
-        // prediction.
-        else if (race.runs(f) && D != ln.startDim && cu > xpupeak::kMlMaxChainCreateUs)
+        // next size's plan, which the guard then refuses.
+        else if (race.runs(f) && D != ln.startDim && build.overran())
         {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s create %.1f s > %.1f s at %lld-wide layers, stopping\n",
-                       dev.displayName.c_str(), label, form.c_str(), cu / 1.0e6,
-                       xpupeak::kMlMaxChainCreateUs / 1.0e6, (long long)D);
+          XPUPEAK_VLOG("gemm[%s/%s]: %s compiled past the cap at %lld-wide layers, stopping\n",
+                       dev.displayName.c_str(), label, form.c_str(), (long long)D);
           race.drop(f);
         }
         ln.prevPrevCreateUs = ln.prevCreateUs;
-        ln.prevCreateUs = cu;
+        ln.prevCreateUs = bu;
       }
 
       size_t timed = 0;

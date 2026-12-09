@@ -193,6 +193,8 @@ int CoreMLPeak::runAll()
     const DeviceDescription desc = coremlDescribe(dev, idx);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
+    // Every session this compute unit builds, for the rest of its run.
+    xpupeak::MlBuildDevice buildDevice(dev.displayName);
 
     // ---- Compute (FLOPS + OPS) ---------------------------------------------
     if (auto run = admit(Benchmark::Gemm))
