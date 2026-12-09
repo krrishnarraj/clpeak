@@ -513,6 +513,38 @@ std::string LitertPeak::wrongAnswer(const LitertRuntime &rt, const litert_device
   return xpupeak::wrongAnswerReason(c, kWords, what);
 }
 
+// The GPU's 8-bit kernels (allow_src_quantized_fc_conv_ops) quantize a
+// weight-only graph's float activations where they take it, and the
+// accelerator's profile is what would name them -- but the WebGPU one
+// profiles nothing ("Profile is not implemented", LiteRT 2.3.0), and on an
+// RTX 5060 its int8_weight chain ran them at 54 TFLOPS-as-counted against
+// fp16's 36, the int8_qdq rate.  So the answer decides: the same form with
+// those kernels disallowed is the graph widened to float (it times as fp16
+// does, and answers as fp16 does), and an answer that carries the
+// activations' int8 rounding beyond it (3926 ppm against 1212 there) was
+// multiplied as integers.  The Metal accelerator, which has no 8-bit
+// kernels, answers alike both ways.
+xpupeak::Multiply LitertPeak::answerArithmetic(const LitertRuntime &rt, const litert_device_info_t &dev,
+                                               LitertFormat f, const LitertForm &form, std::string *evidence)
+{
+  const LitertPlan plan = litertPlanFor(f, dev.accel);
+  if (!plan.gpuInt8KernelChoice || !form.gpuInt8Kernels || plan.integerOps || !litertIntegerWeights(plan))
+    return xpupeak::Multiply::Unknown;
+  LitertForm widened = form;
+  widened.gpuInt8Kernels = false;
+  const AnswerCheck &a = answerCheck(rt, dev, f, form);
+  const AnswerCheck &w = answerCheck(rt, dev, f, widened);
+  const xpupeak::Multiply m = xpupeak::weightOnlyMultiply(a, w);
+  XPUPEAK_VLOG("numeric-error[%s/%s]: %.0f ppm with the GPU's 8-bit kernels allowed, %.0f ppm without: %s\n",
+               dev.displayName.c_str(), litertFormatLabel(f), a.ppm, w.ppm,
+               m == xpupeak::Multiply::Integer ? "integer multiplies"
+               : m == xpupeak::Multiply::Float ? "float multiplies"
+                                               : "no verdict");
+  if (m == xpupeak::Multiply::Integer && evidence)
+    *evidence = xpupeak::integerMultiplyEvidence(a, w, "with the GPU's 8-bit kernels disallowed");
+  return m;
+}
+
 int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_info_t &dev,
                                 benchmark_config_t &cfg)
 {

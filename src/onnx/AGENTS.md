@@ -396,7 +396,7 @@ lambda: plain MatMul, blocked weight-only dequantize, canonical QDQ.
 
 | scope | unit | point |
 |---|---|---|
-| `transformer-block.prefill` | flops (`ops` for `int8_qdq`) | a 512-token prompt |
+| `transformer-block.prefill` | flops (`ops` for `int8_qdq`, and for a weight-only row whose answer shows its kernel quantized the activations: the CPU provider's MatMulNBits) | a 512-token prompt |
 | `transformer-block.decode` | bps | one token at 2048 of context |
 
 A scope carries one unit.  The fusion probe and the GPU scout run at 64

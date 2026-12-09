@@ -162,7 +162,10 @@ Core ML's arithmetic is fp16 or fp32 and nothing else.  Every narrow format
 is storage, decompressed into a float multiply by a `constexpr_*` op --
 except `int8_qdq`, whose `quantize` / `dequantize` pair is the pattern the
 compiler fuses into integer arithmetic on Neural Engines that have it.  So
-the narrow rows report flops and only `int8_qdq` reports ops.
+the narrow rows report flops and only `int8_qdq` reports ops -- a block
+weight-only row would turn to ops only if its answer showed int8 rounding
+of the activations (`weightOnlyMultiply()`, as in the other two backends),
+which no Apple unit's has.
 
 | label | stored as | decompression | needs |
 |---|---|---|---|

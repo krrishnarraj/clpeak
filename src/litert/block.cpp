@@ -703,14 +703,21 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     const LitertPlan &plan = plans[vi];
     const VariantResult &vr = results[vi];
     const Point *pt = vr.prefillDone ? &vr.prefill : nullptr;
-    // In the unit litertRateUnit gives the format and the projections'
-    // kernel.
-    const char *unit = litertRateUnit(plan, pt ? pt->kernel : std::string(), dev.accel);
+    // In the unit litertRateUnit gives the format and what the projections
+    // multiplied in: by their kernel's name, or where the profile names none
+    // (the WebGPU accelerator's), by the answer of the form that ran
+    // (answerArithmetic).
+    LitertArithmetic arith = litertKernelArithmetic(pt ? pt->kernel : std::string(), dev.accel);
+    std::string evidence;
+    if (arith == LitertArithmetic::Unknown && pt && pt->us > 0.0 && pt->form < vr.forms.size())
+      arith = answerArithmetic(rt, dev, v.f, vr.forms[pt->form].gpu, &evidence);
+    const char *unit = litertRateUnit(plan, arith);
     const std::string form = !pt ? std::string() : formClause(vi, *pt, vr.prefillWithheld);
-    const std::string kernel = !pt || pt->kernel.empty()
-                                   ? std::string()
-                                   : ", its projections as `" + pt->kernel + "`" +
-                                         litertKernelNote(plan, pt->kernel, dev.accel);
+    std::string kernel;
+    if (pt && !pt->kernel.empty())
+      kernel = ", its projections as `" + pt->kernel + "`" + litertKernelNote(plan, arith);
+    else if (pt && !evidence.empty())
+      kernel = litertKernelNote(plan, arith) + evidence;
     logger::EmitOptions o;
     o.description = std::string(v.note) + "  A " + std::to_string(kPrefillSeq) + "-token prompt" + form +
                     kernel + ".";

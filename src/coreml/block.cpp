@@ -783,6 +783,32 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     if (pt->us > 0.0)
     {
       o.description = prompt + formNote(vr, *pt) + pt->glue + ".";
+      // A weight-only format counts flops while the unit widens the weights
+      // for a 16-bit multiply, and ops if its kernel quantizes the
+      // activations instead.  Core ML names no kernel, so the format's answer
+      // in the layout the point ran against fp16's in it decides
+      // (xpupeak::weightOnlyMultiply, answer_check.h) -- the rule the LiteRT
+      // and ONNX blocks follow.  No Apple unit has done so yet: every weight
+      // format's error is fp16's on the Neural Engine, the GPU and the CPU.
+      const SpellingState *ss = spellingOf(vr, *pt);
+      const CoremlWeight w = ss ? ss->sp.w : v.w;
+      if (w == CoremlWeight::Int8Channel || w == CoremlWeight::Int4Block || w == CoremlWeight::Int4Lut)
+      {
+        const int t = pt->transposed ? 1 : 0;
+        const xpupeak::AnswerCheck &a = answerCheck(dev, w).layout[t];
+        const xpupeak::AnswerCheck &f = answerCheck(dev, CoremlWeight::Fp16).layout[t];
+        if (xpupeak::weightOnlyMultiply(a, f) == xpupeak::Multiply::Integer)
+        {
+          std::string note = v.note;
+          const std::string widened = ", widened to 16 bits for the multiply";
+          if (const size_t at = note.find(widened); at != std::string::npos)
+            note.erase(at, widened.size());
+          o.unit = "ops";
+          o.description = note + "  A " + std::to_string(kPrefillSeq) + "-token prompt" + formNote(vr, *pt) +
+                          pt->glue + ", which multiplies in int8" +
+                          xpupeak::integerMultiplyEvidence(a, f, "for fp16") + ".";
+        }
+      }
       test.emit(metric, (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
     }
     else

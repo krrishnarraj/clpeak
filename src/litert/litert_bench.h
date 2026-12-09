@@ -213,13 +213,10 @@ std::string litertProfiledKernel(const LitertRuntime &rt, const litert_device_in
 // Metal's `convolution1x1(conv_wave_matrix) -> quantize_and_dequantize` is a
 // float kernel between quantize and dequantize passes, so a tail proves
 // nothing.  Elsewhere only such a pass says float: the interpreter's own
-// reference kernels are plain op names ("FULLY_CONNECTED").
-enum class LitertArithmetic
-{
-  Unknown,
-  Float,
-  Integer,
-};
+// reference kernels are plain op names ("FULLY_CONNECTED").  Where no name
+// says, a weight-only row on a GPU asks its answer (LitertPeak::
+// answerArithmetic): the WebGPU accelerator profiles nothing.
+using LitertArithmetic = xpupeak::Multiply;
 
 inline LitertArithmetic litertKernelArithmetic(const std::string &kernel, LitertAccel accel)
 {
@@ -259,13 +256,19 @@ inline bool litertIntegerWeights(const LitertPlan &p)
 // (litertKernelNote).  A weight-only format's graph is float arithmetic over
 // compressed weights, counted in flops -- unless its kernel quantizes the
 // activations and multiplies int8, as XNNPACK's and a GPU's 8-bit kernels
-// do, and then it counts ops.
-inline const char *litertRateUnit(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+// do, and then it counts ops.  `a` is what the multiplies were, by the
+// kernel's name (litertKernelArithmetic) or, where it names none, by the
+// answer (LitertPeak::answerArithmetic).
+inline const char *litertRateUnit(const LitertPlan &p, LitertArithmetic a)
 {
   if (p.integerOps)
     return "ops";
-  return litertIntegerWeights(p) && litertKernelArithmetic(kernel, accel) == LitertArithmetic::Integer ? "ops"
-                                                                                                      : "flops";
+  return litertIntegerWeights(p) && a == LitertArithmetic::Integer ? "ops" : "flops";
+}
+
+inline const char *litertRateUnit(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+{
+  return litertRateUnit(p, litertKernelArithmetic(kernel, accel));
 }
 
 // The clause a row's kernel gets (appended to "..., as `kernel`") when it
@@ -274,14 +277,18 @@ inline const char *litertRateUnit(const LitertPlan &p, const std::string &kernel
 // the accelerator's float rate with the format's traffic savings, still
 // counted in ops; a weight-only row's int8 kernel quantizes the activations
 // as it goes (litertRateUnit).
-inline std::string litertKernelNote(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+inline std::string litertKernelNote(const LitertPlan &p, LitertArithmetic a)
 {
-  const LitertArithmetic a = litertKernelArithmetic(kernel, accel);
   if (p.integerOps && a == LitertArithmetic::Float)
     return ", a float kernel";
   if (!p.integerOps && litertIntegerWeights(p) && a == LitertArithmetic::Integer)
     return ", which multiplies in int8";
   return std::string();
+}
+
+inline std::string litertKernelNote(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+{
+  return litertKernelNote(p, litertKernelArithmetic(kernel, accel));
 }
 
 // The session config a plan asks for on a device, in one form (its GPU

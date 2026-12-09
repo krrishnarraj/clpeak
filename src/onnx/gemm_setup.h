@@ -53,10 +53,13 @@ struct Variant
 // The formats the probe tries, in the order gemm measures and reports them.
 // The int8 QDQ rows carry their own unit (ops); everything else is flops.
 // The weight-only formats (isWeightOnly) are tried and have no gemm row:
-// a compute-bound chain spends its time on the 16-bit multiply whatever
-// the weights are stored in, so they read within a few percent of fp16.
-// The transformer block takes their verdict, and with it the fences the
-// probe applies, and numeric_error.cpp checks them for the block's rows.
+// where the kernel widens the weights, a compute-bound chain spends its time
+// on the 16-bit multiply and reads within a few percent of fp16, and where it
+// quantizes the activations (the CPU provider's MatMulNBits) it is an int8
+// rate, which gemm's int8_qdq row already measures.  The transformer block
+// takes their verdict, and with it the fences the probe applies, and
+// numeric_error.cpp checks them for the block's rows, whose answer also says
+// which of the two the kernel did (block.cpp, xpupeak::weightOnlyMultiply).
 extern const Variant kFpVariants[];
 extern const size_t  kFpVariantCount;
 extern const Variant kIntVariants[];
