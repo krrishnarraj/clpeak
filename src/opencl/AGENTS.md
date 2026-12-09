@@ -76,9 +76,8 @@ See `include/common/AGENTS.md` § Test documentation.  OpenCL specifics:
   `x1`/`x2`/…/`x16` width readings, used by the compute helper and the
   global/local bandwidth tests.
 - `transfer-bandwidth` reports the same two readings as the CUDA/ROCm/oneAPI
-  backends -- `h2d pinned` / `d2h pinned`, their memory named because a
-  pageable pair may stand in for them -- so the four are directly
-  comparable on one machine.
+  backends -- `h2d` / `d2h`, with the memory in each reading's `memory`
+  dim -- so the four are directly comparable on one machine.
 
 ## Reading dims
 
@@ -92,8 +91,8 @@ See `include/common/AGENTS.md` § `dims`.  OpenCL specifics:
   integer-compute's `x8` is an 8-wide int32 vector.
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `direction` and `memory`.  A driver that
-  will not map the pinned buffer gets `h2d pageable` / `d2h pageable` rows,
-  `memory: pageable`.  Latency: `op`, on the skips of a device with no
+  will not map the pinned buffer gets the same ids with `memory: pageable`,
+  so they never compare as pinned ones.  Latency: `op`, on the skips of a device with no
   profiling queue too.
 - `skipAll()` records no dims, so it stays only where the readings differ in
   `width` alone.

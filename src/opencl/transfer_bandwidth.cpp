@@ -71,15 +71,17 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
   float *pageable = nullptr;
   bool pinned = true;
 
-  // A row's id is its direction and memory (`h2d pinned`, `h2d pageable`):
-  // which memory a run gets is the driver's, so the test does not hold it.
+  // A row's id is its direction alone (`h2d`, `d2h`), as on every backend:
+  // which memory a run gets is the driver's, so it is the reading's `memory`
+  // dim -- never the test's, and never the id's, which would then differ by
+  // machine.
   struct Row { std::string id; const char *note; Dims dims; };
   auto rows = [&](dim::Direction direction) -> Row
   {
     const bool h2d = direction == dim::Direction::H2d;
     const Dims dims = {{Dim::Direction, direction},
                        {Dim::Memory, pinned ? dim::Memory::Pinned : dim::Memory::Pageable}};
-    return {xpupeak::readingId(dims, {Dim::Direction, Dim::Memory}),
+    return {xpupeak::readingId(dims, {Dim::Direction}),
             pinned ? (h2d ? "Host to device." : "Device to host.")
                    : (h2d ? "Host to device, from pageable memory: the driver would not "
                             "map a pinned buffer."
