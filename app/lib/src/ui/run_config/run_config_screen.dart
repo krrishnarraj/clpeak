@@ -172,8 +172,8 @@ class RunConfigScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
                       ],
-                      // Not "Run benchmark": that is the dashboard's full
-                      // run, which this page opens from.
+                      // Not "Full run" or "Custom run": those are the dashboard's
+                      // two buttons, and this page opens from the second.
                       CButton(
                         label: ready ? 'Start custom run' : 'Detecting…',
                         glyph: CGlyphs.play,

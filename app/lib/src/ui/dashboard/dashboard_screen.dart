@@ -189,7 +189,7 @@ class _RunLauncher extends StatelessWidget {
     final ready = service.catalogReady;
 
     final run = CButton(
-      label: ready ? 'Run benchmark' : 'Detecting…',
+      label: ready ? 'Full run' : 'Detecting…',
       glyph: CGlyphs.play,
       kind: CButtonKind.primary,
       stretch: !wide,
@@ -200,7 +200,7 @@ class _RunLauncher extends StatelessWidget {
           : null,
     );
     final customize = CButton(
-      label: 'Customize',
+      label: 'Custom run',
       onPressed: () => Navigator.of(context).push(RunConfigScreen.route()),
     );
 
@@ -216,7 +216,7 @@ class _RunLauncher extends StatelessWidget {
             style: t.title.copyWith(fontSize: wide ? 17 : 16, height: 1.35),
           ),
           const SizedBox(height: 4),
-          Text('Customize picks the devices, the test categories and the '
+          Text('Custom run picks the devices, the test categories and the '
               'time budgets.',
               style: t.caption.copyWith(fontSize: wide ? 13.5 : 13)),
           SizedBox(height: wide ? 18 : 16),

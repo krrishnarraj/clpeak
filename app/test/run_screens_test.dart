@@ -417,7 +417,7 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // The custom run, from the dashboard's own button.
-        await tester.tap(find.text('Customize').last);
+        await tester.tap(find.text('Custom run').last);
         await tester.pumpAndSettle();
         expect(find.text('Custom run'), findsOneWidget);
         expect(find.text('9 of 9 selected'), findsOneWidget);
@@ -448,7 +448,7 @@ void main() {
       (tester) async {
     final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp));
     await _pump(tester, service, size: _desktop);
-    await tester.tap(find.text('Customize').first);
+    await tester.tap(find.text('Custom run').first);
     await tester.pumpAndSettle();
 
     const coreml = 'CoreML';
@@ -475,14 +475,14 @@ void main() {
       (tester) async {
     final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp));
     await _pump(tester, service, size: _phone);
-    await tester.tap(find.text('Customize'));
+    await tester.tap(find.text('Custom run'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start custom run'));
     await tester.pump();
     // The configuration as chosen, not a preset.
     expect(service.starts, [null]);
     // Gone on the next frame: no page slides away while the run starts.
-    expect(find.text('Custom run'), findsNothing);
+    expect(find.text('Start custom run'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -525,9 +525,9 @@ void main() {
     final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp));
     await _pump(tester, service, size: _desktop);
     // The dashboard's launcher alone.
-    expect(find.text('Run benchmark'), findsOneWidget);
-    expect(find.text('Customize'), findsOneWidget);
-    await tester.tap(find.text('Run benchmark'));
+    expect(find.text('Full run'), findsOneWidget);
+    expect(find.text('Custom run'), findsOneWidget);
+    await tester.tap(find.text('Full run'));
     await tester.pump();
     expect(service.starts, [RunPreset.full]);
     await _unmount(tester);
@@ -545,7 +545,7 @@ void main() {
               'History still works.'),
           findsOneWidget);
       expect(find.text('No compute devices found'), findsNothing);
-      expect(find.text('Run benchmark'), findsNothing);
+      expect(find.text('Full run'), findsNothing);
       expect(tester.takeException(), isNull);
       await _unmount(tester);
     }
