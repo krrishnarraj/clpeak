@@ -172,8 +172,11 @@ off the GPU their dims, and so their ids, equal `fp16`'s.
   packed, a GPU kernel by its shader.  A full-integer row counts ops on
   every accelerator; a weight-only row counts flops unless its kernel
   multiplied int8 (`litertRateUnit()`), and a float kernel under an integer
-  row says so (`litertKernelNote()`).  Where a tag names no arithmetic (an
-  NPU's), the format's unit stands.
+  row says so (`litertKernelNote()`).  Where no tag names it -- the WebGPU
+  accelerator profiles nothing -- a weight-only row on a GPU with its 8-bit
+  kernels allowed asks its answer against the same form with them
+  disallowed (`LitertPeak::answerArithmetic()`); elsewhere (an NPU's) the
+  format's unit stands.
 - **Forms are raced** (`LitertForm`, `xpupeak::MultiFormRace`): the int8
   layers as FULLY_CONNECTED and as 1x1 CONV_2Ds (`conv1x1`); on a GPU, the
   accelerator's 8-bit kernels allowed and not (`gpuInt8Kernels`,

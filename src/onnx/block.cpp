@@ -856,6 +856,26 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
     if (!vr.prefillDone)
       return; // cancelled before it was reached
+    // A weight-only format's graph is fp16 arithmetic over narrow weights,
+    // counted in flops -- unless the provider's kernel quantizes the
+    // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits
+    // does at the accuracy level its DQ-MatMul fusion defaults to (4: 3760
+    // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
+    // it counts ops.  The provider names no kernel's arithmetic, so its
+    // answer for the format against its fp16 one decides
+    // (xpupeak::weightOnlyMultiply, answer_check.h).
+    if (v.wBlock > 0 && !v.qdq && vr.prefill.us > 0.0)
+    {
+      const AnswerCheck &a = answerCheck(rt, ep, v.label);
+      const AnswerCheck &w = answerCheck(rt, ep, "fp16");
+      if (xpupeak::weightOnlyMultiply(a, w) == xpupeak::Multiply::Integer)
+      {
+        o.unit = "ops";
+        o.description = std::string(v.note) + "  A " + std::to_string(kPrefillSeq) + "-token prompt" +
+                        prefillProvenance(v, vr) + ", which multiplies in int8" +
+                        xpupeak::integerMultiplyEvidence(a, w, "for fp16") + ".";
+      }
+    }
     if (vr.prefill.us > 0.0)
       test.emit(metric,
                 (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / vr.prefill.us), o);

@@ -175,6 +175,56 @@ inline std::string wrongAnswerRowReason(const AnswerCheck &c, const AnswerWords 
          detail::kKernelCause + " -- " + consequence;
 }
 
+// What a kernel multiplied in, where its format leaves that open: a
+// weight-only format's graph asks for float arithmetic over narrow weights,
+// and a kernel may widen the weights (float) or quantize the activations as
+// it goes and multiply integers (integer) -- XNNPACK's QD8 kernels, LiteRT's
+// GPU 8-bit kernels, ONNX Runtime's MatMulNBits at accuracy level 4 on the
+// CPU.  A rate row counts flops for the one and ops for the other.
+enum class Multiply
+{
+  Unknown,
+  Float,
+  Integer,
+};
+
+// The error rounding the activations to int8 adds to an answer, beyond
+// which a weight-only answer is taken to have been multiplied as integers.
+// Every weight-only accuracy reference multiplies the codes the device was
+// handed, so the weights' rounding costs nothing and a kernel that widens
+// them answers like the 16-bit graph it becomes: the excess over that
+// graph's error, root-sum-square, was 80-200 ppm wherever the kernel was
+// float (Core ML on the Neural Engine, GPU and CPU, LiteRT's Metal
+// accelerator, ONNX Runtime's CUDA provider).  Quantizing these operands'
+// activations to int8 adds 3700-3900 ppm (XNNPACK's QD8 int8_weight 3918,
+// ONNX Runtime's CPU MatMulNBits 3754 over its fp16, LiteRT's WebGPU 8-bit
+// kernels 3734 over the same graph with them disallowed).  The line sits a
+// factor of four from each.
+constexpr double kActivationRoundingPpm = 1000.0;
+
+// What a weight-only format's kernel multiplied in, by its answer: `answer`
+// is the format's, `widened` the same product in the 16-bit arithmetic a
+// kernel that widens the weights computes in -- the 16-bit format's answer,
+// or the format's own in a form known to be float.  Unknown when either
+// could not be measured or is wrong.
+inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck &widened)
+{
+  if (answer.ppm < 0.0 || widened.ppm < 0.0 || answer.wrong() || widened.wrong())
+    return Multiply::Unknown;
+  const double excess2 = answer.ppm * answer.ppm - widened.ppm * widened.ppm;
+  return excess2 >= kActivationRoundingPpm * kActivationRoundingPpm ? Multiply::Integer : Multiply::Float;
+}
+
+// The clause an integer weight-only row adds to its description, after "which
+// multiplies in int8": the figures that say so, `widened` named by `what`
+// ("for fp16", "with the GPU's 8-bit kernels disallowed").
+inline std::string integerMultiplyEvidence(const AnswerCheck &answer, const AnswerCheck &widened,
+                                           const std::string &what)
+{
+  return ": its answer carries the activations' int8 rounding (" + std::to_string((long long)answer.ppm) +
+         " ppm against " + std::to_string((long long)widened.ppm) + " ppm " + what + ")";
+}
+
 // The float formats a ladder's returned row comes back in.
 enum class RowFormat { Fp32, Fp16, Bf16 };
 

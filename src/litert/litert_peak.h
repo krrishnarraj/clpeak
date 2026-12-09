@@ -129,6 +129,14 @@ public:
   // format's are float already, and `form` comes back as it went in.
   LitertForm resolveIo(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                        LitertForm form);
+  // What a weight-only format's kernel multiplied in `form` where no kernel
+  // name says (litertKernelArithmetic): on a GPU with its 8-bit kernels
+  // allowed, the format's answer against the same form with them disallowed
+  // (xpupeak::weightOnlyMultiply, answer_check.h); Unknown in every other
+  // case.  An integer verdict puts its figures in `evidence`, the clause
+  // after "which multiplies in int8".
+  xpupeak::Multiply answerArithmetic(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                                     const LitertForm &form, std::string *evidence = nullptr);
 
 private:
   // (accelerator, format, conv1x1, gpuInt8Kernels, floatIo, gpuIrModel)
