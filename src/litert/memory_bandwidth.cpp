@@ -47,19 +47,6 @@ const Form kForms[] = {
     {true, "fp16 conv1x1"},
 };
 
-// The [K, N] weight of `bytes` of fp16: as square as a power of two allows,
-// the wider side the output -- 64 MB is 4096 x 8192, 128 MB 8192 x 8192 --
-// so every rung keeps the vectors under 0.1% of the bytes.
-void rungShape(uint64_t bytes, int64_t &K, int64_t &N)
-{
-  const uint64_t elems = bytes / 2;
-  int log2 = 0;
-  while ((1ull << (log2 + 1)) <= elems)
-    log2++;
-  K = (int64_t)1 << (log2 / 2);
-  N = (int64_t)(elems / (uint64_t)K);
-}
-
 // The budget one rung's timed batch is sized against: the mean of a
 // second's invokes, or the probe alone when one takes that long.
 constexpr unsigned int kRungBudgetUs = 1000000;
@@ -78,7 +65,7 @@ xpupeak::MlStreamTiming timeRung(const LitertRuntime &rt, const litert_device_in
   if (xpupeak::mlStreamRefused(build, t))
     return t;
   int64_t K = 0, N = 0;
-  rungShape(bytes, K, N);
+  xpupeak::mlStreamRungShape(bytes, 2, K, N);
   std::string err;
   auto model = form.conv1x1 ? litertPlainMatMulModel(plan, 1, K, N, nullptr, 0x243f6a88u, true)
                             : litertGemvModel(plan, K, N, 0x243f6a88u);
@@ -139,6 +126,13 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
                         "weight doubles until time over bytes is a straight line.",
                         TestShape::Heterogeneous, "operation"};
   spec.dims = {{Dim::Op, dim::Op::Read}};
+  // Revision 2 (4.0.0): every rung has one reduction depth
+  // (mlStreamRungShape(), ml_stream.h), where a square weight grew deeper
+  // with the rungs and a runtime that threads by depth changed kernels on
+  // the way up.  Core ML's CPU unit on an M1 Pro read one core's 44-51 GB/s,
+  // four cores' 90 GB/s or no plateau, run to run; the GPU and the Neural
+  // Engine read what they did.
+  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   std::vector<std::string> names;
@@ -158,7 +152,7 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
         // The weight is held as any constant is (litertHeldBytes); the
         // vectors are nothing beside it.
         int64_t K = 0, N = 0;
-        rungShape(bytes, K, N);
+        xpupeak::mlStreamRungShape(bytes, 2, K, N);
         const uint64_t held = litertHeldBytes(litertWeightBytes(plan, N, K), 0);
         if (held <= budget)
           return std::string();

@@ -65,19 +65,6 @@ const Form kForms[] = {
     {true, false, "fp16 conv1x1"},
 };
 
-// The [K, N] weight of `bytes` of fp16: as square as a power of two allows,
-// the wider side the output -- 64 MB is 4096 x 8192, 128 MB 8192 x 8192 --
-// so every rung keeps the vectors under 0.1% of the bytes.
-void rungShape(uint64_t bytes, int64_t &K, int64_t &N)
-{
-  const uint64_t elems = bytes / 2;
-  int log2 = 0;
-  while ((1ull << (log2 + 1)) <= elems)
-    log2++;
-  K = (int64_t)1 << (log2 / 2);
-  N = (int64_t)(elems / (uint64_t)K);
-}
-
 // y = x * W over x [1, K] and a resident fp16 W, in `form`.  The weights are
 // uniform over +/-sqrt(3/K), so the result keeps the vector's magnitude and
 // a K-deep fp16 dot product never saturates.
@@ -133,7 +120,7 @@ xpupeak::MlStreamTiming timeRung(const coreml_device_info_t &dev, uint64_t bytes
   if (xpupeak::mlStreamRefused(build, t))
     return t;
   int64_t K = 0, N = 0;
-  rungShape(bytes, K, N);
+  xpupeak::mlStreamRungShape(bytes, 2, K, N);
   std::string err;
   const CoremlProgram prog = gemvModel(K, N, form);
   std::unique_ptr<CoremlSession> s;
@@ -189,6 +176,13 @@ int CoreMLPeak::runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_co
                         "weight doubles until time over bytes is a straight line.",
                         TestShape::Heterogeneous, "operation"};
   spec.dims = {{Dim::Op, dim::Op::Read}};
+  // Revision 2 (4.0.0): every rung has one reduction depth
+  // (mlStreamRungShape(), ml_stream.h), where a square weight grew deeper
+  // with the rungs and a runtime that threads by depth changed kernels on
+  // the way up.  Core ML's CPU unit on an M1 Pro read one core's 44-51 GB/s,
+  // four cores' 90 GB/s or no plateau, run to run; the GPU and the Neural
+  // Engine read what they did.
+  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   std::vector<std::string> names;

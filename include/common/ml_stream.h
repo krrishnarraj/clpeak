@@ -37,8 +37,22 @@
 // that names its last marginal rates and what ended it, never a cache's rate
 // under main memory's name.
 //
+// The slope holds only while the rungs run one program on more bytes, so
+// every rung has the same depth, kMlStreamDepth, and doubles the weight's
+// output rows (mlStreamRungShape).  A runtime picks its kernel and how many
+// threads share it from the shape: Core ML's CPU unit (BNNS, M1 Pro, macOS
+// 27.2.1) runs a matrix-vector product on one thread below a 16384-deep
+// reduction, on two at 16384 and on four from 32768.  A weight kept square
+// as it doubled grew deeper with the rungs -- 4096 at 64 MB, 32768 at 4 GB
+// -- so its ladder crossed from one core's rate (a straight 44 GB/s from
+// 64 to 256 MB, which the plateau took for main memory) into four cores'
+// (marginal rates of 75-130 GB/s from 512 MB), and the row flipped run to
+// run between the two and a skip.
+//
 // Bytes are the weight's at its stored width, the decode row's rule; the
-// vectors are under 0.1% of them and are not counted.
+// vectors are not counted: the input is the same at every rung and cancels
+// with the other fixed costs, and the output is 1/kMlStreamDepth of the
+// weight.
 //
 // Spellings of the probe race (MultiFormRace, form_race.h): element widths,
 // a matmul against a 1x1 convolution, Core ML's weight layouts.  Every form
@@ -83,6 +97,21 @@ constexpr double kMlStreamRunGrowth = 2.0;
 inline uint64_t mlStreamRungBytes(int k)
 {
   return kMlStreamFirstBytes << k;
+}
+
+// The reduction every rung's product has: deep enough that a runtime which
+// splits the reduction across threads has it to split from the first rung,
+// and shallow enough that the first rung, 64 MB of fp32, still has 512
+// output rows to split.  The 4 GB rung is 32768 x 65536 in fp16, the shape
+// a square weight had there.
+constexpr int64_t kMlStreamDepth = 32768;
+
+// The [K, N] weight of `bytes` at `elemBytes` an element: K is
+// kMlStreamDepth at every rung, N what the bytes leave.
+inline void mlStreamRungShape(uint64_t bytes, uint64_t elemBytes, int64_t &K, int64_t &N)
+{
+  K = kMlStreamDepth;
+  N = (int64_t)(bytes / elemBytes / (uint64_t)kMlStreamDepth);
 }
 
 // The most a build may grow from one rung to the next and still predict the
