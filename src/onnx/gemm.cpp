@@ -332,13 +332,19 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // The first rung is predicted from a kScoutDim chain (mlLadderScouts).
     // A scout that cannot be built or run leaves it unpredicted, as it is on
     // an NPU.
-    double scoutUs = 0.0;
+    double scoutUs = 0.0, scoutBuildUs = 0.0;
     int64_t startDim = kMinDim;
     if (mlLadderScouts(ep.deviceType) && !xpupeak::cancelRequested())
     {
-      GemmSetup s = makeSetup(rt, ep, v, kScoutDim, /*profile=*/false,
-                              pr.actDtype, pr.reduceInFloat, pr.wgtDtype,
-                              shape, /*verifyPlacement=*/true, view, layers);
+      GemmSetup s;
+      xpupeak::MlBuild b({"gemm", tag, std::to_string(kScoutDim) + "^3 x" + std::to_string(layers) + " scout"},
+                         xpupeak::MlBuildPlan::first(kOnnxMaxCreateUs));
+      if (b.run([&] {
+            s = makeSetup(rt, ep, v, kScoutDim, /*profile=*/false, pr.actDtype, pr.reduceInFloat,
+                          pr.wgtDtype, shape, /*verifyPlacement=*/true, view, layers);
+            return s.session != nullptr;
+          }))
+        scoutBuildUs = b.us();
       if (s.session && timeRuns(rt, s, 1) > 0.0) // compile + warmup
         scoutUs = timeRuns(rt, s, 1);
       if (scoutUs > 0.0)
@@ -436,42 +442,52 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
       }
       // The compile cap, checked before paying for the build
-      // (mlPredictCreateUs).  The first rung is always attempted -- its time
-      // seeds the prediction.
-      if (D > startDim && prevCreateUs > 0.0)
-      {
-        const double predictedUs = xpupeak::mlPredictCreateUs(
-            prevCreateUs, prevPrevCreateUs, /*confirming=*/strikes > 0);
-        if (predictedUs > kOnnxMaxCreateUs)
+      // (xpupeak::MlBuild): each size is predicted from the ladder's last two
+      // builds (mlPredictCreateUs), the first from the scout's, one doubling
+      // narrower or the same width, and with neither it is a first build.
+      const xpupeak::MlBuildPlan plan =
+          prevCreateUs > 0.0
+              ? xpupeak::MlBuildPlan::doubling(prevCreateUs, prevPrevCreateUs,
+                                               /*confirming=*/strikes > 0, kOnnxMaxCreateUs)
+              : xpupeak::MlBuildPlan::predicted(
+                    D == kScoutDim ? scoutBuildUs : xpupeak::mlPredictCreateUs(scoutBuildUs, 0.0, false),
+                    kOnnxMaxCreateUs);
+      bool refused = false;
+      auto build = [&](OnnxReduceView rv, double &createUs, bool &overran) {
+        GemmSetup g;
+        xpupeak::MlBuild b({"gemm", tag,
+                            std::to_string(D) + "^3 x" + std::to_string(layers) +
+                                (rv == OnnxReduceView::Rows ? std::string()
+                                                            : std::string(" (reduced ") + viewNameFor(rv) + ")")},
+                           plan);
+        if (b.refused())
         {
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 predicted create %.1f s "
-                       "(prev %.1f s%s) > %.1f s, stopping\n",
-                       ep.providerKey.c_str(), tag, (long long)D,
-                       predictedUs / 1.0e6, prevCreateUs / 1.0e6,
-                       strikes > 0 ? ", after a size that did not gain" : "",
-                       kOnnxMaxCreateUs / 1.0e6);
-          break;
+          g.error = b.reason();
+          refused = true;
+          return g;
         }
-      }
-
-      auto build = [&](OnnxReduceView rv, double &createUs) {
-        auto createStart = std::chrono::steady_clock::now();
-        GemmSetup g = makeSetup(rt, ep, v, D, /*profile=*/false, pr.actDtype,
-                                pr.reduceInFloat, pr.wgtDtype, shape,
-                                /*verifyPlacement=*/true, rv, layers);
-        createUs = std::chrono::duration<double, std::micro>(
-                       std::chrono::steady_clock::now() - createStart)
-                       .count();
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d session create %.1f s%s%s%s\n",
-                     ep.providerKey.c_str(), tag, (long long)D, layers,
-                     createUs / 1.0e6,
-                     rv == OnnxReduceView::Rows ? "" : " (reduced ",
-                     rv == OnnxReduceView::Rows ? "" : viewNameFor(rv),
-                     rv == OnnxReduceView::Rows ? "" : ")");
+        b.run([&] {
+          g = makeSetup(rt, ep, v, D, /*profile=*/false, pr.actDtype, pr.reduceInFloat, pr.wgtDtype,
+                        shape, /*verifyPlacement=*/true, rv, layers);
+          return g.session != nullptr;
+        });
+        createUs = b.us();
+        overran = b.overran();
         return g;
       };
       double createUs = 0.0;
-      GemmSetup g = build(view, createUs);
+      bool overran = false;
+      GemmSetup g = build(view, createUs, overran);
+      if (refused)
+      {
+        // Before any rung, the scout's prediction is all the row has to say.
+        if (rungs == 0 && L.err.empty())
+        {
+          L.err = g.error;
+          L.errStatus = ResultStatus::Unsupported;
+        }
+        break;
+      }
 
       // A provider can take the multiply and refuse the reduction behind it
       // at a real size -- the QNN Adreno backend did at every size from 1024,
@@ -504,7 +520,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        ep.providerKey.c_str(), tag, (long long)D, why.c_str(),
                        viewNameFor(nv));
           double retryUs = 0.0;
-          GemmSetup r = build(nv, retryUs);
+          bool retryOverran = false;
+          GemmSetup r = build(nv, retryUs, retryOverran);
           if (r.session)
           {
             // Every later size builds once, in this view, so this build's
@@ -515,6 +532,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             destroySetup(rt, g);
             g = std::move(r);
             createUs = retryUs;
+            overran = retryOverran;
             break;
           }
           why = r.error;
@@ -777,12 +795,12 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
       // A rung that compiled past the cap anyway is kept, and ends the
       // ladder.  The first rung is allowed past it once -- its time seeds
-      // the prediction above; truncating it would discard a valid peak.
-      if (D != startDim && createUs > kOnnxMaxCreateUs)
+      // the next size's plan, which the guard then refuses, after the gates
+      // above have said whether the ladder ended on real work.
+      if (D != startDim && overran)
       {
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 create %.1f s > %.1f s, stopping\n",
-                     ep.providerKey.c_str(), tag,
-                     (long long)D, createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 compiled past the cap, stopping\n",
+                     ep.providerKey.c_str(), tag, (long long)D);
         break;
       }
       prevPrevCreateUs = prevCreateUs;
@@ -891,27 +909,19 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        predictedUs / 1.0e6);
           break;
         }
-        const double predictedCreateUs =
-            (M == 4 * squareDim) ? prevTallCreateUs : 2.0 * prevTallCreateUs;
-        if (predictedCreateUs > kOnnxMaxCreateUs)
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s predicted create %.1f s > %.1f s, "
-                       "stopping\n",
-                       ep.providerKey.c_str(), tag, size.c_str(),
-                       predictedCreateUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
+        xpupeak::MlBuild b({"gemm", tag, size + " x" + std::to_string(layers)},
+                           xpupeak::MlBuildPlan::predicted(
+                               xpupeak::mlPredictRowsCreateUs(prevTallCreateUs, M == 4 * squareDim ? 1.0 : 2.0),
+                               kOnnxMaxCreateUs));
+        if (b.refused())
           break;
-        }
-
-        auto createStart = std::chrono::steady_clock::now();
-        GemmSetup g = makeSetup(rt, ep, v, K, /*profile=*/false, pr.actDtype,
-                                pr.reduceInFloat, pr.wgtDtype, shape,
-                                /*verifyPlacement=*/true, view, layers, M);
-        const double createUs = std::chrono::duration<double, std::micro>(
-                                    std::chrono::steady_clock::now() - createStart)
-                                    .count();
-        XPUPEAK_VLOG("gemm[%s/%s]: %s x%d session create %.1f s\n",
-                     ep.providerKey.c_str(), tag, size.c_str(), layers,
-                     createUs / 1.0e6);
+        GemmSetup g;
+        b.run([&] {
+          g = makeSetup(rt, ep, v, K, /*profile=*/false, pr.actDtype, pr.reduceInFloat, pr.wgtDtype,
+                        shape, /*verifyPlacement=*/true, view, layers, M);
+          return g.session != nullptr;
+        });
+        const double createUs = b.us();
         if (!g.session)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s x%d refused, stopping: %s\n",
@@ -1025,8 +1035,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         }
         // Measured past a cap: nothing taller is worth the wait.
         if (per_iter_us / layers > kMaxIterUs ||
-            (runCapUs > 0.0 && per_iter_us > runCapUs) ||
-            createUs > kOnnxMaxCreateUs)
+            (runCapUs > 0.0 && per_iter_us > runCapUs) || b.overran())
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s x%d took %.2f s a run and %.1f s "
                        "to build, stopping\n",

@@ -342,7 +342,13 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
 {
   const LitertPlan plan = litertPlanFor(LitertFormat::Fp32, dev.accel);
   std::string err;
-  auto s = LitertSession::create(rt, dev, litertTrivialModel(plan, 64), litertConfigFor(plan), err);
+  // The accelerator's viability, before any device run: a first build, never
+  // capped and not recorded.
+  xpupeak::MlBuild build({"litert-probe", "fp32", "trivial"}, xpupeak::MlBuildPlan::first(0.0));
+  auto bytes = litertTrivialModel(plan, 64);
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan), err)) != nullptr; });
   if (!s)
   {
     reason = err;
@@ -699,6 +705,8 @@ int LitertPeak::runAll()
     const DeviceDescription desc = litertDescribe(*rt, dev, idx);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
+    // Every session this accelerator builds, for the rest of its run.
+    xpupeak::MlBuildDevice buildDevice(dev.displayName);
 
     // LiteRT's accelerator delegates narrate on stderr from their own worker
     // threads, asynchronously -- weight-upload and kernel-compile threads

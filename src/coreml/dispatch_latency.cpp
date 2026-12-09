@@ -67,7 +67,11 @@ Timed timeGraph(const coreml_device_info_t &dev, const CoremlProgram &prog, cons
 {
   Timed t;
   std::string err;
-  auto s = CoremlSession::create(dev, prog, err);
+  // A trivial graph: a first build, never capped.
+  xpupeak::MlBuild build({"kernel-launch-latency", inName, std::to_string(rows) + "x" + std::to_string(cols)},
+                         xpupeak::MlBuildPlan::first(0.0));
+  std::unique_ptr<CoremlSession> s;
+  build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
   if (!s)
   {
     t.error = err;

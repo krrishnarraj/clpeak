@@ -153,6 +153,9 @@ struct Point
   double slowestUs = -1.0;
   bool nonFinite = false;   // the timed graph returned NaN or infinity
   bool slow = false;        // not timed: one run predicted past its bound
+  // Not timed: its build was predicted past the cap, or went past it
+  // (xpupeak::MlBuild).  What it cost, not what the accelerator can run.
+  bool capped = false;
   // No form ran, and the accelerator refused every one that was tried --
   // a claim about the format, where a run that failed is one about the run.
   bool refused = false;
@@ -245,10 +248,33 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
                      int64_t kvLen, int64_t prefillSeq, Point &pt)
   {
     std::string err;
-    auto s = LitertSession::create(rt, dev, litertBlockModel(plan, shapeFor(form, decode, kvLen, prefillSeq)),
-                                   litertConfigFor(plan, form.gpu), err);
-    const std::string what = (decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq)) +
-                             (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
+    const std::string spelling = (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
+    const std::string what =
+        (decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq)) + spelling;
+    // The build's plan: a 64-token scout is a first build, and predicts this
+    // form's 512-token prompt at eight times its own (the same weights over
+    // eight times the rows, mlPredictRowsCreateUs) and its token at its own;
+    // with no scout, nothing here predicts the point and it is a first build.
+    xpupeak::MlBuild build(
+        {"transformer-block", v.label, what},
+        (!decode && prefillSeq == kScoutSeq)
+            ? xpupeak::MlBuildPlan::first(xpupeak::kMlMaxBlockCreateUs)
+            : xpupeak::mlPlanFrom("transformer-block", v.label, "prefill_s" + std::to_string(kScoutSeq) + spelling,
+                                  decode ? 1.0
+                                         : xpupeak::mlPredictRowsCreateUs(1.0, (double)prefillSeq / kScoutSeq),
+                                  xpupeak::kMlMaxBlockCreateUs));
+    if (build.refused())
+    {
+      pt.error = build.reason();
+      pt.status = build.status();
+      pt.capped = true;
+      return;
+    }
+    auto bytes = litertBlockModel(plan, shapeFor(form, decode, kvLen, prefillSeq));
+    std::unique_ptr<LitertSession> s;
+    build.run([&] {
+      return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan, form.gpu), err)) != nullptr;
+    });
     if (!s)
     {
       XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
@@ -257,8 +283,6 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       pt.status = ResultStatus::Unsupported;
       return;
     }
-    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create %.2f s\n", dev.displayName.c_str(), v.label, what.c_str(),
-                 s->createUs / 1.0e6);
     pt.createUs = s->createUs;
     if (!s->onDevice())
     {
@@ -266,11 +290,12 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       pt.status = ResultStatus::Unsupported;
       return;
     }
-    if (s->createUs > xpupeak::kMlMaxBlockCreateUs)
+    // A fixed point built past its cap is refused, its build paid.
+    if (build.overran())
     {
-      pt.error = "model creation took " + std::to_string((long long)(s->createUs / 1.0e6)) + " s, exceeds " +
-                 std::to_string((long long)(xpupeak::kMlMaxBlockCreateUs / 1.0e6)) + " s compilation budget";
-      pt.status = ResultStatus::Unsupported;
+      pt.error = build.reason();
+      pt.status = build.status();
+      pt.capped = true;
       return;
     }
     LitertPlan sp = plan;
@@ -338,7 +363,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       else
       {
         race.drop(f);
-        if (carry && pts[f].status == ResultStatus::Unsupported)
+        if (carry && pts[f].status == ResultStatus::Unsupported && !pts[f].capped)
           carry->drop(f);
       }
     }
@@ -368,7 +393,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         pt.form = failed;
         pt.refused = true;
         for (size_t f = 0; f < nf; f++)
-          if (!pts[f].error.empty() && pts[f].status != ResultStatus::Unsupported)
+          if (!pts[f].error.empty() && (pts[f].status != ResultStatus::Unsupported || pts[f].capped))
             pt.refused = false;
       }
       else
@@ -581,9 +606,13 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     LitertPlan sp = plan;
     if (sp.act == xpupeak_tflite::TfType::I8)
       sp.act = xpupeak_tflite::TfType::F32;
+    // The same graph as the prompt just timed, whose build predicts it.
+    const std::string what = "prefill_s" + std::to_string(kPrefillSeq) + (form.composite ? " composite" : "") +
+                             litertGpuFormWords(plan, form.gpu);
     pt.kernel = litertProfiledKernel(
         rt, dev, [&] { return litertBlockModel(plan, shapeFor(form, false, kDecodeKv, kPrefillSeq)); },
-        litertConfigFor(plan, form.gpu, true), sp);
+        litertConfigFor(plan, form.gpu, true), sp, {"transformer-block", v.label, what + " profiled"},
+        xpupeak::mlPlanFrom("transformer-block", v.label, what, 1.0, xpupeak::kMlMaxBlockCreateUs));
     XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
                  v.label, (long long)kPrefillSeq, litertGpuFormWords(plan, form.gpu).c_str(), pt.kernel.c_str());
     if (litertKernelArithmetic(pt.kernel, dev.accel) == LitertArithmetic::Unknown)

@@ -68,22 +68,29 @@ constexpr unsigned int kRungBudgetUs = 1000000;
 // and time one invoke.
 xpupeak::MlStreamTiming timeRung(const LitertRuntime &rt, const litert_device_info_t &dev,
                                  const LitertPlan &plan, uint64_t bytes, const Form &form,
-                                 unsigned warmup, bool forceIters, unsigned forced)
+                                 unsigned warmup, bool forceIters, unsigned forced,
+                                 const xpupeak::MlBuildPlan &buildPlan)
 {
   xpupeak::MlStreamTiming t;
+  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes)}, buildPlan);
+  if (xpupeak::mlStreamRefused(build, t))
+    return t;
   int64_t K = 0, N = 0;
   rungShape(bytes, K, N);
   std::string err;
-  auto s = LitertSession::create(rt, dev,
-                                 form.conv1x1 ? litertPlainMatMulModel(plan, 1, K, N, nullptr, 0x243f6a88u, true)
-                                              : litertGemvModel(plan, K, N, 0x243f6a88u),
-                                 litertConfigFor(plan), err);
+  auto model = form.conv1x1 ? litertPlainMatMulModel(plan, 1, K, N, nullptr, 0x243f6a88u, true)
+                            : litertGemvModel(plan, K, N, 0x243f6a88u);
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(model), litertConfigFor(plan), err)) != nullptr; });
   if (!s)
   {
     t.reason = err.empty() ? std::string("LiteRT declined the model") : err;
     return t;
   }
   t.buildUs = s->createUs;
+  if (build.overran())
+    t.overran = build.reason();
   if (!s->onDevice())
   {
     t.reason = s->offDevice();
@@ -142,8 +149,8 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
   const uint64_t budget = xpupeak::memoryBudget(kBudgetCeiling);
   const xpupeak::MlStreamResult r = xpupeak::mlStreamPlateau(
       names, bounds,
-      [&](uint64_t bytes, size_t f) {
-        return timeRung(rt, dev, plan, bytes, kForms[f], warmupCount, forceIters, specifiedIters);
+      [&](uint64_t bytes, size_t f, const xpupeak::MlBuildPlan &buildPlan) {
+        return timeRung(rt, dev, plan, bytes, kForms[f], warmupCount, forceIters, specifiedIters, buildPlan);
       },
       [&](uint64_t bytes, size_t) {
         // The weight is held as any constant is (litertHeldBytes); the

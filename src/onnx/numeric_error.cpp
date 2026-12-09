@@ -365,8 +365,15 @@ std::vector<uint8_t> runOnce(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 {
   std::vector<uint8_t> out;
 
-  auto ses = onnxCreateSession(rt, ep, modelBytes, keepConstantsUnfolded,
-                               /*profile=*/ops != nullptr, keepQdqUnfused);
+  // A 256-cube accuracy graph: a first build, never capped.
+  OnnxSessionResult ses;
+  xpupeak::MlBuild build({"numeric-error", "", "check graph"},
+                         xpupeak::MlBuildPlan::first(0.0));
+  build.run([&] {
+    ses = onnxCreateSession(rt, ep, modelBytes, keepConstantsUnfolded, /*profile=*/ops != nullptr,
+                            keepQdqUnfused);
+    return ses.session != nullptr;
+  });
   if (!ses.session)
   {
     error = ses.error;

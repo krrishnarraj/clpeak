@@ -172,15 +172,22 @@ inline std::string litertMatMulKernel(const std::vector<std::string> &ops)
 // when the session could not be made, ran off the device or failed to run;
 // and from the first profile that ran and named no kernel on, none is taken
 // on this accelerator (litertProfilesNameKernels): on a MediaTek APU each
-// was another 15 s compile, for nothing.
+// was another 15 s compile, for nothing.  Its build is guarded like any
+// other (xpupeak::MlBuild), as `site` under `plan`.
 template <typename BuildModel>
 std::string litertProfiledKernel(const LitertRuntime &rt, const litert_device_info_t &dev, BuildModel &&model,
-                                 const LitertSessionConfig &cfg, const LitertPlan &bind)
+                                 const LitertSessionConfig &cfg, const LitertPlan &bind,
+                                 const xpupeak::MlBuildSite &site, const xpupeak::MlBuildPlan &plan)
 {
   if (!litertProfilesNameKernels(dev.accel) || xpupeak::cancelRequested())
     return std::string();
+  xpupeak::MlBuild build(site, plan);
+  if (build.refused())
+    return std::string();
   std::string err;
-  auto ps = LitertSession::create(rt, dev, model(), cfg, err);
+  auto bytes = model();
+  std::unique_ptr<LitertSession> ps;
+  build.run([&] { return (ps = LitertSession::create(rt, dev, std::move(bytes), cfg, err)) != nullptr; });
   if (!ps || !ps->onDevice() || !litertBindScalar(*ps, bind, err))
     return std::string();
   bool runFailed = false;

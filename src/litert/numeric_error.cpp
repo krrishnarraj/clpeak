@@ -304,9 +304,12 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
 
   std::vector<float> weights;   // exactly what the accelerator multiplies
   std::string err;
-  auto s = LitertSession::create(rt, dev,
-                                 litertPlainMatMulModel(plan, kDim, kDim, kDim, &weights, 0x85a308d3u, k.conv1x1),
-                                 litertConfigFor(plan, k), err);
+  // An accuracy graph: a first build, never capped.
+  xpupeak::MlBuild build({"numeric-error", label, "check graph"}, xpupeak::MlBuildPlan::first(0.0));
+  auto bytes = litertPlainMatMulModel(plan, kDim, kDim, kDim, &weights, 0x85a308d3u, k.conv1x1);
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan, k), err)) != nullptr; });
   if (!s)
   {
     c.status = ResultStatus::Unsupported;

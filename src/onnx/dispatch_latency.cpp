@@ -88,9 +88,16 @@ Timed timeGraph(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 {
   Timed t;
 
-  const double t0 = nowUs();
-  auto ses = onnxCreateSession(rt, ep, model);
-  t.createUs = nowUs() - t0;
+  // A trivial graph: a first build, never capped.
+  OnnxSessionResult ses;
+  xpupeak::MlBuild build({"kernel-launch-latency", inName,
+                          std::to_string(rows) + "x" + std::to_string(cols)},
+                         xpupeak::MlBuildPlan::first(0.0));
+  build.run([&] {
+    ses = onnxCreateSession(rt, ep, model);
+    return ses.session != nullptr;
+  });
+  t.createUs = build.us();
   if (!ses.session)
   {
     t.error  = ses.error;

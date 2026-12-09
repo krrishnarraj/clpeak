@@ -259,28 +259,30 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         // what every session here costs whatever its graph
         // (litertCreateFloorUs), which on a MediaTek APU is 15 s and alone
         // would end the climb after its first size.
-        if (sp > kMinSpatial && ln.prevCreateUs > 0.0)
+        // Checked before paying for the build (xpupeak::MlBuild); the
+        // first size is a first build.
+        const double floorUs = std::min(litertCreateFloorUs(dev.accel), ln.prevCreateUs);
+        const xpupeak::MlBuildPlan buildPlan = xpupeak::MlBuildPlan::predicted(
+            ln.prevCreateUs > 0.0 ? floorUs + (ln.prevCreateUs - floorUs) * 4.0 : 0.0, xpupeak::kMlMaxCreateUs);
+        const std::string key = std::to_string(sp) + form;
+        xpupeak::MlBuild build({"convolution", row, key}, buildPlan);
+        if (build.refused())
         {
-          const double floorUs = std::min(litertCreateFloorUs(dev.accel), ln.prevCreateUs);
-          const double predictedUs = floorUs + (ln.prevCreateUs - floorUs) * 4.0;
-          if (predictedUs > xpupeak::kMlMaxCreateUs)
-          {
-            XPUPEAK_VLOG("convolution[%s/%s]: %lld%s predicted create %.1f s > %.1f s, stopping\n",
-                         dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), predictedUs / 1.0e6,
-                         xpupeak::kMlMaxCreateUs / 1.0e6);
-            race.drop(f);
-            continue;
-          }
+          race.drop(f);
+          continue;
         }
 
         if (ln.rungs == 0 && ln.kernel.empty())
           ln.kernel = litertProfiledKernel(
               rt, dev, [&] { return litertConvModel(fp, kChannels, sp, v.kernel, v.stride); },
-              litertConfigFor(fp, gf, true), fp);
+              litertConfigFor(fp, gf, true), fp, {"convolution", row, key + " profiled"}, buildPlan);
 
         std::string err;
-        auto s = LitertSession::create(rt, dev, litertConvModel(fp, kChannels, sp, v.kernel, v.stride),
-                                       litertConfigFor(fp, gf), err);
+        auto model = litertConvModel(fp, kChannels, sp, v.kernel, v.stride);
+        std::unique_ptr<LitertSession> s;
+        build.run([&] {
+          return (s = LitertSession::create(rt, dev, std::move(model), litertConfigFor(fp, gf), err)) != nullptr;
+        });
         if (!s)
         {
           XPUPEAK_VLOG("convolution[%s/%s]: %lld%s create failed: %s\n", dev.displayName.c_str(), row.c_str(),
@@ -289,7 +291,8 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           race.drop(f);
           continue;
         }
-        const double createUs = s->createUs;
+        const double createUs = s->createUs;   // the race's build cost (readyUs)
+        const double bu = build.us();          // the cliff's, and the next size's plan
         if (!s->onDevice())
         {
           ln.fail(s->offDevice());
@@ -381,12 +384,12 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
                        runCapUs / 1.0e6);
           race.drop(f);
         }
-        else if (race.runs(f) && ln.prevCreateUs > 0.0 && createUs > xpupeak::kMlCreateGrowthFloor &&
-                 createUs > ln.prevCreateUs * xpupeak::kMlCreateGrowthFactor)
+        else if (race.runs(f) && ln.prevCreateUs > 0.0 && bu > xpupeak::kMlCreateGrowthFloor &&
+                 bu > ln.prevCreateUs * xpupeak::kMlCreateGrowthFactor)
           race.drop(f);
-        else if (race.runs(f) && sp != kMinSpatial && createUs > xpupeak::kMlMaxCreateUs)
+        else if (race.runs(f) && sp != kMinSpatial && build.overran())
           race.drop(f);
-        ln.prevCreateUs = createUs;
+        ln.prevCreateUs = bu;
       }
       if (rowWrong)
         break;

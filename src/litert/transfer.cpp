@@ -22,6 +22,7 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/ml_stream.h>
 #include <common/reading_id.h>
 
 #include <chrono>
@@ -43,12 +44,36 @@ struct Run
   ResultStatus status = ResultStatus::Ok;
 };
 
+const char *dirName(LitertTransfer dir)
+{
+  return dir == LitertTransfer::RoundTrip ? "roundtrip" : "h2d";
+}
+
+// A size's build key in the history (xpupeak::MlBuild).
+std::string sizeKey(int64_t elems)
+{
+  return std::to_string(elems) + " elems";
+}
+
+// Each graph is a fixed point, held to the cap before (`buildPlan`) and
+// after its build: one that overran is refused.
 Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const LitertPlan &plan,
-            LitertTransfer dir, int64_t elems, unsigned warmup, bool forceIters, unsigned forced)
+            LitertTransfer dir, int64_t elems, unsigned warmup, bool forceIters, unsigned forced,
+            const xpupeak::MlBuildPlan &buildPlan)
 {
   Run r;
   std::string err;
-  auto s = LitertSession::create(rt, dev, litertTransferModel(plan, dir, elems), litertConfigFor(plan), err);
+  xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems)}, buildPlan);
+  if (build.refused())
+  {
+    r.error = build.reason();
+    r.status = build.status();
+    return r;
+  }
+  auto bytes = litertTransferModel(plan, dir, elems);
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan), err)) != nullptr; });
   if (!s)
   {
     r.error = err;
@@ -61,12 +86,10 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
     r.status = ResultStatus::Unsupported;
     return r;
   }
-  if (s->createUs > xpupeak::kMlMaxCreateUs)
+  if (build.overran())
   {
-    r.error = "model creation took " + std::to_string((long long)(s->createUs / 1.0e6)) +
-              " s, exceeds " + std::to_string((long long)(xpupeak::kMlMaxCreateUs / 1.0e6)) +
-              " s compilation budget";
-    r.status = ResultStatus::Unsupported;
+    r.error = build.reason();
+    r.status = build.status();
     return r;
   }
 
@@ -153,7 +176,17 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
     const uint64_t bytes = (uint64_t)elems * elem;
     if (bytes > maxTensorBytes())
       break;
-    Run r = measure(rt, dev, plan, LitertTransfer::ToDevice, elems, warmupCount, forceIters, specifiedIters);
+    // Each size's build is predicted from the last two (a doubled tensor,
+    // mlStreamPredictCreateUs), the first is a first build.
+    const xpupeak::MlBuildHistory *h = xpupeak::mlBuildHistory();
+    const xpupeak::MlBuildRecord *prev = h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 2)) : nullptr;
+    const xpupeak::MlBuildRecord *prevPrev =
+        h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 4)) : nullptr;
+    Run r = measure(rt, dev, plan, LitertTransfer::ToDevice, elems, warmupCount, forceIters, specifiedIters,
+                    xpupeak::MlBuildPlan::predicted(
+                        prev ? xpupeak::mlStreamPredictCreateUs(prev->buildUs, prevPrev ? prevPrev->buildUs : 0.0)
+                             : 0.0,
+                        xpupeak::kMlMaxCreateUs));
     if (r.us <= 0.0)
     {
       if (h2dErr.empty())
@@ -183,7 +216,10 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
 
   if (smallElems > 0)
   {
-    Run r = measure(rt, dev, plan, LitertTransfer::RoundTrip, smallElems, warmupCount, forceIters, specifiedIters);
+    // The same tensor's trip out predicts the round trip's build.
+    Run r = measure(rt, dev, plan, LitertTransfer::RoundTrip, smallElems, warmupCount, forceIters, specifiedIters,
+                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", sizeKey(smallElems), 1.0,
+                                        xpupeak::kMlMaxCreateUs));
     const uint64_t bytes = (uint64_t)smallElems * elem;
     if (r.us > 0.0)
     {

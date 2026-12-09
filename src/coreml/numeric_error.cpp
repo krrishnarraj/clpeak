@@ -223,7 +223,12 @@ void measureMatMul(const coreml_device_info_t &dev, CoremlWeight w, unsigned war
     xpupeak::AnswerCheck &l = c.layout[t];
     l.status = ResultStatus::Unsupported;
     std::string err;
-    auto s = CoremlSession::create(dev, coremlPlainMatMulModel(spec, kDim, kDim, kDim, w, &weights, t), err);
+    // An accuracy graph: a first build, never capped.
+    xpupeak::MlBuild build({"numeric-error", label, std::string("matmul ") + coremlLayoutName(t)},
+                           xpupeak::MlBuildPlan::first(0.0));
+    const CoremlProgram prog = coremlPlainMatMulModel(spec, kDim, kDim, kDim, w, &weights, t);
+    std::unique_ptr<CoremlSession> s;
+    build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
     if (!s)
     {
       l.error = err;
@@ -321,7 +326,11 @@ void measureConv1x1(const coreml_device_info_t &dev, CoremlWeight w, unsigned wa
   l.status = ResultStatus::Unsupported;
   std::vector<float> weights;
   std::string err;
-  auto s = CoremlSession::create(dev, coremlPlainConv1x1Model(spec, kDim, kDim, kDim, dtype, &weights), err);
+  // An accuracy graph: a first build, never capped.
+  xpupeak::MlBuild build({"numeric-error", coremlWeightLabel(w), "conv1x1"}, xpupeak::MlBuildPlan::first(0.0));
+  const CoremlProgram prog = coremlPlainConv1x1Model(spec, kDim, kDim, kDim, dtype, &weights);
+  std::unique_ptr<CoremlSession> s;
+  build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
   if (!s)
   {
     l.error = err;

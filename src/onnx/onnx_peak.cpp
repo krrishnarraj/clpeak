@@ -618,6 +618,8 @@ int OnnxPeak::runAll()
     const DeviceDescription desc = onnxDescribe(*rt, ep, idx);
     auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
+    // Every session this provider builds, for the rest of its run.
+    xpupeak::MlBuildDevice buildDevice(ep.providerKey);
 
     // A device lost under a previous provider is not this one's problem.
     onnxClearDeviceLost();

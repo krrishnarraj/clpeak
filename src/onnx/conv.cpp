@@ -432,14 +432,15 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           continue;
         }
         // The compile cap, checked before paying for the build
-        // (mlPredictCreateUs); the first size always builds.
-        const double predictedCreateUs =
-            xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, /*confirming=*/ln.strikes > 0);
-        if (sp > kMinSpatial && ln.prevCreateUs > 0.0 && predictedCreateUs > kOnnxMaxCreateUs)
+        // (xpupeak::MlBuild, mlPredictCreateUs); the first size is a first
+        // build.
+        xpupeak::MlBuild build({"convolution", row + " " + v.form,
+                                std::to_string(sp) + "x" + std::to_string(sp)},
+                               xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
+                                                              /*confirming=*/ln.strikes > 0,
+                                                              kOnnxMaxCreateUs));
+        if (build.refused())
         {
-          XPUPEAK_VLOG("convolution[%s]: %lldx%lld predicted create %.1f s%s > %.1f s, stopping\n", tag,
-                       (long long)sp, (long long)sp, predictedCreateUs / 1.0e6,
-                       ln.strikes > 0 ? " (after a size that did not gain)" : "", kOnnxMaxCreateUs / 1.0e6);
           race.drop(second);
           continue;
         }
@@ -451,12 +452,12 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // to three figures -- which is worth saying rather than leaving to be
         // noticed.
         const bool profileThis = (ln.rungs == 0);
-        auto createStart = std::chrono::steady_clock::now();
-        ConvSetup c = makeSetup(rt, ep, dt.dtype, v, sp, profileThis);
-        auto createEnd = std::chrono::steady_clock::now();
-        const double createUs = std::chrono::duration<double, std::micro>(createEnd - createStart).count();
-        XPUPEAK_VLOG("convolution[%s]: %lldx%lld session create %.1f s\n", tag, (long long)sp, (long long)sp,
-                     createUs / 1.0e6);
+        ConvSetup c;
+        build.run([&] {
+          c = makeSetup(rt, ep, dt.dtype, v, sp, profileThis);
+          return c.session != nullptr;
+        });
+        const double createUs = build.us();
         if (!c.session)
         {
           ln.fail(c.error, ResultStatus::Unsupported);
@@ -604,11 +605,12 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           continue;
         }
         // A size that compiled past the cap anyway is kept, and ends the
-        // climb.
-        if (sp != kMinSpatial && createUs > kOnnxMaxCreateUs)
+        // climb; the first seeds the next size's plan, which the guard then
+        // refuses.
+        if (sp != kMinSpatial && build.overran())
         {
-          XPUPEAK_VLOG("convolution[%s]: %lldx%lld create %.1f s > %.1f s, stopping\n", tag, (long long)sp,
-                       (long long)sp, createUs / 1.0e6, kOnnxMaxCreateUs / 1.0e6);
+          XPUPEAK_VLOG("convolution[%s]: %lldx%lld compiled past the cap, stopping\n", tag, (long long)sp,
+                       (long long)sp);
           race.drop(second);
           continue;
         }

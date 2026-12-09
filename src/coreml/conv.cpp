@@ -98,7 +98,7 @@ struct ConvLane
   double firstUs = 0.0;   // the mean prediction at its first size: what asking costs
   std::string firstErr;
   ResultStatus errStatus = ResultStatus::Unsupported;
-  double lastRate = 0.0, prevCreateUs = 0.0;
+  double lastRate = 0.0, prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
   int strikes = 0, rungs = 0;
   std::string offDeviceNote, glueNote;
 
@@ -213,17 +213,23 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(second);
           continue;
         }
-        if (sp > kMinSpatial && ln.prevCreateUs > 0.0 && ln.prevCreateUs * 4.0 > xpupeak::kMlMaxCreateUs)
+        // The compile cap, checked before paying for the build
+        // (xpupeak::MlBuild, mlPredictCreateUs); the first size is a first
+        // build.
+        xpupeak::MlBuild build({"convolution", row + " " + v.form, std::to_string(sp)},
+                               xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
+                                                              /*confirming=*/ln.strikes > 0,
+                                                              xpupeak::kMlMaxCreateUs));
+        if (build.refused())
         {
-          XPUPEAK_VLOG("convolution[%s]: %lld predicted create %.1f s > %.1f s, stopping\n", tag, (long long)sp,
-                       ln.prevCreateUs * 4.0 / 1.0e6, xpupeak::kMlMaxCreateUs / 1.0e6);
           race.drop(second);
           continue;
         }
 
         std::string err;
-        auto s = CoremlSession::create(dev, coremlConvModel(spec, kChannels, sp, v.kernel, v.stride, dt.dtype),
-                                       err);
+        const CoremlProgram prog = coremlConvModel(spec, kChannels, sp, v.kernel, v.stride, dt.dtype);
+        std::unique_ptr<CoremlSession> s;
+        build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
         if (!s)
         {
           XPUPEAK_VLOG("convolution[%s]: %lld create failed: %s\n", tag, (long long)sp, err.c_str());
@@ -231,8 +237,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(second);
           continue;
         }
-        const double createUs = coremlCreateUs(*s);
-        XPUPEAK_VLOG("convolution[%s]: %lld create %.2f s\n", tag, (long long)sp, createUs / 1.0e6);
+        const double createUs = build.us();
         if (!s->onDevice())
         {
           const std::string why = coremlOffDeviceReason(dev, *s);
@@ -335,10 +340,13 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(second);
           continue;
         }
+        // A compile cliff, or a size that compiled past the cap anyway, is
+        // kept and ends the climb.
         const bool cliff = ln.prevCreateUs > 0.0 && createUs > xpupeak::kMlCreateGrowthFloor &&
                            createUs > ln.prevCreateUs * xpupeak::kMlCreateGrowthFactor;
+        ln.prevPrevCreateUs = ln.prevCreateUs;
         ln.prevCreateUs = createUs;
-        if (cliff || (sp != kMinSpatial && createUs > xpupeak::kMlMaxCreateUs))
+        if (cliff || (sp != kMinSpatial && build.overran()))
           race.drop(second);
       }
 

@@ -234,6 +234,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       int64_t startDim = kMinDim;   // kScoutDim when the scout says kMinDim is too slow
       int rungs = 0;
       double lastRate = 0.0, prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
+      double scoutCreateUs = 0.0;   // predicts the first rung's build
       std::string offDeviceNote, glueNote;
     } lanes[2];
 
@@ -245,8 +246,14 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       if (!race.runs(t) || xpupeak::cancelRequested())
         continue;
       std::string err;
-      auto s = CoremlSession::create(
-          dev, coremlMatMulChainModel(spec, kScoutDim, kChainLayers, kSeedWidth, v.w, t), err);
+      xpupeak::MlBuild build({"gemm", label,
+                              std::to_string(kScoutDim) + "-wide x" + std::to_string(kChainLayers) + " " +
+                                  coremlLayoutName(t) + " scout"},
+                             xpupeak::MlBuildPlan::first(xpupeak::kMlMaxChainCreateUs));
+      const CoremlProgram prog = coremlMatMulChainModel(spec, kScoutDim, kChainLayers, kSeedWidth, v.w, t);
+      std::unique_ptr<CoremlSession> s;
+      if (build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; }))
+        lanes[t].scoutCreateUs = build.us();
       double us = -1.0;
       if (s && !s->onDevice())
         err = coremlOffDeviceReason(dev, *s);
@@ -328,27 +335,32 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(t);
           continue;
         }
-        // The compile cap, checked before paying for the build; the first
-        // size always builds, since its time seeds the prediction.
-        if (D > ln.startDim && ln.prevCreateUs > 0.0)
+        // The compile cap, checked before paying for the build
+        // (xpupeak::MlBuild): each size predicted from the layout's last two
+        // builds (mlPredictCreateUs), the first from its scout's, one
+        // doubling narrower or the same width, and with neither a first
+        // build.
+        xpupeak::MlBuild build(
+            {"gemm", label, std::to_string(D) + "-wide x" + std::to_string(kChainLayers) + " " + layout},
+            ln.prevCreateUs > 0.0
+                ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0,
+                                                 xpupeak::kMlMaxChainCreateUs)
+                : xpupeak::MlBuildPlan::predicted(
+                      D == kScoutDim ? ln.scoutCreateUs : xpupeak::mlPredictCreateUs(ln.scoutCreateUs, 0.0, false),
+                      xpupeak::kMlMaxChainCreateUs));
+        if (build.refused())
         {
-          const double predictedUs =
-              xpupeak::mlPredictCreateUs(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0);
-          if (predictedUs > xpupeak::kMlMaxChainCreateUs)
-          {
-            XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s predicted create %.1f s (prev "
-                         "%.1f s%s) > %.1f s, stopping\n",
-                         dev.displayName.c_str(), label, (long long)D, layout, predictedUs / 1.0e6,
-                         ln.prevCreateUs / 1.0e6, strikes > 0 ? ", after a size that did not gain" : "",
-                         xpupeak::kMlMaxChainCreateUs / 1.0e6);
-            race.drop(t);
-            continue;
-          }
+          // Before any rung, the scout's prediction is all the row has to say.
+          if (ln.rungs == 0 && firstErr.empty())
+            firstErr = build.reason();
+          race.drop(t);
+          continue;
         }
 
         std::string err;
-        auto s = CoremlSession::create(
-            dev, coremlMatMulChainModel(spec, D, kChainLayers, kSeedWidth, v.w, t), err);
+        const CoremlProgram prog = coremlMatMulChainModel(spec, D, kChainLayers, kSeedWidth, v.w, t);
+        std::unique_ptr<CoremlSession> s;
+        build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
         if (!s)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s create failed: %s\n",
@@ -359,10 +371,10 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(t);
           continue;
         }
-        const double cu = coremlCreateUs(*s);
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s create %.2f s (compile %.2f, load %.2f, "
-                     "plan %.2f)\n",
-                     dev.displayName.c_str(), label, (long long)D, kChainLayers, layout, cu / 1.0e6,
+        const double cu = coremlCreateUs(*s);   // the race's tie rule weighs it
+        const double bu = build.us();           // the cap's, and the next size's plan
+        XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s compile %.2f s, load %.2f, plan %.2f\n",
+                     dev.displayName.c_str(), label, (long long)D, kChainLayers, layout,
                      s->compileUs / 1.0e6, s->loadUs / 1.0e6, s->planUs / 1.0e6);
 
         if (!s->onDevice())
@@ -381,7 +393,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
             {
               s.reset();
               ln.prevPrevCreateUs = ln.prevCreateUs;
-              ln.prevCreateUs = cu;
+              ln.prevCreateUs = bu;
               continue;
             }
           }
@@ -468,16 +480,15 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         }
         // A size that compiled past the cap anyway is kept, and ends this
         // layout's climb.  The first may exceed it once: its time seeds the
-        // prediction.
-        else if (D != ln.startDim && cu > xpupeak::kMlMaxChainCreateUs)
+        // next size's plan, which the guard then refuses.
+        else if (D != ln.startDim && build.overran())
         {
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s create %.1f s > %.1f s, stopping\n",
-                       dev.displayName.c_str(), label, (long long)D, layout, cu / 1.0e6,
-                       xpupeak::kMlMaxChainCreateUs / 1.0e6);
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s compiled past the cap, stopping\n",
+                       dev.displayName.c_str(), label, (long long)D, layout);
           race.drop(t);
         }
         ln.prevPrevCreateUs = ln.prevCreateUs;
-        ln.prevCreateUs = cu;
+        ln.prevCreateUs = bu;
       }
       if (wrong)
       {
