@@ -43,16 +43,15 @@ measured, sit in comments beside the code.
 | `litert_runtime.{h,cpp}` | `litertRuntime()` — dlopens libLiteRt and resolves every entry point by name into `LitertApi` (one X-macro, required and optional lists), and reads the library's own ABI from what it exports (`abiVersion`, `abi11`); `litertSetLibraryOverride()` / `litertPendingLibrary()`, `litertSetNpuDirOverride()`, `litertLoadDiagnostic()` |
 | `litert_session.{h,cpp}` | `LitertSession`: one environment per accelerator, the options payloads, model load + compile, tensor buffers, `run()` / `sync()` / `timeRuns()`, the sink logger and console capture, the profiler; `litertResetEnvironment()`, `litertCreateFloorUs()`, `litertProfilesNameKernels()` |
 | `tflite_model.{h,cpp}` | A minimal back-to-front FlatBuffer builder and `TfliteModel`, which serializes tensors, buffers, operators and their options tables to the `.tflite` wire format |
-| `litert_model.{h,cpp}` | `LitertFormat` / `LitertPlan` / `litertPlanFor()` (what a format is on each accelerator), `litertFormatDims()`, `litertScalarBytes()` (the formats themselves are `include/common/float_formats.h`), the operand generator and quantization scales, and every recipe: matmul, matmul chain, plain matmul, GEMV, activations, transfer, trivial, conv, transformer block |
+| `litert_model.{h,cpp}` | `LitertFormat` / `LitertPlan` / `litertPlanFor()` (what a format is on each accelerator), `litertFormatDims()`, `litertScalarBytes()` (the formats themselves are `include/common/float_formats.h`), the operand generator and quantization scales, and every recipe: matmul, matmul chain, plain matmul, GEMV, transfer, trivial, conv, transformer block |
 | `litert_bench.h` | `litertMeasure()` (warmup / probe / timed), `litertBindScalar()`, `litertConfigFor()`, `litertFailureStatus()`, `litertNonFiniteReason()`, `litertHeldBytes()`, `litertProfiledKernel()` / `litertKernelArithmetic()` / `litertKernelNote()`, `litertRateUnit()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per format over a doubling width ladder, in flops or ops, naming the kernel that ran; the int8 layers raced as FULLY_CONNECTED and 1x1 CONV_2D, and on a GPU the 8-bit kernels and both graph pipelines (`xpupeak::MultiFormRace`) |
-| `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error per format vs a double-precision host reference, in ppm; the answer checks behind every rate row (`LitertPeak::answerCheck` per form, with the never-written marker; `resolveIo`; `wrongAnswer`) |
-| `conv.cpp` | `runConv` (`--convolution`) — 3×3 at stride 2 / 1×1 / depthwise 3×3 at 256 channels in fp32, fp16 and full-integer int8, swept over feature-map size; a GPU's rows race as gemm's do |
-| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block: `transformer-block.prefill`, `transformer-block.decode`, `transformer-block.latency`; a GPU's variants race as gemm's do, point by point; `decodeFence`, `variantFence` |
-| `activation.cpp` | `runActivation` (`--activation`) — SiLU / softmax / layer norm as GB/s at 8/32/128 MB, net of a reference graph |
-| `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) — GEMV against a resident fp16 weight, 8 MB to 2 GB, net of the dispatch floor |
+| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type (fp32, fp16, `fp16_acc32` on a GPU, bf16, int8_qdq, int16x8) over a doubling width ladder, in flops or ops, naming the kernel that ran; the int8 layers raced as FULLY_CONNECTED and 1x1 CONV_2D, and on a GPU the 8-bit kernels and both graph pipelines (`xpupeak::MultiFormRace`) |
+| `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error vs a double-precision host reference, in ppm: one row per gemm type and per block weight format (`int8_weight`, `int4_weight`), reading the form gemm's race won; the answer checks behind every rate row (`LitertPeak::answerCheck` per form, with the never-written marker; `resolveIo`; `wrongAnswer`) |
+| `conv.cpp` | `runConv` (`--convolution`) — one row per format (fp32, fp16, full-integer int8): the 3×3 at stride 2 races the 1×1 at 256 channels, swept over feature-map size; on a GPU the shape is one more choice in its `MultiFormRace` |
+| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens, `transformer-block.decode` at 2048 of context; fp16's attention raced explicit against the composite, and a GPU's choices as gemm's are; `decodeFence`, `variantFence` |
+| `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) — `read`: a GEMV against a resident fp16 weight on `ml_stream.h`'s plateau ladder, FULLY_CONNECTED racing a 1x1 CONV_2D |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / round trip / d2h through LiteRT's tensor buffers |
-| `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — a one-operator graph, a 256-cube matmul, and compiled-model creation |
+| `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — `roundtrip`: a one-operator graph raced against a 256-cube matmul |
 
 ## Identity and description
 
@@ -123,7 +122,7 @@ and the device detail, an NPU's `SoC model` where Android gives one.
   runtime has it.
 - **Every timed batch ends with a wait for the accelerator**
   (`LitertSession::sync()`): the OpenCL accelerator returns from a run once
-  the work is submitted.  The latency rows wait after every run
+  the work is submitted.  The launch-latency row waits after every run
   (`syncEach`), and on WebGPU a batch also reads back every
   `kWebGpuRunsPerRead` runs.
 - **Profiling never touches a timed session.**  The kernel a row names comes
@@ -199,11 +198,13 @@ off the GPU their dims, and so their ids, equal `fp16`'s.
   FULLY_CONNECTED without the 8-bit kernels and quotes what the other forms
   read.  The read-back skips integer rows, and the block asks its answer
   with float inputs and outputs.
-- **`fp16_composite`** spells the block's attention as the
+- **The composite is a form of the block's fp16**: attention as the
   `odml.scaled_dot_product_attention` `STABLEHLO_COMPOSITE` that AI Edge
   Torch and LiteRT-LM ship, in the exporter's boundary layout, with the
   explicit form as its decomposition subgraph (`litertBlockModel()`,
-  `sdpaAttributes()`): what an accelerator makes of it is the row.
+  `sdpaAttributes()`), raced after the explicit forms; what an accelerator
+  makes of it decides the race.  `variantFence` and `decodeFence` withhold
+  the form, not the row, and the row says so.
 
 ## What the runtime says reaches the row
 
@@ -266,27 +267,28 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   conv, numeric error and the block.  The weight-only formats are
   dynamic-range quantization, whose graph's activations are fp32:
   `int8_weight` is `{dtype: fp32, weights: int8, quant: channel}`,
-  `int4_weight` `{fp32, int4, block}`, `fp8_weight` `{fp32, fp8_e4m3,
-  channel}`.  The full-integer ones are `quant: qdq` -- `int8_qdq` `{int8}`,
+  `int4_weight` `{fp32, int4, block}`.  The full-integer ones are `quant:
+  qdq` -- `int8_qdq` `{int8}`,
   `int16x8` `{int16, weights: int8}` -- like the ONNX rows of that name.
 - **`acc` comes from the GPU's precision policy and nothing else**: its fp16
   policy computes in fp16 throughout, so the GPU's `fp16` rows are
   `{acc: fp16}`, and `fp16_acc32` is `{acc: fp32}`.  XNNPACK's fp16 is left
   at the default: the kernel chose its accumulator, nothing asked, and the
-  numeric-error row shows it.
+  numeric-error row shows it.  Off the GPU `fp16_acc32` writes no row.
 - **gemm** adds `problem_size`, and `form` (`matmul` or `conv1x1`) where
   the int8 layers' spelling was raced.  The GPU's other raced choices (its
   8-bit kernels, its graph pipeline) stay in the description.
-- **conv**: the format's dims and `layer`.  **The block**: the format's
-  dims, `kv: int8` for `int8_kv`, `phase`, `context` and `form` --
-  `explicit`, or `sdpa` for `fp16_composite` (`pointDims`), which `fp16`'s
-  and `fp16_composite`'s ids name (`fp16 s512 explicit`, `fp16 s512 sdpa`).
-- **The rest**: activation `{op, working_set}`, tensor_bw `{working_set}`,
-  transfer `direction`, dispatch `workload`, each of which names its rows.
+- **conv**: the format's dims and `form`, `conv3x3s2` or `conv1x1`.
+  **The block**: the format's dims, `phase`, `context` and `form` --
+  `explicit`, or `sdpa` where the composite won (`pointDims`); the id is the
+  format's word alone (`fp16 acc_fp16` on a GPU).
+- **The rest**: memory `{op: read, form}`, transfer `direction`, dispatch
+  `{op: roundtrip, form: trivial_op | small_matmul}`.
 - **`revision` is 2** for `gemm` (the sixteen-layer chain),
-  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` and
-  `transformer-block.latency` (the prompt through a seed), all since 3.0.1; 1
-  elsewhere, with the reason beside each line.
+  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` (the
+  prompt through a seed), all since 3.0.1, and `numeric-error` (fp8 codes
+  round ties to even, 4.0.0); 1 elsewhere, with the reason beside each
+  line.
 
 ## When You Change This Directory
 
@@ -295,8 +297,9 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   row in Key Files.  Reuse an existing value when the measurement has a name
   on another backend (`include/common/benchmark_enums.h`).
 - A new format: a `LitertFormat` value, its plan in `litertPlanFor()` (with
-  any GPU fence), its dims in `litertFormatDims()`, a row in `gemm.cpp`'s and
-  `numeric_error.cpp`'s tables, a `storedValue` case if it stores codes.
+  any GPU fence), its dims in `litertFormatDims()`, a row in
+  `numeric_error.cpp`'s table and in `gemm.cpp`'s (an arithmetic type) or
+  `block.cpp`'s (a stored width), a `storedValue` case if it stores codes.
 - A new entry point: the X-macro in `litert_runtime.h`, checked against
   `nm -gU libLiteRt.dylib`.
 - A new recipe: `litert_model.h` declares, `litert_model.cpp` builds

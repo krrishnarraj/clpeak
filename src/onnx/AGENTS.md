@@ -28,11 +28,10 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 - Looking for the probe every matmul-shaped test consults? → `onnx_probe.cpp` + `onnx_probe.h`
 - Looking for the MatMul benchmark? → `gemm.cpp` (+ `gemm_setup.cpp`, shared with the probe)
 - Looking for the convolution benchmark? → `conv.cpp`
-- Looking for the softmax / norm / gate benchmark? → `activation.cpp`
 - Looking for the host-transfer benchmark? → `transfer.cpp`
 - Looking for the dtype-accuracy benchmark and the answer checks? → `numeric_error.cpp`
 - Looking for the transformer-block benchmark? → `block.cpp`
-- Looking for the bandwidth / dispatch-overhead benchmarks? → `tensor_bandwidth.cpp`, `dispatch_latency.cpp`
+- Looking for the main-memory / dispatch-overhead benchmarks? → `memory_bandwidth.cpp`, `dispatch_latency.cpp`
 - Looking for the iteration cap, the plateau rule, the compile caps? → `onnx_peak.h`
 - Looking for the vendored C API header? → `third_party/onnxruntime/`
 
@@ -51,14 +50,13 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | `onnx_model.{h,cpp}` | `OnnxGraph` -- emits ONNX protobuf directly; `reduceRows()` and `OnnxReduceView`; the model recipes (`onnxMatMulModel()`, `onnxQdqMatMulModel()`, `onnxWeightOnlyMatMulModel()`, the `onnxResident*Model()` family, `onnxBlockModel()`, `onnxTransferModel()`); `OnnxLiveShape` / `OnnxLiveSeed`; `onnxFloatScalar()` and float4 (fp16, bf16 and fp8 are `include/common/float_formats.h`); `onnxOpsetForDtype()` / `onnxMinOrtApiForOpset()`; `onnxQuantScaleFor()` |
 | `onnx_probe.{h,cpp}` | `onnxProbeGemmCache()` -- the 32³ probe: per variant, which quantization scheme fuses and which live shapes build; `onnxPrefersRank4Reduce()`, `onnxGemmReduceView()`; the streaming-width probe (`onnxStreamDtype()`, `onnxStreamBps()`, `onnxFp32Narrowed()`); the fold record (`onnxGemmFolded()`); `onnxEpViable()` |
 | `gemm_setup.{h,cpp}` | The variant table (`onnxgemm::Variant`), quantization schemes (`schemesFor()`), operand generator and resident-session builder shared by `gemm.cpp` and `onnx_probe.cpp`; `liveShapesFor()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`).  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1, nvfp4 and fp4/int4/int8 weight-only in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions, the faster reported (`kIntVariants` says why) |
-| `conv.cpp` | `runConv` (`--convolution`) -- fp32/fp16 × 3×3 at stride 2 / 1×1 / depthwise 3×3 (`kShapes` says why stride 2, and why no bf16), swept over feature-map size |
-| `activation.cpp` | `runActivation` (`--activation`) -- SiLU, softmax and LayerNorm in GB/s at `tensor-bandwidth`'s three working sets, each net of a reference graph measured once per size |
-| `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) -- GEMV against a resident weight at three sizes and up, net of the dispatch floor |
+| `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`), one row per arithmetic type.  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1 and nvfp4 in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions, the faster reported (`kIntVariants` says why).  The weight-only formats are probed and have no row (`gemm_setup.h`) |
+| `conv.cpp` | `runConv` (`--convolution`) -- one row per type, fp32 and fp16: the 3×3 at stride 2 races the 1×1 (`kShapes` says why stride 2, and why no bf16), swept over feature-map size |
+| `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) -- `read`: a GEMV against a resident weight on `ml_stream.h`'s plateau ladder, fp16 and fp32 × MatMul and 1x1 convolution raced (fp32 dropped where `onnxFp32Narrowed()` says it is held at half width) |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) -- h2d swept, round trip, d2h |
-| `numeric_error.cpp` | `runNumericError` (`--numeric-error`) -- relative RMS error per dtype vs an fp32 CPU-EP reference, in ppm, one row per gemm row but `nvfp4`; the answer checks behind every rate row (`OnnxPeak::answerCheck` / `wrongAnswer`, per provider and gemm label, plus `fp32_conv1x1` / `fp16_conv1x1` for the convolution rows) |
-| `block.cpp` | `runBlock` (`--transformer-block`) -- one fixed decoder block at each precision a model ships in (`kVariants`): `transformer-block.prefill`, `transformer-block.decode`, `transformer-block.latency`; `variantFence` |
-| `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) -- per-submission overhead and session-creation cost |
+| `numeric_error.cpp` | `runNumericError` (`--numeric-error`) -- relative RMS error per format vs an fp32 CPU-EP reference, in ppm: one row per gemm row but `nvfp4`, `int8_qdq` reading the spelling gemm's race won, and one per block weight format (`int8_weight`, `int4_weight`); the answer checks behind every rate row (`OnnxPeak::answerCheck` / `wrongAnswer`, per provider and label, plus `fp32_conv1x1` / `fp16_conv1x1` for the convolution rows) |
+| `block.cpp` | `runBlock` (`--transformer-block`) -- one fixed decoder block at each precision a model ships in (`kVariants`), one row per format: `transformer-block.prefill` at 512 tokens, `transformer-block.decode` at 2048 of context; `variantFence` |
+| `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) -- `roundtrip`: a trivial `Mul` raced against a small matmul at the stream probe's width |
 
 ## Identity and description
 
@@ -345,65 +343,58 @@ and accuracy rows' supported sets stay symmetric.
   square ladder fell more than 10% under its best at a wider rung
   (`kTallCliffShare`) then tries tall rungs -- half its best width fed four
   times the rows, doubling while they gain.
-- **The block** predicts a GPU prompt from the precision's own points; a
-  first prompt past 64 tokens borrows the last precision's rate only with
+- **The block** on a GPU predicts a format's 512-token prompt from a
+  64-token scout, never a row, unless another format's rate leaves
   `kBorrowedRateMargin` of room under the cap (`firstPromptRate`).
-- **`tensor-bandwidth`** always runs its three base rungs, then climbs while
-  the rate is still falling; rungs are named for their working set.
-- **`activation`** publishes every rung at `tensor-bandwidth`'s three
-  working sets and picks none, so `silu 32mb` divides by `32mb`.  Each rung is
-  net of a reference graph, and the operation must account for
-  `kMinOpShare` of the work net of the submission charge.
 - **`transfer-bandwidth`**: `h2d` reports its largest size, and counts as a
   copy only where the time grew with the tensor; `roundtrip` is one
   measurement at the smallest size, and `d2h` the round trip less a third
   graph that does everything but ship the result home.  Tensors are
   `[rows, kOnnxTransferCols]`, never flat, and a graph that only needs a
   small output gathers one element rather than reducing.
-- **The streaming width is measured** (`onnxStreamDtype()`): activation,
-  resident bandwidth and the dispatch matmul take whichever of fp16 and fp32
-  the provider streams faster, and `onnxFp32Narrowed()` says when fp32 is
-  held at half width.
+- **The streaming width is measured** (`onnxStreamDtype()`): the dispatch
+  matmul takes whichever of fp16 and fp32 the provider streams faster, and
+  tries the other where that one is refused; `onnxFp32Narrowed()` says when
+  fp32 is held at half width, which the memory test and the block's fp32
+  decode read.  The memory test races the two widths itself.
 - **`numeric-error` is fixed at 1024**: accumulation depth is part of
   what its error means.
 
 ## Rate and accuracy
 
 `gemm` and `numeric-error` are a pair: every gemm row but `nvfp4`
-has an accuracy row of its label (`gemmDims()` gives it the gemm row's dims).
+has an accuracy row of its label (`gemmDims()` gives it the gemm row's dims),
+and so does each weight-only format the block reports, whose verdict the
+probe holds.
 The reference is the CPU provider's fp32 matmul of the provider's operands,
 widened -- `widen()` must know every dtype the rows use, and returns empty
 for any other.  When gemm's ladder proves a provider folded a label, the
 accuracy row is suppressed with it (`onnxGemmFolded()`); a wrong answer
 files both as `Error`s.  Each answer check costs a 1024-cube session, up to
-fourteen per provider, whether or not `--numeric-error` runs.  `nvfp4` has a
+thirteen per provider, whether or not `--numeric-error` runs.  `nvfp4` has a
 check and no row (`NOTES.md`): its check reads the rate graph's whole
 product.
 
 ## The transformer block
 
 `block.cpp`'s `kVariants` are the precisions models ship in: W16A16 in fp16
-and bf16, W4A16 and W8A16 weight-only, W8A8 in int8 and float8, fp32 as a
-control, and an int8 KV cache.  Only the seven projection matmuls change;
+and bf16, W4A16 and W8A16 weight-only, W8A8 in int8 and float8, and fp32 as
+a control.  Only the seven projection matmuls change;
 attention, softmax, SwiGLU and the cache stay at the arithmetic width, so
 what separates two rows is the projection format.  The one exception is
 measured: the `int8_qdq` prompt also runs its float parts in fp32 and
 reports whichever width the provider takes faster.  A row's id is its
-format's word, as `gemm`'s, and then its point (`int4_weight s512`), so a
-block reading divides by a gemm reading.  Three graph forms, in
-`onnxBlockModel()`'s `projection` lambda: plain MatMul, blocked weight-only
-dequantize, canonical QDQ.
+format's word, as `gemm`'s (`int4_weight`), so a block reading divides by a
+gemm reading.  Three graph forms, in `onnxBlockModel()`'s `projection`
+lambda: plain MatMul, blocked weight-only dequantize, canonical QDQ.
 
-| scope | unit | rows |
+| scope | unit | point |
 |---|---|---|
-| `transformer-block.prefill` | flops (`ops` for `int8_qdq`) | `s64`, `s512`, `s2048` |
-| `transformer-block.decode` | bps | `kv2048` |
-| `transformer-block.latency` | s | `prefill s512`, `decode kv512`, `decode kv2048`, `decode kv8192` |
+| `transformer-block.prefill` | flops (`ops` for `int8_qdq`) | a 512-token prompt |
+| `transformer-block.decode` | bps | one token at 2048 of context |
 
-A scope carries one unit, and a ladder's headline rung gets no scope of its
-own.  Only `fp16` and `int4_weight` sweep the prompt ladder (`int8_kv`
-sweeps context); every other variant takes the headline rung, because each
-point is a session.  Constant folding is off for every variant.  Memory is
+A scope carries one unit.  The fusion probe and the GPU scout run at 64
+tokens and are never rows.  Constant folding is off for every variant.  Memory is
 gated per variant.  The decode rows count declared bytes, and a row that
 declares half again as many as `fp16`'s in about the same time says one of
 the two is not moving what it declares; where the stream probe proved fp32
@@ -440,13 +431,13 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
 - **`onnxgemm::Variant::dims`** (`gemm_setup.cpp`) is each GEMM row's
   format: `dtype` (the activations'), `weights` where they are narrower,
   and `quant` -- `qdq` for every row quantized in and out (int8, both
-  float8s, fp4), `block` for the weight-only rows (blocks of 32).  NVFP4 is
-  the dtype `nvfp4`: its block scales are the type's own.  The `int8_qdq`
-  and `int8_qdq_conv1x1` variants are one measurement spelled two ways,
-  `form: matmul` and `form: conv1x1`: GEMM races them for one `int8_qdq`
-  reading whose form is the winner's, and numeric-error, which checks
-  each, names them (`int8_qdq matmul`, `int8_qdq conv1x1`).  A rate adds `problem_size`, the layer
-  width it peaked at.
+  float8s, fp4), `block` for the weight-only formats (blocks of 32).  NVFP4
+  is the dtype `nvfp4`: its block scales are the type's own.  The
+  `int8_qdq` and `int8_qdq_conv1x1` variants are one measurement spelled two
+  ways, `form: matmul` and `form: conv1x1`: GEMM races them for one
+  `int8_qdq` reading whose form is the winner's, and numeric-error reads
+  that winner's answer in one `int8_qdq` row of the same form.  A rate adds
+  `problem_size`, the layer width it peaked at.
 - **The numeric-error row of a label carries its GEMM row's dims**
   (`gemmDims()` in `numeric_error.cpp`), so a reader pairs the two on
   coordinates, not on the label.
@@ -455,20 +446,21 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   says so in its description, and `acc` is never authored: a provider picks
   its accumulator, and the numeric-error row shows which (about 200 ppm for
   fp16 is an fp32 running sum, ten times that an fp16 one).
-- **conv**: `dtype` and `layer`, which name the row.  The file's own
-  `DType` is the table row, so `xpupeak::DType` is qualified there.
-- **The block**: each `Variant::dims`, plus `phase`, `context` (the
-  prompt's tokens or the cache's) and `form: explicit` -- attention is
-  MatMul, Softmax and MatMul in every row (`pointDims()`).  `int8_kv` is
-  `{dtype: fp16, kv: int8}`.
-- **The rest**: activation `{op, working_set}`, tensor_bw `{working_set}`
-  (the rung's weight bytes, whichever width streams them), transfer
-  `direction`, dispatch `workload`, each of which names its rows.
+- **conv**: `dtype` and `form`, `conv3x3s2` or `conv1x1`, the shape that
+  won.  The file's own `DType` is the table row, so `xpupeak::DType` is
+  qualified there.
+- **The block**: each `Variant::dims`, plus `phase`, `context` (512, the
+  prompt's tokens, or 2048, the cache's) and `form: explicit` -- attention
+  is MatMul, Softmax and MatMul in every row (`pointDims()`).
+- **The rest**: memory `{op: read, form}` (the form names the width and the
+  operator, `fp16 matmul`), transfer `direction`, dispatch `{op: roundtrip,
+  form: trivial_op | small_matmul}`.
 - **`revision` is 2** for `gemm` (the sixteen-layer chain),
-  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` and
-  `transformer-block.latency` (the prompt through a seed), all since 3.0.1, and for
-  `transformer-block.decode` and `kernel-launch-latency` since 4.0.0 (the CPU
-  provider's caller on a core of its own, which moved the 3.0.1 ones too);
+  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` (the
+  prompt through a seed), all since 3.0.1, for `transformer-block.decode`
+  and `kernel-launch-latency` since 4.0.0 (the CPU provider's caller on a
+  core of its own, which moved the 3.0.1 ones too), and for
+  `numeric-error` since 4.0.0 (fp16 and fp8 rounded to nearest even);
   1 elsewhere.  The rule is the GPU backends': 2 where a release after the
   test first shipped changed its method in a way that moved its numbers.
   The reason sits beside each line that sets it.
@@ -481,7 +473,8 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   another backend (`include/common/benchmark_enums.h`); a new one needs a
   flag row in `src/common/options.cpp` -- named for what it measures, never
   for ONNX.
-- Adding a dtype → its gemm variant (`gemm_setup.cpp`), its accuracy row
+- Adding a dtype → its gemm variant (`gemm_setup.cpp`; a weight-only one
+  is probed for the block and has no gemm row), its accuracy row
   and a `widen()` case (`numeric_error.cpp`), and its opset in
   `onnxOpsetForDtype()`.
 - Adding EP support → `kEpTable` (`onnx_peak.cpp`) **and** its registration in

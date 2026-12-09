@@ -142,7 +142,17 @@ Abbreviated; the values are illustrative.
       "backend": "ONNX", "name": "Apple CoreML (Neural Engine)", "type": "npu",
       "device_index": 0, "processor": "npu0", "link": "soc",
       "software": { "provider": "CoreMLExecutionProvider", "version": "1.31.0" },
-      "tests": [ "…" ]
+      "tests": [
+        {
+          "id": "global-memory-bandwidth", "title": "Global memory bandwidth",
+          "benchmark": "global-memory-bandwidth",
+          "category": "bandwidth", "shape": "heterogeneous", "axis": "operation",
+          "direction": "higher_is_better", "quantity": "bytes_per_second", "unit": "B/s",
+          "dims": {"op": "read", "form": "fp16 matmul"},
+          "description": "Main memory, read by a resident matrix-vector product: 54.8 GB/s over 128 MB to 512 MB.",
+          "metrics": [ { "id": "read", "value": 5.48e10 } ]
+        }
+      ]
     }
   ],
 
@@ -546,7 +556,7 @@ Every key has one fixed class:
   over them: a vector width, an ISA, a library, a race's winner.
 
 Where one word means both it is two keys: a GEMM's `problem_size` is variant,
-a bandwidth test's `working_set` identity. An identity key's default is what
+a transformer block's `context` identity. An identity key's default is what
 its absence means (`sparsity` dense, `scope` the whole device, `acc` the
 usual accumulator); a key without one is not applicable where absent, and
 keyed wherever present. A key a reader does not know is identity: it never
@@ -602,11 +612,10 @@ readings and by `--describe` as "Readings vary by …". The vocabulary in use:
 
 | | |
 |---|---|
-| what the instruction is fed | `data type` · `pixel format` · `convolution shape` |
+| what the instruction is fed | `data type` · `format` · `weight format` · `model format` · `pixel format` |
 | how much work is in flight | `vector width` · `chains in flight` · `threads` · `contention` |
-| where the data is | `cache level` · `memory level` · `weight size` · `direction` |
-| what is being done | `operation` · `operation and size` · `what is submitted` |
-| how much context | `prompt length` · `phase and context length` |
+| where the data is | `cache level` · `memory level` · `direction` |
+| what is being done | `operation` |
 
 It is optional, and left empty where no single noun covers the readings —
 kernel-launch latency measures a one-way cost and a full round trip, and an
@@ -650,7 +659,7 @@ reused, and a reader shows a value it does not know as written.
 
 A block-scaled format is a value of its own: an MX or NV block carries its
 scales, so `mxfp4` is not `fp4_e2m1` with a dim. A mixed format is described
-with dims — `weights`, `acc`, `kv`, `quant`, `sparsity` — never with a value
+with dims — `weights`, `acc`, `quant`, `sparsity` — never with a value
 of its own. The **usual accumulator** of a type is `fp64` for fp64, `fp32`
 for every other float, `int64` for the 64-bit integers and `int32` for the
 rest.
@@ -670,25 +679,21 @@ a 64-bit integer divide.
 | `dtype` | identity | a data type | the family's (below) | the type the operation computes on: its inputs' |
 | `weights` | identity | a data type | the reading's `dtype` | the stored weights' type, where it is not the activations' |
 | `acc` | identity | a data type | the family's rule (below) | the accumulator's type |
-| `quant` | identity | `none`, `qdq`, `lut`, `block`, `channel` | `none` | how quantized weights are scaled: quantize-dequantize pairs, a lookup table, a scale per block, a scale per output channel |
 | `sparsity` | identity | `dense`, `2:4` | `dense` | structured sparsity |
 | `scope` | identity | `core`, `device` | `device` | how much of the processor ran it: one thread on one core, or all of it |
 | `threads_per_core` | identity | a number | — | threads per core, where SMT is what is measured |
 | `level` | identity | `l1`, `l2`, `l3`, `slc`, `dram` | — | where the data lived |
 | `pattern` | identity | `random`, `linear`, `page_stride`, `predictable` | `random` | the access pattern; `page_stride` puts every read on another page, `predictable` is a branch the CPU guesses right |
 | `in_flight` | identity | a number | `1` | independent accesses in flight at once |
-| `op` | identity | `read`, `write`, `copy`, `triad`, `fdiv`, `fsqrt`, `silu`, `softmax`, `layernorm`, `dispatch`, `roundtrip`, `mispredict` | — | the operation |
+| `op` | identity | `read`, `write`, `copy`, `triad`, `fdiv`, `fsqrt`, `dispatch`, `roundtrip`, `mispredict` | — | the operation |
 | `direction` | identity | `h2d`, `d2h`, `roundtrip` | — | which way the data moved between the host and the device |
 | `memory` | identity | `pinned`, `pageable` | — | the host memory a transfer used |
-| `working_set` | identity | bytes | — | bytes the reading's data occupies |
-| `layer` | identity | `conv3x3s2`, `conv1x1`, `depthwise3x3` | — | a convolution layer's shape |
 | `pixel_format` | identity | `rgba32f`, `rgba16f`, `rgba8`, `r32f` | — | an image's texel format |
 | `phase` | identity | `prefill`, `decode` | — | a transformer block's phase |
 | `context` | identity | tokens | — | a prefill's sequence length, a decode's KV-cache length |
 | `contention` | identity | `none`, `all` | `none` | whether every other thread competed for the same data |
-| `workload` | identity | `trivial_op`, `small_matmul`, `model_create` | — | what a dispatch-latency reading submits; `model_create` is making a trivial model runnable from its bytes, its compile included, whatever the runtime calls the result (Core ML's model, ONNX Runtime's session, LiteRT's compiled model) |
-| `kv` | identity | a data type | the reading's `dtype` | a transformer block's KV-cache type |
 | `bound` | identity | `throughput`, `latency` | `throughput` | what limits a compute kernel: enough independent chains to fill every pipe, as in every compute peak, or one chain whose every operation waits on the one before |
+| `quant` | variant | `none`, `qdq`, `lut`, `block`, `channel` | — | how quantized weights are scaled: quantize-dequantize pairs, a lookup table, a scale per block, a scale per output channel. Variant, so a format's readings compare across runtimes that scale it differently, and the best is taken over them |
 | `width` | variant | a number | — | vector width, in elements |
 | `chains` | variant | a number | — | independent dependency chains in flight |
 | `isa` | variant | `scalar`, `sse2`, `ssse3`, `sse4_2`, `avx`, `avx2`, `avx512`, `avx10`, `amx`, `neon`, `sve`, `sve2`, `sme`, `sme2` | — | the instruction set a CPU kernel was written in |
@@ -707,15 +712,17 @@ OpenCL's integer-compute `x8` → `{width: 8}` on an int32 test;
 `{dtype: fp8_e4m3, sparsity: "2:4"}`; `nvfp4` → `{dtype: nvfp4}`;
 `int8_weight` → `{dtype: fp16, weights: int8, quant: block}` (ONNX's
 blocks of 32; Core ML's is `quant: channel`, and LiteRT's, dynamic-range
-quantization, `{dtype: fp32, weights: int8, quant: channel}`); `int4_lut` →
-`{dtype: fp16, weights: int4, quant: lut}`; `int8_qdq` → `{dtype: int8,
+quantization, `{dtype: fp32, weights: int8, quant: channel}`); Core ML's
+lookup-table weights → `int4_weight` `{dtype: fp16, weights: int4, quant:
+lut}`, the same key as its blocked int4; `int8_qdq` → `{dtype: int8,
 quant: qdq}`; `int16x8` → `{dtype: int16, weights: int8, quant: qdq}`;
 the LiteRT GPU's `fp16 acc_fp16` → `{dtype: fp16, acc: fp16}`, against its
-`fp16` with the usual fp32 accumulator; `int8_qdq conv1x1` → `{dtype: int8,
-quant: qdq, form: conv1x1}`; `int8_kv` →
-`{dtype: fp16, kv: int8}`; `ST` → `{scope: core}`; `fp64 fdiv MT` →
-`{dtype: fp64, op: fdiv}`; `DRAM x8` → `{level: dram, in_flight: 8}`;
-`fp16 decode kv2048` → `{dtype: fp16, phase: decode, context: 2048}`.
+`fp16` with the usual fp32 accumulator; an ML convolution's `fp16`, won by
+the 1×1 shape → `{dtype: fp16, form: conv1x1}`; `ST` → `{scope: core}`;
+`fp64 fdiv MT` → `{dtype: fp64, op: fdiv}`; `DRAM x8` → `{level: dram,
+in_flight: 8}`; the decode test's `fp16` → `{dtype: fp16, phase: decode,
+context: 2048}`; an ML runtime's launch latency `roundtrip` → `{op:
+roundtrip, form: trivial_op}`.
 
 ### Families
 
@@ -760,8 +767,6 @@ accumulator — except where the table says otherwise.
 | `local-memory-bandwidth` | Local memory bandwidth | bandwidth | memory | — | — |
 | `image-memory-bandwidth` | Image memory bandwidth | bandwidth | memory | — | — |
 | `transfer-bandwidth` | Transfer bandwidth | bandwidth | memory | — | — |
-| `tensor-bandwidth` | Tensor bandwidth | bandwidth | graph | — | usual |
-| `activation` | Activation throughput | bandwidth | graph | — | usual |
 | `cache-bandwidth` | Cache bandwidth | bandwidth | memory | — | — |
 | `texture-sample` | Texture sample rate | bandwidth | memory | — | — |
 | `kernel-launch-latency` | Kernel launch latency | latency | latency | — | — |
@@ -778,8 +783,10 @@ once 4.0.0 ships.
 **Facets.** Where one device has two tests of one family that measure
 different quantities, a facet sets them apart, after a dot in the id and
 after a comma in the title. The transformer block is the one family with
-facets: `transformer-block.prefill` (FLOPS and OPS), `.decode` (B/s) and
-`.latency` (s) — "Transformer block, prefill", "…, decode", "…, latency".
+facets: `transformer-block.prefill` (FLOPS and OPS) and `.decode` (B/s) —
+"Transformer block, prefill" and "…, decode". A prefill pass and a decode
+token are fixed work, which the test's description states, so a presenter
+that wants a duration divides.
 Two tests of one family that measure the same quantity through two
 mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 
@@ -1217,8 +1224,8 @@ shares. For each reading that has a `value`:
 5. **Identity dims**: each effective dim whose key is identity — by *Dim
    keys*, or for a key the reader does not know by the file's `dim_keys`,
    and identity where that is silent — except where the value is the key's
-   default for this family and data type. Variant dims (`width`, `chains`,
-   `isa`, `simd_bits`, `impl`, `form`, `tile`, `problem_size`) never count:
+   default for this family and data type. Variant dims (`quant`, `width`,
+   `chains`, `isa`, `simd_bits`, `impl`, `form`, `tile`, `problem_size`) never count:
    the best is taken over them.
 6. **Text**: a string as written, a whole number in decimal (`2048`, also
    where the file says `2048.0`).
@@ -1227,9 +1234,9 @@ shares. For each reading that has a `value`:
 
 Each key's default is in the *Dim keys* table: `dtype` is the family's own
 data type, for a family of one; `acc` follows the family's rule; `weights`
-and `kv` are the reading's data type; the others that have one are a fixed
+is the reading's data type; the others that have one are a fixed
 word or number (`sparsity: dense`, `scope: device`, `in_flight: 1`). A key
-with no default — `level`, `op`, `direction`, `working_set`, … — counts
+with no default — `level`, `op`, `direction`, `context`, … — counts
 wherever it is present. A family or a
 data type the reader does not know gives what it can: no `dtype` default; for
 `acc`, the usual accumulator of a known data type, and no default for an
@@ -1259,10 +1266,13 @@ identity. The defaults matter only for a file edited by hand.
 - The CPU's `memory-latency`, a pointer chase on one core whose test has
   `{scope: core}`: `DRAM x8` `{level: dram, in_flight: 8}` is
   `memory-latency|seconds|in_flight=8|level=dram|scope=core`.
-- `int8_qdq`, in OPS, `{dtype: int8, quant: qdq}`:
-  `gemm|ops|dtype=int8|quant=qdq`.
-- The decode test's `fp16 kv2048` `{dtype: fp16, phase: decode, context: 2048}`:
+- `int8_qdq`, in OPS, `{dtype: int8, quant: qdq}`: `gemm|ops|dtype=int8` —
+  the key of a native int8 gemm, which is the same arithmetic.
+- The decode test's `fp16` `{dtype: fp16, phase: decode, context: 2048}`:
   `transformer-block|bytes_per_second|context=2048|dtype=fp16|phase=decode`.
+- An ML runtime's main-memory reading `read` `{op: read, form: fp16
+  matmul}`: `global-memory-bandwidth|bytes_per_second|op=read`, the key of
+  the CPU's and a GPU backend's `read`.
 
 Two readings with one key measured the same thing, whatever backend, device
 or run they come from — unless they are readings of one backend's test at
@@ -1439,7 +1449,9 @@ backend and the reading it came from: a raw measurement, never a score. The
 catalog the app ships holds the flagship numbers its results summary shows
 for every processor: `peak-float` (`flops`, any family and dims, so a 2:4
 sparse NVFP4 reading counts), `peak-integer` (`ops`) and
-`peak-memory-bandwidth` (`global-memory-bandwidth`).
+`peak-memory-bandwidth` (`global-memory-bandwidth`, whose readings include
+the ML runtimes' main-memory `read` rows: an NPU's memory bandwidth is
+the one its runtime reaches).
 
 ## Compatibility
 
@@ -1619,6 +1631,7 @@ XpuPeak.
 | `inventory`: each backend's devices under platforms, with the listing's own fields (`arch`, `api`, `compute_units`, `fp16`, …) and a backend `info` line | each backend's devices flat, as a run's device without its tests; `warnings` |
 | device `type`: `gpu`, `cpu`, `accelerator`, `unknown` | `npu` too |
 | — | on tests `benchmark`, `dims`, `revision`; on readings `dims` |
-| a test's `id` and `title` typed by each backend: 80 ids for 40 families, an implementation's (`cublas_gemm`, `coopmat`) or the backend's (`onnx_gemm`) in many, and up to ten titles for one family | the family's name and title, with the mechanism in `variant` (`gemm@cuBLASLt`, `matrix-compute@cooperative matrix`) and the transformer block's three tests told apart by a facet (`transformer-block.decode`); a test's `category` is its family's |
+| a test's `id` and `title` typed by each backend: 80 ids for 40 families, an implementation's (`cublas_gemm`, `coopmat`) or the backend's (`onnx_gemm`) in many, and up to ten titles for one family | the family's name and title, with the mechanism in `variant` (`gemm@cuBLASLt`, `matrix-compute@cooperative matrix`) and the transformer block's two tests told apart by a facet (`transformer-block.decode`); a test's `category` is its family's |
+| the ML runtimes' tests: size and context ladders as rows, every weight format in GEMM, one row per attention form, tensor bandwidth, activation throughput, the block's latency rows, model compile time | one row per peak: GEMM and convolution per arithmetic type, the block at a 512-token prompt and a 2048-token context per format, spellings of the same work raced and the winner named in `form`; main memory as `global-memory-bandwidth`; one `roundtrip` launch latency; transfer bandwidth through the runtime |
 | — | `ext` on the contract objects |
 | — | the checkpoint's `evidence_key` |

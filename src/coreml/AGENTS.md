@@ -29,7 +29,7 @@ measured, sit in comments beside the code.
 - Looking for the measurement shape every test follows? → `coreml_bench.h`
 - Looking for the matmul ladder? → `gemm.cpp`; the accuracy rows? → `numeric_error.cpp`
 - Looking for the transformer block (prefill / decode)? → `block.cpp`
-- Looking for why the dispatch, transfer and resident-bandwidth tests are shaped unlike the ONNX ones? → *The planner shapes three tests* below, and each file's header
+- Looking for why the dispatch, transfer and memory-bandwidth tests are shaped unlike the ONNX ones? → *The planner shapes three tests* below, and each file's header
 - Looking for the fault Core ML crashes on, and its fence? → `NOTES.md` § Core ML backend
 
 ## Key Files
@@ -42,14 +42,13 @@ measured, sit in comments beside the code.
 | `coreml_internal.h` | ObjC helpers shared by the `.mm` files (`coremlKindOf`, `coremlConfigurationFor`); never included from a `.cpp` |
 | `coreml_model.{h,cpp}` | `CoremlProgram` — emits `Model.proto` wrapping a `MILSpec.Program` plus the MIL storage-format weight blob; the weight formats (`CoremlWeight`), the projection recipe, `coremlWeightDims()`, and every model recipe (`coremlMatMulChainModel`, `coremlBlockModel`, …); `coremlFloatScalar()` (the formats themselves are `include/common/float_formats.h`) |
 | `coreml_bench.h` | `coremlMeasure()` (warmup / probe / timed), `coremlBindScalar()`, `coremlOffDeviceReason()`, `coremlNonFiniteReason()`, `CoremlLayoutRace`, `coremlHeldBytes()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per weight format over a doubling width ladder; fp16, fp32, bf16, int8_weight, int4_weight, int4_lut, fp8_weight in flops, int8_qdq in ops |
-| `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error per format vs a double-precision host reference (Accelerate `cblas_dgemm`), in ppm; the answer checks behind every rate row (`CoreMLPeak::answerCheck` / `wrongAnswer`) |
-| `conv.cpp` | `runConv` (`--convolution`) — 3×3 at stride 2 / 1×1 / depthwise 3×3 at 256 channels, fp16 and fp32, swept over feature-map size |
-| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block: `transformer-block.prefill` (flops, `ops` for int8_qdq), `transformer-block.decode` (bps), `transformer-block.latency` (s); `decodeFence` |
-| `activation.cpp` | `runActivation` (`--activation`) — SiLU / softmax / layer norm as GB/s at 8/32/128 MB, net of a reference graph |
-| `tensor_bandwidth.cpp` | `runTensorBandwidth` (`--tensor-bandwidth`) — GEMV against a resident fp16 weight, 8 MB to 2 GB, net of the dispatch floor |
+| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type over a doubling width ladder; fp16, fp32, bf16 in flops, int8_qdq in ops |
+| `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error vs a double-precision host reference (Accelerate `cblas_dgemm`), in ppm: one row per gemm type and per block weight format (`int8_weight`, `int4_weight`, its blocked and table forms raced); the answer checks behind every rate row (`CoreMLPeak::answerCheck` / `wrongAnswer`) |
+| `conv.cpp` | `runConv` (`--convolution`) — one row per type (fp16, fp32): the 3×3 at stride 2 races the 1×1 at 256 channels, swept over feature-map size |
+| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens (flops, `ops` for int8_qdq), `transformer-block.decode` at 2048 of context (bps); fp16's attention and int4's two encodings raced as spellings; `decodeFence` |
+| `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) — `read`: a GEMV against a resident fp16 weight on `ml_stream.h`'s plateau ladder, the two matmul layouts racing a 1x1 convolution |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / d2h / round trip as differences between three spellings of one matmul |
-| `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — the smallest work the planner sends to the unit, and model creation |
+| `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — `roundtrip`: the smallest multiply and the smallest matmul the planner sends to the unit, raced |
 
 ## Identity and description
 
@@ -112,7 +111,9 @@ double-precision host reference built from the exact scale-times-code values
 - **Each weight layout is checked on its own**, since a layout can change the
   kernel: the check builds and times both, the accuracy row reads the faster
   of those that answer right, and a wrong layout leaves the gemm and block
-  races.  The block's `fp16_explicit` and `int8_kv` ask fp16's answer.
+  races.  `int4_weight`'s accuracy row races its blocked form against its
+  table (`FormRace::pick` on the read layouts' timing) and names the winner
+  in `quant`.
 - **The convolution rows' product is `coremlPlainConv1x1Model`.**
 - **A check that could not be measured** includes a format the OS lacks and
   a session sent to another unit.
@@ -146,16 +147,14 @@ Core ML's planner keeps small work on the CPU whatever unit was asked for,
 so the ONNX shapes of these tests would measure the CPU under the Neural
 Engine's name.  Each file's header has the design:
 
-- **`kernel-launch-latency`** climbs a ladder of sizes per row and reports
-  the smallest the planner sends to the unit; `model_create` is salted so the
-  compile cache cannot answer.
+- **`kernel-launch-latency`** climbs a ladder of sizes per workload to the
+  smallest the planner sends to the unit, and races the two workloads'
+  results; the trivial graph is salted so the compile cache cannot answer.
 - **`transfer-bandwidth`** builds one matmul three ways -- input resident,
   input handed in, whole result handed back -- and reports the differences.
-- **`tensor-bandwidth`** tries each of its base rungs even after an earlier
-  one was refused.
-
-`activation` is a difference too, guarded against session-to-session
-variance and fusion (`activation.cpp`).
+- **`global-memory-bandwidth`** climbs past a planner refusal at its first
+  rungs (`ml_stream.h`'s refusal climb): the GPU's planner takes a matmul
+  at 256 MB that it kept on the CPU at 64 and 128.
 
 ## Weight formats
 
@@ -170,25 +169,27 @@ the narrow rows report flops and only `int8_qdq` reports ops.
 | `fp16` / `fp32` | plain | — | spec 8 |
 | `bf16` | bfloat16 constant | none exists | attempted; no operation takes it |
 | `int8_weight` | int8, one fp scale per output column | `constexpr_affine_dequantize` | spec 8 |
-| `int4_weight` | int4, one fp scale per 32 along K | `constexpr_blockwise_shift_scale` | spec 9 (macOS 15 / iOS 18) |
-| `int4_lut` | 4-bit indices into one 16-entry table | `constexpr_lut_to_dense` | spec 9 |
-| `fp8_weight` | float8 E4M3, block scales | `constexpr_blockwise_shift_scale` | spec 10; the parser raises on it |
+| `int4_weight`, `quant: block` | int4, one fp scale per 32 along K | `constexpr_blockwise_shift_scale` | spec 9 (macOS 15 / iOS 18) |
+| `int4_weight`, `quant: lut` | 4-bit indices into one 16-entry table | `constexpr_lut_to_dense` | spec 9 |
 | `int8_qdq` | int8 weights, int8 activations | `quantize` / `dequantize` + affine weights | spec 8 |
 
-`int4_weight` and `int4_lut` store the same sixteen levels, so the two rows
-differ only in how the levels are found.  `bf16` and `fp8_weight` are
-attempted so the refusal is Core ML's own sentence; Core ML's parser raises
-an Objective-C exception on fp8, which is why the compile is synchronous and
-inside `@try` (`coreml_session.mm`).
+The two `int4_weight` encodings store the same sixteen levels and differ
+only in how a level is found, so they are spellings of one format: every
+test that reports it races them, and `quant` names the winner (the Neural
+Engine takes only the table).  `bf16` is attempted so the refusal is Core
+ML's own sentence.  The compile is synchronous and inside `@try`
+(`coreml_session.mm`), since Core ML's parser raises an Objective-C
+exception on a model it cannot read.
 
-The block's attention is Core ML's fused `scaled_dot_product_attention`
-where the OS has it (spec 9), as a converted model carries; `fp16_explicit`
-spells it out over a key cache stored already transposed, the ONNX
-backend's form (`coreml_model.cpp` says why the layout matters).  `block.cpp`
-probes each variant at the first point it reports, and a point the planner
-declined for its size stands as that point's row.  macOS 27 crashes
-compiling the decode form for the GPU and CPU units: `decodeFence`, and
-`NOTES.md` § Core ML backend.
+The block's fp16 attention has two spellings, raced: Core ML's fused
+`scaled_dot_product_attention` where the OS has it (spec 9), as a
+converted model carries, and the explicit form over a key cache stored
+already transposed, the ONNX backend's (`coreml_model.cpp` says why the
+layout matters); the other formats use the fused op.  A spelling the
+prompt refused is not asked at decode, and a point the planner declined
+for its size stands as that point's row.  macOS 27 crashes compiling the
+decode form for the GPU and CPU units: `decodeFence`, and `NOTES.md` §
+Core ML backend.
 
 ## Reading dims
 
@@ -197,32 +198,30 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
 - **`coremlWeightDims()`** (`coreml_model.cpp`, beside
   `coremlWeightLabel()`) is every weight format's dims, so gemm, numeric
   error and the block cannot drift apart: `int8_weight` is `{dtype: fp16,
-  weights: int8, quant: channel}`, `int4_weight` `{fp16, int4, block}`,
-  `int4_lut` `{fp16, int4, lut}` (so the two int4 rows differ in `quant`
-  alone), `fp8_weight` `{fp16, fp8_e4m3, block}`, `int8_qdq` `{dtype: int8,
-  quant: qdq}`.
+  weights: int8, quant: channel}`, `int4_weight` `{fp16, int4, block}` or
+  `{fp16, int4, lut}` (`quant` is variant, so the two encodings share a
+  key), `int8_qdq` `{dtype: int8, quant: qdq}`.
 - **`acc` is never authored**: nothing here lets a unit accumulate in fp16
   (`coremlConfigurationFor()` leaves `allowLowPrecisionAccumulationOnGPU`
   off), and the numeric-error row shows what each unit did.
 - **gemm** adds `problem_size`, the layer width it peaked at; the layout
   race's winner stays in the description.
-- **conv**: `dtype` and `layer`, which name the row (the file's own
-  `DType` is the table row: qualify `xpupeak::DType`).
-- **The block**: the format's dims, `kv: int8` for `int8_kv`, `phase`,
-  `context` (the prompt's tokens or the cache's) and `form` -- `sdpa` where
-  the OS has the fused op and the row does not spell attention out,
-  `explicit` otherwise (`pointDims`).  `fp16` and `fp16_explicit` name
-  their form (`fp16 s512 sdpa`, `fp16 s512 explicit`); below spec 9 both
-  are `explicit`, and their dims and ids are equal.
-- **The rest**: activation `{op, working_set}`, tensor_bw `{working_set}`,
-  transfer `direction`, dispatch `workload` -- `model_create` for the
-  creation row, as in ONNX and LiteRT, and `small_matmul` with the
-  `problem_size` the planner first sent the unit.
-- **`revision` is 2** for `gemm` (the sixteen-layer chain),
-  `convolution` (the 3x3 at stride 2), `transformer-block.prefill` and
-  `transformer-block.latency` (the prompt through a seed), and
-  `transformer-block.decode` and `numeric-error` (the layout race), all
-  since 3.0.1; 1 elsewhere, with the reason beside each line.
+- **conv**: `dtype`, and `form` -- `conv3x3s2` or `conv1x1`, the shape that
+  won (the file's own `DType` is the table row: qualify `xpupeak::DType`).
+- **The block**: the format's dims, `phase`, `context` (512, the prompt's
+  tokens, or 2048, the cache's) and `form` -- `sdpa` for the fused op,
+  `explicit` where attention is spelled out (`pointDims`); the row id is the
+  format's word alone, and the winning layout and spelling are in the
+  description.
+- **The rest**: memory `{op: read, form}` (the form names the width, the
+  operator and the layout, `fp16 matmul [out, in]`), transfer `direction`,
+  dispatch `{op: roundtrip, form: trivial_op | small_matmul}`, with the
+  `problem_size` the planner first sent the unit when the matmul won.
+- **`revision`**: 3 for `gemm` and `numeric-error` (subnormals kept, 4.0.0;
+  2 was the chain and the layout race, 3.0.1), 2 for `convolution` (the 3x3
+  at stride 2), `transformer-block.prefill` (the prompt through a seed) and
+  `transformer-block.decode` (the layout race), 1 elsewhere, with the
+  reason beside each line.
 
 ## When You Change This Directory
 
@@ -235,8 +234,8 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
 - Adding a weight format → `CoremlWeight` + `coremlEmitWeight` (+ its
   `dequantized` values, which the accuracy reference depends on),
   `coremlWeightBytes`, `coremlSpecForWeight`, `coremlWeightLabel`,
-  `coremlWeightDims`, and a variant row in `gemm.cpp`, `numeric_error.cpp`
-  and `block.cpp` so the three tables stay in step.
+  `coremlWeightDims`, and a variant row in `numeric_error.cpp` and, for an
+  arithmetic type, `gemm.cpp`, or, for a stored width, `block.cpp`.
 - Adding a model that multiplies by weight matrices → race their layouts
   (`CoremlLayoutRace`) rather than picking one.
 - Adding an ObjC helper → declare in `coreml_internal.h`; keep
