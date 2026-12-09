@@ -435,12 +435,17 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // (xpupeak::MlBuild, mlPredictCreateUs); the first size is a first
         // build.
         xpupeak::MlBuild build({"convolution", row + " " + v.form,
-                                std::to_string(sp) + "x" + std::to_string(sp)},
+                                std::to_string(sp) + "x" + std::to_string(sp),
+                                xpupeak::mlConvSize(dt.label, (double)kChannels, (double)sp,
+                                                    (double)v.kernel, (double)v.stride)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
                                                               /*confirming=*/ln.strikes > 0,
                                                               kOnnxMaxCreateUs));
         if (build.refused())
         {
+          // Before any size, the refusal is all this shape has to say.
+          if (ln.rungs == 0)
+            ln.fail(build.reason(), build.status());
           race.drop(second);
           continue;
         }

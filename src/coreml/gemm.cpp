@@ -248,8 +248,12 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       std::string err;
       xpupeak::MlBuild build({"gemm", label,
                               std::to_string(kScoutDim) + "-wide x" + std::to_string(kChainLayers) + " " +
-                                  coremlLayoutName(t) + " scout"},
+                                  coremlLayoutName(t) + " scout",
+                              xpupeak::mlChainSize(std::string(label) + " " + coremlLayoutName(t), (double)kScoutDim,
+                                                   (double)kScoutDim, kChainLayers)},
                              xpupeak::MlBuildPlan::first(xpupeak::kMlMaxChainCreateUs));
+      if (build.refused())
+        err = build.reason();
       const CoremlProgram prog = coremlMatMulChainModel(spec, kScoutDim, kChainLayers, kSeedWidth, v.w, t);
       std::unique_ptr<CoremlSession> s;
       if (build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; }))
@@ -341,7 +345,8 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // doubling narrower or the same width, and with neither a first
         // build.
         xpupeak::MlBuild build(
-            {"gemm", label, std::to_string(D) + "-wide x" + std::to_string(kChainLayers) + " " + layout},
+            {"gemm", label, std::to_string(D) + "-wide x" + std::to_string(kChainLayers) + " " + layout,
+             xpupeak::mlChainSize(std::string(label) + " " + layout, (double)D, (double)D, kChainLayers)},
             ln.prevCreateUs > 0.0
                 ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0,
                                                  xpupeak::kMlMaxChainCreateUs)

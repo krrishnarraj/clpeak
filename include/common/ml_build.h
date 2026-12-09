@@ -23,6 +23,18 @@
 // (MlBuildHistory), which lives for one device's run and which later rules
 // read: what a build cost, what it was predicted at, whether it overran.
 //
+// One rule reads it inside the guard itself: an overrun is remembered
+// across formats and tests.  A build that states its graph's size
+// (MlGraphSize) is predicted at no less than the slowest overrun on this
+// device of a graph it covers -- the same arithmetic, and at least as large
+// in every measure -- whatever plan its call site made, so a first build
+// is refused unbuilt too.  QNN's HTP built a 2048-wide fp32 chain in 247 s
+// against a 240 s cap and then, the fp16 ladder having no build of its own
+// at that size, the fp16 chain of the same shapes in 308 s.  A graph
+// smaller in any measure is built as before, so a format keeps every size
+// below what overran, and an overrun informs nothing of another
+// arithmetic's.
+//
 // A build happens only inside MlBuild::run(): each backend's single session
 // constructor -- onnxCreateSession(), CoremlSession::create(),
 // LitertSession::create() -- asks mlBuildUnguarded() first and refuses to
@@ -32,6 +44,7 @@
 #include <common/ml_ladder.h>
 #include <common/run_document.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -77,15 +90,135 @@ private:
   double capUs_;
 };
 
+// How large a graph is, so that a build of one format or test can be set
+// against another's on the same device (the overrun rule above).  Three
+// measures, each in elements:
+//
+//   largest    the largest tensor, constant or computed
+//   constants  every constant together: weights, resident operands, a cache
+//   macs       the multiply-accumulates of its matmuls and convolutions
+//
+// Elements, not bytes: a runtime stores a float at a width of its own --
+// QNN's HTP keeps fp32 as fp16, the Neural Engine computes in fp16 -- so the
+// width a graph is written at says little of what its compiler handles;
+// its shapes do.  The arithmetic is the other half: every plain
+// float width is one ("float"), and every other format -- a quantized or
+// weight-only one -- only itself, since its compiler takes another path:
+// QNN built an int8 chain of 4096-wide layers in 42 s, where the fp16 one
+// of 2048-wide layers took 308 s.  So is every spelling a test races at the
+// same size -- a weight layout, a matmul written as 1x1 convolutions, an
+// attention form, a GPU pipeline, a transfer's direction -- which the call
+// site appends to the format's word: the Neural Engine builds a weight
+// stored [in, out] some ten times slower than [out, in], and an overrun of
+// one must not cost the other its reading.  A graph covers
+// another only in the same arithmetic and at least as large in all three, so
+// a graph of more work but smaller tensors, or more tensors but less work,
+// is never taken for the larger.  The helpers below are the shapes the three
+// backends share; a graph they do not describe states its measures itself,
+// or no size, and then the rule neither reads nor feeds it.
+struct MlGraphSize
+{
+  std::string arith;       // mlGraphArith(); empty: no size stated
+  double largest = 0.0;
+  double constants = 0.0;
+  double macs = 0.0;
+
+  bool known() const { return !arith.empty() && largest > 0.0; }
+  bool covers(const MlGraphSize &o) const
+  {
+    return known() && o.known() && arith == o.arith && largest >= o.largest &&
+           constants >= o.constants && macs >= o.macs;
+  }
+};
+
+// The arithmetic a format's word and a raced spelling name, for
+// MlGraphSize::arith: "fp16" is "float", "fp16 [in, out]" is "float [in,
+// out]", "int8_qdq_conv1x1" is itself.
+inline std::string mlGraphArith(const std::string &format)
+{
+  for (const char *f : {"fp32", "fp16", "bf16"})
+    if (format.compare(0, 4, f) == 0 && (format.size() == 4 || format[4] == ' '))
+      return "float" + format.substr(4);
+  return format;
+}
+
+// A chain of `layers` square `dim`-wide matmuls over `rows` of activations:
+// the gemm ladder's graph in all three (rows == dim), and ONNX Runtime's
+// tall rungs.  Its 64-wide seed is left out everywhere alike.
+inline MlGraphSize mlChainSize(const std::string &format, double rows, double dim, int layers)
+{
+  MlGraphSize g;
+  g.arith = mlGraphArith(format);
+  g.largest = std::max(rows * dim, dim * dim);
+  g.constants = layers * dim * dim;
+  g.macs = layers * rows * dim * dim;
+  return g;
+}
+
+// A `kernel`-square convolution at `stride` over a resident map of
+// `channels` x `spatial` x `spatial`, as many channels out as in.
+inline MlGraphSize mlConvSize(const std::string &format, double channels, double spatial, double kernel,
+                              double stride)
+{
+  MlGraphSize g;
+  g.arith = mlGraphArith(format);
+  const double map = channels * spatial * spatial;
+  const double filter = channels * channels * kernel * kernel;
+  const double out = channels * (spatial / stride) * (spatial / stride);
+  g.largest = std::max(map, std::max(filter, out));
+  g.constants = map + filter;
+  g.macs = filter * (spatial / stride) * (spatial / stride);
+  return g;
+}
+
+// One decoder layer of `width`, `heads` heads and an `ffn`-wide SwiGLU,
+// over `rows` of input attending to `keys` keys; `cached` keys of them are a
+// resident cache (decode), 0 when the keys are the rows' own (a prompt).
+inline MlGraphSize mlBlockSize(const std::string &format, double width, double heads, double ffn,
+                               double rows, double keys, double cached)
+{
+  MlGraphSize g;
+  g.arith = mlGraphArith(format);
+  const double weights = 4.0 * width * width + 3.0 * width * ffn;
+  g.largest = std::max(std::max(heads * rows * keys, width * ffn), std::max(rows * ffn, keys * width));
+  g.constants = weights + 2.0 * cached * width;
+  g.macs = rows * weights + 2.0 * rows * keys * width;
+  return g;
+}
+
+// A resident weight of `elems` read once: the main-memory probe, a
+// matrix-vector product or its 1x1 convolution.
+inline MlGraphSize mlStreamSize(const std::string &format, double elems)
+{
+  MlGraphSize g;
+  g.arith = mlGraphArith(format);
+  g.largest = elems;
+  g.constants = elems;
+  g.macs = elems;
+  return g;
+}
+
+// `elems` crossing the host boundary through a graph that does no
+// arithmetic: the transfer tests.
+inline MlGraphSize mlTransferSize(const std::string &format, double elems)
+{
+  MlGraphSize g;
+  g.arith = mlGraphArith(format);
+  g.largest = elems;
+  return g;
+}
+
 // What a build is: the test, as its log lines name it ("gemm",
 // "convolution", "transformer-block", "global-memory-bandwidth",
 // "transfer-bandwidth", ...); the format and spelling ("fp16", "fp16
-// conv1x1"); and the size or shape ("2048^3 x16", "prefill_s512", "64 MB").
+// conv1x1"); the size or shape ("2048^3 x16", "prefill_s512", "64 MB"); and
+// how large its graph is, where the call site says (MlGraphSize).
 struct MlBuildSite
 {
   std::string test;
   std::string form;
   std::string key;
+  MlGraphSize size;
 };
 
 // One build, as the history keeps it.
@@ -130,6 +263,17 @@ public:
       return r.ok && r.buildUs > 0.0 && r.site.test == test && r.site.form == form &&
              r.site.key == key;
     });
+  }
+
+  // The slowest overrun of a graph `size` covers, or null: what the guard
+  // predicts a build of `size` from (MlGraphSize).
+  const MlBuildRecord *slowestOverrunCoveredBy(const MlGraphSize &size) const
+  {
+    const MlBuildRecord *best = nullptr;
+    for (const MlBuildRecord &r : records_)
+      if (r.overran && size.covers(r.site.size) && (!best || r.buildUs > best->buildUs))
+        best = &r;
+    return best;
   }
 
   // Microseconds spent building for `test`, every build counted, made or
@@ -223,6 +367,18 @@ class MlBuild
 public:
   MlBuild(MlBuildSite site, const MlBuildPlan &plan) : site_(std::move(site)), plan_(plan)
   {
+    // The overrun rule (MlGraphSize): an overrun of a graph this one covers
+    // predicts it past its cap, whatever its own plan said.  Only past the
+    // cap, so every plan the rule does not refuse stands as its call site
+    // made it.
+    const MlBuildHistory *h = mlBuildHistory();
+    if (h && plan_.capUs() > 0.0 && site_.size.known())
+      if (const MlBuildRecord *r = h->slowestOverrunCoveredBy(site_.size);
+          r && r->buildUs > plan_.capUs() && r->buildUs > plan_.predictedUs())
+      {
+        plan_ = MlBuildPlan::predicted(r->buildUs, plan_.capUs());
+        predictedBy_ = r->site.test + " " + r->site.form + " " + r->site.key;
+      }
     refused_ = !plan_.isFirst() && plan_.capUs() > 0.0 && plan_.predictedUs() > plan_.capUs();
     if (!refused_)
       return;
@@ -283,7 +439,9 @@ public:
     using ml_build_detail::seconds;
     if (refused_)
       return "not built: its session was predicted to take " + seconds(plan_.predictedUs()) +
-             " to build, past the " + seconds(plan_.capUs()) + " cap on one build";
+             " to build, past the " + seconds(plan_.capUs()) + " cap on one build" +
+             (predictedBy_.empty() ? std::string()
+                                   : ": " + predictedBy_ + ", a graph no larger, took that long");
     if (overran_)
       return "its session took " + seconds(us_) + " to build, past the " + seconds(plan_.capUs()) +
              " cap on one build";
@@ -318,6 +476,7 @@ private:
 
   MlBuildSite site_;
   MlBuildPlan plan_;
+  std::string predictedBy_;   // the overrun that predicted the plan, if one did
   bool refused_ = false;
   bool ran_ = false;
   bool overran_ = false;

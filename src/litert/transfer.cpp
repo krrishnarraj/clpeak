@@ -63,7 +63,9 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
 {
   Run r;
   std::string err;
-  xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems)}, buildPlan);
+  xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems),
+                          xpupeak::mlTransferSize(std::string("fp16 ") + dirName(dir), (double)elems)},
+                         buildPlan);
   if (build.refused())
   {
     r.error = build.reason();

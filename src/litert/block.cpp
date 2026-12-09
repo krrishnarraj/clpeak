@@ -242,6 +242,17 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   for (const Variant &v : kVariants)
     plans.push_back(litertPlanFor(v.f, dev.accel));
 
+  // A point's graph, for the build guard's overrun rule (MlGraphSize): a
+  // prompt attends to its own rows, the token to a resident cache.
+  // `spelling` is the form's, an arithmetic of its own (mlGraphArith).
+  auto pointSize = [&](const Variant &v, const std::string &spelling, bool decode, int64_t kvLen,
+                       int64_t prefillSeq) {
+    const std::string arith = v.label + spelling;
+    return decode ? xpupeak::mlBlockSize(arith, kDModel, kHeads, kFfnHidden, 1, (double)kvLen, (double)kvLen)
+                  : xpupeak::mlBlockSize(arith, kDModel, kHeads, kFfnHidden, (double)prefillSeq,
+                                         (double)prefillSeq, 0.0);
+  };
+
   // Time one regime end to end: mean us per block, or negative with the
   // point's status and error set.
   auto measure = [&](const Variant &v, const LitertPlan &plan, const BlockForm &form, bool decode,
@@ -256,7 +267,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     // eight times the rows, mlPredictRowsCreateUs) and its token at its own;
     // with no scout, nothing here predicts the point and it is a first build.
     xpupeak::MlBuild build(
-        {"transformer-block", v.label, what},
+        {"transformer-block", v.label, what, pointSize(v, spelling, decode, kvLen, prefillSeq)},
         (!decode && prefillSeq == kScoutSeq)
             ? xpupeak::MlBuildPlan::first(xpupeak::kMlMaxBlockCreateUs)
             : xpupeak::mlPlanFrom("transformer-block", v.label, "prefill_s" + std::to_string(kScoutSeq) + spelling,
@@ -607,11 +618,12 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     if (sp.act == xpupeak_tflite::TfType::I8)
       sp.act = xpupeak_tflite::TfType::F32;
     // The same graph as the prompt just timed, whose build predicts it.
-    const std::string what = "prefill_s" + std::to_string(kPrefillSeq) + (form.composite ? " composite" : "") +
-                             litertGpuFormWords(plan, form.gpu);
+    const std::string spelling = (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
+    const std::string what = "prefill_s" + std::to_string(kPrefillSeq) + spelling;
     pt.kernel = litertProfiledKernel(
         rt, dev, [&] { return litertBlockModel(plan, shapeFor(form, false, kDecodeKv, kPrefillSeq)); },
-        litertConfigFor(plan, form.gpu, true), sp, {"transformer-block", v.label, what + " profiled"},
+        litertConfigFor(plan, form.gpu, true), sp,
+        {"transformer-block", v.label, what + " profiled", pointSize(v, spelling, false, kDecodeKv, kPrefillSeq)},
         xpupeak::mlPlanFrom("transformer-block", v.label, what, 1.0, xpupeak::kMlMaxBlockCreateUs));
     XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
                  v.label, (long long)kPrefillSeq, litertGpuFormWords(plan, form.gpu).c_str(), pt.kernel.c_str());

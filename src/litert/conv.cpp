@@ -265,9 +265,14 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         const xpupeak::MlBuildPlan buildPlan = xpupeak::MlBuildPlan::predicted(
             ln.prevCreateUs > 0.0 ? floorUs + (ln.prevCreateUs - floorUs) * 4.0 : 0.0, xpupeak::kMlMaxCreateUs);
         const std::string key = std::to_string(sp) + form;
-        xpupeak::MlBuild build({"convolution", row, key}, buildPlan);
+        const xpupeak::MlGraphSize size =
+            xpupeak::mlConvSize(row + gpuWords(f), (double)kChannels, (double)sp, (double)v.kernel, (double)v.stride);
+        xpupeak::MlBuild build({"convolution", row, key, size}, buildPlan);
         if (build.refused())
         {
+          // Before any size, the refusal is all this shape has to say.
+          if (ln.rungs == 0)
+            ln.fail(build.reason(), build.status());
           race.drop(f);
           continue;
         }
@@ -275,7 +280,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         if (ln.rungs == 0 && ln.kernel.empty())
           ln.kernel = litertProfiledKernel(
               rt, dev, [&] { return litertConvModel(fp, kChannels, sp, v.kernel, v.stride); },
-              litertConfigFor(fp, gf, true), fp, {"convolution", row, key + " profiled"}, buildPlan);
+              litertConfigFor(fp, gf, true), fp, {"convolution", row, key + " profiled", size}, buildPlan);
 
         std::string err;
         auto model = litertConvModel(fp, kChannels, sp, v.kernel, v.stride);

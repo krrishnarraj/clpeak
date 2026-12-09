@@ -250,7 +250,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   {
     const LitertPlan fp = litertPlanFor(LitertFormat::Fp32, dev.accel);
     std::string err;
-    xpupeak::MlBuild build({"gemm", "fp32", std::to_string(kFloorDim) + "^3 floor"},
+    xpupeak::MlBuild build({"gemm", "fp32", std::to_string(kFloorDim) + "^3 floor",
+                            xpupeak::mlChainSize("fp32", (double)kFloorDim, (double)kFloorDim, 1)},
                            xpupeak::MlBuildPlan::first(xpupeak::kMlMaxChainCreateUs));
     auto bytes = litertMatMulModel(fp, kFloorDim, kFloorDim, kFloorDim);
     std::unique_ptr<LitertSession> s;
@@ -322,6 +323,13 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
     // A form in the log's words, and in a reason's, which names it only
     // where the row has more than one.
     auto what = [&](size_t f) { return formName(forms[f], plan); };
+    // A form's graph, for the build guard's overrun rule: each raced
+    // spelling is an arithmetic of its own (mlGraphArith).
+    auto chainSize = [&](size_t f, int64_t D) {
+      return xpupeak::mlChainSize(std::string(label) + (forms[f].conv1x1 ? " conv1x1" : "") +
+                                      litertGpuFormWords(plan, forms[f]),
+                                  (double)D, (double)D, kChainLayers);
+    };
     auto whose = [&](size_t f) { return raced ? what(f) : std::string(); };
 
     // Each form's first rung is predicted from a kScoutDim chain
@@ -335,8 +343,11 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       std::string err;
       xpupeak::MlBuild build({"gemm", label,
                               std::to_string(kScoutDim) + "-wide x" + std::to_string(kChainLayers) + " " + what(f) +
-                                  " scout"},
+                                  " scout",
+                              chainSize(f, kScoutDim)},
                              xpupeak::MlBuildPlan::first(xpupeak::kMlMaxChainCreateUs));
+      if (build.refused())
+        err = build.reason();
       auto bytes = litertMatMulChainModel(fp, kScoutDim, kChainLayers, kSeedWidth, forms[f].conv1x1);
       std::unique_ptr<LitertSession> s;
       if (build.run([&] {
@@ -436,7 +447,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
                 : xpupeak::MlBuildPlan::predicted(
                       D == kScoutDim ? ln.scoutCreateUs : xpupeak::mlPredictCreateUs(ln.scoutCreateUs, 0.0, false),
                       xpupeak::kMlMaxChainCreateUs);
-        xpupeak::MlBuild build({"gemm", label, key}, buildPlan);
+        xpupeak::MlBuild build({"gemm", label, key, chainSize(f, D)}, buildPlan);
         if (build.refused())
         {
           // Before any rung, the scout's prediction is all the row has to say.
@@ -454,7 +465,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         {
           ln.kernel = litertProfiledKernel(
               rt, dev, [&] { return litertMatMulChainModel(fp, D, kChainLayers, kSeedWidth, forms[f].conv1x1); },
-              litertConfigFor(fp, forms[f], true), fp, {"gemm", label, key + " profiled"}, buildPlan);
+              litertConfigFor(fp, forms[f], true), fp, {"gemm", label, key + " profiled", chainSize(f, D)},
+              buildPlan);
           if (!ln.kernel.empty())
             XPUPEAK_VLOG("gemm[%s/%s]: %s kernel '%s'\n", dev.displayName.c_str(), label, form.c_str(),
                          ln.kernel.c_str());
