@@ -362,7 +362,8 @@ sit beside the code named here.
   refused at the token.  Every build is recorded in the device's
   `MlBuildHistory` (`MlBuildDevice`, around each device's run), which a rule
   reads by test, form and key or any predicate, and which totals build time
-  per test.
+  per test.  The logger stamps a test's `sessions` from it as the test closes
+  (the builds made while it was open), so no test writes it.
 - **Memory is gated on what a session holds, not on the tensor.**  Every byte
   ceiling is `xpupeak::memoryBudget()`, a fraction of physical RAM: these
   backends run on phones, where the OS kills the process instead of failing

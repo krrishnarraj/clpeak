@@ -271,6 +271,32 @@ struct TestResult {
     // the document says how long anything took.
     double durationS = 0.0;
 
+    // What building ML sessions -- writing, compiling and loading models --
+    // cost while the test was open, summed over reopens: the part of
+    // `durationS` that was not measuring.  A QNN prompt whose test took
+    // 2831 s spent 2716 s of it in one compile.  Stamped as the test closes
+    // from its device's build history (include/common/ml_build.h), so only a
+    // device that builds sessions has it; any() is false everywhere else, and
+    // the file then has no `sessions` at all.
+    struct Sessions {
+        double buildS  = 0.0;   // every build made, failed ones included
+        int    built   = 0;     // builds a session came back from
+        int    failed  = 0;     // builds made that gave no session
+        int    refused = 0;     // predicted past their cap, never made
+        int    overran = 0;     // made, past their cap (built or failed)
+        bool any() const { return built > 0 || failed > 0 || refused > 0; }
+        Sessions &operator+=(const Sessions &o)
+        {
+            buildS  += o.buildS;
+            built   += o.built;
+            failed  += o.failed;
+            refused += o.refused;
+            overran += o.overran;
+            return *this;
+        }
+    };
+    Sessions sessions;
+
     // Identity within a device.  `variant` participates: two ISAs of the same
     // CPU test are two tests, and comparing one against the other would be
     // meaningless.

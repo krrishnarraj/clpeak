@@ -744,6 +744,17 @@ void writeTest(JsonWriter &w, const TestResult &t, bool shared)
     w.str("unit", t.unit);
     w.strIf("description", t.description);
     if (t.durationS > 0.0) w.num("duration_s", t.durationS);
+    if (t.sessions.any())
+    {
+        // Counts at 0 are left out; `build_s` and `built` never are.
+        w.beginObjectInline("sessions");
+        w.num("build_s", t.sessions.buildS);
+        w.integer("built", t.sessions.built);
+        if (t.sessions.failed > 0)  w.integer("failed", t.sessions.failed);
+        if (t.sessions.refused > 0) w.integer("refused", t.sessions.refused);
+        if (t.sessions.overran > 0) w.integer("overran", t.sessions.overran);
+        w.endObject();
+    }
     writeExt(w, t.ext);
     w.beginArray("metrics");
     for (size_t i = 0; i < t.metrics.size(); i++)
@@ -1561,6 +1572,14 @@ TestResult readTest(const JsonValue &v)
     t.quantityWord = unknownQuantityWord(t.quantity, v.str("quantity"));
     t.unit        = v.str("unit");
     t.durationS   = v.num("duration_s");
+    if (const JsonValue *s = v.find("sessions"); s && s->isObject())
+    {
+        t.sessions.buildS  = s->num("build_s");
+        t.sessions.built   = static_cast<int>(s->num("built"));
+        t.sessions.failed  = static_cast<int>(s->num("failed"));
+        t.sessions.refused = static_cast<int>(s->num("refused"));
+        t.sessions.overran = static_cast<int>(s->num("overran"));
+    }
     t.benchmark   = v.str("benchmark");
     t.dims        = readDims(v);
     t.revision    = std::max(1, static_cast<int>(v.num("revision", 1)));

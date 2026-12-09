@@ -401,8 +401,20 @@
         "unit": {"description": "C. The display symbol of the SI unit the values are in.", "type": "string"},
         "description": {"description": "I.", "type": "string"},
         "duration_s": {"description": "I.", "$ref": "#/$defs/seconds"},
+        "sessions": {"description": "I. The ML sessions built while the test was open, and what building them cost; only on a device that builds them.", "$ref": "#/$defs/sessions"},
         "metrics": {"description": "C. The readings.", "type": "array", "items": {"$ref": "#/$defs/metric"}},
         "ext": {"$ref": "#/$defs/ext"}
+      }
+    },
+
+    "sessions": {
+      "type": "object",
+      "properties": {
+        "build_s": {"description": "I. Seconds spent building: every build made, failed ones included.", "$ref": "#/$defs/seconds"},
+        "built": {"description": "I. Builds a session came back from.", "$ref": "#/$defs/count"},
+        "failed": {"description": "I. Builds made that gave no session; absent means 0.", "$ref": "#/$defs/count"},
+        "refused": {"description": "I. Builds predicted past their cap and not made; absent means 0.", "$ref": "#/$defs/count"},
+        "overran": {"description": "I. Builds made that went past their cap; absent means 0.", "$ref": "#/$defs/count"}
       }
     },
 
