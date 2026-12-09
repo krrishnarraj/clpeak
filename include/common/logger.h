@@ -11,6 +11,7 @@
 #include <common/diagnostics.h>
 
 namespace xpupeak { struct CompareBaseline; }   // run_compare.h
+namespace xpupeak { class MlBuildHistory; }     // ml_build.h
 
 // ── Structured log-event stream ────────────────────────────────────────────
 //
@@ -366,6 +367,12 @@ protected:
   // When the open test was opened, for its `duration_s`.  The logger's own
   // clock, so a test is timed whether or not a RunLog is live.
   std::chrono::steady_clock::time_point testOpenedAt;
+
+  // The device's ML build history when the open test was opened, and how
+  // many builds it held then, for the test's `sessions`: the builds after the
+  // mark are the test's.  Null on a device that builds no sessions.
+  const xpupeak::MlBuildHistory *testBuildHistory = nullptr;
+  std::size_t testBuildMark = 0;
 
   /// Emit TestEnd for the open test (if any) and drop back to device scope.
   void closeOpenTest();

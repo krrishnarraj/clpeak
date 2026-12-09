@@ -513,8 +513,37 @@ what a library relays has its identifiers replaced by their tokens (*Log*).
 | `quantity`, `unit` | C | see *Units* |
 | `description` | I | what the test measures, in plain language |
 | `duration_s` | I | wall-clock seconds the test was open (summed over reopens). A test that took forty seconds against a half-second budget is its own diagnosis |
+| `sessions` | I | the ML sessions built while the test was open, and the seconds building them took (below); only on a device that builds them |
 | `metrics` | C | the readings |
 | `ext` | — | experimental fields |
+
+### `sessions` — what was not measuring
+
+An ML runtime (ONNX Runtime, Core ML, LiteRT) builds a session before it
+can time one: it writes the model, compiles it for the device and loads it.
+On an NPU that can take longer than everything else in the test: a
+transformer block's prompt on Snapdragon X's NPU was open 2831 s, 2716 s of
+them in one compile. `sessions` says so on the test, summed over reopens
+like `duration_s`, of which `build_s` is a part. Such a test might read:
+
+```jsonc
+"duration_s": 2831.2,
+"sessions": {"build_s": 2744.0, "built": 9, "refused": 1, "overran": 1}
+```
+
+| key | meaning |
+|---|---|
+| `build_s` | seconds spent building while the test was open: every build made, a failed one included |
+| `built` | builds a session came back from |
+| `failed` | builds made that gave no session; absent means 0 |
+| `refused` | builds predicted to take longer than the cap on one build, and not made: that size was not measured; absent means 0 |
+| `overran` | builds made that took longer than the cap anyway (built or failed): a ladder keeps that size's reading and stops there; absent means 0 |
+
+Only a device whose backend builds sessions writes it, and only on a test
+that made or refused a build; it is absent everywhere else, never 0. A build
+made while no test was open — a provider's probe of what it can run, before
+its first test — is in no test's. It is not a measurement: no measure key,
+best or comparison reads it.
 
 ### `benchmark` — the family
 

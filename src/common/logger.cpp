@@ -1,5 +1,6 @@
 #include <common/logger.h>
 #include <common/hardware_link.h>   // evidenceFrom
+#include <common/ml_build.h>        // a test's `sessions`, from its device's history
 #include <common/vocabulary.h>   // the family a test's id, title and category come from
 #include <common/run_cancel.h>
 #include <common/run_checkpoint.h>
@@ -460,13 +461,42 @@ void logger::DeviceScope::end()
     log->contextDepth = 1;
 }
 
+// What the builds `h` recorded from `mark` on cost: the ML runtimes' session
+// builds while one test was open (include/common/ml_build.h).
+static TestResult::Sessions buildsSince(const xpupeak::MlBuildHistory &h, std::size_t mark)
+{
+    TestResult::Sessions b;
+    const std::vector<xpupeak::MlBuildRecord> &records = h.records();
+    for (std::size_t i = mark; i < records.size(); i++)
+    {
+        const xpupeak::MlBuildRecord &r = records[i];
+        if (r.refused)
+        {
+            b.refused++;
+            continue;
+        }
+        b.buildS += r.buildUs * 1.0e-6;
+        if (r.ok) b.built++;
+        else      b.failed++;
+        if (r.overran) b.overran++;
+    }
+    return b;
+}
+
 void logger::closeOpenTest()
 {
     if (contextDepth != 3) return;
     if (TestResult *t = openTest())
+    {
         t->durationS += std::chrono::duration<double>(
                             std::chrono::steady_clock::now() - testOpenedAt)
                             .count();
+        // The same history the test opened under, still live: the device's
+        // run holds it around every test.
+        if (testBuildHistory && testBuildHistory == xpupeak::mlBuildHistory())
+            t->sessions += buildsSince(*testBuildHistory, testBuildMark);
+    }
+    testBuildHistory = nullptr;
     dispatchEvent(makeEvent(LogEvent::Kind::TestEnd));
     curTestIdx   = kNoIndex;
     contextDepth = 2;
@@ -570,6 +600,8 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
 
     log->contextDepth = 3;
     log->testOpenedAt = std::chrono::steady_clock::now();
+    log->testBuildHistory = xpupeak::mlBuildHistory();
+    log->testBuildMark    = log->testBuildHistory ? log->testBuildHistory->records().size() : 0;
     seq = ++log->testSeqCounter;
     log->curTestSeq = seq;
 

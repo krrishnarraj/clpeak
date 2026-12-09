@@ -362,7 +362,8 @@ sit beside the code named here.
   refused at the token.  Every build is recorded in the device's
   `MlBuildHistory` (`MlBuildDevice`, around each device's run), which a rule
   reads by test, form and key or any predicate, and which totals build time
-  per test.  An overrun counts against what comes after it, across formats
+  per test.  The logger stamps a test's `sessions` from it as the test closes
+  (the builds made while it was open), so no test writes it.  An overrun counts against what comes after it, across formats
   and tests: every gemm, conv, block, memory and transfer build states its
   graph's size (`MlGraphSize`, from `mlChainSize()`, `mlConvSize()`,
   `mlBlockSize()`, `mlStreamSize()`, `mlTransferSize()`) -- its largest
