@@ -46,7 +46,11 @@ namespace
 // everywhere), and the 1x1 convolution, whose weight has one order.  A tie
 // keeps the first listed unless a later one built twice as fast -- the
 // Neural Engine compiles [in, out] some ten times slower, rearranging every
-// weight first.
+// weight first.  The GPU's and the CPU's compilers rearrange it too, on the
+// CPU, at a cost that grows far faster than the weight: from 2 GB the
+// [in, out] build is a compile cliff, which ends its ladder there
+// (kMlStreamCreateGrowthMax, ml_stream.h has the timings), where its 4 GB
+// build would not return in an hour.
 struct Form
 {
   bool conv1x1;

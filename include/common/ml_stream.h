@@ -13,7 +13,9 @@
 //
 //   S_k      64 MB << k, while the backend says the rung fits (its *HeldBytes()
 //            against memoryBudget()), its build is predicted inside the create
-//            bound, and on a GPU one run inside gpuRunCapUs()
+//            bound and the last one was no compile cliff
+//            (kMlStreamCreateGrowthMax), and on a GPU one run inside
+//            gpuRunCapUs()
 //   t_k      one run at S_k
 //   b_k      (S_k - S_{k-1}) / (t_k - t_{k-1}), the marginal rate
 //   plateau  the first k at which b_{k-1} and b_k, from three rungs timed in a
@@ -83,20 +85,50 @@ inline uint64_t mlStreamRungBytes(int k)
   return kMlStreamFirstBytes << k;
 }
 
+// The most a build may grow from one rung to the next and still predict the
+// one after.  Twice the weight is twice the bytes a compiler reads, copies
+// and lays out; a build that grew past 4x for it -- faster than the square
+// of its weight -- is a compile doing something else, which no growth
+// carried forward bounds.  That is a compile cliff, and it ends the form's
+// ladder after the rung it was seen at, as kMlCreateGrowthFactor ends a
+// conv ladder (ml_ladder.h), before a larger model is built.
+//
+// The one seen: a matmul whose resident weight is stored [in, out].  Every
+// Core ML compiler on an M1 Pro (macOS 27.2.1) rewrites it to [out, in]
+// first, on the CPU -- MPSGraph's CanonicalizeMatMulTransposeConstantRHS
+// folds a transpose of the constant through BNNS, single-threaded, and the
+// CPU unit's BNNS graph compiler does the same work -- and then runs exactly
+// the [out, in] form's program, at its rate.  The GPU built 512 MB, 1 GB and
+// 2 GB in 1.9, 4.6 and 36 s (the [out, in] form: 1.6, 3.3 and 6.8 s), and
+// the 4 GB build, predicted at 4x, sat in the fold for 50 minutes at a
+// 14 GB peak footprint without returning; the CPU built 1 GB and 2 GB in 2.4
+// and 25 s and its 4 GB build did not return either.
+constexpr double kMlStreamCreateGrowthMax = 4.0;
+
 // The next rung's build, predicted from the last two.  A rung is twice the
 // weight, half the step of a matmul ladder's doubled dimension
 // (mlPredictCreateUs, ml_ladder.h), and the same rule at half its exponent:
 // 2x until a build is past kMlCreateGrowthFloor, then the growth already
-// seen, bounded to 2-4x so one noisy pair cannot predict a runaway.
+// seen, at least 2x.  A growth past kMlStreamCreateGrowthMax never reaches
+// here: it ended the ladder.
 inline double mlStreamPredictCreateUs(double prevUs, double prevPrevUs)
 {
   double growth = 2.0;
   if (prevPrevUs > 0.0 && prevUs > kMlCreateGrowthFloor)
   {
     growth = prevUs / prevPrevUs;
-    growth = growth < 2.0 ? 2.0 : (growth > 4.0 ? 4.0 : growth);
+    growth = growth < 2.0 ? 2.0 : (growth > kMlStreamCreateGrowthMax ? kMlStreamCreateGrowthMax : growth);
   }
   return prevUs * growth;
+}
+
+// Whether `buildUs`, the build of the rung after one built in `prevUs`, is a
+// compile cliff (kMlStreamCreateGrowthMax).  A ratio means something only
+// once the build is past kMlCreateGrowthFloor.
+inline bool mlStreamCreateCliff(double buildUs, double prevUs)
+{
+  return prevUs > 0.0 && buildUs > kMlCreateGrowthFloor &&
+         buildUs > prevUs * kMlStreamCreateGrowthMax;
 }
 
 // What a backend's timing callback returns for one rung in one form.  It
@@ -368,12 +400,21 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
                      mlStreamBytesText(mlStreamRungBytes(k - 2)).c_str(), at.c_str());
         continue;
       }
-      // A rung timed past a bound keeps its reading and ends the ladder.
+      // A rung timed past a bound, or built over a compile cliff, keeps its
+      // reading and ends the ladder.
       if (bounds.runUs > 0.0 && m.us > bounds.runUs)
         end("the ladder ended after " + at + ", whose run took " + seconds(m.us) + ", past the " +
             seconds(bounds.runUs) + " bound on one GPU run");
       else if (!m.overran.empty())
         end("the ladder ended after " + at + ": " + m.overran);
+      else if (k > 0 && mlStreamCreateCliff(m.buildUs, l.buildUs[k - 1]))
+      {
+        char growth[16];
+        std::snprintf(growth, sizeof(growth), "%.1fx", m.buildUs / l.buildUs[k - 1]);
+        end("the ladder ended after " + at + ", whose build took " + seconds(m.buildUs) + ", " +
+            growth + " the " + mlStreamBytesText(mlStreamRungBytes(k - 1)) +
+            " build's: a compile cliff, past which no build is predicted");
+      }
     }
     if (!anyClimbing)
       break;
