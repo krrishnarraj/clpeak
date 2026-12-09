@@ -221,6 +221,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (stem.startsWith('lib')) stem = stem.substring(3);
     const prefix = 'onnxruntime_providers_';
     if (stem.startsWith(prefix)) stem = stem.substring(prefix.length);
+    // A provider library named for itself plus "Ep" (Windows ML's
+    // WinMLCGEp.dll serves WinMLCGExecutionProvider).
+    if (stem.length > 2 && stem.endsWith('Ep')) {
+      stem = stem.substring(0, stem.length - 2);
+    }
     const known = {
       'qnn': 'QNN',
       'openvino': 'OpenVINO',

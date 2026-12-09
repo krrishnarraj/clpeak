@@ -51,6 +51,19 @@ std::string onnxDtypeUnsupportedReason(const OrtRuntime &rt, int dtype)
   return std::string();
 }
 
+bool onnxProviderNeedsUnoptimizedGraph(const onnx_ep_info_t &ep)
+{
+  return ep.providerKey == "WinMLCGExecutionProvider";
+}
+
+static std::atomic<int> g_placementLogDepth{0};
+
+void onnxLogPlacements(bool on)
+{
+  int d = g_placementLogDepth.load(std::memory_order_relaxed) + (on ? 1 : -1);
+  g_placementLogDepth.store(d < 0 ? 0 : d, std::memory_order_relaxed);
+}
+
 bool onnxProviderHasOwnMemory(const onnx_ep_info_t &ep)
 {
   return ep.providerKey == "TensorrtExecutionProvider" ||
@@ -1150,6 +1163,34 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
     if (st)
       XPUPEAK_VLOG("onnx: disable_specified_optimizers rejected: %s\n",
                    onnxStatusText(rt, st).c_str());
+  }
+
+  // A provider that takes only the graph as authored (see the header).
+  if (onnxProviderNeedsUnoptimizedGraph(ep))
+  {
+    st = api->SetSessionGraphOptimizationLevel(so, ORT_DISABLE_ALL);
+    if (st)
+      XPUPEAK_VLOG("onnx: graph optimization level rejected: %s\n",
+                   onnxStatusText(rt, st).c_str());
+    // Strict: a D3D12 Agility runtime other than the one the provider was
+    // built against fails the session, instead of running it on whatever
+    // D3D12 the OS has -- which Microsoft does not support for this provider,
+    // and whose number would be reported under its name.
+    st = api->AddSessionConfigEntry(so, "ep.winmlcgexecutionprovider.agility_sdk_strict", "1");
+    if (st)
+      XPUPEAK_VLOG("onnx: agility_sdk_strict rejected: %s\n", onnxStatusText(rt, st).c_str());
+  }
+
+  // Which provider took each node, for a probe under --verbose: ORT lists
+  // the placements only when the session's logger is at VERBOSE, and does
+  // it before the fallback guard below refuses the session -- so the list
+  // names the very nodes behind "assigned to the default CPU EP".
+  if (g_placementLogDepth.load(std::memory_order_relaxed) > 0 && xpupeak::verboseEnabled() &&
+      ep.providerKey != "CPUExecutionProvider")
+  {
+    st = api->SetSessionLogSeverityLevel(so, ORT_LOGGING_LEVEL_VERBOSE);
+    if (st)
+      XPUPEAK_VLOG("onnx: session log severity rejected: %s\n", onnxStatusText(rt, st).c_str());
   }
 
   // The CPU EP is implicit -- every session already has it -- so it is the

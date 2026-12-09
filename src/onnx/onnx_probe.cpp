@@ -1055,6 +1055,7 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // console mute.  Demote the relay while probing; the reason is kept
   // from the returned statuses and the verbose lines below.
   const OnnxOrtRelayGuard relayGuard;
+  const OnnxPlacementLogGuard placementLog;
   const std::string tag =
       ep.providerKey + (ep.epDevice.empty() ? "" : "/" + ep.epDevice);
   std::string firstErr;

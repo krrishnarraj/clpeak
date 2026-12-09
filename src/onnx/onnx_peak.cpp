@@ -533,6 +533,10 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
         d.properties.push_back({kv.first, kv.second});
     }
   }
+  // Every reading of such a device ran the graph unoptimized, which explains
+  // a number set beside another provider's.
+  if (onnxProviderNeedsUnoptimizedGraph(ep))
+    d.properties.push_back({"Graph optimization", "disabled (the provider requires it)"});
   return d;
 }
 

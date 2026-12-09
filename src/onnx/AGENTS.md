@@ -218,7 +218,11 @@ refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
   `trt_max_partition_iterations` at 1: under the fallback guard a partial
   claim fails like a refusal, so the search for one only costs time.  When
   a provider declines a graph, check what ORT rewrote it into before
-  concluding it lacks the operator; `--verbose` opens the runtime's log.
+  concluding it lacks the operator; `--verbose` opens the runtime's log,
+  and the viability probe's sessions log there which provider took each
+  node (`OnnxPlacementLogGuard`).  A provider that takes only the graph as
+  authored runs at `ORT_DISABLE_ALL` (`onnxProviderNeedsUnoptimizedGraph()`:
+  Windows ML's Compute Graph provider), and its devices say so.
 - **The runtime's log reaches the run log.**  The environment is created
   with `CreateEnvWithCustomLogger` (`ortLogMessage`) at INFO, and the
   callback applies the current run's verbosity.  Console output from

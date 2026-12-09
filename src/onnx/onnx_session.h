@@ -186,6 +186,32 @@ uint64_t onnxHeldBytes(const onnx_ep_info_t &ep, uint64_t constants, uint64_t ac
 // also drive integrated GPUs, so they are counted as the host's.
 bool onnxProviderHasOwnMemory(const onnx_ep_info_t &ep);
 
+// Whether `ep` takes only the graph as authored: its sessions run at
+// ORT_DISABLE_ALL instead of ONNX Runtime's default ORT_ENABLE_ALL.  The
+// Windows ML Compute Graph provider (WinMLCGEp.dll, Windows ML 2.9
+// experimental) is configured so in Microsoft's own sample
+// (microsoft/WindowsML Samples/Runtime/interop/onnx-runtime-winmlcgep), for
+// sessions and compilation alike; at the default level it gave every node of
+// every probe graph -- a single fp16 Mul included -- back to the CPU, and the
+// fallback guard refused it on an RTX 4070 (issue 238).  Its devices say so
+// in their properties ("Graph optimization").
+bool onnxProviderNeedsUnoptimizedGraph(const onnx_ep_info_t &ep);
+
+// While held (nesting-safe) and --verbose is on, every non-CPU session is
+// built with its logger at VERBOSE, so ONNX Runtime lists which provider took
+// each node -- before the fallback guard refuses a session, so a refusal's
+// list names the nodes that were left to the CPU.  The viability probe holds
+// it: its graphs are a handful of nodes, where a ladder's would bury the run
+// log.
+void onnxLogPlacements(bool on);
+struct OnnxPlacementLogGuard
+{
+  OnnxPlacementLogGuard() { onnxLogPlacements(true); }
+  ~OnnxPlacementLogGuard() { onnxLogPlacements(false); }
+  OnnxPlacementLogGuard(const OnnxPlacementLogGuard &) = delete;
+  OnnxPlacementLogGuard &operator=(const OnnxPlacementLogGuard &) = delete;
+};
+
 // Attach `ep` to throwaway session options: the provider-registration half
 // of session creation, with no model and no session.  Empty when the
 // provider accepts XpuPeak's options for this target (an OpenVINO target
