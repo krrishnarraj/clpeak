@@ -5,18 +5,19 @@
 // model ships in -- the rung above a raw matmul peak and below tokens per
 // second, on the accelerator this device row names.
 //
-//   prefill (64/512/2048 tokens at once)      compute-bound -> effective FLOPS
-//   decode  (1 token, 512/2048/8192 context)  memory-bound  -> effective B/s
+//   prefill (a 512-token prompt at once)   compute-bound -> effective FLOPS
+//   decode  (1 token, 2048 of context)     memory-bound  -> effective B/s
 //
-// Geometry, ladders, formats and reporting are the ONNX backend's
+// Geometry, points, formats and reporting are the ONNX backend's
 // (src/onnx/block.cpp), so a LiteRT row divides by an ONNX or Core ML one:
 // the block is 2048 wide, 16 heads of 128, a 5504-wide SwiGLU feed-forward
-// -- 50.6M parameters, 101 MB at fp16.  Attention is explicit batched
-// matmul / softmax / matmul, the primitive spelling every runtime accepts;
-// the fp16_composite variant spells it as the odml.scaled_dot_product_
-// attention composite AI Edge Torch and LiteRT-LM ship, and what each
-// accelerator makes of that -- fused, read into its own graph, or run as
-// the decomposition -- is its row.
+// -- 50.6M parameters, 101 MB at fp16 -- timed at one prompt and one
+// context, one row each per format.  Attention is explicit batched matmul /
+// softmax / matmul, the primitive spelling every runtime accepts; the fp16
+// block also spells it as the odml.scaled_dot_product_attention composite AI
+// Edge Torch and LiteRT-LM ship, and what each accelerator makes of that --
+// fused, read into its own graph, or run as the decomposition -- races the
+// explicit form, the row naming the faster (`form`: explicit or sdpa).
 //
 // The block is where a format's real answer lives.  A single matmul with
 // resident activations can be packed once and run at its kernel's rate; a
@@ -36,7 +37,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -47,17 +47,23 @@ constexpr int64_t kDModel = 2048;
 constexpr int64_t kHeads = 16;
 constexpr int64_t kHeadDim = 128;
 constexpr int64_t kFfnHidden = 5504;
+// The two points: the prompt and the context every row is read at.
 constexpr int64_t kPrefillSeq = 512;
 constexpr int64_t kDecodeKv = 2048;
-const int64_t kKvLadder[] = {512, 2048, 8192};
-const int64_t kPromptLadder[] = {64, 512, 2048};
 constexpr unsigned int kBlockBudgetUs = 5000000;
+
+// On a GPU, the prompt a variant's 512-token pass may be predicted from, an
+// eighth of its arithmetic: timed first unless another format's rate leaves
+// kBorrowedRateMargin of room under --max-time-ml-gpu (src/onnx/block.cpp's
+// rule, which has the case).  Never a row.
+constexpr int64_t kScoutSeq = 64;
+constexpr double kBorrowedRateMargin = 8.0;
 
 // The width of the seed a prompt longer than it enters through
 // (LitertBlockShape::seedWidth), the ONNX block's kSeedWidth.  A prompt no
 // longer than the seed, and decode's one row, gain nothing from one: the
 // seed's widening weights would be as large as the input they replace.  The
-// 64-token prompt keeps the plain input for its magnitudes too -- seeded, its
+// 64-token scout keeps the plain input for its magnitudes too -- seeded, its
 // largest value would grow from 2073 to 3389 (litertBlockModel).
 constexpr int64_t kSeedWidth = 64;
 
@@ -65,47 +71,44 @@ struct Variant
 {
   const char *label;
   LitertFormat f;
-  bool sweep;         // walk the whole prompt and context ladders
   const char *unit;   // "ops" for full-integer, the scope it runs in; litertRateUnit has the row's
   const char *note;
-  bool int8Kv;        // the cache stored as int8
-  bool decodeOnly;    // a cache format has no prefill row
-  bool composite;     // attention as the odml.scaled_dot_product_attention composite
+  // Attention also as the odml.scaled_dot_product_attention composite, raced
+  // against the explicit form.  Raced in the reference format; the other
+  // formats take the explicit form every accelerator accepts.
+  bool raceComposite;
 };
 
+// A format is here when it adds a measurement: an arithmetic type (fp32,
+// fp16, bf16, int8 QDQ), whose prompt times a whole layer in it, or a stored
+// width (int8 and int4 weights) that changes decode's bytes.  fp8 weights
+// would move int8's bytes and differ only by their dequantize kernel; an
+// 8-bit cache saves 7% of decode's bytes at 2048 of context.
+//
 // Rows differ in more than the seven projections: the rest of the block runs
 // in the plan's activation type (litertBlockModel), which on the CPU is fp32
 // for every quantized format against the fp16 row's fp16.
 const Variant kVariants[] = {
-    {"fp16", LitertFormat::Fp16, true, nullptr,
-     "16-bit weights and arithmetic, the reference row.",
-     false, false, false},
-    {"fp16_composite", LitertFormat::Fp16, false, nullptr,
-     "16-bit weights and arithmetic, with attention as the "
-     "odml.scaled_dot_product_attention composite.",
-     false, false, true},
-    {"int4_weight", LitertFormat::Int4Weight, true, nullptr,
-     "4-bit weights in blocks of 32 against float activations.",
-     false, false, false},
-    {"int8_weight", LitertFormat::Int8Weight, false, nullptr,
-     "8-bit weights, one scale per output column, against float activations.",
-     false, false, false},
-    {"int8_qdq", LitertFormat::Int8Qdq, false, "ops",
-     "Full-integer int8 projections; attention and softmax stay in float.",
-     false, false, false},
-    {"fp32", LitertFormat::Fp32, false, nullptr,
-     "Full 32-bit precision.",
-     false, false, false},
-    {"bf16", LitertFormat::Bf16, false, nullptr,
-     "bfloat16 weights and arithmetic throughout.",
-     false, false, false},
-    {"fp8_weight", LitertFormat::Fp8Weight, false, nullptr,
-     "8-bit float (E4M3) weights, one scale per output column, against float activations.",
-     false, false, false},
-    {"int8_kv", LitertFormat::Fp16, true, nullptr,
-     "16-bit throughout except the cached context, stored as int8 and widened "
-     "inside attention.",
-     true, true, false},
+    {"fp16", LitertFormat::Fp16, nullptr,
+     "16-bit weights and arithmetic, the reference row.", /*raceComposite=*/true},
+    {"int4_weight", LitertFormat::Int4Weight, nullptr,
+     "4-bit weights in blocks of 32 against float activations.", false},
+    {"int8_weight", LitertFormat::Int8Weight, nullptr,
+     "8-bit weights, one scale per output column, against float activations.", false},
+    {"int8_qdq", LitertFormat::Int8Qdq, "ops",
+     "Full-integer int8 projections; attention and softmax stay in float.", false},
+    {"fp32", LitertFormat::Fp32, nullptr,
+     "Full 32-bit precision.", false},
+    {"bf16", LitertFormat::Bf16, nullptr,
+     "bfloat16 weights and arithmetic throughout.", false},
+};
+
+// One way of running a format's block: the accelerator's choices
+// (LitertForm, as gemm.cpp races them) and how attention is spelled.
+struct BlockForm
+{
+  LitertForm gpu;
+  bool composite = false;   // attention as the odml.scaled_dot_product_attention composite
 };
 
 uint64_t weightBytes(const LitertPlan &p)
@@ -114,32 +117,15 @@ uint64_t weightBytes(const LitertPlan &p)
          litertWeightBytes(p, kDModel, kFfnHidden);
 }
 
-// The cache as the model stores it: int8 when asked, else the float
-// constant type of the block's float parts (the quantized block keeps
-// attention in float).
-uint64_t kvBytes(const LitertPlan &p, bool int8Kv, int64_t kv)
+// The cache as the model stores it: the float constant type of the block's
+// float parts (the quantized block keeps attention in float).
+uint64_t kvBytes(const LitertPlan &p, int64_t kv)
 {
   LitertPlan fp = p;
   if (fp.act == xpupeak_tflite::TfType::I8)
     fp.act = xpupeak_tflite::TfType::F32;
-  const uint64_t elem = int8Kv ? 1 : litertElemBytes(litertConstantType(fp), 1);
+  const uint64_t elem = litertElemBytes(litertConstantType(fp), 1);
   return 2ull * (uint64_t)kHeads * (uint64_t)kv * (uint64_t)kHeadDim * elem;
-}
-
-std::vector<int64_t> promptsFor(const Variant &v)
-{
-  if (v.decodeOnly)
-    return {};
-  if (v.sweep)
-    return {kPromptLadder[0], kPromptLadder[1], kPromptLadder[2]};
-  return {kPrefillSeq};
-}
-
-std::vector<int64_t> contextsFor(const Variant &v)
-{
-  if (v.sweep)
-    return {kKvLadder[0], kKvLadder[1], kKvLadder[2]};
-  return {kDecodeKv};
 }
 
 double blockFlops(int64_t seq, int64_t ctx)
@@ -160,13 +146,16 @@ struct Point
   std::string error;
   ResultStatus status = ResultStatus::Ok;
   double createUs = 0.0;
-  // Where the variant races forms (VariantResult::forms): the one this
-  // point's time is.
+  // The form (VariantResult::forms) this point's time is.
   size_t form = 0;
-  // The slowest form's time: every form runs at every point, so this, not
-  // `us`, is what the variant's next point holds a GPU for.
+  // The slowest form's time: every form runs at the prompt, so this, not
+  // `us`, is what a scout predicts a GPU is held for.
   double slowestUs = -1.0;
   bool nonFinite = false;   // the timed graph returned NaN or infinity
+  bool slow = false;        // not timed: one run predicted past its bound
+  // No form ran, and the accelerator refused every one that was tried --
+  // a claim about the format, where a run that failed is one about the run.
+  bool refused = false;
   // The kernel the projections ran as in that form, for a format whose
   // weights are integer (litertRateUnit, litertKernelNote): empty until
   // profiled, and where a profile names none.
@@ -179,49 +168,51 @@ struct VariantResult
   bool usable = false;
   std::string skipReason;
   ResultStatus skipStatus = ResultStatus::Unsupported;
-  std::map<int64_t, Point> prefill, decode;
-  // The forms the variant runs in (LitertForm): on a GPU with 8-bit kernels
-  // for the format, with them disallowed and allowed, and on one with two
-  // graph pipelines each through both, each regime racing them as gemm.cpp
-  // does; one form everywhere else.
-  std::vector<LitertForm> forms;
+  // The forms the variant runs in: on a GPU with 8-bit kernels for the
+  // format, with them disallowed and allowed, and on one with two graph
+  // pipelines each through both; for fp16 each of those with attention
+  // explicit and as the composite.  Each regime races them as gemm.cpp does.
+  std::vector<BlockForm> forms;
+  size_t gpuForms = 1;   // how many of them differ in the accelerator's choices
   xpupeak::MultiFormRace prefillRace{1}, decodeRace{1};
-  // The failure that took a regime's last racing form out: what a longer
-  // prompt or context, which then has no form left to run it, reports.
-  Point prefillLeft, decodeLeft;
+  // Why the composite was not sent to this accelerator, for the prompt or
+  // for the token (variantFence, decodeFence): the rows say so.
+  std::string prefillWithheld, decodeWithheld;
+  Point prefill, decode;
+  bool prefillDone = false, decodeDone = false;
 };
 
-// Why a variant's decode form cannot be sent to this accelerator, or empty.
-// The GPU accelerator's graph reader CHECK-fails -- an abort, not a refusal
+// Why a form's decode cannot be sent to this accelerator, or empty.  The GPU
+// accelerator's graph reader CHECK-fails -- an abort, not a refusal
 // (object_reader.cc, "CanReadValue(node_input_index)", LiteRT 2.2.0 and
 // 2.3.0) -- on a composite whose input is a constant, and decode's cache is
 // one; prefill, whose K and V are computed, is fine.  2.3.0's IrModel
-// pipeline does not abort, but answers NaN.
-std::string decodeFence(const Variant &v, LitertAccel accel)
+// pipeline does not abort, but answers NaN.  The explicit form still runs
+// the token.
+std::string decodeFence(const BlockForm &form, LitertAccel accel)
 {
-  if (v.composite && accel == LitertAccel::Gpu)
+  if (form.composite && accel == LitertAccel::Gpu)
     return "the GPU accelerator aborts the process on a composite with a constant input "
-           "(LiteRT 2.2.0 and 2.3.0), and decode's cache is a constant, so only prefill is sent to it";
+           "(LiteRT 2.2.0 and 2.3.0), and decode's cache is a constant";
   return std::string();
 }
 
-// Why a variant cannot be sent to this device at all, or empty.  The WebGPU
+// Why a form cannot be sent to this device at all, or empty.  The WebGPU
 // accelerator segfaults compiling any graph with the composite in it,
 // prefill's too: marking the decomposition subgraph as one to skip
 // (Subgraph::MarkSubgraphAsDelegationSkippable, in the accelerator's own
 // copy of TFLite), it reads the runtime's subgraph list 24 bytes before
 // where libLiteRt keeps it (offset 0x230 against 0x248 in the ai-edge-litert
 // 2.3.0 Linux wheel; 2.2.0's dies on the same graph) and dereferences the
-// null it finds there.
-std::string variantFence(const Variant &v, const litert_device_info_t &dev)
+// null it finds there.  The explicit form still runs both points.
+std::string variantFence(const BlockForm &form, const litert_device_info_t &dev)
 {
-  if (v.composite && dev.accel == LitertAccel::Gpu && dev.vendor == "WebGPU")
-    return "the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 and 2.3.0), "
-           "so this variant is not sent to it";
+  if (form.composite && dev.accel == LitertAccel::Gpu && dev.vendor == "WebGPU")
+    return "the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 and 2.3.0)";
   return std::string();
 }
 
-LitertBlockShape shapeFor(const Variant &v, bool decode, int64_t kvLen, int64_t prefillSeq)
+LitertBlockShape shapeFor(const BlockForm &form, bool decode, int64_t kvLen, int64_t prefillSeq)
 {
   LitertBlockShape sh;
   sh.dModel = kDModel;
@@ -230,8 +221,7 @@ LitertBlockShape shapeFor(const Variant &v, bool decode, int64_t kvLen, int64_t 
   sh.ffnHidden = kFfnHidden;
   sh.seq = decode ? 1 : prefillSeq;
   sh.kvLen = decode ? kvLen : 0;
-  sh.int8Kv = v.int8Kv;
-  sh.composite = v.composite;
+  sh.composite = form.composite;
   sh.seedWidth = sh.seq > kSeedWidth ? kSeedWidth : 0;
   return sh;
 }
@@ -251,14 +241,14 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
 
   // Time one regime end to end: mean us per block, or negative with the
   // point's status and error set.
-  auto measure = [&](const Variant &v, const LitertPlan &plan, const LitertForm &form, bool decode,
+  auto measure = [&](const Variant &v, const LitertPlan &plan, const BlockForm &form, bool decode,
                      int64_t kvLen, int64_t prefillSeq, Point &pt)
   {
     std::string err;
-    auto s = LitertSession::create(rt, dev, litertBlockModel(plan, shapeFor(v, decode, kvLen, prefillSeq)),
-                                   litertConfigFor(plan, form), err);
+    auto s = LitertSession::create(rt, dev, litertBlockModel(plan, shapeFor(form, decode, kvLen, prefillSeq)),
+                                   litertConfigFor(plan, form.gpu), err);
     const std::string what = (decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq)) +
-                             litertGpuFormWords(plan, form);
+                             (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
     if (!s)
     {
       XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
@@ -319,19 +309,19 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     pt.status = ResultStatus::Ok;
   };
 
-  // One point in every form the regime's race still runs: the faster one's
-  // time -- a tie keeps the first unless the other was ready to run twice
-  // as fast, FormRace's rule.  A form that
-  // cannot run a point leaves the race; the point fails only when no form
-  // runs it.  No point settles the race for the next: the GPU uses its 8-bit
-  // kernels on large layers only, so the 64-token point that validates a
-  // variant says nothing of the 512-token one, and an int8 variant has one
-  // prefill and one decode point to report anyway.
-  auto measureRaced = [&](size_t vi, bool decode, int64_t kvLen, int64_t prefillSeq, Point &pt)
+  // One point in every form `race` still runs: the faster one's time -- a
+  // tie keeps the first unless the other was ready to run twice as fast,
+  // FormRace's rule.  A form that cannot run the point leaves `race`; the
+  // point fails only when no form runs it.  A form the accelerator refused
+  // (not one that ran and failed) also leaves `carry`, the token's race,
+  // where the prompt is timed: it needs the same operations.  No point
+  // settles a race for the next: the GPU uses its 8-bit kernels on large
+  // layers only, so a 64-token scout says nothing of the 512-token pass, and
+  // each regime has one point anyway.
+  auto measureRaced = [&](size_t vi, bool decode, int64_t kvLen, int64_t prefillSeq,
+                          xpupeak::MultiFormRace &race, xpupeak::MultiFormRace *carry, Point &pt)
   {
     VariantResult &vr = results[vi];
-    xpupeak::MultiFormRace &race = decode ? vr.decodeRace : vr.prefillRace;
-    Point &left = decode ? vr.decodeLeft : vr.prefillLeft;
     const size_t nf = vr.forms.size();
     std::vector<Point> pts(nf);
     std::vector<double> rate(nf, 0.0), build(nf, 0.0);
@@ -348,16 +338,17 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       else
       {
         race.drop(f);
-        if (!pts[f].error.empty())
-          left = pts[f];
+        if (carry && pts[f].status == ResultStatus::Unsupported)
+          carry->drop(f);
       }
     }
-    // A NaN from either form withholds the point, as in gemm.cpp: the other
+    // A NaN from any form withholds the point, as in gemm.cpp: the other
     // form is no alibi for the accelerator.
     for (size_t f = 0; f < nf; f++)
       if (pts[f].nonFinite)
       {
         pt = pts[f];
+        pt.form = f;
         return;
       }
     size_t w = nf, failed = nf;
@@ -372,11 +363,13 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     if (w == nf)
     {
       if (failed != nf)
-        pt = pts[failed];
-      else if (!left.error.empty())
       {
-        pt.status = left.status;
-        pt.error = "not run, as a smaller size already failed: " + left.error;
+        pt = pts[failed];
+        pt.form = failed;
+        pt.refused = true;
+        for (size_t f = 0; f < nf; f++)
+          if (!pts[f].error.empty() && pts[f].status != ResultStatus::Unsupported)
+            pt.refused = false;
       }
       else
       {
@@ -393,8 +386,9 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   };
 
   // Everything that has to be true before a variant is worth timing: the
-  // format applies here, the fixed geometry fits, and one small session
-  // compiles and lands on this accelerator.
+  // format applies here, a form of it answers right, and the fixed geometry
+  // fits.  The prompt, timed next, is what settles whether the accelerator
+  // takes it (measurePrefill).
   auto validateVariant = [&](size_t vi) -> bool
   {
     const Variant &v = kVariants[vi];
@@ -405,11 +399,6 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     if (!plan.applies)
     {
       vr.skipReason = plan.whyNot;
-      return false;
-    }
-    if (const std::string fence = variantFence(v, dev); !fence.empty())
-    {
-      vr.skipReason = fence;
       return false;
     }
     // The forms it runs in, each gated on the format's answer in that form
@@ -425,7 +414,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     {
       const std::string wrong = wrongAnswer(rt, dev, v.f, form);
       if (wrong.empty())
-        vr.forms.push_back(form);
+        vr.forms.push_back(BlockForm{form, false});
       else if (firstWrong.empty())
         firstWrong = wrong;
     }
@@ -435,25 +424,29 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       vr.skipStatus = ResultStatus::Error;
       return false;
     }
+    // The composite after the explicit forms, so the explicit one keeps a
+    // tie; a form this accelerator crashes on is not sent at all.
+    vr.gpuForms = vr.forms.size();
+    if (v.raceComposite)
+      for (size_t f = 0; f < vr.gpuForms; f++)
+      {
+        BlockForm c{vr.forms[f].gpu, true};
+        if (const std::string why = variantFence(c, dev); !why.empty())
+          vr.prefillWithheld = vr.decodeWithheld = why;
+        else
+          vr.forms.push_back(c);
+      }
     vr.prefillRace = xpupeak::MultiFormRace(vr.forms.size());
     vr.decodeRace = xpupeak::MultiFormRace(vr.forms.size());
-    if (v.int8Kv && dev.accel != LitertAccel::Npu)
-    {
-      // XNNPACK dequantizes a constant int8 tensor once, when the model
-      // loads, and the GPU accelerator converts constant weights at load
-      // the same way: by the time attention reads the cache it is full
-      // width, and the row would time a float cache under an int8 label.
-      // Only a compiler that consumes the int8 cache inside attention can
-      // make the row real, so it is only asked of the NPU.
-      vr.skipReason = std::string("the ") + litertAccelName(dev.accel) +
-                      " decompresses a constant int8 tensor when the model loads, so the cache would "
-                      "be full width by the time attention read it -- a float cache under an int8 "
-                      "label; only an NPU compiler can consume it as int8";
-      return false;
-    }
+    for (size_t f = 0; f < vr.forms.size(); f++)
+      if (const std::string why = decodeFence(vr.forms[f], dev.accel); !why.empty())
+      {
+        vr.decodeRace.drop(f);
+        vr.decodeWithheld = why;
+      }
     {
       const uint64_t acts = (64ull << 20) * litertElemBytes(plan.act, 1) / 2;
-      const uint64_t needed = 2 * weightBytes(plan) + kvBytes(plan, v.int8Kv, contextsFor(v).back()) + acts;
+      const uint64_t needed = 2 * weightBytes(plan) + kvBytes(plan, kDecodeKv) + acts;
       const uint64_t budget = xpupeak::memoryBudget(~0ull, 8);
       if (budget && budget < needed)
       {
@@ -462,19 +455,6 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         return false;
       }
     }
-    Point pt;
-    const bool decode = v.decodeOnly;
-    measureRaced(vi, decode, kKvLadder[0], kPromptLadder[0], pt);
-    if (pt.us <= 0.0)
-    {
-      vr.skipReason = pt.error.empty() ? std::string("the block could not be built for ") + v.label : pt.error;
-      vr.skipStatus = pt.status;
-      return false;
-    }
-    if (decode)
-      vr.decode[kKvLadder[0]] = pt;
-    else
-      vr.prefill[kPromptLadder[0]] = pt;
     vr.usable = true;
     return true;
   };
@@ -503,44 +483,79 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   };
 
   // The rate a prompt is predicted from.  Off a GPU, the last point timed,
-  // whichever variant's.  On a GPU, the variant's own longest prompt so far
-  // at its slowest form -- every usable variant has its 64-token one, from
-  // validateVariant -- and the last point's only where it has none:
-  // formats run several times apart, and so do forms, and a 512-token pass
-  // predicted from another's rate can hold a GPU far longer than one run may
-  // (src/onnx/block.cpp, kBorrowedRateMargin, has the case).
-  auto promptRate = [&](const VariantResult &vr, int64_t seq) -> double
+  // whichever variant's.  On a GPU that rate only with kBorrowedRateMargin
+  // of room under the cap: formats run several times apart, and so do
+  // forms, and a 512-token pass predicted from another's rate can hold a GPU
+  // far longer than one run may.  Nearer, or with no rate yet, the
+  // variant's own 64-token scout at its slowest form, since every form runs
+  // at the prompt.  A scout the accelerator refuses in every form settles
+  // the variant (`refused`); one that fails otherwise leaves the borrowed
+  // rate.
+  auto promptRate = [&](size_t vi, Point &refused) -> double
   {
-    double rate = refPrefillRate;
-    if (runCapUs > 0.0)
-      for (const auto &[s, p] : vr.prefill)
-        if (s < seq && p.slowestUs > 0.0)
-          rate = blockFlops(s, s) / p.slowestUs;
+    VariantResult &vr = results[vi];
+    const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
+    if (runCapUs <= 0.0 || xpupeak::cancelRequested() ||
+        (refPrefillRate > 0.0 && flops / refPrefillRate * kBorrowedRateMargin <= runCapUs))
+      return refPrefillRate;
+    xpupeak::MultiFormRace scratch = vr.prefillRace;
+    Point scout;
+    measureRaced(vi, false, kDecodeKv, kScoutSeq, scratch, nullptr, scout);
+    if (scout.us <= 0.0)
+    {
+      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout failed: %s\n", dev.displayName.c_str(),
+                   kVariants[vi].label, (long long)kScoutSeq, scout.error.c_str());
+      if (scout.refused)
+      {
+        refused = scout;
+        refused.error = "refused at the " + std::to_string(kScoutSeq) + "-token scout: " + scout.error;
+      }
+      return refPrefillRate;
+    }
+    const double rate = blockFlops(kScoutSeq, kScoutSeq) / scout.slowestUs;
+    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout %.1f ms at the slowest form, predicting %.2f s "
+                 "for prefill_s%lld\n",
+                 dev.displayName.c_str(), kVariants[vi].label, (long long)kScoutSeq, scout.slowestUs / 1.0e3,
+                 flops / rate / 1.0e6, (long long)kPrefillSeq);
     return rate;
   };
 
-  auto measurePrefill = [&](size_t vi, int64_t seq)
+  // The prompt, once per variant.  The accelerator refusing every form of
+  // it -- not a prediction past a bound, not a run that failed -- refuses
+  // the format, and the token reports the same.
+  auto measurePrefill = [&](size_t vi)
   {
     VariantResult &vr = results[vi];
-    if (vr.prefill.count(seq))
+    if (vr.prefillDone)
       return;
-    Point pt;
-    const double flops = blockFlops(seq, seq);
-    if (std::string slow = tooSlow(flops, promptRate(vr, seq), "one pass"); !slow.empty())
+    vr.prefillDone = true;
+    Point &pt = vr.prefill;
+    const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
+    Point refused;
+    const double rate = promptRate(vi, refused);
+    if (!refused.error.empty())
+      pt = refused;
+    else if (std::string slow = tooSlow(flops, rate, "one pass"); !slow.empty())
     {
       pt.status = ResultStatus::Error;
       pt.error = slow;
+      pt.slow = true;
     }
     else
     {
-      measureRaced(vi, false, kDecodeKv, seq, pt);
+      measureRaced(vi, false, kDecodeKv, kPrefillSeq, vr.prefillRace, &vr.decodeRace, pt);
       if (pt.us > 0.0)
         refPrefillRate = flops / pt.us;
     }
-    vr.prefill[seq] = pt;
+    if (pt.us <= 0.0 && pt.refused)
+    {
+      vr.usable = false;
+      vr.skipReason = pt.error;
+      vr.skipStatus = pt.status;
+    }
   };
 
-  // The kernel the projections ran as at a prompt length, in the form the
+  // The kernel the projections ran as at the prompt, in the form the
   // point's time is, from a profiled session of its own (gemm.cpp: profiling
   // never touches a timed one), for a format whose weights are integer: it
   // says whether they were multiplied as integers -- the unit of a
@@ -551,160 +566,149 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   // compile (one that names no kernel at all ends every test's,
   // litertProfiledKernel).
   bool profileReadable = true;
-  auto profilePrefill = [&](size_t vi, int64_t seq)
+  auto profilePrefill = [&](size_t vi)
   {
     const Variant &v = kVariants[vi];
     const LitertPlan &plan = plans[vi];
     VariantResult &vr = results[vi];
-    auto it = vr.prefill.find(seq);
-    if (!litertIntegerWeights(plan) || it == vr.prefill.end() || it->second.us <= 0.0 || it->second.profiled)
+    Point &pt = vr.prefill;
+    if (!litertIntegerWeights(plan) || !vr.prefillDone || pt.us <= 0.0 || pt.profiled)
       return;
-    Point &pt = it->second;
     pt.profiled = true;
-    auto kernelOf = [&](size_t f) -> std::string
+    if (!profileReadable || !litertProfilesNameKernels(dev.accel))
+      return;
+    const BlockForm &form = vr.forms[pt.form];
+    LitertPlan sp = plan;
+    if (sp.act == xpupeak_tflite::TfType::I8)
+      sp.act = xpupeak_tflite::TfType::F32;
+    pt.kernel = litertProfiledKernel(
+        rt, dev, [&] { return litertBlockModel(plan, shapeFor(form, false, kDecodeKv, kPrefillSeq)); },
+        litertConfigFor(plan, form.gpu, true), sp);
+    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
+                 v.label, (long long)kPrefillSeq, litertGpuFormWords(plan, form.gpu).c_str(), pt.kernel.c_str());
+    if (litertKernelArithmetic(pt.kernel, dev.accel) == LitertArithmetic::Unknown)
     {
-      if (!profileReadable || !litertProfilesNameKernels(dev.accel))
-        return std::string();
-      LitertPlan sp = plan;
-      if (sp.act == xpupeak_tflite::TfType::I8)
-        sp.act = xpupeak_tflite::TfType::F32;
-      const std::string kernel = litertProfiledKernel(
-          rt, dev, [&] { return litertBlockModel(plan, shapeFor(v, false, kDecodeKv, seq)); },
-          litertConfigFor(plan, vr.forms[f], true), sp);
-      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
-                   v.label, (long long)seq, litertGpuFormWords(plan, vr.forms[f]).c_str(), kernel.c_str());
-      if (litertKernelArithmetic(kernel, dev.accel) == LitertArithmetic::Unknown)
-      {
-        XPUPEAK_VLOG("transformer-block[%s]: no kernel to read in the profile, so no more are taken\n",
-                     dev.displayName.c_str());
-        profileReadable = false;
-      }
-      return kernel;
-    };
-    pt.kernel = kernelOf(pt.form);
+      XPUPEAK_VLOG("transformer-block[%s]: no kernel to read in the profile, so no more are taken\n",
+                   dev.displayName.c_str());
+      profileReadable = false;
+    }
   };
 
-  auto measureDecode = [&](size_t vi, int64_t kv)
+  auto measureDecode = [&](size_t vi)
   {
     VariantResult &vr = results[vi];
-    if (vr.decode.count(kv))
+    if (vr.decodeDone)
       return;
-    Point pt;
-    const double flops = blockFlops(1, kv);
-    if (const std::string fence = decodeFence(kVariants[vi], dev.accel); !fence.empty())
-    {
-      pt.status = ResultStatus::Unsupported;
-      pt.error = fence;
-    }
-    else if (std::string slow = tooSlow(flops, refDecodeRate, "one token"); !slow.empty())
+    vr.decodeDone = true;
+    Point &pt = vr.decode;
+    const double flops = blockFlops(1, kDecodeKv);
+    if (std::string slow = tooSlow(flops, refDecodeRate, "one token"); !slow.empty())
     {
       pt.status = ResultStatus::Error;
       pt.error = slow;
     }
     else
     {
-      measureRaced(vi, true, kv, kPrefillSeq, pt);
+      measureRaced(vi, true, kDecodeKv, kPrefillSeq, vr.decodeRace, nullptr, pt);
       if (pt.us > 0.0)
         refDecodeRate = flops / pt.us;
     }
-    vr.decode[kv] = pt;
   };
 
   // A raced variant's winner, inside one of a row's sentences: the form the
-  // point's time is.
-  auto formClause = [&](size_t vi, const Point &pt) -> std::string
+  // point's time is, in the choices that were raced, and the composite
+  // withheld from this accelerator where it was.
+  auto formClause = [&](size_t vi, const Point &pt, const std::string &withheld) -> std::string
   {
     const VariantResult &vr = results[vi];
-    if (vr.forms.size() < 2 || pt.us <= 0.0)
-      return std::string();
-    return "," + litertGpuFormWords(plans[vi], vr.forms[pt.form]);
+    std::string s;
+    if (pt.us > 0.0 && pt.form < vr.forms.size())
+    {
+      const BlockForm &form = vr.forms[pt.form];
+      if (vr.gpuForms > 1)
+        s += "," + litertGpuFormWords(plans[vi], form.gpu);
+      if (vr.forms.size() > vr.gpuForms)
+        s += form.composite ? ", attention as the odml.scaled_dot_product_attention composite"
+                            : ", attention as matmul, softmax and matmul";
+    }
+    if (!withheld.empty())
+      s += "; the composite form was not sent, as " + withheld;
+    return s;
   };
 
   // One reading's dims: its format's on this accelerator (litertFormatDims),
-  // its cache's type where that is narrower, its phase and context -- the
-  // prompt's tokens, or the cache's -- and how attention is spelled: matmul,
-  // softmax and matmul, or the odml.scaled_dot_product_attention composite.
-  auto pointDims = [&](size_t vi, xpupeak::dim::Phase phase, int64_t context) {
-    const Variant &v = kVariants[vi];
-    Dims d = litertFormatDims(v.f, plans[vi]);
-    if (v.int8Kv)
-      d.set({xpupeak::Dim::Kv, xpupeak::DType::Int8});
+  // its phase and context -- the prompt's tokens, or the cache's -- and how
+  // its winning form spells attention: matmul, softmax and matmul, or the
+  // odml.scaled_dot_product_attention composite.  A row with no winner takes
+  // the explicit form's.
+  auto pointDims = [&](size_t vi, const Point *pt, xpupeak::dim::Phase phase, int64_t context) {
+    const VariantResult &vr = results[vi];
+    const bool composite = pt && pt->us > 0.0 && pt->form < vr.forms.size() && vr.forms[pt->form].composite;
+    Dims d = litertFormatDims(kVariants[vi].f, plans[vi]);
     d.set({xpupeak::Dim::Phase, phase});
     d.set({xpupeak::Dim::Context, context});
-    d.set({xpupeak::Dim::Form, v.composite ? "sdpa" : "explicit"});
+    d.set({xpupeak::Dim::Form, composite ? "sdpa" : "explicit"});
     return d;
   };
 
-  // One reading's id (reading_id.h): its format and context, its phase
-  // in the latency test, which holds both, and how attention is spelled
-  // where another row spells the same format the other way (fp16 and
-  // fp16_composite).
-  auto pointId = [&](size_t vi, const Dims &d, bool latency) {
-    const Variant &v = kVariants[vi];
-    std::vector<xpupeak::Dim> named = {xpupeak::Dim::Dtype, xpupeak::Dim::Acc, xpupeak::Dim::Context};
-    if (latency)
-      named.push_back(xpupeak::Dim::Phase);
-    for (const Variant &o : kVariants)
-      if (&o != &v && o.f == v.f && o.int8Kv == v.int8Kv && o.composite != v.composite)
-      {
-        named.push_back(xpupeak::Dim::Form);
-        break;
-      }
-    return xpupeak::readingId(d, named);
-  };
+  // One reading's id (reading_id.h): its format's word, with the GPU's
+  // accumulator where its policy sets one.  Each test holds one point, which
+  // its title names, and the form is a race's winner, which names nothing.
+  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc}); };
 
   auto emitPrefillTo = [&](logger::TestScope &test, size_t vi)
   {
     const Variant &v = kVariants[vi];
     const LitertPlan &plan = plans[vi];
     const VariantResult &vr = results[vi];
-    for (int64_t seq : promptsFor(v))
+    const Point *pt = vr.prefillDone ? &vr.prefill : nullptr;
+    // In the unit litertRateUnit gives the format and the projections'
+    // kernel.
+    const char *unit = litertRateUnit(plan, pt ? pt->kernel : std::string(), dev.accel);
+    const std::string form = !pt ? std::string() : formClause(vi, *pt, vr.prefillWithheld);
+    const std::string kernel = !pt || pt->kernel.empty()
+                                   ? std::string()
+                                   : ", its projections as `" + pt->kernel + "`" +
+                                         litertKernelNote(plan, pt->kernel, dev.accel);
+    logger::EmitOptions o;
+    o.description = std::string(v.note) + "  A " + std::to_string(kPrefillSeq) + "-token prompt" + form +
+                    kernel + ".";
+    o.dims = pointDims(vi, pt, xpupeak::dim::Phase::Prefill, kPrefillSeq);
+    const std::string metric = pointId(o.dims);
+    if (v.unit || std::strcmp(unit, "flops") != 0)
+      o.unit = unit;
+    if (!vr.usable)
     {
-      const std::string metric = pointId(vi, pointDims(vi, xpupeak::dim::Phase::Prefill, seq), false);
-      auto it = vr.prefill.find(seq);
-      const Point *pt = it == vr.prefill.end() ? nullptr : &it->second;
-      // In the unit litertRateUnit gives the format and the projections'
-      // kernel.
-      const char *unit = litertRateUnit(plan, pt ? pt->kernel : std::string(), dev.accel);
-      const std::string form = !pt ? std::string() : formClause(vi, *pt);
-      const std::string kernel = !pt || pt->kernel.empty()
-                                     ? std::string()
-                                     : ", its projections as `" + pt->kernel + "`" +
-                                           litertKernelNote(plan, pt->kernel, dev.accel);
-      logger::EmitOptions o;
-      o.description = std::string(v.note) + "  A " + std::to_string(seq) + "-token prompt" + form +
-                      kernel + ".";
-      o.dims = pointDims(vi, xpupeak::dim::Phase::Prefill, seq);
-      if (v.unit || std::strcmp(unit, "flops") != 0)
-        o.unit = unit;
-      if (!vr.usable)
-      {
-        test.skip(metric, vr.skipStatus, vr.skipReason, o);
-        continue;
-      }
-      if (it == vr.prefill.end())
-        continue;
-      if (it->second.us > 0.0)
-        test.emit(metric, (float)(blockFlops(seq, seq) * 1.0e6 / it->second.us), o);
-      else
-        test.skip(metric, it->second.status, it->second.error, o);
+      test.skip(metric, vr.skipStatus, vr.skipReason, o);
+      return;
     }
+    if (!pt)
+      return; // cancelled before it was reached
+    if (pt->us > 0.0)
+      test.emit(metric, (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
+    else
+      test.skip(metric, pt->status, pt->error, o);
   };
 
-  // Revision 2 (3.0.1) for both prompt tests and the latency one, whose
-  // prompt rows they are: a prompt longer than the seed enters through a
-  // 64-wide seed widened by one uncounted multiply, where 3.0.0 scaled the
-  // whole input.  Decode's one row never had a seed.
+  // Revision 2 (3.0.1) for the prompt test: a prompt longer than the seed
+  // enters through a 64-wide seed widened by one uncounted multiply, where
+  // 3.0.0 scaled the whole input.  Decode's one row never had a seed.  A
+  // pass is fixed work, so the description states it: a duration is the
+  // count over the rate.
+  char passOps[32];
+  std::snprintf(passOps, sizeof passOps, "%.1f", blockFlops(kPrefillSeq, kPrefillSeq) / 1.0e9);
   logger::TestSpec prefillSpec = {"flops",
-      "Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
-      "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
-      "sets time to the first token.  LiteRT confirms every operation ran on this "
-      "accelerator.",
-      TestShape::Heterogeneous, "format and prompt length"};
+      std::string("Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
+                  "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
+                  "sets time to the first token.  One pass over a ") +
+          std::to_string(kPrefillSeq) + "-token prompt is " + passOps +
+          " billion operations, every matmul's multiplies and adds.  LiteRT confirms every "
+          "operation ran on this accelerator.",
+      TestShape::Heterogeneous, "format"};
   prefillSpec.revision = 2;
   prefillSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec prefillOpsSpec = {"ops",
-      prefillSpec.description, TestShape::Heterogeneous, "format and prompt length"};
+      prefillSpec.description, TestShape::Heterogeneous, "format"};
   prefillOpsSpec.revision = 2;
   prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec decodeSpec = {"bps",
@@ -714,64 +718,25 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       "width first.",
       TestShape::Heterogeneous, "format"};
   decodeSpec.facet = xpupeak::TestFacet::Decode;
-  logger::TestSpec latencySpec = {"s",
-      "Time for one pass of the block at each precision; multiply by a model's "
-      "layer count for a floor on time to first token and per-token time.  What "
-      "the decode rows add as the context grows is attention.",
-      TestShape::Heterogeneous, "format, phase and context length"};
-  latencySpec.revision = 2;
-  latencySpec.facet = xpupeak::TestFacet::Latency;
 
-  // ---- Prefill, flops ------------------------------------------------------
+  // ---- Prefill, flops and ops ----------------------------------------------
+  for (const bool ops : {false, true})
   {
-    auto test = currentDeviceScope->beginTest(prefillSpec);
+    auto test = currentDeviceScope->beginTest(ops ? prefillOpsSpec : prefillSpec);
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested())
         break;
       const Variant &v = kVariants[vi];
-      if (v.unit || v.decodeOnly)
+      if ((v.unit != nullptr) != ops)
         continue;
-      if (!validateVariant(vi))
-      {
-        emitPrefillTo(test, vi);
-        continue;
-      }
-      for (int64_t seq : promptsFor(v))
-      {
-        if (xpupeak::cancelRequested())
-          break;
-        measurePrefill(vi, seq);
-        profilePrefill(vi, seq);
-      }
       VariantResult &vr = results[vi];
-      if (auto it = vr.prefill.find(kPrefillSeq); it != vr.prefill.end() && it->second.us > 0.0)
-        refDecodeRate = blockFlops(kPrefillSeq, kPrefillSeq) / it->second.us;
-      emitPrefillTo(test, vi);
-    }
-    test.end();
-  }
-  // ---- Prefill, ops --------------------------------------------------------
-  {
-    auto test = currentDeviceScope->beginTest(prefillOpsSpec);
-    for (size_t vi = 0; vi < kNVariants; vi++)
-    {
-      if (xpupeak::cancelRequested())
-        break;
-      const Variant &v = kVariants[vi];
-      if (!v.unit || v.decodeOnly)
-        continue;
-      if (!validateVariant(vi))
+      if (validateVariant(vi))
       {
-        emitPrefillTo(test, vi);
-        continue;
-      }
-      for (int64_t seq : promptsFor(v))
-      {
-        if (xpupeak::cancelRequested())
-          break;
-        measurePrefill(vi, seq);
-        profilePrefill(vi, seq);
+        measurePrefill(vi);
+        profilePrefill(vi);
+        if (!ops && vr.prefill.us > 0.0)
+          refDecodeRate = blockFlops(kPrefillSeq, kPrefillSeq) / vr.prefill.us;
       }
       emitPrefillTo(test, vi);
     }
@@ -788,83 +753,32 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       const Variant &v = kVariants[vi];
       const LitertPlan &plan = plans[vi];
       VariantResult &vr = results[vi];
-      const std::string metric = pointId(vi, pointDims(vi, xpupeak::dim::Phase::Decode, kDecodeKv), false);
+      const bool usable = validateVariant(vi);
+      if (usable)
+        measureDecode(vi);
+      const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
       const uint64_t wBytes = weightBytes(plan);
-      const uint64_t kvB = kvBytes(plan, v.int8Kv, kDecodeKv);
+      const uint64_t kvB = kvBytes(plan, kDecodeKv);
       logger::EmitOptions o;
       const std::string head = std::string(v.note) + "  One token at " + std::to_string(kDecodeKv) +
                                " context: " + std::to_string((unsigned long long)(wBytes >> 20)) +
                                " MB of weights, " + std::to_string((unsigned long long)(kvB >> 20)) +
                                " MB of cache";
       o.description = head + ".";
-      o.dims = pointDims(vi, xpupeak::dim::Phase::Decode, kDecodeKv);
-      if (!validateVariant(vi))
+      o.dims = pointDims(vi, pt, xpupeak::dim::Phase::Decode, kDecodeKv);
+      const std::string metric = pointId(o.dims);
+      if (!usable)
       {
         test.skip(metric, vr.skipStatus, vr.skipReason, o);
         continue;
       }
-      measureDecode(vi, kDecodeKv);
-      const Point &pt = vr.decode[kDecodeKv];
-      o.description = head + formClause(vi, pt) + ".";
-      if (pt.us > 0.0)
-        test.emit(metric, (float)((double)(wBytes + kvB) / (pt.us * 1.0e-6)), o);
+      if (!pt)
+        continue; // cancelled before it was reached
+      o.description = head + formClause(vi, *pt, vr.decodeWithheld) + ".";
+      if (pt->us > 0.0)
+        test.emit(metric, (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
       else
-        test.skip(metric, pt.status, pt.error, o);
-    }
-    test.end();
-  }
-
-  // ---- Latency -------------------------------------------------------------
-  {
-    auto test = currentDeviceScope->beginTest(latencySpec);
-    for (size_t vi = 0; vi < kNVariants; vi++)
-    {
-      if (xpupeak::cancelRequested())
-        break;
-      const Variant &v = kVariants[vi];
-      VariantResult &vr = results[vi];
-      if (!v.decodeOnly)
-      {
-        const Dims dims = pointDims(vi, xpupeak::dim::Phase::Prefill, kPrefillSeq);
-        const std::string metric = pointId(vi, dims, true);
-        if (!vr.usable)
-          test.skip(metric, vr.skipStatus, vr.skipReason,
-                    std::string(v.note) + "  One pass over a " + std::to_string(kPrefillSeq) + "-token prompt.",
-                    dims);
-        else
-        {
-          measurePrefill(vi, kPrefillSeq);
-          const Point &pt = vr.prefill[kPrefillSeq];
-          const std::string note = std::string(v.note) + "  One pass over a " + std::to_string(kPrefillSeq) +
-                                   "-token prompt" + formClause(vi, pt) + ".";
-          if (pt.us > 0.0)
-            test.emit(metric, (float)(pt.us * 1e-6), note.c_str(), dims);
-          else
-            test.skip(metric, pt.status, pt.error, note, dims);
-        }
-      }
-      for (int64_t kv : contextsFor(v))
-      {
-        if (xpupeak::cancelRequested())
-          break;
-        const Dims dims = pointDims(vi, xpupeak::dim::Phase::Decode, kv);
-        const std::string metric = pointId(vi, dims, true);
-        if (!vr.usable)
-        {
-          test.skip(metric, vr.skipStatus, vr.skipReason,
-                    std::string(v.note) + "  One token with " + std::to_string(kv) + " tokens of context.",
-                    dims);
-          continue;
-        }
-        measureDecode(vi, kv);
-        const Point &pt = vr.decode[kv];
-        const std::string note = std::string(v.note) + "  One token with " + std::to_string(kv) +
-                                 " tokens of context" + formClause(vi, pt) + ".";
-        if (pt.us > 0.0)
-          test.emit(metric, (float)(pt.us * 1e-6), note.c_str(), dims);
-        else
-          test.skip(metric, pt.status, pt.error, note, dims);
-      }
+        test.skip(metric, pt->status, pt->error, o);
     }
     test.end();
   }
