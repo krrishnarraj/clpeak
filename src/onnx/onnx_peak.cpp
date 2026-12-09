@@ -674,6 +674,7 @@ int OnnxPeak::runAll()
     phase(Benchmark::TransformerBlock, &OnnxPeak::runBlock);
     // ---- Phase 5: bandwidth ----------------------------------------------
     phase(Benchmark::GlobalBW, &OnnxPeak::runMemoryBandwidth);
+    phase(Benchmark::TransferBW, &OnnxPeak::runTransferBandwidth);
     // ---- Phase 6: latency ------------------------------------------------
     phase(Benchmark::KernelLatency, &OnnxPeak::runDispatchLatency);
 

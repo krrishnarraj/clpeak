@@ -752,6 +752,7 @@ int LitertPeak::runAll()
       phase(Benchmark::TransformerBlock, &LitertPeak::runBlock);
       // ---- Bandwidth -------------------------------------------------------
       phase(Benchmark::GlobalBW, &LitertPeak::runMemoryBandwidth);
+      phase(Benchmark::TransferBW, &LitertPeak::runTransferBandwidth);
       // ---- Latency ---------------------------------------------------------
       phase(Benchmark::KernelLatency, &LitertPeak::runDispatchLatency);
     }

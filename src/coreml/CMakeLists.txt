@@ -26,6 +26,7 @@ add_library(peak_coreml STATIC
     conv.cpp
     block.cpp
     memory_bandwidth.cpp
+    transfer.cpp
     dispatch_latency.cpp
 )
 target_link_libraries(peak_coreml PUBLIC

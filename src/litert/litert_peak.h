@@ -90,6 +90,7 @@ public:
   int runNumericError(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg);
   int runBlock(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg);
   int runMemoryBandwidth(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg);
+  int runTransferBandwidth(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg);
   int runDispatchLatency(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg);
 
   logger::DeviceScope *currentDeviceScope = nullptr;

@@ -68,6 +68,7 @@ public:
   int runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg);
   int runBlock(const coreml_device_info_t &dev, benchmark_config_t &cfg);
   int runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_config_t &cfg);
+  int runTransferBandwidth(const coreml_device_info_t &dev, benchmark_config_t &cfg);
   int runDispatchLatency(const coreml_device_info_t &dev, benchmark_config_t &cfg);
 
   logger::DeviceScope *currentDeviceScope = nullptr;

@@ -15,6 +15,7 @@ add_library(peak_litert STATIC
     numeric_error.cpp
     block.cpp
     memory_bandwidth.cpp
+    transfer.cpp
     dispatch_latency.cpp
 )
 

@@ -17,6 +17,7 @@ add_library(peak_onnx STATIC
     gemm_setup.cpp
     gemm.cpp
     conv.cpp
+    transfer.cpp
     numeric_error.cpp
     block.cpp
     memory_bandwidth.cpp
