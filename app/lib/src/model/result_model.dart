@@ -30,7 +30,6 @@ enum ResultStatus {
 enum BenchCategory {
   compute('compute', 'Compute'),
   crypto('crypto', 'Crypto'),
-  string('string', 'String'),
   bandwidth('bandwidth', 'Bandwidth'),
   latency('latency', 'Latency'),
   ai('ai', 'AI'),

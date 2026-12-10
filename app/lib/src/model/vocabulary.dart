@@ -186,7 +186,7 @@ bool isIdentityDim(String key, [Map<String, String> declared = const {}]) {
 // ── Families ───────────────────────────────────────────────────────────────
 
 /// How a family measures (docs/format-v4.md, Families).
-enum FamilyMethod { vector, matrix, library, graph, memory, latency, crypto, string }
+enum FamilyMethod { vector, matrix, library, graph, memory, latency, crypto }
 
 /// How a family's accumulator defaults.
 enum AccRule {
@@ -274,8 +274,6 @@ const families = <String, FamilyInfo>{
   'sha256': FamilyInfo('sha256', FamilyMethod.crypto),
   'sha512': FamilyInfo('sha512', FamilyMethod.crypto),
   'crc32c': FamilyInfo('crc32c', FamilyMethod.crypto),
-  'string-scan': FamilyInfo('string-scan', FamilyMethod.string),
-  'utf8-validate': FamilyInfo('utf8-validate', FamilyMethod.string),
   'global-memory-bandwidth':
       FamilyInfo('global-memory-bandwidth', FamilyMethod.memory),
   'local-memory-bandwidth':
@@ -326,8 +324,6 @@ const _familyCategories = <String, String>{
   'sha256': 'crypto',
   'sha512': 'crypto',
   'crc32c': 'crypto',
-  'string-scan': 'string',
-  'utf8-validate': 'string',
   'global-memory-bandwidth': 'bandwidth',
   'local-memory-bandwidth': 'bandwidth',
   'image-memory-bandwidth': 'bandwidth',

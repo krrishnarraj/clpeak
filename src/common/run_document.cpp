@@ -28,7 +28,6 @@ const char *categoryString(Category c)
     {
     case Category::Compute:  return "compute";
     case Category::Crypto:     return "crypto";
-    case Category::String:     return "string";
     case Category::Bandwidth:  return "bandwidth";
     case Category::Latency:    return "latency";
     case Category::Ai:         return "ai";
@@ -44,7 +43,6 @@ Category categoryFromString(const std::string &s)
 {
     if (s == "compute")     return Category::Compute;
     if (s == "crypto")      return Category::Crypto;
-    if (s == "string")      return Category::String;
     if (s == "bandwidth")   return Category::Bandwidth;
     if (s == "latency")     return Category::Latency;
     if (s == "ai")          return Category::Ai;

@@ -164,8 +164,6 @@ const _familyTitles = <String, String>{
   'sha256': 'SHA-256',
   'sha512': 'SHA-512',
   'crc32c': 'CRC32-C',
-  'string-scan': 'String scan',
-  'utf8-validate': 'UTF-8 validate',
   'global-memory-bandwidth': 'Memory bandwidth',
   'local-memory-bandwidth': 'Local memory bandwidth',
   'image-memory-bandwidth': 'Image memory bandwidth',

@@ -449,10 +449,6 @@ int CpuPeak::runAll()
   if (auto run = admit(Benchmark::CryptoSha512)) runCryptoSha512(cfg);
   if (auto run = admit(Benchmark::CryptoCrc32c)) runCryptoCrc32c(cfg);
 
-  // ---- String (SIMD text processing; GB/s over L1-resident buffers) ----
-  if (auto run = admit(Benchmark::StringScan))   runStringScan(cfg);
-  if (auto run = admit(Benchmark::Utf8Validate)) runUtf8Validate(cfg);
-
   // ---- Bandwidth ----
   // No TransferBW: on a CPU there is no host<->device bus, so a libc memcpy
   // measures the same DRAM path as the STREAM copy above (redundant).

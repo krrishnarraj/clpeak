@@ -267,12 +267,6 @@ constexpr FamilyInfo kFamilies[] = {
     {Benchmark::CryptoCrc32c,     "crc32c",
         "CRC32-C checksum", Category::Crypto,
         FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::StringScan,       "string-scan",
-        "String scan", Category::String,
-        FM::String,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::Utf8Validate,     "utf8-validate",
-        "UTF-8 validation", Category::String,
-        FM::String,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::GlobalBW,         "global-memory-bandwidth",
         "Global memory bandwidth", Category::Bandwidth,
         FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
@@ -323,7 +317,7 @@ constexpr bool familiesInEnumOrder()
 static_assert(familiesInEnumOrder(), "family rows must be in Benchmark enum order");
 
 const char *const kMethods[] = {"vector", "matrix", "library", "graph", "memory", "latency",
-                                "crypto", "string"};
+                                "crypto"};
 XPUPEAK_VOCAB_LIST(FamilyMethod, kMethods);
 
 const char *const kFacets[] = {"", "prefill", "decode"};

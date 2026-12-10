@@ -204,7 +204,7 @@ const char *toString(E v) { return dimWord(WordOf<E>::key, static_cast<unsigned>
 // what (`dims`).
 
 enum class FamilyMethod : unsigned char {
-    Vector, Matrix, Library, Graph, Memory, Latency, Crypto, String, COUNT
+    Vector, Matrix, Library, Graph, Memory, Latency, Crypto, COUNT
 };
 const char *toString(FamilyMethod m);
 bool        fromString(const std::string &s, FamilyMethod &out);

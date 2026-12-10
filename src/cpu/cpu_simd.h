@@ -252,7 +252,9 @@ CPU_SIMD_ALWAYS_INLINE int   i32_hsum(i32v a)
 // through to the NEON branch below.  And exclude clang-cl (!__clang__): clang
 // enforces target features (always_inline error for _mm_mullo_epi32 in an
 // SSE2-baseline TU), so like GNU clang it must come in via __SSE4_1__ — its
-// generic TU takes the scalar fallback, same as the Linux generic TU.
+// generic TU takes the scalar fallback, same as the Linux generic TU.  No x86
+// generic TU's int32 is ever run: kernelMenu() takes x86's int32 rows from
+// the sse42 TU up.
 using i32v = __m128i;
 constexpr int I32_LANES = 4;
 constexpr int I32_NACC  = 12;

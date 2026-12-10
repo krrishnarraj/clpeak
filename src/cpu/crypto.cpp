@@ -37,14 +37,18 @@ int CpuPeak::runCryptoSha256(benchmark_config_t &cfg)
 
 int CpuPeak::runCryptoSha512(benchmark_config_t &cfg)
 {
-  // The x86 SHA512 EVEX extension (Arrow/Lunar Lake) is detected but has no
-  // kernel yet, so x86 always reports the Unsupported row here -- saying so,
-  // rather than blaming the CPU, on one that has the extension.
+  // Arm only.  XpuPeak has no kernel for the x86 SHA512 extension
+  // (Arrow/Lunar Lake), so x86 runs no sha512 test rather than a permanent
+  // skip about XpuPeak itself -- as Arm runs no int16 dot test.
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+  (void)cfg;
+#else
   emitVariants(*this, {"bps",
                        "How many bytes per second the CPU hashes with SHA-512, the "
                        "wider member of the same family.  Only Arm cores have an "
                        "instruction for it today."},
                kernelMenu().sha512, "no SHA-512 instruction path on this CPU", cfg);
+#endif
   return 0;
 }
 

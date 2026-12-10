@@ -194,14 +194,8 @@ namespace dim = xpupeak::dim;
                                                       const char *cpuLacks)
 {
   using xpupeak_cpu::MissingKernel;
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-  const char *arch = "x86";
-#else
-  const char *arch = "Arm";
-#endif
   std::string out;
-  for (MissingKernel::Why why : {MissingKernel::NotBuilt, MissingKernel::TileStateRefused,
-                                 MissingKernel::NotWritten})
+  for (MissingKernel::Why why : {MissingKernel::NotBuilt, MissingKernel::TileStateRefused})
   {
     std::vector<const char *> feats;
     for (const MissingKernel &k : slot.missing)
@@ -224,9 +218,6 @@ namespace dim = xpupeak::dim;
       break;
     case MissingKernel::TileStateRefused:
       out += std::string("the OS refused ") + (one ? "its" : "their") + " tile state";
-      break;
-    case MissingKernel::NotWritten:
-      out += std::string("XpuPeak has no ") + arch + " kernel for " + it + " yet";
       break;
     }
   }

@@ -53,7 +53,7 @@ struct CpuFeatures {
   bool fp8dot4 = false;
   // Crypto/hash silicon, unified across ISAs: `aes` = AES-NI (x86) / FEAT_AES
   // (ARM); `sha256` = SHA-NI / FEAT_SHA256; `sha512` = FEAT_SHA512 (x86 SHA512
-  // is detection-only today -- no kernel yet); `crc32` = SSE4.2 CRC32 /
+  // is detection-only: no kernel, so x86 runs no sha512 test); `crc32` = SSE4.2 CRC32 /
   // FEAT_CRC32.  `vaes` is the x86 512-bit EVEX form (Ice Lake+; needs the
   // AVX-512 OS grant, checked via avx512f at the menu push).
   bool aes = false, sha256 = false, sha512 = false, crc32 = false;
@@ -113,11 +113,6 @@ struct CpuKernelTable {
   // so emitCompute's rate() yields B/s) and the fp divide/sqrt + scalar u64
   // integer-divide chains (opsPerIter counts divides/sqrts per outer iteration).
   ChainVariant aes, sha256, sha512, crc32c;
-  // String kernels (opsPerIter counts BYTES per pass over the thread-local
-  // L1-resident buffer -> GB/s): memchr-style byte scan (plus the historical
-  // SSE4.2 PCMPISTRI form as its own variant) and UTF-8 lookup-shuffle
-  // validation (PSHUFB / TBL).
-  ChainVariant strscan, strscan_istri, utf8;
   ChainVariant div32, div64, sqrt32, sqrt64, intdiv;
   ReadFn       readsum  = nullptr;
   WriteFn      writefill = nullptr;
@@ -155,9 +150,8 @@ struct MissingKernel {
   enum Why {
     NotBuilt,          // CMake skipped the TU, or the TU compiled without it
     TileStateRefused,  // AMX: the OS did not grant the tile state
-    NotWritten,        // XpuPeak has no kernel for it on this architecture
   } why;
-  const char *feature;   // "FEAT_SME", "AMX-FP16", "SHA512"
+  const char *feature;   // "FEAT_SME", "AMX-FP16"
 };
 
 // One compute kernel's menu: every variant this host runs, and the kernels it
@@ -178,9 +172,6 @@ struct CpuKernelMenu {
   MenuSlot mat_fp16, mat_fp8, bf16fma;
   MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64;
   MenuSlot aes, sha256, sha512, crc32c;
-  // String tests: the PCMPISTRI kernel rides in the strscan menu as its own
-  // ISA row ("SSE4.2 PCMPISTRI"), next to the compare+movemask variants.
-  MenuSlot strscan, utf8;
   MenuSlot div32, div64, sqrt32, sqrt64;
   // (the SME streaming-SVE fp32/fp64 chains ride in the fp32/fp64 menus above,
   //  labeled "SSVE" -- they are just another ISA variant of those tests.

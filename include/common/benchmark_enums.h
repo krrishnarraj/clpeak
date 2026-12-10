@@ -84,13 +84,11 @@ enum class Benchmark : unsigned int {
     NumericError,       // accuracy cost of each dtype vs an fp32 reference (ONNX / Core ML)
     SmtScaling,         // CPU fp32 FMA at 1 thread/core vs all SMT threads (GFLOPS)
 
-    // ---- Crypto / string (CPU fixed-function and SIMD) --------------------
+    // ---- Crypto (CPU fixed-function) ----------------------------------------
     CryptoAes,          // AES-128 encrypt throughput (AES-NI / VAES-512 / ARM FEAT_AES)
     CryptoSha256,       // SHA-256 compression throughput (SHA-NI / ARM FEAT_SHA256)
     CryptoSha512,       // SHA-512 compression throughput (ARM FEAT_SHA512)
     CryptoCrc32c,       // CRC32-C throughput (SSE4.2 CRC32 / ARM FEAT_CRC32)
-    StringScan,         // memchr-style SIMD byte scan, L1-resident (CPU; GB/s)
-    Utf8Validate,       // UTF-8 validation via lookup-shuffle PSHUFB/TBL (CPU; GB/s)
 
     // ---- Bandwidth --------------------------------------------------------
     GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml_stream.h)
@@ -117,7 +115,6 @@ enum class Benchmark : unsigned int {
 enum class Category {
     Compute,      // all compute (floating-point + integer)
     Crypto,       // fixed-function crypto/hash silicon (CPU: AES/SHA/CRC)
-    String,       // string/text processing (CPU: byte scan, UTF-8 validation)
     Bandwidth,
     Latency,
     Ai,           // AI-composite tests (fixed transformer-block micro-graphs)

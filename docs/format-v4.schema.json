@@ -393,7 +393,7 @@
         "benchmark": {"description": "C. The family: the Benchmark it measures, by its flag name.", "$ref": "#/$defs/word"},
         "revision": {"description": "C. The test's methodology version; absent means 1.", "type": "integer", "minimum": 1},
         "dims": {"description": "C. The coordinates every reading of the test shares.", "$ref": "#/$defs/dims"},
-        "category": {"description": "C. The family's: compute, crypto, string, bandwidth, latency, ai, unknown.", "$ref": "#/$defs/word"},
+        "category": {"description": "C. The family's: compute, crypto, bandwidth, latency, ai, unknown.", "$ref": "#/$defs/word"},
         "shape": {"description": "C. homogeneous or heterogeneous.", "$ref": "#/$defs/word"},
         "axis": {"description": "I. What varies across the readings.", "type": "string"},
         "direction": {"description": "C. higher_is_better or lower_is_better.", "$ref": "#/$defs/word"},

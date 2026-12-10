@@ -364,9 +364,6 @@ static void merge(CpuKernelTable &d, const CpuKernelTable *s)
   if (s->sha256.fn)   d.sha256 = s->sha256;
   if (s->sha512.fn)   d.sha512 = s->sha512;
   if (s->crc32c.fn)   d.crc32c = s->crc32c;
-  if (s->strscan.fn)       d.strscan = s->strscan;
-  if (s->strscan_istri.fn) d.strscan_istri = s->strscan_istri;
-  if (s->utf8.fn)          d.utf8 = s->utf8;
   if (s->div32.fn)    d.div32 = s->div32;
   if (s->div64.fn)    d.div64 = s->div64;
   if (s->sqrt32.fn)   d.sqrt32 = s->sqrt32;
@@ -540,8 +537,10 @@ int smeSVLBytes()
 // Unlike kernels() (which merges down to the single widest variant per kernel),
 // this exposes ALL supported ISA variants so the compute tests can report each
 // one separately.  Labels are the canonical isaName() style.  The "collapse
-// identical SSE float" rule is encoded by only pushing int32 (not fp32/fp64)
-// from the sse42 TU: SSE4.2 fp32/fp64 codegen is identical to the SSE2 floor.
+// identical SSE float" rule is encoded by taking x86's 128-bit fp32/fp64 from
+// the SSE2 floor and its 128-bit int32 from the sse42 TU only: SSE4.2
+// fp32/fp64 codegen is identical to the SSE2 floor's, and SSE2 has no vector
+// int32 multiply to measure.
 //
 // No route here is #if-guarded on its TU.  Each reaches its table through
 // TU(), so its feature predicate runs in every build, and a kernel the CPU
@@ -603,11 +602,15 @@ const CpuKernelMenu &kernelMenu()
       if (v.fn)         s.vars.push_back({v, isa.label, isa.isa, isa.bits});
       else if (feature) miss(s, why, feature);
     };
-    // Push the base dtypes (fp32/fp64/int32) a tier TU provides, all one label.
-    auto addBase = [&](const CpuKernelTable *t, const IsaTag &isa, const char *feature) {
+    // Push the float base dtypes (fp32/fp64) a tier TU provides, and with
+    // addBase its int32 too, all one label.
+    auto addFloat = [&](const CpuKernelTable *t, const IsaTag &isa, const char *feature) {
       add(m.fp32, t->fp32, isa, feature);
       add(m.fp32lat, t->fp32lat, isa, feature);
       add(m.fp64, t->fp64, isa, feature);
+    };
+    auto addBase = [&](const CpuKernelTable *t, const IsaTag &isa, const char *feature) {
+      addFloat(t, isa, feature);
       add(m.int32, t->int32, isa, feature);
     };
     // Divide/sqrt ride with the same tier TUs (they go through cpu_simd.h /
@@ -639,7 +642,16 @@ const CpuKernelMenu &kernelMenu()
 #endif
     {
       const CpuKernelTable *t = TU(generic);
+#if defined(XPUPEAK_X86)
+      // No int32 from the x86 floor: SSE2 has no vector int32 multiply
+      // (PMULLD is SSE4.1), so this TU's int32 is cpu_simd.h's scalar
+      // fallback -- a scalar row under an SSE2 label -- or, where the floor
+      // has PMULLD (cl.exe, Apple's penryn), a copy of the SSE4.2 row.  x86's
+      // int32 rows start at the sse42 TU.
+      addFloat(t, genIsa, nullptr);
+#else
       addBase(t, genIsa, nullptr);
+#endif
       addDivSqrt(t, genIsa, nullptr);
       // On Apple the generic (apple-m1) floor also carries the advanced NEON
       // dtypes; push whatever it actually provides, labeled by feature.
@@ -648,17 +660,6 @@ const CpuKernelMenu &kernelMenu()
       if (f.fp16)    add(m.fp16, t->fp16, neon("NEON FP16"), "FEAT_FP16");
       if (f.dotprod) add(m.int8dp, t->int8dp, neon("NEON DotProd"), "FEAT_DotProd");
       if (f.fp16fml) add(m.mp, t->mp, neon("NEON FP16FML"), "FEAT_FHM");
-      // String kernels: the floor's byte scan (SSE2 cmpeq+movemask on x86,
-      // NEON cmeq+umaxv on arm64; no scalar kernel exists) and, on ARM only,
-      // the TBL-based utf8 validator.  The x86 utf8 baseline row is the sse42
-      // TU's SSSE3 kernel instead: a Linux/Windows generic TU has no SSSE3 at
-      // all, and the Apple-Intel generic TU (penryn floor) does compile the
-      // SSSE3 kernel -- pushing it from here would emit a duplicate row with
-      // a wrong "SSE2" label.
-      add(m.strscan, t->strscan, genIsa, nullptr);
-#if defined(XPUPEAK_ARM)
-      add(m.utf8, t->utf8, genIsa, nullptr);
-#endif
     }
     if (f.sse42)
     {
@@ -668,20 +669,12 @@ const CpuKernelMenu &kernelMenu()
       // in this TU rather than a dedicated one (the ARM analogue is the crc TU).
       // It works on general registers, not XMM.
       if (f.crc32) add(m.crc32c, t->crc32c, gpr("SSE4.2", I::Sse4_2), "SSE4.2");
-      // The PCMPISTRI scan is the sse42 TU's only strscan contribution (its
-      // generic cmpeq+movemask scan is codegen-identical to the SSE2 floor's);
-      // the utf8 validator needs PSHUFB, so its baseline x86 row rides here
-      // too (SSSE3 is implied by -msse4.2; f.sse42 covers the runtime gate).
-      add(m.strscan, t->strscan_istri, xmm("SSE4.2 PCMPISTRI", I::Sse4_2), "SSE4.2");
-      add(m.utf8, t->utf8, xmm("SSSE3", I::Ssse3), "SSSE3");
     }
     if (f.avx && !(f.avx2 && f.fma))
     {
       const CpuKernelTable *t = TU(avx);
       const IsaTag avx = ymm("AVX", I::Avx);
-      add(m.fp32, t->fp32, avx, "AVX");
-      add(m.fp32lat, t->fp32lat, avx, "AVX");
-      add(m.fp64, t->fp64, avx, "AVX");
+      addFloat(t, avx, "AVX");
       addDivSqrt(t, avx, "AVX");
     }
     if (f.avx2 && f.fma)
@@ -690,8 +683,6 @@ const CpuKernelMenu &kernelMenu()
       const IsaTag avx2 = ymm("AVX2", I::Avx2);
       addBase(t, ymm("AVX2+FMA", I::Avx2), "AVX2");
       addDivSqrt(t, avx2, "AVX2");   // no FMA in a div/sqrt chain
-      add(m.strscan, t->strscan, avx2, "AVX2");
-      add(m.utf8, t->utf8, avx2, "AVX2");
     }
     if (f.avx512f && f.avx512bw && f.avx512vl && f.avx512dq)
     {
@@ -699,8 +690,6 @@ const CpuKernelMenu &kernelMenu()
       const IsaTag avx512 = zmm("AVX-512", I::Avx512);
       addBase(t, avx512, "AVX-512");
       addDivSqrt(t, avx512, "AVX-512");
-      add(m.strscan, t->strscan, avx512, "AVX-512");   // VPCMPB+KOR
-      add(m.utf8, t->utf8, avx512, "AVX-512");         // 512-bit VPSHUFB
     }
     // ---- x86 feature TUs (advanced dtypes only) ----
     // 256-bit AVX-VNNI int8 dot -- the client-x86 int8 path (Alder Lake+, Zen 5,
@@ -761,9 +750,9 @@ const CpuKernelMenu &kernelMenu()
     if (f.vaes && f.avx512f)
       add(m.aes, TU(vaes)->aes, zmm("VAES-512", I::Avx512), "VAES");
     if (f.sha256) add(m.sha256, TU(sha)->sha256, xmm("SHA-NI", I::Ssse3), "SHA-NI");
-    // The SHA512 EVEX extension (Arrow/Lunar Lake) is detected, but XpuPeak
-    // has no x86 kernel for it yet.
-    if (f.sha512) miss(m.sha512, MissingKernel::NotWritten, "SHA512");
+    // No SHA-512 route: XpuPeak has no kernel for the x86 SHA512 extension
+    // (Arrow/Lunar Lake), so x86 runs no sha512 test (crypto.cpp).  The bit
+    // is still probed, for the processor's features.
 #elif defined(XPUPEAK_ARM)
     if (f.aes) add(m.aes, TU(aes)->aes, neon("NEON AES"), "FEAT_AES");
     if (f.sha256) add(m.sha256, TU(sha)->sha256, neon("NEON SHA2"), "FEAT_SHA256");
@@ -802,7 +791,6 @@ const CpuKernelMenu &kernelMenu()
       add(m.int32, t->int32, sveBase, "FEAT_SVE");
       add(m.int8dp, t->int8dp, sveBase, "FEAT_SVE");
       addDivSqrt(t, sveBase, "FEAT_SVE");
-      add(m.strscan, t->strscan, sveBase, "FEAT_SVE");   // predicate-OR scan (see sve_compute.h)
     }
     if (f.sve && f.svebf16)
     {

@@ -69,7 +69,7 @@ Abbreviated; the values are illustrative.
     "argv": ["xpupeak", "-o", "run.xpupeak.json"],
     "target_time_us": 500000, "target_time_us_ml_gpu": 1000000,
     "target_time_us_cpu": 2000000, "warmup": 2,
-    "categories": ["compute", "crypto", "string", "bandwidth", "latency", "ai"],
+    "categories": ["compute", "crypto", "bandwidth", "latency", "ai"],
     "standard": true
   },
 
@@ -507,7 +507,7 @@ what a library relays has its identifiers replaced by their tokens (*Log*).
 | `benchmark` | C | the family the test measures, by its flag name (below) |
 | `revision` | C | the test's methodology version; absent means `1` (below) |
 | `dims` | C | the coordinates every reading of the test shares (below) |
-| `category` | C | the family's (*Families*): `compute` \| `crypto` \| `string` \| `bandwidth` \| `latency` \| `ai` \| `unknown` |
+| `category` | C | the family's (*Families*): `compute` \| `crypto` \| `bandwidth` \| `latency` \| `ai` \| `unknown` |
 | `shape` | C | `homogeneous` \| `heterogeneous` — see below |
 | `axis` | I | what varies across the readings (see below). Optional |
 | `direction` | C | `higher_is_better` \| `lower_is_better` |
@@ -759,7 +759,7 @@ roundtrip, form: trivial_op}`.
 A family is a Benchmark, by its flag name. Its method is how it measures:
 `vector` (ALU throughput in registers), `matrix` (a matrix engine through
 intrinsics), `library` (a vendor's tuned library), `graph` (a model through
-an ML runtime), `memory`, `latency`, `crypto` or `string`. A family of one
+an ML runtime), `memory`, `latency` or `crypto`. A family of one
 data type gives its readings' `dtype` default. `acc` defaults by the
 family's rule: a vector family computes in its own type (an fp16 FMA
 accumulates in fp16), and every other family accumulates in the type's usual
@@ -791,8 +791,6 @@ accumulator — except where the table says otherwise.
 | `sha256` | SHA-256 hash | crypto | crypto | — | — |
 | `sha512` | SHA-512 hash | crypto | crypto | — | — |
 | `crc32c` | CRC32-C checksum | crypto | crypto | — | — |
-| `string-scan` | String scan | string | string | — | — |
-| `utf8-validate` | UTF-8 validation | string | string | — | — |
 | `global-memory-bandwidth` | Global memory bandwidth | bandwidth | memory | — | — |
 | `local-memory-bandwidth` | Local memory bandwidth | bandwidth | memory | — | — |
 | `image-memory-bandwidth` | Image memory bandwidth | bandwidth | memory | — | — |
@@ -1665,3 +1663,4 @@ XpuPeak.
 | the ML runtimes' tests: size and context ladders as rows, every weight format in GEMM, one row per attention form, tensor bandwidth, activation throughput, the block's latency rows, model compile time | one row per peak: GEMM and convolution per arithmetic type, the block at a 512-token prompt and a 2048-token context per format, spellings of the same work raced and the winner named in `form`; main memory as `global-memory-bandwidth`; one `roundtrip` launch latency; transfer bandwidth through the runtime |
 | — | `ext` on the contract objects |
 | — | the checkpoint's `evidence_key` |
+| the CPU's `string` category: families `string-scan` and `utf8-validate`, under the `string` method, and its `--string` flag | gone |
