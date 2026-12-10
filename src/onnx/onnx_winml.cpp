@@ -30,7 +30,7 @@ const void *g_resRuntime = nullptr;
 
 // The flat C surface of Microsoft.Windows.AI.MachineLearning.dll this file
 // uses, transcribed from WinMLEpCatalog.h (Microsoft.Windows.AI.MachineLearning
-// 2.3.42; STDAPI is HRESULT __stdcall).  Nothing is linked: every entry point
+// 2.3.42, unchanged in 2.6.93; STDAPI is HRESULT __stdcall).  Nothing is linked: every entry point
 // is resolved by name.
 namespace
 {

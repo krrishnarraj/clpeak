@@ -231,6 +231,6 @@ for k in $changed; do
         litert)      echo "  - check every symbol src/litert/litert_runtime.cpp resolves is still exported by libLiteRt" ;;
         wgpu_native) echo "  - webgpu.h is pre-1.0: run the WebGPU backend on the new runtime" ;;
         qairt|onnxruntime_qnn) echo "  - stage with tools/fetch_android_libs.sh and run the NPU on a Snapdragon" ;;
-        winml)       echo "  - run tools\\fetch_winml.ps1 and --onnx-winml on Windows" ;;
+        winml)       echo "  - run tools/fetch_winml.ps1 and --onnx-winml on Windows" ;;
     esac
 done | sort -u
