@@ -18,23 +18,29 @@ int CpuPeak::runComputeInt32(benchmark_config_t &cfg)
   return 0;
 }
 
-// The integer dot-product instructions: int8 (VPDPBUSD / SDOT) under
-// --int8-dot-product-compute and int16 (VPDPWSSD) under
-// --int16-dot-product-compute, a test each, as each family's admit opens it.
+// The integer dot products: int8 under --int8-dot-product-compute and int16
+// under --int16-dot-product-compute, a test each, as each family's admit opens
+// it.  Where the CPU has a dot instruction (VPDPBUSD / SDOT, VPDPWSSD) a row
+// runs it; every x86 also runs the sequence those instructions replaced
+// (PMADDUBSW + PMADDWD + PADDD for int8 from SSSE3, PMADDWD + PADDD for int16
+// from SSE2), as its own ISA row, so a CPU without VNNI still has a number and
+// one with it shows what VNNI buys.
 // int16 is x86-only (NEON and SVE have no 16-bit dot), so on ARM there is no
 // int16 test rather than a permanently unsupported row nobody can fix.
 //
-// x86's VPDPBUSD multiplies unsigned by signed bytes where SDOT and VPDPBSSD
-// take two signed ones; all are `int8`, since the signedness changes nothing
-// the rate is compared on.
+// x86's VPDPBUSD and PMADDUBSW multiply unsigned by signed bytes where SDOT and
+// VPDPBSSD take two signed ones; all are `int8`, since the signedness changes
+// nothing the rate is compared on.
 namespace {
 
 std::vector<FamilyRow> int8DotRows()
 {
   return {
-      { "Four 8-bit products summed in one instruction -- the workhorse of "
-        "quantized (compressed) neural networks running on the CPU.",
-        "no int8 dot instruction on this CPU",
+      { "Four 8-bit products summed into a 32-bit total -- the workhorse of "
+        "quantized (compressed) neural networks running on the CPU.  One "
+        "instruction with VNNI or SDOT; before VNNI, x86 takes three "
+        "(PMADDUBSW, whose 16-bit pair sums saturate, then PMADDWD and PADDD).",
+        "no int8 dot product on this CPU",
         &xpupeak_cpu::kernelMenu().int8dp, nullptr,
         {{Dim::Dtype, DType::Int8}} },
   };
@@ -44,12 +50,13 @@ std::vector<FamilyRow> int16DotRows()
 {
   std::vector<FamilyRow> rows;
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-  // VPDPWSSD is in every VNNI CPU since Cascade Lake; AVX-VNNI-INT16 adds the
-  // mixed-sign forms on Diamond Rapids / Nova Lake.
+  // PMADDWD + PADDD on every x86-64; VPDPWSSD in every VNNI CPU since Cascade
+  // Lake; AVX-VNNI-INT16 adds the mixed-sign forms on Diamond Rapids / Nova Lake.
   rows.push_back(
-      { "Two 16-bit products summed in one instruction -- the wider cousin, "
-        "for work where 8 bits loses too much accuracy.",
-        "no int16 dot instruction on this CPU",
+      { "Two 16-bit products summed into a 32-bit total -- the wider cousin, "
+        "for work where 8 bits loses too much accuracy.  One instruction with "
+        "VNNI; two before it (PMADDWD, then PADDD).",
+        "no int16 dot product on this CPU",
         &xpupeak_cpu::kernelMenu().int16dp, nullptr,
         {{Dim::Dtype, DType::Int16}} });
 #endif
@@ -57,14 +64,16 @@ std::vector<FamilyRow> int16DotRows()
 }
 
 const logger::TestSpec kInt8DotSpec = {"ops",
-    "Peak speed of the CPU's int8 dot-product instruction, which multiplies "
-    "four pairs of 8-bit whole numbers and sums them in one step; having it at "
-    "all is what makes a CPU worth running a quantized model on.",
+    "Peak speed of int8 dot products: four pairs of 8-bit whole numbers "
+    "multiplied and summed, in one step where the CPU has a dot-product "
+    "instruction and in three on older x86 -- the rows show both.  Having it "
+    "fast is what makes a CPU worth running a quantized model on.",
     TestShape::Heterogeneous, "data type"};
 
 const logger::TestSpec kInt16DotSpec = {"ops",
-    "Peak speed of the CPU's int16 dot-product instruction, which multiplies "
-    "two pairs of 16-bit whole numbers and sums them in one step.",
+    "Peak speed of int16 dot products: two pairs of 16-bit whole numbers "
+    "multiplied and summed, in one step with VNNI and in two without -- the "
+    "rows show both.",
     TestShape::Heterogeneous, "data type"};
 
 } // namespace

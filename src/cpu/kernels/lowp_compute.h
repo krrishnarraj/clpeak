@@ -493,5 +493,187 @@ static double runBf16FmaChain(uint64_t outer)
 
 #endif // XPUPEAK_CORE_ONLY
 
+// ---- INT8 / INT16 dot product on x86 without VNNI ----------------------------
+// Before VNNI an x86 dot product is a sequence of core instructions, so this
+// block sits outside the XPUPEAK_CORE_ONLY guard (cl.exe's core-only TUs build
+// it too), and it fills a slot only where no dot instruction above already did
+// (the VNNI TUs keep theirs).
+//
+//   int16: PMADDWD (two 16-bit products summed into each 32-bit lane) + PADDD
+//          into the accumulator -- the two instructions VPDPWSSD fuses.
+//   int8:  PMADDUBSW (unsigned x signed byte pairs summed into 16 bits, which
+//          SATURATE) + PMADDWD against ones (pairs of those into 32 bits) +
+//          PADDD -- three instructions for what VPDPBUSD does in one.
+//
+// Ops are counted as the VNNI kernels count them -- int16 2 MACs = 4 ops per
+// 32-bit lane, int8 4 MACs = 8 -- so the rows compare; PMADDWD's multiply by
+// one is not arithmetic the dot needs, and is not counted.
+//
+// Shape: P product registers, each fed back through its own multiplies
+// (p = PMADDWD(p, b); int8: p = PMADDWD(PMADDUBSW(p, b), ones)), summed into Q
+// shared accumulators (q += p).  Every instruction stays on a loop-carried path
+// and the recurrence has no closed form, so clang -- which models both
+// instructions and would hoist them off constant operands -- cannot shrink it;
+// b and the ones come from a volatile so no splat-constant rewrite applies.
+// The split also suits the destructive two-operand SSE encodings: each
+// instruction overwrites the register the next one reads, so the 128-bit loop
+// needs no register copies (`acc += dot(acc, b)` would need a MOVDQA a step).
+// P covers the multiplies' latency x throughput on the widest core (Intel: two
+// a clock, 5 cycles each, int8 chaining two), Q the PADDD chains, all within
+// 16 registers (32 for AVX-512).
+//
+// cl.exe defines __AVX2__ / __AVX512BW__ under /arch but no SSE macros: its
+// SSE2 is _M_X64 (or _M_IX86_FP >= 2), and SSSE3 is safe only in its core-only
+// tier TUs, which dispatch enters on SSE4.2 and up.  clang-cl defines the GNU
+// macros and enforces target features, so it must come in through those.
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CPU_IDOT_MSVC 1
+#endif
+#if defined(__AVX512BW__)
+#define CPU_IDOT_LANES 16
+#elif defined(__AVX2__)
+#define CPU_IDOT_LANES 8
+#elif defined(__SSE2__) || \
+    (defined(CPU_IDOT_MSVC) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
+#define CPU_IDOT_LANES 4
+#if defined(__SSSE3__) || (defined(CPU_IDOT_MSVC) && defined(XPUPEAK_CORE_ONLY))
+#define CPU_IDOT_SSSE3 1
+#endif
+#endif
+#endif
+
+#if defined(CPU_IDOT_LANES) && \
+    (!defined(CPU_HAS_INT16DP_KERNEL) || !defined(CPU_HAS_INT8DP_KERNEL))
+
+namespace xpupeak_cpu {
+namespace {
+
+#if CPU_IDOT_LANES == 16
+using idotv = __m512i;
+CPU_SIMD_ALWAYS_INLINE idotv idot_set8(int x)  { return _mm512_set1_epi8((char)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set16(int x) { return _mm512_set1_epi16((short)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set32(int x) { return _mm512_set1_epi32(x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_madd(idotv a, idotv b)    { return _mm512_madd_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_maddubs(idotv a, idotv b) { return _mm512_maddubs_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_add(idotv a, idotv b)     { return _mm512_add_epi32(a, b); }
+CPU_SIMD_ALWAYS_INLINE void  idot_store(int32_t *p, idotv a) { _mm512_storeu_si512((void *)p, a); }
+#define CPU_IDOT_HAS_MADDUBS 1
+static constexpr int I16_P = 20, I16_Q = 4, I8_P = 20, I8_Q = 4;
+#elif CPU_IDOT_LANES == 8
+using idotv = __m256i;
+CPU_SIMD_ALWAYS_INLINE idotv idot_set8(int x)  { return _mm256_set1_epi8((char)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set16(int x) { return _mm256_set1_epi16((short)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set32(int x) { return _mm256_set1_epi32(x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_madd(idotv a, idotv b)    { return _mm256_madd_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_maddubs(idotv a, idotv b) { return _mm256_maddubs_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_add(idotv a, idotv b)     { return _mm256_add_epi32(a, b); }
+CPU_SIMD_ALWAYS_INLINE void  idot_store(int32_t *p, idotv a) { _mm256_storeu_si256((__m256i *)p, a); }
+#define CPU_IDOT_HAS_MADDUBS 1
+// 15 of the 16 registers: P + Q + b (+ the ones for int8).
+static constexpr int I16_P = 11, I16_Q = 3, I8_P = 11, I8_Q = 2;
+#else
+using idotv = __m128i;
+CPU_SIMD_ALWAYS_INLINE idotv idot_set8(int x)  { return _mm_set1_epi8((char)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set16(int x) { return _mm_set1_epi16((short)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set32(int x) { return _mm_set1_epi32(x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_madd(idotv a, idotv b)    { return _mm_madd_epi16(a, b); }
+#if defined(CPU_IDOT_SSSE3)
+CPU_SIMD_ALWAYS_INLINE idotv idot_maddubs(idotv a, idotv b) { return _mm_maddubs_epi16(a, b); }
+#define CPU_IDOT_HAS_MADDUBS 1
+#endif
+CPU_SIMD_ALWAYS_INLINE idotv idot_add(idotv a, idotv b)     { return _mm_add_epi32(a, b); }
+CPU_SIMD_ALWAYS_INLINE void  idot_store(int32_t *p, idotv a) { _mm_storeu_si128((__m128i *)p, a); }
+static constexpr int I16_P = 11, I16_Q = 3, I8_P = 11, I8_Q = 2;
+#if defined(__GNUC__) || defined(__clang__)
+// clang reassociates the PADDDs into a shared accumulator into a tree, which
+// the destructive two-operand encoding pays for with a MOVDQA per pair (21 in
+// the 44 int8 steps of one unrolled pass, observed).  An empty asm on the
+// accumulator after each add keeps the adds in order: each is PADDD q, p.
+// The VEX/EVEX forms have a third operand and need no pin.
+#define CPU_IDOT_PIN(v) __asm__("" : "+x"(v))
+#endif
+#endif
+#ifndef CPU_IDOT_PIN
+#define CPU_IDOT_PIN(v) ((void)0)
+#endif
+
+// Sums the Q accumulators and the P product registers into one int.
+template <int P, int Q>
+static double idotReduce(const idotv *p, const idotv *q)
+{
+  idotv s = q[0];
+  for (int k = 1; k < Q; k++) s = idot_add(s, q[k]);
+  for (int j = 0; j < P; j++) s = idot_add(s, p[j]);
+  int32_t t[CPU_IDOT_LANES];
+  idot_store(t, s);
+  uint32_t r = 0;
+  for (int i = 0; i < CPU_IDOT_LANES; i++) r += (uint32_t)t[i];
+  return (double)(int32_t)r;
+}
+
+#if !defined(CPU_HAS_INT16DP_KERNEL)
+#define CPU_HAS_INT16DP_KERNEL 1
+// I16_NACC x I16_OPS_PER_INSTR = one step's ops: P PMADDWD + PADDD pairs.
+static constexpr int I16_NACC = I16_P, I16_OPS_PER_INSTR = CPU_IDOT_LANES * 4;
+static double runInt16DpChain(uint64_t outer)
+{
+  idotv p[I16_P], q[I16_Q];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  const idotv b = idot_set16(seed + 2);
+  for (int j = 0; j < I16_P; j++) p[j] = idot_set32(seed + j);
+  for (int k = 0; k < I16_Q; k++) q[k] = idot_set32(0);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < I16_P; j++)
+      {
+        p[j] = idot_madd(p[j], b);
+        q[j % I16_Q] = idot_add(q[j % I16_Q], p[j]);
+        CPU_IDOT_PIN(q[j % I16_Q]);
+      }
+    }
+  return idotReduce<I16_P, I16_Q>(p, q);
+}
+#endif
+
+#if !defined(CPU_HAS_INT8DP_KERNEL) && defined(CPU_IDOT_HAS_MADDUBS)
+#define CPU_HAS_INT8DP_KERNEL 1
+// One step: P PMADDUBSW + PMADDWD + PADDD triples.  b is 3, so a byte pair sums
+// to at most 2 x 255 x 3: the run never saturates, though the instruction would.
+static constexpr int I8_NACC = I8_P, I8_OPS_PER_INSTR = CPU_IDOT_LANES * 8;
+static double runInt8DpChain(uint64_t outer)
+{
+  idotv p[I8_P], q[I8_Q];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  const idotv b = idot_set8(seed);
+  const idotv ones = idot_set16(seed - 2);
+  for (int j = 0; j < I8_P; j++) p[j] = idot_set32(seed + j);
+  for (int k = 0; k < I8_Q; k++) q[k] = idot_set32(0);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < I8_P; j++)
+      {
+        p[j] = idot_madd(idot_maddubs(p[j], b), ones);
+        q[j % I8_Q] = idot_add(q[j % I8_Q], p[j]);
+        CPU_IDOT_PIN(q[j % I8_Q]);
+      }
+    }
+  return idotReduce<I8_P, I8_Q>(p, q);
+}
+#endif
+
+} // anonymous namespace
+} // namespace xpupeak_cpu
+
+#endif // CPU_IDOT_LANES
+
 #endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_KERN_LOWP_COMPUTE_H

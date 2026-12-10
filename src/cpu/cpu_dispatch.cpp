@@ -649,6 +649,8 @@ const CpuKernelMenu &kernelMenu()
       // has PMULLD (cl.exe, Apple's penryn), a copy of the SSE4.2 row.  x86's
       // int32 rows start at the sse42 TU.
       addFloat(t, genIsa, nullptr);
+      // PMADDWD + PADDD: the int16 dot every x86-64 has (lowp_compute.h).
+      add(m.int16dp, t->int16dp, genIsa, nullptr);
 #else
       addBase(t, genIsa, nullptr);
 #endif
@@ -665,6 +667,9 @@ const CpuKernelMenu &kernelMenu()
     {
       const CpuKernelTable *t = TU(sse42);
       add(m.int32, t->int32, xmm("SSE4.2", I::Sse4_2), "SSE4.2");  // fp32/fp64 == SSE2
+      // PMADDUBSW + PMADDWD + PADDD, the int8 dot before VNNI (SSSE3 is
+      // implied by -msse4.2 and by f.sse42).
+      add(m.int8dp, t->int8dp, xmm("SSSE3", I::Ssse3), "SSSE3");
       // The CRC32 instruction is part of SSE4.2, so the CRC32-C kernel rides
       // in this TU rather than a dedicated one (the ARM analogue is the crc TU).
       // It works on general registers, not XMM.
@@ -683,6 +688,8 @@ const CpuKernelMenu &kernelMenu()
       const IsaTag avx2 = ymm("AVX2", I::Avx2);
       addBase(t, ymm("AVX2+FMA", I::Avx2), "AVX2");
       addDivSqrt(t, avx2, "AVX2");   // no FMA in a div/sqrt chain
+      add(m.int8dp, t->int8dp, avx2, "AVX2");     // the pre-VNNI sequences
+      add(m.int16dp, t->int16dp, avx2, "AVX2");
     }
     if (f.avx512f && f.avx512bw && f.avx512vl && f.avx512dq)
     {
@@ -690,12 +697,16 @@ const CpuKernelMenu &kernelMenu()
       const IsaTag avx512 = zmm("AVX-512", I::Avx512);
       addBase(t, avx512, "AVX-512");
       addDivSqrt(t, avx512, "AVX-512");
+      add(m.int8dp, t->int8dp, avx512, "AVX-512");   // AVX-512BW, pre-VNNI
+      add(m.int16dp, t->int16dp, avx512, "AVX-512");
     }
     // ---- x86 feature TUs (advanced dtypes only) ----
-    // 256-bit AVX-VNNI int8 dot -- the client-x86 int8 path (Alder Lake+, Zen 5,
-    // Sierra Forest have no AVX-512).  Baseline-first: pushed before the 512-bit
-    // VNNI variant below.  The VNNI TUs also carry the int16 dot (VPDPWSSD has
-    // shipped with VNNI from the start).
+    // The dot instructions.  The tier TUs above already pushed the int8/int16
+    // dots as the sequences VNNI replaces, so a VNNI CPU shows both and an
+    // older one still has rows.  256-bit AVX-VNNI is the client-x86 int8 path
+    // (Alder Lake+, Zen 5, Sierra Forest have no AVX-512), pushed before the
+    // 512-bit VNNI variant below.  The VNNI TUs also carry the int16 dot
+    // (VPDPWSSD has shipped with VNNI from the start).
     if (f.avxvnni && f.avx2 && f.fma)
     {
       const CpuKernelTable *t = TU(avxvnni);
