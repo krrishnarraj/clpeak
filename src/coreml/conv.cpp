@@ -217,7 +217,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // (xpupeak::MlBuild, mlPredictCreateUs); the first size is a first
         // build.
         xpupeak::MlBuild build({"convolution", row + " " + v.form, std::to_string(sp),
-                                xpupeak::mlConvSize(row, (double)kChannels, (double)sp, (double)v.kernel,
+                                xpupeak::mlConvSize(row + " " + v.form, (double)kChannels, (double)sp, (double)v.kernel,
                                                     (double)v.stride)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
                                                               /*confirming=*/ln.strikes > 0,

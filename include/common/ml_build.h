@@ -24,16 +24,19 @@
 // read: what a build cost, what it was predicted at, whether it overran.
 //
 // One rule reads it inside the guard itself: an overrun is remembered
-// across formats and tests.  A build that states its graph's size
-// (MlGraphSize) is predicted at no less than the slowest overrun on this
-// device of a graph it covers -- the same arithmetic, and at least as large
-// in every measure -- whatever plan its call site made, so a first build
-// is refused unbuilt too.  QNN's HTP built a 2048-wide fp32 chain in 247 s
-// against a 240 s cap and then, the fp16 ladder having no build of its own
-// at that size, the fp16 chain of the same shapes in 308 s.  A graph
-// smaller in any measure is built as before, so a format keeps every size
-// below what overran, and an overrun informs nothing of another
-// arithmetic's.
+// across a test's formats.  A build that states its graph's size
+// (MlGraphSize) is predicted at no less than the slowest overrun of the
+// same test on this device of a graph it covers -- the same arithmetic, and
+// at least as large in every measure -- whatever plan its call site made,
+// so a first build is refused unbuilt too.  QNN's HTP built a 2048-wide
+// fp32 chain in 247 s against a 240 s cap and then, the fp16 ladder having
+// no build of its own at that size, the fp16 chain of the same shapes in
+// 308 s.  A graph smaller in any measure is built as before, so a format
+// keeps every size below what overran, and an overrun informs nothing of
+// another arithmetic's.  Nor of another test's: the sizes are no measure
+// of how a compiler takes another kind of graph.  On the same HTP, after
+// that fp32 chain's 247 s, a 256-channel 3x3 convolution over a 1024-square
+// map -- larger than the chain in every measure -- built in 40 s.
 //
 // A build happens only inside MlBuild::run(): each backend's single session
 // constructor -- onnxCreateSession(), CoremlSession::create(),
@@ -90,8 +93,8 @@ private:
   double capUs_;
 };
 
-// How large a graph is, so that a build of one format or test can be set
-// against another's on the same device (the overrun rule above).  Three
+// How large a graph is, so that a build of one format can be set against
+// another's of the same test on the same device (the overrun rule above).  Three
 // measures, each in elements:
 //
 //   largest    the largest tensor, constant or computed
@@ -265,13 +268,14 @@ public:
     });
   }
 
-  // The slowest overrun of a graph `size` covers, or null: what the guard
-  // predicts a build of `size` from (MlGraphSize).
-  const MlBuildRecord *slowestOverrunCoveredBy(const MlGraphSize &size) const
+  // The slowest overrun of `site`'s test whose graph `site` covers, or
+  // null: what the guard predicts the build of `site` from (MlGraphSize).
+  const MlBuildRecord *slowestOverrunCoveredBy(const MlBuildSite &site) const
   {
     const MlBuildRecord *best = nullptr;
     for (const MlBuildRecord &r : records_)
-      if (r.overran && size.covers(r.site.size) && (!best || r.buildUs > best->buildUs))
+      if (r.overran && r.site.test == site.test && site.size.covers(r.site.size) &&
+          (!best || r.buildUs > best->buildUs))
         best = &r;
     return best;
   }
@@ -373,7 +377,7 @@ public:
     // made it.
     const MlBuildHistory *h = mlBuildHistory();
     if (h && plan_.capUs() > 0.0 && site_.size.known())
-      if (const MlBuildRecord *r = h->slowestOverrunCoveredBy(site_.size);
+      if (const MlBuildRecord *r = h->slowestOverrunCoveredBy(site_);
           r && r->buildUs > plan_.capUs() && r->buildUs > plan_.predictedUs())
       {
         plan_ = MlBuildPlan::predicted(r->buildUs, plan_.capUs());

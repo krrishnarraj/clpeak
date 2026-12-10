@@ -266,7 +266,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
             ln.prevCreateUs > 0.0 ? floorUs + (ln.prevCreateUs - floorUs) * 4.0 : 0.0, xpupeak::kMlMaxCreateUs);
         const std::string key = std::to_string(sp) + form;
         const xpupeak::MlGraphSize size =
-            xpupeak::mlConvSize(row + gpuWords(f), (double)kChannels, (double)sp, (double)v.kernel, (double)v.stride);
+            xpupeak::mlConvSize(row + form, (double)kChannels, (double)sp, (double)v.kernel, (double)v.stride);
         xpupeak::MlBuild build({"convolution", row, key, size}, buildPlan);
         if (build.refused())
         {

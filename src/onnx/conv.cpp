@@ -442,7 +442,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // build.
         xpupeak::MlBuild build({"convolution", row + " " + v.form,
                                 std::to_string(sp) + "x" + std::to_string(sp),
-                                xpupeak::mlConvSize(dt.label, (double)kChannels, (double)sp,
+                                xpupeak::mlConvSize(row + " " + v.form, (double)kChannels, (double)sp,
                                                     (double)v.kernel, (double)v.stride)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
                                                               /*confirming=*/ln.strikes > 0,
