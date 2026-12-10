@@ -49,14 +49,14 @@ local memory, DRAM ↔ global memory.
 | `kernels/crypto_compute.h` | AES-128, SHA-256, SHA-512, CRC32-C. `opsPerIter` counts BYTES so `emitCompute()` lands in GB/s. SHA-512 is ARM-only: x86 SHA512 is *detected* (for the processor's features) but has no kernel, so x86 runs no `sha512` test |
 | `kernels/lowp_compute.h` | fp16 FMA, bf16 dot, mixed-precision FMLAL, int8 dot (NEON SDOT in four raced spellings), int16 dot, NEON fp8 dot, AVX10.2 bf16 vector FMA; and, outside the `XPUPEAK_CORE_ONLY` guard, the x86 int8/int16 dots as the core-instruction sequences VNNI replaced (PMADDUBSW + PMADDWD + PADDD, PMADDWD + PADDD), which the tier TUs push as their own ISA rows |
 | `kernels/matrix_compute.h` | x86 AMX (int8/bf16/fp16/fp8, sharing `amxConfig16x64()`) + ARM NEON SMMLA/BFMMLA |
-| `kernels/sve_compute.h` | SVE/SVE2 compute, bf16/i8mm matrix and fp8 dot. Gated on `__ARM_FEATURE_SVE && !__ARM_FEATURE_SME`; owns the one `#include <arm_sve.h>` |
-| `kernels/sme_compute.h` | SME ZA outer products (fp32/fp64/bf16/fp16/int8) + streaming-SVE vector chains. Gated on `__ARM_FEATURE_SME`; owns the one `#include <arm_sme.h>` |
+| `kernels/sve_compute.h` | SVE/SVE2 compute (incl. the int8 and int16 SDOT dots), bf16/i8mm matrix and fp8 dot. Gated on `__ARM_FEATURE_SVE && !__ARM_FEATURE_SME`; owns the one `#include <arm_sve.h>` |
+| `kernels/sme_compute.h` | SME ZA outer products (fp32/fp64/bf16/fp16/int8) + streaming-SVE vector chains (fp32/fp64 MAD, int8/int16 SDOT). Gated on `__ARM_FEATURE_SME`; owns the one `#include <arm_sme.h>` |
 | `cpu_tu_registry.h` | `XPUPEAK_TU_REGISTRY(X)` X-macro: the single list of feature-TU tags, driving the accessor declarations in `cpu_dispatch.cpp` |
 | `cpu_kernels_tu.cpp` | Thin TU (`#include cpu_kernels_impl.h` + export `xpupeak_table_<tag>()`), compiled once per ISA by `CMakeLists.txt` |
 | `cpu_dispatch.cpp` | Runtime feature probe (x86 CPUID+XGETBV / ARM HWCAP / Apple sysctl / Windows-ARM64 registry), the `kernels()` merge, and `kernelMenu()` with its canonical per-slot ISA labels -- each push names its ISA as an `IsaTag`, label plus `isa` and `simd_bits` -- reaching each TU through `TU(tag)` (an empty table when CMake didn't build it) |
 | `compute_common.h` | `cpuReadingId()` — a reading's id, spelled by `readingId()` (see *Metrics*); `emitCompute()` — runs a chain `ST` and `MT`, emits both, racing a variant's spellings in each reading when it has several and naming the winner in the note; `emitVariants()` — every ISA variant of one `kernelMenu()` slot as its own test, told apart by `variant`; `emitFamily()` — several slots as one test per ISA; `unsupportedReason()` — a skip blames the CPU only when the CPU lacks the feature, else names the build, OS or XpuPeak gap. The `ST`/`MT` reading notes are authored ONCE here — never repeat them at a call site. `emitVariants` also sets the shape (homogeneous: the MT reading is the chip's real peak for that kernel), so call sites do not. The runners author the dims every compute test shares: the ISA's on each test (`setIsaDims`), `scope: core` on each ST reading, `form` on a race's winner; a family row adds its own (`FamilyRow::dims`), and `withDims()` puts a test's on its spec |
 | `compute_float.cpp` | `runComputeSP/DP/HP/BF16/MP/FP8DP/DivSqrt` (fp8 dot is arm64-only) |
-| `compute_int.cpp` | `runComputeInt32`/`Int8DP`/`Int16DP` (int16 is x86-only) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
+| `compute_int.cpp` | `runComputeInt32`/`Int8DP`/`Int16DP` (int16 on x86 and Arm; Arm's is SVE SDOT into int64, so a NEON-only core holds a skip) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
 | `crypto.cpp` | `runCryptoAes/Sha256/Sha512/Crc32c` (sha512 is Arm-only) — `Category::Crypto` in GB/s, own `--crypto` flag |
 | `cpu_matrix.cpp` | `runCpuMatrix` — AMX / SMMLA / BFMMLA / SME under `Benchmark::MatrixCompute` (`--matrix-compute`) |
 | `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep + `BNNSMatMul` fp16/bf16. **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally |
@@ -150,7 +150,8 @@ spec. All of it is authored where it is measured:
 - **Each test's own dims** go on its `TestSpec`, its `emit()`/`skip()` calls or
   the table its loop walks (`FamilyRow::dims`, the `Level` tables): a data type
   on every compute test, `acc: fp32` on the bf16 dot (its family accumulates in
-  bf16), `op` on divide/sqrt and the bandwidth rows, `level`, `pattern` and
+  bf16) and `acc: int64` on Arm's int16 dot (SVE's SDOT widens to 64 bits, the
+  family's usual is int32), `op` on divide/sqrt and the bandwidth rows, `level`, `pattern` and
   `in_flight` on the memory rows, `contention` on atomics, `threads_per_core`
   and `bound` on SMT scaling, `impl` and `problem_size` on Accelerate and BNNS.
   A skip carries the dims of the reading that is missing.

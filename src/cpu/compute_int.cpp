@@ -25,8 +25,9 @@ int CpuPeak::runComputeInt32(benchmark_config_t &cfg)
 // (PMADDUBSW + PMADDWD + PADDD for int8 from SSSE3, PMADDWD + PADDD for int16
 // from SSE2), as its own ISA row, so a CPU without VNNI still has a number and
 // one with it shows what VNNI buys.
-// int16 is x86-only (NEON and SVE have no 16-bit dot), so on ARM there is no
-// int16 test rather than a permanently unsupported row nobody can fix.
+// On Arm the int16 dot is SVE's SDOT into 64-bit lanes, plain or streaming
+// (SME); NEON has none, so a NEON-only core holds the test's skip.  Other
+// architectures have no int16 dot kernel, so no int16 test.
 //
 // x86's VPDPBUSD and PMADDUBSW multiply unsigned by signed bytes where SDOT and
 // VPDPBSSD take two signed ones; all are `int8`, since the signedness changes
@@ -59,6 +60,17 @@ std::vector<FamilyRow> int16DotRows()
         "no int16 dot product on this CPU",
         &xpupeak_cpu::kernelMenu().int16dp, nullptr,
         {{Dim::Dtype, DType::Int16}} });
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  // SVE's SDOT .D, .H (base SVE, and streaming SVE on SME) is a 4-way dot into
+  // int64 -- not the family's usual int32 accumulator, so the row says so.
+  // The 2-way 16->32 form is SVE2.1 / SME2, which no kernel here uses.
+  rows.push_back(
+      { "Four 16-bit products summed into a 64-bit total, in one instruction -- "
+        "the wider cousin of the int8 dot, for work where 8 bits loses too "
+        "much accuracy.",
+        "no int16 dot product on this CPU (Arm has one in SVE and SME, not NEON)",
+        &xpupeak_cpu::kernelMenu().int16dp, nullptr,
+        {{Dim::Dtype, DType::Int16}, {Dim::Acc, DType::Int64}} });
 #endif
   return rows;
 }
@@ -71,9 +83,15 @@ const logger::TestSpec kInt8DotSpec = {"ops",
     TestShape::Heterogeneous, "data type"};
 
 const logger::TestSpec kInt16DotSpec = {"ops",
+#if defined(__aarch64__) || defined(_M_ARM64)
+    "Peak speed of int16 dot products: four pairs of 16-bit whole numbers "
+    "multiplied and summed into a 64-bit total in one step, by SVE's SDOT -- "
+    "on the core, or on the SME unit in streaming mode.",
+#else
     "Peak speed of int16 dot products: two pairs of 16-bit whole numbers "
     "multiplied and summed, in one step with VNNI and in two without -- the "
     "rows show both.",
+#endif
     TestShape::Heterogeneous, "data type"};
 
 } // namespace

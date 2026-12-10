@@ -45,7 +45,7 @@ namespace {
 // accumulator chains are individual named registers, like the SVE kernels.
 #define SME_REP16(X) X(0)X(1)X(2)X(3)X(4)X(5)X(6)X(7)X(8)X(9)X(10)X(11)X(12)X(13)X(14)X(15)
 #define SME_REP24(X) SME_REP16(X) X(16)X(17)X(18)X(19)X(20)X(21)X(22)X(23)
-static constexpr int SME_NACC_FP = 24;   // streaming-SVE MAD chains (32 Z regs)
+static constexpr int SME_NACC_FP = 24;   // streaming-SVE MAD and SDOT chains (32 Z regs)
 
 // ---- ZA outer products ------------------------------------------------------
 // fp32: za32 FMOPA, 4 accumulator tiles.  (SVL/32)^2 FMAs per instruction.
@@ -232,6 +232,58 @@ static double runSsveFp64Chain(uint64_t outer)
   SME_REP24(RED)
 #undef RED
   return (double)svaddv_f64(pg, s);
+}
+
+// Streaming-SVE dot products: SDOT is legal in streaming mode on base SME, the
+// int8 4-way form into int32 lanes and the int16 4-way form into int64 lanes
+// (the vector forms need no FEAT_SME_I16I64, which is the ZA outer product's).
+// The SVE dot chains, run on the shared SME unit at the streaming VL -- Apple's
+// only scalable-vector integer dot.  Like the SVE ones, the intrinsics are
+// opaque to the optimizer, so constant operands cannot fold the chain.
+__arm_locally_streaming
+static double runSsveInt8DpChain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b32();
+  const svint8_t a = svdup_s8(3), b = svdup_s8(5);
+#define DECL(i) svint32_t acc##i = svdup_s32(0);
+  SME_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) acc##i = svdot_s32(acc##i, a, b);
+      SME_REP24(STEP)
+#undef STEP
+    }
+  svint32_t s = svdup_s32(0);
+#define RED(i) s = svadd_s32_x(pg, s, acc##i);
+  SME_REP24(RED)
+#undef RED
+  return (double)svaddv_s32(pg, s);
+}
+
+__arm_locally_streaming
+static double runSsveInt16DpChain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b64();
+  const svint16_t a = svdup_s16(3), b = svdup_s16(5);
+#define DECL(i) svint64_t acc##i = svdup_s64(0);
+  SME_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) acc##i = svdot_s64(acc##i, a, b);
+      SME_REP24(STEP)
+#undef STEP
+    }
+  svint64_t s = svdup_s64(0);
+#define RED(i) s = svadd_s64_x(pg, s, acc##i);
+  SME_REP24(RED)
+#undef RED
+  return (double)svaddv_s64(pg, s);
 }
 
 } // anonymous namespace

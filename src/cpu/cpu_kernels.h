@@ -102,13 +102,15 @@ struct CpuKernelTable {
   // Newer x86 matrix/vector dtypes: AMX fp16 (Granite Rapids), AMX fp8 (Diamond
   // Rapids), and native bf16 vector FMA (AVX10.2, full-rate, not a dot).
   ChainVariant mat_fp16, mat_fp8, bf16fma;
-  // int16 dot (x86 VPDPWSSD / VPDPWSUD) and ARM fp8 dot (FEAT_FP8DOT4 FDOT).
+  // int16 dot (x86 PMADDWD / VPDPWSSD / VPDPWSUD, ARM SVE SDOT into int64) and
+  // ARM fp8 dot (FEAT_FP8DOT4 FDOT).
   ChainVariant int16dp, fp8dp;
   // ARM SME: fp32/fp64 ZA outer products (no x86 engine has these dtypes) and
   // the streaming-SVE vector chains (the only scalable-vector path on Apple,
-  // which has SME but no non-streaming SVE).  The SME TU also fills mat_fp /
-  // mat_fp16 / mat_int8 with its BFMOPA / FMOPA-f16 / SMOPA kernels.
-  ChainVariant mat_fp32, mat_fp64, ssve_fp32, ssve_fp64;
+  // which has SME but no non-streaming SVE): MAD chains and the int8/int16
+  // SDOT dots.  The SME TU also fills mat_fp / mat_fp16 / mat_int8 with its
+  // BFMOPA / FMOPA-f16 / SMOPA kernels.
+  ChainVariant mat_fp32, mat_fp64, ssve_fp32, ssve_fp64, ssve_int8dp, ssve_int16dp;
   // Crypto/hash kernels (opsPerIter counts BYTES processed per outer iteration,
   // so emitCompute's rate() yields B/s) and the fp divide/sqrt + scalar u64
   // integer-divide chains (opsPerIter counts divides/sqrts per outer iteration).
@@ -173,8 +175,9 @@ struct CpuKernelMenu {
   MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64;
   MenuSlot aes, sha256, sha512, crc32c;
   MenuSlot div32, div64, sqrt32, sqrt64;
-  // (the SME streaming-SVE fp32/fp64 chains ride in the fp32/fp64 menus above,
-  //  labeled "SSVE" -- they are just another ISA variant of those tests.
+  // (the SME streaming-SVE fp32/fp64 chains and int8/int16 dots ride in the
+  //  fp32/fp64/int8dp/int16dp menus above, labeled "SSVE" -- they are just
+  //  another ISA variant of those tests.
   //  The scalar u64 intdiv has no per-ISA variants: it is read directly from
   //  kernels().intdiv, identical in every TU.)
 };

@@ -257,6 +257,33 @@ static double runSveInt8DpChain(uint64_t outer)
   return (double)svaddv_s32(pg, s);
 }
 
+// int16 4-way dot product into int64 lanes (SDOT .D, .H: also base SVE).  The
+// same MACs per instruction as the int8 form -- four per 64-bit lane where that
+// does four per 32-bit one -- so a core that runs both on one pipe shows half
+// the int8 rate.  The accumulator is int64: NEON has no 16-bit dot, and the
+// 2-way 16->32 form is SVE2.1 / SME2.
+static double runSveInt16DpChain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b64();
+  const svint16_t a = svdup_s16(3), b = svdup_s16(5);
+#define DECL(i) svint64_t acc##i = svdup_s64(0);
+  SVE_REP16(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) acc##i = svdot_s64(acc##i, a, b);
+      SVE_REP16(STEP)
+#undef STEP
+    }
+  svint64_t s = svdup_s64(0);
+#define RED(i) s = svadd_s64_x(pg, s, acc##i);
+  SVE_REP16(RED)
+#undef RED
+  return (double)svaddv_s64(pg, s);
+}
+
 // SVE BF16: BFDOT (2-way bf16 dot -> fp32) and BFMMLA (2x2 matrix accumulate).
 #if defined(__ARM_FEATURE_SVE_BF16)
 #define CPU_HAS_SVE_BF16_KERNEL 1

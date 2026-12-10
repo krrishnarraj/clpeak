@@ -801,6 +801,7 @@ const CpuKernelMenu &kernelMenu()
       add(m.fp64, t->fp64, sveBase, "FEAT_SVE");
       add(m.int32, t->int32, sveBase, "FEAT_SVE");
       add(m.int8dp, t->int8dp, sveBase, "FEAT_SVE");
+      add(m.int16dp, t->int16dp, sveBase, "FEAT_SVE");   // SDOT 16->64, base SVE
       addDivSqrt(t, sveBase, "FEAT_SVE");
     }
     if (f.sve && f.svebf16)
@@ -816,7 +817,8 @@ const CpuKernelMenu &kernelMenu()
     // ---- ARM SME (streaming; Apple M4+, Snapdragon X2 / 8 Elite Gen 5) ----
     // ZA outer products go to the matrix slots (SME is the ARM analogue of AMX,
     // labeled by the instruction like BFMMLA/SMMLA are), and the streaming-SVE
-    // vector chains ride the base fp32/fp64 menus as an "SSVE" ISA variant.
+    // vector chains ride the fp32/fp64 and int8/int16 dot menus as an "SSVE"
+    // ISA variant.
     // Note the SME unit is shared per cluster on all current cores, so the MT
     // rows scale with cluster count, not core count.
     // Streaming SVE runs on the SME unit, so its chains are `sme` kernels
@@ -826,6 +828,8 @@ const CpuKernelMenu &kernelMenu()
       const CpuKernelTable *t = TU(sme);
       add(m.fp32, t->ssve_fp32, sme("SSVE"), "FEAT_SME");
       add(m.fp64, t->ssve_fp64, sme("SSVE"), "FEAT_SME");
+      add(m.int8dp, t->ssve_int8dp, sme("SSVE"), "FEAT_SME");
+      add(m.int16dp, t->ssve_int16dp, sme("SSVE"), "FEAT_SME");
       add(m.mat_fp32, t->mat_fp32, sme("SME FMOPA"), "FEAT_SME");
       add(m.mat_fp, t->mat_fp, sme("SME BFMOPA"), "FEAT_SME");
       add(m.mat_fp16, t->mat_fp16, sme("SME FMOPA-FP16"), "FEAT_SME");

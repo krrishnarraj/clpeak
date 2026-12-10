@@ -132,6 +132,7 @@ static const CpuKernelTable *tuTable()
       t.fp64   = {runSveFp64Chain,   (double)INNER * SVE_NACC_FP  * d * 2.0};
       t.int32  = {runSveInt32Chain,  (double)INNER * SVE_NACC_FP  * w * 2.0};
       t.int8dp = {runSveInt8DpChain, (double)INNER * SVE_NACC_DOT * w * 8.0};
+      t.int16dp = {runSveInt16DpChain, (double)INNER * SVE_NACC_DOT * d * 8.0};
       t.div32  = {runSveFp32DivChain,  (double)INNER * SVE_NACC_DIV * w};
       t.div64  = {runSveFp64DivChain,  (double)INNER * SVE_NACC_DIV * d};
       t.sqrt32 = {runSveFp32SqrtChain, (double)INNER * SVE_NACC_DIV * w};
@@ -166,6 +167,9 @@ static const CpuKernelTable *tuTable()
       t.mat_int8  = {runSmeMatInt8Chain, (double)INNER * 4.0 * w * w * 8.0};
       t.ssve_fp32 = {runSsveFp32Chain,   (double)INNER * SME_NACC_FP * w * 2.0};
       t.ssve_fp64 = {runSsveFp64Chain,   (double)INNER * SME_NACC_FP * d * 2.0};
+      // SDOT: four MACs (8 ops) per 32-bit (int8) or 64-bit (int16) lane.
+      t.ssve_int8dp  = {runSsveInt8DpChain,  (double)INNER * SME_NACC_FP * w * 8.0};
+      t.ssve_int16dp = {runSsveInt16DpChain, (double)INNER * SME_NACC_FP * d * 8.0};
 #ifdef CPU_MAT_F64_KERNEL
       t.mat_fp64  = {runSmeMatFp64Chain, (double)INNER * 8.0 * d * d * 2.0};
 #endif

@@ -174,7 +174,7 @@ static const TestFlag testFlags[] = {
     {Benchmark::ComputeChar, "8-bit integer vectors"},
     {Benchmark::ComputeShort, "16-bit integer vectors"},
     {Benchmark::ComputeInt8DP, "int8 dot product (DP4a / VNNI / SDOT / dot())"},
-    {Benchmark::ComputeInt16DP, "int16 dot product (x86 PMADDWD / VNNI)"},
+    {Benchmark::ComputeInt16DP, "int16 dot product (PMADDWD / VNNI / SVE SDOT)"},
     {Benchmark::ComputeFP8DP, "fp8 dot product (ARM FP8)"},
     {Benchmark::ComputeDivSqrt, "fp divide and sqrt throughput"},
     {Benchmark::ComputeIntDiv, "64-bit integer divide throughput"},
