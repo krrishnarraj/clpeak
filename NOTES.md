@@ -168,7 +168,7 @@ stay measured.  Lifting either is deleting its `if`.
   of releases known to crash) and run `xpupeak --coreml --transformer-block`
   on the CPU and GPU compute units (`--devices coreml:1,coreml:2`).
 
-## LiteRT backend, GPU accelerator (LiteRT 2.2.0 and 2.3.0)
+## LiteRT backend, GPU accelerator (LiteRT 2.2.0 to 2.4.1)
 
 Each is fenced in `litertPlanFor()`, `litert_session.cpp`,
 `litert_peak.cpp` or `block.cpp`, with the fault in the row's reason.
@@ -176,7 +176,8 @@ Each is fenced in `litertPlanFor()`, `litert_session.cpp`,
 crash without OpenCL; those gates now stand only for an older runtime handed
 in with `--litert-lib` (`LitertRuntime::abi11` false: no
 `LiteRtCompiledModelIsNonCpuFullyAccelerated`, ABI 1.0.0), and go when
-XpuPeak stops running those.
+XpuPeak stops running those.  2.4.1 (ABI 1.7.0) fixed the blockwise int4
+overrun, whose gate stands likewise for an older ABI.
 
 ### int16x8 is never sent to the GPU
 
@@ -192,7 +193,8 @@ XpuPeak stops running those.
   whose input is int16, and aborted reading it; its IrModel pipeline aborts
   on the QUANTIZE that writes int16 in the float-boundary form ("Type
   invalid for quantized tensor", `ir_model_builder_helper.cc`).
-- **Seen**: 2.2.0 and 2.3.0 (M1 Pro, 2026-10-11).
+- **Seen**: 2.2.0 and 2.3.0 (M1 Pro, 2026-10-11); 2.4.1 the same, both
+  ways (M1 Pro, 2026-12-10).
 - **To lift**: delete the branch's GPU clause and run `xpupeak --litert
   --gemm --numeric-error` on the GPU device: the chain, not the single
   matmul, is the graph that found it.
@@ -209,9 +211,10 @@ XpuPeak stops running those.
 - **To lift**: delete the `gpuAborts` call once pre-2.3.0 runtimes are not
   run.
 
-### Blockwise int4_weight is never sent to the GPU
+### Blockwise int4_weight is never sent to a pre-2.4 GPU
 
-- **Gate**: `litertPlanFor()`, the `Int4Weight` branch.
+- **Gate**: `litertPlanFor()`, the `Int4Weight` branch, on a runtime whose
+  ABI is below 1.7.0 (`LitertRuntime::abiAtLeast(1, 7)`).
 - **Withheld**: on the GPU device, `numeric-error`,
   `transformer-block.prefill` and `transformer-block.decode` rows
   `int4_weight`.
@@ -224,9 +227,11 @@ XpuPeak stops running those.
   but it is not the format language models ship in, so it is not sent in the
   blocked format's place.
 - **Seen**: 2.2.0 and 2.3.0, through both of 2.3.0's graph pipelines.
-- **To lift**: delete the branch and verify under guard malloc
-  (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) before trusting a run
-  that merely completes: the overrun completed several runs first.
+  2.4.1 runs `numeric-error` and both block points through both pipelines
+  under guard malloc without a fault, and answers right (M1 Pro,
+  2026-12-10); on the WebGPU accelerator (RTX 5060) it does the same under
+  glibc's heap checks (`MALLOC_CHECK_=3`).
+- **To lift**: delete the branch once pre-2.4 runtimes are not run.
 
 ### The composite attention form's decode is not sent to the GPU
 
@@ -239,6 +244,7 @@ XpuPeak stops running those.
   tensor, which decode's K/V cache is.
 - **Seen**: 2.2.0 and 2.3.0.  2.3.0's IrModel pipeline does not abort, but
   its answer is NaN, which the non-finite guard would withhold anyway.
+  2.4.1's GraphFloat32 pipeline aborts the same way (M1 Pro, 2026-12-10).
 - **To lift**: delete `decodeFence` and run `xpupeak --litert
   --transformer-block --verbose` on the GPU device: the decode race then
   names the composite among its forms.
@@ -263,8 +269,9 @@ XpuPeak stops running those.
   `{0x100000000, a heap pointer}`, and the lookup reads through the first.
   The composite's crash below is the same disagreement.
 - **Seen**: the ai-edge-litert 2.3.0 and 2.2.0 Linux x86_64 wheels, RTX
-  5060 (NVIDIA 610.57.04, Dawn on Vulkan), 2026-10-17.  The Metal (M1 Pro)
-  and OpenCL (Mali-G710) accelerators take the option.
+  5060 (NVIDIA 610.57.04, Dawn on Vulkan), 2026-10-17; the 2.4.1 wheel
+  segfaults in the same place (driver 615.71.09, 2026-12-10).  The Metal
+  (M1 Pro) and OpenCL (Mali-G710) accelerators take the option.
 - **To lift**: delete the `!webGpu` and run `xpupeak --litert
   --numeric-error --verbose` on the WebGPU device.  `int8_weight` with
   the 8-bit kernels is the first model compiled with sharing; a reading or
@@ -289,8 +296,9 @@ XpuPeak stops running those.
   runtime keeps it at 0x248 (the one whose first entry is the subgraph
   itself), and 0x230 holds a null, which it dereferences.
 - **Seen**: the ai-edge-litert 2.3.0 Linux x86_64 wheel, RTX 5060 (NVIDIA
-  610.57.04, Dawn on Vulkan), 2026-10-17; 2.2.0's dies on the same graph.
-  The Metal accelerator (M1 Pro) runs the prefill rows.
+  610.57.04, Dawn on Vulkan), 2026-10-17; 2.2.0's dies on the same graph,
+  and so does 2.4.1's, at the first composite build (driver 615.71.09,
+  2026-12-10).  The Metal accelerator (M1 Pro) runs the prefill rows.
 - **To lift**: delete the `variantFence` call and run `xpupeak --litert
   --transformer-block --verbose` on the WebGPU device: the composite's
   64-token scout is the first composite graph built.  A prefill race that

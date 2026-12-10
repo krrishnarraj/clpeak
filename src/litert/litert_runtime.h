@@ -19,6 +19,7 @@
 // libLiteRtWebGpuAccelerator) and the NPU dispatch libraries next to it
 // unless told otherwise, and `--litert-npu-dir` is that telling.
 
+#include <cstdio>
 #include <string>
 
 #include "litert/c/litert_common.h"
@@ -90,9 +91,16 @@
 // LiteRtCompiledModelIsNonCpuFullyAccelerated is ABI 1.1.0's (LiteRT
 // 2.3.0), and its presence is how an older runtime's ABI is told
 // (LitertRuntime::abi11); LiteRtGetRuntimeAbiVersion (LiteRT 2.4) reports
-// it outright.
+// it outright.  The delegation metrics are LiteRT 2.4's.
 #define XPUPEAK_LITERT_OPTIONAL(X)                                    \
   X(LiteRtGetStatusString)                                            \
+  X(LiteRtCompiledModelGetDelegationMetrics)                          \
+  X(LiteRtGetDelegationMetricsTotalNodeCount)                         \
+  X(LiteRtGetNumDelegationMetricsAccelerators)                        \
+  X(LiteRtGetDelegationMetricsAccelerator)                            \
+  X(LiteRtGetAcceleratorDelegationMetricsName)                        \
+  X(LiteRtGetAcceleratorDelegationMetricsDelegatedNodeCount)          \
+  X(LiteRtGetAcceleratorDelegationMetricsPartitionCount)              \
   X(LiteRtCompiledModelIsNonCpuFullyAccelerated)                      \
   X(LiteRtGetRuntimeAbiVersion)                                       \
   X(LiteRtCreateSinkLogger)                                           \
@@ -139,6 +147,14 @@ struct LitertRuntime
   // every later ABI too; the GPU faults 2.3.0 fixed stay fenced on the rest.
   std::string abiVersion;
   bool abi11 = false;
+  // abiVersion is major.minor or later; false where it does not parse.
+  bool abiAtLeast(int major, int minor) const
+  {
+    int ma = 0, mi = 0;
+    if (std::sscanf(abiVersion.c_str(), "%d.%d", &ma, &mi) != 2)
+      return false;
+    return ma > major || (ma == major && mi >= minor);
+  }
 };
 
 // Point the loader at a specific library, ahead of the platform's conventional

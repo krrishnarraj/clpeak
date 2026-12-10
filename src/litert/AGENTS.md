@@ -24,7 +24,7 @@ measured, sit in comments beside the code.
 - Looking for the main class (`LitertPeak`, `runAll`, device probing)? → `litert_peak.cpp`
 - Looking for how the runtime library is found/loaded, or how `--litert-lib` / `--litert-npu-dir` pick one? → `litert_runtime.cpp` + `litert_runtime.h`
 - Looking for how an APK carrying every vendor's NPU shims picks the one for this SoC? → `litertStageNpuVendor()` in `litert_peak.cpp`
-- Looking for the NPU performance modes (Qualcomm burst, Tensor burst, MediaTek turbo)? → the `"qualcomm"` / `"google_tensor"` / `"mediatek"` payloads in `litert_session.cpp`
+- Looking for the NPU performance modes (Qualcomm burst and context-init acceleration, Tensor burst, MediaTek turbo)? → the `"qualcomm"` / `"google_tensor"` / `"mediatek"` payloads in `litert_session.cpp`
 - Looking for environments, options payloads, compilation, buffers, the fallback guard, the profiler, the log capture? → `litert_session.cpp`
 - Looking for how `.tflite` models are written without flatc? → `tflite_model.cpp` + `tflite_model.h`
 - Looking for the formats, per-accelerator plans and model recipes? → `litert_model.cpp` + `litert_model.h`
@@ -126,7 +126,10 @@ and the device detail, an NPU's `SoC model` where Android gives one.
   accelerator masking it.  The guard is
   `LiteRtCompiledModelIsFullyAccelerated`, which counts XNNPACK as an
   accelerator, plus `LiteRtCompiledModelIsNonCpuFullyAccelerated` where the
-  runtime has it.
+  runtime has it.  A refusal is worded by the runtime's delegation metrics
+  where it has them (LiteRT 2.4, `delegationWords()`: what each accelerator
+  took, in how many partitions), after what a compiler plugin took
+  (`partitionWords()`); the metrics word a refusal and never decide one.
 - **Every timed batch ends with a wait for the accelerator**
   (`LitertSession::sync()`): the OpenCL accelerator returns from a run once
   the work is submitted.  The launch-latency row waits after every run
@@ -243,7 +246,8 @@ The faults that take the process down instead of declining are fenced in
 `litertPlanFor()`, `LitertSession::create()`, `litertUsableDevices()` and
 `block.cpp`'s `decodeFence` / `variantFence`, with the fault in the row's
 reason.  `NOTES.md` § LiteRT backend lists each, with what lifting it takes;
-the fences for faults 2.3.0 fixed apply to an ABI 1.0.0 runtime only.  Run a
+the fences for faults 2.3.0 fixed apply to an ABI 1.0.0 runtime only, and
+the one 2.4.1 fixed (blockwise int4 on the GPU) to an ABI below 1.7.0.  Run a
 new format or accelerator path under guard malloc
 (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`) before trusting a run
 that merely completes.

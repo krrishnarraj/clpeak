@@ -325,6 +325,59 @@ std::string partitionWords(const std::string &log, const std::string &accelName)
          " of the graph's " + std::to_string(total) + " operators";
 }
 
+// Where the runtime put the graph's operators, by its own count (LiteRT
+// 2.4's delegation metrics): "GPU Metal took 14 of the graph's 16
+// operators, in 2 partitions; the other 2 ran on the runtime's own CPU
+// kernels".  Empty where the runtime has no metrics or answers nothing.  It
+// words a refusal and does not decide one: the guard's two calls do.  On an
+// NPU the compiler plugin may have rewritten what it took into a dispatch
+// operator first, so partitionWords() still says what it took of the
+// original graph (unverified on an NPU).
+std::string delegationWords(const LitertRuntime &rt, LiteRtCompiledModel compiled)
+{
+  const LitertApi &a = rt.api;
+  if (!a.LiteRtCompiledModelGetDelegationMetrics || !a.LiteRtGetDelegationMetricsTotalNodeCount ||
+      !a.LiteRtGetNumDelegationMetricsAccelerators || !a.LiteRtGetDelegationMetricsAccelerator ||
+      !a.LiteRtGetAcceleratorDelegationMetricsName ||
+      !a.LiteRtGetAcceleratorDelegationMetricsDelegatedNodeCount ||
+      !a.LiteRtGetAcceleratorDelegationMetricsPartitionCount)
+    return std::string();
+  LiteRtDelegationMetricsConst m = nullptr;
+  int total = 0;
+  LiteRtParamIndex n = 0;
+  if (a.LiteRtCompiledModelGetDelegationMetrics(compiled, &m) != kLiteRtStatusOk || !m ||
+      a.LiteRtGetDelegationMetricsTotalNodeCount(m, &total) != kLiteRtStatusOk || total <= 0 ||
+      a.LiteRtGetNumDelegationMetricsAccelerators(m, &n) != kLiteRtStatusOk)
+    return std::string();
+  std::string out;
+  int placed = 0;
+  for (LiteRtParamIndex i = 0; i < n; i++)
+  {
+    LiteRtAcceleratorDelegationMetricsConst am = nullptr;
+    const char *name = nullptr;
+    int nodes = 0, parts = 0;
+    if (a.LiteRtGetDelegationMetricsAccelerator(m, i, &am) != kLiteRtStatusOk || !am ||
+        a.LiteRtGetAcceleratorDelegationMetricsDelegatedNodeCount(am, &nodes) != kLiteRtStatusOk)
+      continue;
+    a.LiteRtGetAcceleratorDelegationMetricsName(am, &name);
+    a.LiteRtGetAcceleratorDelegationMetricsPartitionCount(am, &parts);
+    if (nodes <= 0)
+      continue;
+    placed += nodes;
+    if (!out.empty())
+      out += "; ";
+    out += std::string(name && *name ? name : "an accelerator") + " took " + std::to_string(nodes) + " of the graph's " +
+           std::to_string(total) + " operators";
+    if (parts > 1)
+      out += ", in " + std::to_string(parts) + " partitions";
+  }
+  if (placed == 0)
+    return "all " + std::to_string(total) + " of the graph's operators ran on the runtime's own CPU kernels";
+  if (placed < total)
+    out += "; the other " + std::to_string(total - placed) + " ran on the runtime's own CPU kernels";
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Environments
 // ---------------------------------------------------------------------------
@@ -722,7 +775,7 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
     // Never to the WebGPU accelerator: it segfaults compiling any model with
     // sharing on, a one-node fp32 graph included -- its own copy of TFLite
     // reads the runtime's tflite::Subgraph with another layout (LiteRT 2.2.0
-    // and 2.3.0; NOTES.md).  Its 8-bit kernels run without it: int8_weight's
+    // to 2.4.1; NOTES.md).  Its 8-bit kernels run without it: int8_weight's
     // answer moves from 1212 ppm to 3926 when they are allowed.
     if (cfg.gpuShareConstants && !webGpu)
       toml += "enable_constant_tensors_sharing = true\n";
@@ -756,7 +809,13 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
              "htp_performance_mode = " +
              std::to_string((int)kLiteRtQualcommHtpPerformanceModeBurst) + "\n" +
              "dsp_performance_mode = " +
-             std::to_string((int)kLiteRtQualcommDspPerformanceModeBurst) + "\n";
+             std::to_string((int)kLiteRtQualcommDspPerformanceModeBurst) + "\n" +
+             // Faster HTP context initialization (QAIRT 2.47 on; LiteRT 2.4
+             // reads the key, older runtimes ignore it).  Qualcomm warns it
+             // slows other graphs inferring meanwhile; a session here is the
+             // only graph on the NPU while it initializes, and a timed loop
+             // never overlaps a creation.
+             "htp_context_init_acceleration = true\n";
     }
     else if (dev.vendor == "Google")
     {
@@ -833,6 +892,11 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
       st = rt.api.LiteRtCompiledModelIsNonCpuFullyAccelerated(s->compiled_, &nonCpu);
       s->fullyAccelerated_ = (st == kLiteRtStatusOk) && nonCpu;
     }
+    const std::string placed = delegationWords(rt, s->compiled_);
+    if (!placed.empty())
+      XPUPEAK_VLOG("litert: %s: %s\n", s->bytes_.description.c_str(), placed.c_str());
+    if (!s->fullyAccelerated_)
+      s->placed_ = placed;
   }
 
   // ---- buffers -------------------------------------------------------------
@@ -916,8 +980,11 @@ std::string LitertSession::offDevice() const
 {
   if (fullyAccelerated_)
     return std::string();
+  std::string why = took_;
+  if (!placed_.empty())
+    why += (why.empty() ? "" : "; ") + placed_;
   return "LiteRT handed part of this graph back to the CPU: the " + accelName_ +
-         " accelerator did not take every operation" + (took_.empty() ? "" : " (" + took_ + ")") +
+         " accelerator did not take every operation" + (why.empty() ? "" : " (" + why + ")") +
          ", so this would not be a " + accelName_ + " number";
 }
 

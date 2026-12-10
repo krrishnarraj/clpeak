@@ -134,7 +134,8 @@ private:
   std::vector<LiteRtTensorBuffer> inputs_, outputs_;
   std::vector<size_t> inputBytes_, outputBytes_;
   bool fullyAccelerated_ = true;
-  std::string took_;   // partitionWords: what a compiler plugin took, when not all
+  std::string took_;     // partitionWords: what a compiler plugin took, when not all
+  std::string placed_;   // delegationWords: where the runtime put the operators, when not all on target
   std::string gpuBackend_;
   std::string creationLog_;
   bool profile_ = false;

@@ -187,8 +187,8 @@ struct VariantResult
 
 // Why a form's decode cannot be sent to this accelerator, or empty.  The GPU
 // accelerator's graph reader CHECK-fails -- an abort, not a refusal
-// (object_reader.cc, "CanReadValue(node_input_index)", LiteRT 2.2.0 and
-// 2.3.0) -- on a composite whose input is a constant, and decode's cache is
+// (object_reader.cc, "CanReadValue(node_input_index)", LiteRT 2.2.0 to
+// 2.4.1) -- on a composite whose input is a constant, and decode's cache is
 // one; prefill, whose K and V are computed, is fine.  2.3.0's IrModel
 // pipeline does not abort, but answers NaN.  The explicit form still runs
 // the token.
@@ -196,7 +196,7 @@ std::string decodeFence(const BlockForm &form, LitertAccel accel)
 {
   if (form.composite && accel == LitertAccel::Gpu)
     return "the GPU accelerator aborts the process on a composite with a constant input "
-           "(LiteRT 2.2.0 and 2.3.0), and decode's cache is a constant";
+           "(LiteRT 2.2.0 to 2.4.1), and decode's cache is a constant";
   return std::string();
 }
 
@@ -206,12 +206,12 @@ std::string decodeFence(const BlockForm &form, LitertAccel accel)
 // (Subgraph::MarkSubgraphAsDelegationSkippable, in the accelerator's own
 // copy of TFLite), it reads the runtime's subgraph list 24 bytes before
 // where libLiteRt keeps it (offset 0x230 against 0x248 in the ai-edge-litert
-// 2.3.0 Linux wheel; 2.2.0's dies on the same graph) and dereferences the
+// 2.3.0 Linux wheel; 2.2.0's and 2.4.1's die on the same graph) and dereferences the
 // null it finds there.  The explicit form still runs both points.
 std::string variantFence(const BlockForm &form, const litert_device_info_t &dev)
 {
   if (form.composite && dev.accel == LitertAccel::Gpu && dev.vendor == "WebGPU")
-    return "the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 and 2.3.0)";
+    return "the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 to 2.4.1)";
   return std::string();
 }
 

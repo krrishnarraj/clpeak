@@ -142,7 +142,7 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     p.gpuInt8KernelChoice = accel == LitertAccel::Gpu;
     break;
   case LitertFormat::Int16x8:
-    // int16 still aborts 2.3.0, both ways.  Its GraphFloat32 pipeline
+    // int16 still aborts 2.3.0 and 2.4.1, both ways.  Its GraphFloat32 pipeline
     // declines a FULLY_CONNECTED with an int16 input, but in the sixteen-layer
     // chain it took another operator whose input is int16 and CHECK-failed
     // reading it (object_reader.cc); its IrModel pipeline CHECK-fails on the
@@ -155,7 +155,7 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     {
       p.applies = false;
       p.whyNot = "the GPU accelerator aborts the process on int16 tensors rather than declining them "
-                 "(LiteRT 2.2.0 and 2.3.0), so this format is not sent to it";
+                 "(LiteRT 2.2.0 to 2.4.1), so this format is not sent to it";
     }
     p.act = TfType::I16;
     p.weight = TfType::I8;
@@ -181,13 +181,15 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     // graph pipelines (RearrangeWeightsInt8AsUint4).  Per-row int4 goes through a different
     // path and is safe, but it is not the format language models ship in,
     // and a row that measures a different format under the same label
-    // would mislead more than a refusal does.
-    if (accel == LitertAccel::Gpu)
+    // would mislead more than a refusal does.  LiteRT 2.4.1 (ABI 1.7.0)
+    // runs it clean under guard malloc, numeric-error and both block points
+    // through both pipelines (M1 Pro): the fence stands for older runtimes.
+    if (accel == LitertAccel::Gpu && !(rt && rt->abiAtLeast(1, 7)))
     {
       p.applies = false;
       p.whyNot = "the GPU accelerator's blockwise int4 weight conversion overruns its buffer "
                  "(an 8-bit transpose microkernel reads and writes past the packed nibbles, "
-                 "LiteRT 2.2.0 and 2.3.0) and corrupts the heap, so this format is not sent to it";
+                 "LiteRT 2.2.0 and 2.3.0; fixed in 2.4) and corrupts the heap, so this format is not sent to it";
     }
     p.weight = TfType::I4;
     p.weightBlock = 32;
