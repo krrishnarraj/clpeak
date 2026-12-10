@@ -304,7 +304,8 @@ enum class CpuFeature : unsigned char {
     AvxVnni, AvxVnniInt8, AvxVnniInt16, Avx10, Avx10_2,
     AmxTile, AmxInt8, AmxBf16, AmxFp16, AmxFp8, Vaes,
     // Arm
-    Neon, Fp16, Fhm, Dotprod, Bf16, I8mm, Sve, Sve2, Sme, Sme2, SmeF64f64, Fp8dot4,
+    Neon, Fp16, Fhm, Dotprod, Bf16, I8mm, Sve, Sve2, Sme, Sme2, SmeF64f64, SmeI16i64,
+    Fp8dot4,
     // Both
     Aes, Sha256, Sha512, Crc32,
     COUNT

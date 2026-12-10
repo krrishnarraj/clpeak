@@ -341,7 +341,8 @@ const char *const kCpuFeatures[]    = {"sse2", "ssse3", "sse4_1", "sse4_2", "avx
                                        "avx10_2", "amx_tile", "amx_int8", "amx_bf16", "amx_fp16",
                                        "amx_fp8", "vaes",
                                        "neon", "fp16", "fhm", "dotprod", "bf16", "i8mm", "sve",
-                                       "sve2", "sme", "sme2", "sme_f64f64", "fp8dot4",
+                                       "sve2", "sme", "sme2", "sme_f64f64", "sme_i16i64",
+                                       "fp8dot4",
                                        "aes", "sha256", "sha512", "crc32"};
 const char *const kVendors[]        = {"amd", "apple", "arm", "google", "imagination", "intel",
                                        "mediatek", "nvidia", "qualcomm", "samsung", "microsoft",
