@@ -59,6 +59,8 @@
   XPUPEAK_TU(svefp8dot)    /* SVE2 fp8 4-way dot */                         \
   /* ARM SME (streaming; menu-push only, never merged into kernels()) */    \
   XPUPEAK_TU(sme)          /* FMOPA/BFMOPA/SMOPA + streaming-SVE vectors */ \
-  XPUPEAK_TU(smef64)       /* FMOPA fp64 (FEAT_SME_F64F64) */
+  XPUPEAK_TU(smef64)       /* FMOPA fp64 (FEAT_SME_F64F64) */               \
+  XPUPEAK_TU(smei16)       /* SMOPA int16 -> int64 (FEAT_SME_I16I64) */     \
+  XPUPEAK_TU(sme2)         /* SMOPA int16 -> int32, 2-way (FEAT_SME2) */
 
 #endif // XPUPEAK_CPU_TU_REGISTRY_H

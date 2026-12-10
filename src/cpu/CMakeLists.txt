@@ -218,6 +218,52 @@ function(xpupeak_check_sme_f64 outvar)
     set(${outvar} ${${outvar}} PARENT_SCOPE)
 endfunction()
 
+# The int16 outer products each need theirs too: the za64 SMOPA of
+# FEAT_SME_I16I64 (gated by a CMake-passed XPUPEAK_SME_I16I64, as the fp64 one
+# is: AppleClang 21 enables +sme-i16i64 without its ACLE macro), and SME2's
+# 2-way za32 SMOPA, whose __ARM_FEATURE_SME2 macro the probe demands so the TU
+# never compiles empty.
+function(xpupeak_check_sme_i16i64 outvar)
+    list(JOIN ARGN " " _reqflags)               # string, NOT a ;-list -- see above
+    list(JOIN XPUPEAK_CPU_NO_LTO " " _reqnolto)
+    set(CMAKE_REQUIRED_FLAGS "${_reqflags} ${_reqnolto}")
+    check_cxx_source_compiles("
+        #include <arm_sme.h>
+        __arm_locally_streaming __arm_new(\"za\")
+        static double f() {
+          svbool_t ph = svptrue_b16(), pd = svptrue_b64();
+          svint16_t z = svdup_s16(0);
+          svzero_za();
+          svmopa_za64_s16_m(0, ph, ph, z, z);
+          return (double)svaddv_s64(pd, svread_hor_za64_s64_m(svdup_s64(0), pd, 0, 0));
+        }
+        int main() { return (int)f(); }
+    " ${outvar})
+    set(${outvar} ${${outvar}} PARENT_SCOPE)
+endfunction()
+
+function(xpupeak_check_sme2 outvar)
+    list(JOIN ARGN " " _reqflags)               # string, NOT a ;-list -- see above
+    list(JOIN XPUPEAK_CPU_NO_LTO " " _reqnolto)
+    set(CMAKE_REQUIRED_FLAGS "${_reqflags} ${_reqnolto}")
+    check_cxx_source_compiles("
+        #include <arm_sme.h>
+        #if !defined(__ARM_FEATURE_SME2)
+        #error no __ARM_FEATURE_SME2
+        #endif
+        __arm_locally_streaming __arm_new(\"za\")
+        static double f() {
+          svbool_t ph = svptrue_b16(), pw = svptrue_b32();
+          svint16_t z = svdup_s16(0);
+          svzero_za();
+          svmopa_za32_s16_m(0, ph, ph, z, z);
+          return (double)svaddv_s32(pw, svread_hor_za32_s32_m(svdup_s32(0), pw, 0, 0));
+        }
+        int main() { return (int)f(); }
+    " ${outvar})
+    set(${outvar} ${${outvar}} PARENT_SCOPE)
+endfunction()
+
 # The fp8 probes also demand the ACLE macro each kernel is #if-gated on, so they
 # never pass for a TU that would compile empty.  Clang 20 and the NDK r30 clang
 # (an LLVM 21 snapshot) ship the intrinsics without __ARM_FEATURE_FP8DOT4, and a
@@ -590,6 +636,16 @@ elseif(_xpupeak_arm64 AND NOT APPLE)
                 xpupeak_add_isa_tu(smef64 ${_xpupeak_gnuflag}-march=armv8.6-a+sme-f64f64)
                 set(XPUPEAK_CPU_TU_DEFS "")
             endif()
+            xpupeak_check_sme_i16i64(_xpupeak_f_smei16 "${_xpupeak_gnuflag}-march=armv8.6-a+sme-i16i64")
+            if(_xpupeak_f_smei16)
+                set(XPUPEAK_CPU_TU_DEFS XPUPEAK_SME_I16I64)
+                xpupeak_add_isa_tu(smei16 ${_xpupeak_gnuflag}-march=armv8.6-a+sme-i16i64)
+                set(XPUPEAK_CPU_TU_DEFS "")
+            endif()
+            xpupeak_check_sme2(_xpupeak_f_sme2 "${_xpupeak_gnuflag}-march=armv8.6-a+sme2")
+            if(_xpupeak_f_sme2)
+                xpupeak_add_isa_tu(sme2 ${_xpupeak_gnuflag}-march=armv8.6-a+sme2)
+            endif()
         endif()
     endif()
 
@@ -645,6 +701,18 @@ elseif(_xpupeak_arm64 AND APPLE)
         set(XPUPEAK_CPU_TU_DEFS XPUPEAK_SME_F64F64)
         xpupeak_add_isa_tu(smef64 -march=armv8.6-a+sme-f64f64)
         set(XPUPEAK_CPU_TU_DEFS "")
+    endif()
+    # The int16 outer products: FEAT_SME_I16I64's into int64 tiles (M4 has it)
+    # and SME2's 2-way one into int32 tiles, each its own TU + runtime gate.
+    xpupeak_check_sme_i16i64(_xpupeak_f_apple_smei16 "-march=armv8.6-a+sme-i16i64")
+    if(_xpupeak_f_apple_smei16)
+        set(XPUPEAK_CPU_TU_DEFS XPUPEAK_SME_I16I64)
+        xpupeak_add_isa_tu(smei16 -march=armv8.6-a+sme-i16i64)
+        set(XPUPEAK_CPU_TU_DEFS "")
+    endif()
+    xpupeak_check_sme2(_xpupeak_f_apple_sme2 "-march=armv8.6-a+sme2")
+    if(_xpupeak_f_apple_sme2)
+        xpupeak_add_isa_tu(sme2 -march=armv8.6-a+sme2)
     endif()
     # NEON fp8 dot: no Apple core ships FEAT_FP8DOT4 yet; built (when the
     # toolchain can) + runtime-gated so a future core lights it up.

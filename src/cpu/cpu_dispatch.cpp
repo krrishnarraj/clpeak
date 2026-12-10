@@ -229,6 +229,7 @@ static CpuFeatures detect()
   // SME: the kernel only sets these once it supports the ZA/streaming state,
   // so a set bit implies both the hardware and the OS context handling.
   f.sme       = hw2 & (1UL << 23); // HWCAP2_SME
+  f.smeI16I64 = hw2 & (1UL << 24); // HWCAP2_SME_I16I64
   f.smeF64F64 = hw2 & (1UL << 25); // HWCAP2_SME_F64F64
   f.sme2      = hw2 & (1UL << 37); // HWCAP2_SME2
   f.fp8dot4   = hw2 & (1UL << 53); // HWCAP2_F8DP4
@@ -252,6 +253,7 @@ static CpuFeatures detect()
   f.sme       = sc("hw.optional.arm.FEAT_SME");
   f.sme2      = sc("hw.optional.arm.FEAT_SME2");
   f.smeF64F64 = sc("hw.optional.arm.FEAT_SME_F64F64");
+  f.smeI16I64 = sc("hw.optional.arm.FEAT_SME_I16I64");
   f.fp8dot4   = sc("hw.optional.arm.FEAT_FP8DOT4");  // none ship it yet; future-proof
   // Crypto extensions (present on every Apple Silicon part; keys verified on M1)
   f.aes    = sc("hw.optional.arm.FEAT_AES");
@@ -837,6 +839,15 @@ const CpuKernelMenu &kernelMenu()
     }
     if (f.sme && f.smeF64F64)
       add(m.mat_fp64, TU(smef64)->mat_fp64, sme("SME FMOPA-FP64"), "FEAT_SME_F64F64");
+    // int16 outer products: FEAT_SME_I16I64's 4-way form into int64 tiles (an
+    // optional base-SME feature, like F64F64) and SME2's 2-way form into int32
+    // tiles -- an SME2 instruction, so its `isa` is sme2.
+    if (f.sme && f.smeI16I64)
+      add(m.mat_int16_i64, TU(smei16)->mat_int16_i64, sme("SME SMOPA-I16I64"),
+          "FEAT_SME_I16I64");
+    if (f.sme && f.sme2)
+      add(m.mat_int16, TU(sme2)->mat_int16, IsaTag{"SME2 SMOPA-I16", I::Sme2, svlBits},
+          "FEAT_SME2");
     return m;
   }();
   return menu;

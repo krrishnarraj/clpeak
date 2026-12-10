@@ -1632,7 +1632,8 @@ static void commonFacts(cpu_device_info_t &info)
       {F::AmxFp16, x.amx_fp16}, {F::AmxFp8, x.amx_fp8}, {F::Vaes, x.vaes},
       {F::Neon, x.neon}, {F::Fp16, x.fp16}, {F::Fhm, x.fp16fml}, {F::Dotprod, x.dotprod},
       {F::Bf16, x.bf16}, {F::I8mm, x.i8mm}, {F::Sve, x.sve}, {F::Sve2, x.sve2},
-      {F::Sme, x.sme}, {F::Sme2, x.sme2}, {F::SmeF64f64, x.smeF64F64}, {F::Fp8dot4, x.fp8dot4},
+      {F::Sme, x.sme}, {F::Sme2, x.sme2}, {F::SmeF64f64, x.smeF64F64},
+      {F::SmeI16i64, x.smeI16I64}, {F::Fp8dot4, x.fp8dot4},
       {F::Aes, x.aes}, {F::Sha256, x.sha256}, {F::Sha512, x.sha512}, {F::Crc32, x.crc32},
   };
   for (const auto &h : has)

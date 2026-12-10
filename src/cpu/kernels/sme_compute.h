@@ -17,7 +17,7 @@
 //  - The FMOPA/SMOPA intrinsics are opaque ZA-state updates (like AMX tiles),
 //    so the accumulate loop can't be scalar-evolved/collapsed; inputs are zero
 //    on purpose (throughput is data-independent, and zeros can't overflow).
-//  - ZA holds 4 fp32 (za0-3.s) / 8 fp64 (za0-7.d) accumulator tiles; ALL are
+//  - ZA holds 4 32-bit (za0-3.s) / 8 64-bit (za0-7.d) accumulator tiles; ALL are
 //    issued to (and read back) so none is dead -- the AMX 4-tile pattern.
 //  - opsPerIter is SVL-dependent: computed from svcntsw()/svcntsd()/svcntsb()
 //    (the *streaming* VL, readable from non-streaming code) at table-build
@@ -180,6 +180,74 @@ static double runSmeMatFp64Chain(uint64_t outer)
   return (double)svaddv_f64(pg, r);
 }
 #endif // __ARM_FEATURE_SME_F64F64 || XPUPEAK_SME_F64F64
+
+// int16 into int64 tiles: za64 SMOPA (FEAT_SME_I16I64; Apple M4+), a 4-way
+// int16 dot per int64 element, over all 8 int64 tiles (za0-7.d) as the fp64
+// outer product uses them.  Gated like that one, and for the same reason:
+// AppleClang enables +sme-i16i64 without defining __ARM_FEATURE_SME_I16I64,
+// so CMake proves the intrinsic builds and passes XPUPEAK_SME_I16I64.
+#if defined(__ARM_FEATURE_SME_I16I64) || defined(XPUPEAK_SME_I16I64)
+#define CPU_MAT_I16I64_KERNEL 1
+__arm_locally_streaming __arm_new("za")
+static double runSmeMatInt16I64Chain(uint64_t outer)
+{
+  const svbool_t ph = svptrue_b16();
+  const svint16_t a = svdup_s16(0), b = svdup_s16(0);
+  svzero_za();
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      svmopa_za64_s16_m(0, ph, ph, a, b);
+      svmopa_za64_s16_m(1, ph, ph, a, b);
+      svmopa_za64_s16_m(2, ph, ph, a, b);
+      svmopa_za64_s16_m(3, ph, ph, a, b);
+      svmopa_za64_s16_m(4, ph, ph, a, b);
+      svmopa_za64_s16_m(5, ph, ph, a, b);
+      svmopa_za64_s16_m(6, ph, ph, a, b);
+      svmopa_za64_s16_m(7, ph, ph, a, b);
+    }
+  const svbool_t pd = svptrue_b64();
+  svint64_t r = svread_hor_za64_s64_m(svdup_s64(0), pd, 0, 0);
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 1, 0));
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 2, 0));
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 3, 0));
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 4, 0));
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 5, 0));
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 6, 0));
+  r = svadd_s64_x(pd, r, svread_hor_za64_s64_m(svdup_s64(0), pd, 7, 0));
+  return (double)svaddv_s64(pd, r);
+}
+#endif // __ARM_FEATURE_SME_I16I64 || XPUPEAK_SME_I16I64
+
+// int16 into int32 tiles: SME2's 2-way za32 SMOPA, a 2-way int16 dot per
+// int32 element -- the int16 outer product with the usual accumulator, over
+// the 4 int32 tiles as the int8 SMOPA uses them.  Built only in the +sme2 TU.
+#if defined(__ARM_FEATURE_SME2)
+#define CPU_MAT_I16_KERNEL 1
+__arm_locally_streaming __arm_new("za")
+static double runSmeMatInt16Chain(uint64_t outer)
+{
+  const svbool_t ph = svptrue_b16();
+  const svint16_t a = svdup_s16(0), b = svdup_s16(0);
+  svzero_za();
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      svmopa_za32_s16_m(0, ph, ph, a, b);
+      svmopa_za32_s16_m(1, ph, ph, a, b);
+      svmopa_za32_s16_m(2, ph, ph, a, b);
+      svmopa_za32_s16_m(3, ph, ph, a, b);
+    }
+  const svbool_t pw = svptrue_b32();
+  svint32_t r = svread_hor_za32_s32_m(svdup_s32(0), pw, 0, 0);
+  r = svadd_s32_x(pw, r, svread_hor_za32_s32_m(svdup_s32(0), pw, 1, 0));
+  r = svadd_s32_x(pw, r, svread_hor_za32_s32_m(svdup_s32(0), pw, 2, 0));
+  r = svadd_s32_x(pw, r, svread_hor_za32_s32_m(svdup_s32(0), pw, 3, 0));
+  return (double)svaddv_s32(pw, r);
+}
+#endif // __ARM_FEATURE_SME2
 
 // ---- Streaming-SVE vector chains --------------------------------------------
 // Same acc = acc*b + c MAD chains as the SVE kernels, but locally streaming, so

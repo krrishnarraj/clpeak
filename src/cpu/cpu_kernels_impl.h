@@ -154,8 +154,9 @@ static const CpuKernelTable *tuTable()
     // Only ever reached when the running host has SME -- the dispatcher calls
     // this TU's accessor under an f.sme guard.  Per instruction: an outer
     // product updates a (SVL/esize)^2 ZA tile; widening forms do a 2-way
-    // (bf16/fp16) or 4-way (int8) dot per element.  x4 (or x8 for fp64) chained
-    // accumulator tiles per k-step, mirroring the AMX 4-tile pattern.
+    // (bf16/fp16, SME2 int16) or 4-way (int8, I16I64 int16) dot per element.
+    // x4 (or x8 for the 64-bit tiles) chained accumulator tiles per k-step,
+    // mirroring the AMX 4-tile pattern.
 #ifdef CPU_HAS_SME_KERNELS
     {
       const double w = (double)svcntsw();   // 32-bit lanes at the streaming VL
@@ -172,6 +173,14 @@ static const CpuKernelTable *tuTable()
       t.ssve_int16dp = {runSsveInt16DpChain, (double)INNER * SME_NACC_FP * d * 8.0};
 #ifdef CPU_MAT_F64_KERNEL
       t.mat_fp64  = {runSmeMatFp64Chain, (double)INNER * 8.0 * d * d * 2.0};
+#endif
+      // int16: a 4-way dot (8 ops) per int64 element over 8 tiles, or SME2's
+      // 2-way dot (4 ops) per int32 element over 4.
+#ifdef CPU_MAT_I16I64_KERNEL
+      t.mat_int16_i64 = {runSmeMatInt16I64Chain, (double)INNER * 8.0 * d * d * 8.0};
+#endif
+#ifdef CPU_MAT_I16_KERNEL
+      t.mat_int16     = {runSmeMatInt16Chain,    (double)INNER * 4.0 * w * w * 4.0};
 #endif
     }
 #endif

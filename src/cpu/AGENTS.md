@@ -50,7 +50,7 @@ local memory, DRAM ↔ global memory.
 | `kernels/lowp_compute.h` | fp16 FMA, bf16 dot, mixed-precision FMLAL, int8 dot (NEON SDOT in four raced spellings), int16 dot, NEON fp8 dot, AVX10.2 bf16 vector FMA; and, outside the `XPUPEAK_CORE_ONLY` guard, the x86 int8/int16 dots as the core-instruction sequences VNNI replaced (PMADDUBSW + PMADDWD + PADDD, PMADDWD + PADDD), which the tier TUs push as their own ISA rows |
 | `kernels/matrix_compute.h` | x86 AMX (int8/bf16/fp16/fp8, sharing `amxConfig16x64()`) + ARM NEON SMMLA/BFMMLA |
 | `kernels/sve_compute.h` | SVE/SVE2 compute (incl. the int8 and int16 SDOT dots), bf16/i8mm matrix and fp8 dot. Gated on `__ARM_FEATURE_SVE && !__ARM_FEATURE_SME`; owns the one `#include <arm_sve.h>` |
-| `kernels/sme_compute.h` | SME ZA outer products (fp32/fp64/bf16/fp16/int8) + streaming-SVE vector chains (fp32/fp64 MAD, int8/int16 SDOT). Gated on `__ARM_FEATURE_SME`; owns the one `#include <arm_sme.h>` |
+| `kernels/sme_compute.h` | SME ZA outer products (fp32/fp64/bf16/fp16/int8, and int16 two ways: FEAT_SME_I16I64's into int64 tiles, SME2's 2-way into int32 tiles) + streaming-SVE vector chains (fp32/fp64 MAD, int8/int16 SDOT). Gated on `__ARM_FEATURE_SME`; owns the one `#include <arm_sme.h>`; the optional-feature kernels build in their own TUs (`smef64`, `smei16`, `sme2`) |
 | `cpu_tu_registry.h` | `XPUPEAK_TU_REGISTRY(X)` X-macro: the single list of feature-TU tags, driving the accessor declarations in `cpu_dispatch.cpp` |
 | `cpu_kernels_tu.cpp` | Thin TU (`#include cpu_kernels_impl.h` + export `xpupeak_table_<tag>()`), compiled once per ISA by `CMakeLists.txt` |
 | `cpu_dispatch.cpp` | Runtime feature probe (x86 CPUID+XGETBV / ARM HWCAP / Apple sysctl / Windows-ARM64 registry), the `kernels()` merge, and `kernelMenu()` with its canonical per-slot ISA labels -- each push names its ISA as an `IsaTag`, label plus `isa` and `simd_bits` -- reaching each TU through `TU(tag)` (an empty table when CMake didn't build it) |
@@ -112,7 +112,7 @@ operations. It groups by ISA because the ISA is what
 makes two readings incomparable (bf16 on AMX vs on SME is different hardware;
 bf16 vs fp16 on one AMX is not), and a row this host cannot run still appears
 as a skip, so the reader sees which formats the engine lacks. A row in another
-unit carries it (`FamilyRow::unit`), as `matrix-compute`'s int8 row does. The
+unit carries it (`FamilyRow::unit`), as `matrix-compute`'s integer rows do. The
 int8 and int16 dot products are a test each, as each family's `admit()`
 (`ComputeInt8DP`, `ComputeInt16DP`) opens it.
 
@@ -151,7 +151,8 @@ spec. All of it is authored where it is measured:
   the table its loop walks (`FamilyRow::dims`, the `Level` tables): a data type
   on every compute test, `acc: fp32` on the bf16 dot (its family accumulates in
   bf16) and `acc: int64` on Arm's int16 dot (SVE's SDOT widens to 64 bits, the
-  family's usual is int32), `op` on divide/sqrt and the bandwidth rows, `level`, `pattern` and
+  family's usual is int32) as on `matrix-compute`'s I16I64 int16 row (its
+  SME2 twin accumulates in int32, the default), `op` on divide/sqrt and the bandwidth rows, `level`, `pattern` and
   `in_flight` on the memory rows, `contention` on atomics, `threads_per_core`
   and `bound` on SMT scaling, `impl` and `problem_size` on Accelerate and BNNS.
   A skip carries the dims of the reading that is missing.
@@ -244,8 +245,8 @@ A reading's id is spelled from its dims, never typed beside them:
 (`include/common/reading_id.h`) the keys that tell a test's readings apart,
 the same on every machine, and the scope at both its values. One kernel's
 pair is `ST` and `MT`; divide/sqrt names `{dtype, op}` (`fp64 fdiv MT`), the
-matrix engine and the libraries `{dtype}` (`bf16 ST`, `fp32`, and
-Accelerate's large-N `fp32 n8192`), cache bandwidth `{op, level}` (`read L1
+matrix engine `{dtype, acc}` (`bf16 ST`, `int16 acc_int64 ST`), the
+libraries `{dtype}` (`fp32`, and Accelerate's large-N `fp32 n8192`), cache bandwidth `{op, level}` (`read L1
 ST`), memory latency `{level, pattern, in_flight}` (`DRAM x8`,
 `page_stride`). A test whose kernel the host lacks holds one skip, named by
 its format (`bf16`) or, with none, its family (`aes`). The

@@ -5,14 +5,14 @@
 #include "cpu_kernels.h"
 #include "compute_common.h"
 
-// CPU matrix engine (tensor-core analog): Intel AMX (x86) / SMMLA + BFMMLA
-// (ARM).  The variant is compiled per-ISA and selected at runtime.
+// CPU matrix engine (tensor-core analog): Intel AMX (x86) / SMMLA + BFMMLA +
+// SME (ARM).  The variant is compiled per-ISA and selected at runtime.
 //
 // One test, one reading per data type -- the engine is a single unit and the
 // interesting question is which formats it runs and how fast, which six
-// near-identical one-reading tests answered only by their names.  The int8
-// row carries its own unit (ops) so it shares the test with the floating-
-// point rows.
+// near-identical one-reading tests answered only by their names.  The integer
+// rows (int8, and int16 on Arm) carry their own unit (ops) so they share the
+// test with the floating-point rows.
 
 using xpupeak_cpu::kernelMenu;
 
@@ -79,7 +79,29 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
         &kernelMenu().mat_int8,
         "ops", {{Dim::Dtype, DType::Int8}} });
 
-  emitFamily(*this, base, rows, {Dim::Dtype}, cfg);
+#if defined(__aarch64__) || defined(_M_ARM64)
+  // int16 matrix is SME-only -- no x86 tile and no NEON matrix instruction
+  // takes it -- so, like fp32/fp64, only an arm64 build emits the rows.  Two
+  // rows, because the accumulator is part of what is measured: SME2's 2-way
+  // SMOPA into int32 tiles (the usual int16 accumulator, so no `acc` dim) and
+  // FEAT_SME_I16I64's 4-way SMOPA into int64 tiles.  `acc` is named in the ids
+  // so the two stay apart (`int16 ST`, `int16 acc_int64 ST`); the other rows
+  // carry no `acc` and spell as before.
+  rows.push_back(
+      { "16-bit whole numbers summed in pairs into 32-bit totals, for "
+        "quantized work that needs more range than 8 bits.",
+        "no CPU int16 matrix engine (SME2) on this CPU",
+        &kernelMenu().mat_int16,
+        "ops", {{Dim::Dtype, DType::Int16}} });
+  rows.push_back(
+      { "16-bit whole numbers summed in fours into 64-bit totals -- the "
+        "optional int16 form of the first SME generation.",
+        "no CPU int16 matrix engine with 64-bit totals (SME I16I64) on this CPU",
+        &kernelMenu().mat_int16_i64,
+        "ops", {{Dim::Dtype, DType::Int16}, {Dim::Acc, DType::Int64}} });
+#endif
+
+  emitFamily(*this, base, rows, {Dim::Dtype, Dim::Acc}, cfg);
   return 0;
 }
 
