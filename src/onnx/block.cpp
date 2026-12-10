@@ -245,25 +245,36 @@ namespace
   // The same format at matmul sizes is fine on the same card, and other
   // DirectML devices (an RTX 4060, a UHD 630, an Adreno X1-45, the DirectML
   // CPU) run this block, so the fault wants that provider *and* this graph
-  // *and* -- as far as anyone has seen -- that GPU.  Only the first two can
-  // be keyed on: XpuPeak registers DirectML with no device id and ORT picks
-  // the adapter, so which GPU is behind this device is not something the
-  // backend can ask.  Naming one would be a guess, and a guess that is
-  // wrong on a two-GPU box takes the run down.  So the row is withheld on
-  // every DirectML device and says so; the accuracy row, which is where the
-  // format is otherwise measured, is untouched.
+  // *and* -- as far as anyone has seen -- that GPU.  The GPU is known where
+  // the device is pinned to its adapter or the runtime pairs it with one
+  // (onnxSplitByAdapter, onnxAttachBuiltinHardware: ONNX Runtime 1.22+), and
+  // there only the A380 is fenced -- vendor alone would not do, the UHD 630
+  // is Intel and runs the graph.  A DirectML device with no hardware known
+  // picks its adapter inside the runtime, and a guess that is wrong on a
+  // two-GPU box takes the run down, so it is withheld there too.  The
+  // accuracy row, which is where the format is otherwise measured, is
+  // untouched.
+  constexpr uint32_t kIntelVendorId = 0x8086;
+  constexpr uint32_t kArcA380DeviceId = 0x56a5;
   std::string variantFence(const Variant &v, const onnx_ep_info_t &ep)
   {
-    if (ep.providerKey == "DmlExecutionProvider" && v.wDtype == ONNX_DT_INT8 &&
-        !v.qdq && v.wBlock > 0)
-      return "DirectML takes the process down (an integer divide by zero "
-             "while the session is created, ONNX Runtime 1.24.4) on this "
-             "block's blocked int8 weights, which ORT hands it unfused "
-             "because only 4-bit weights become MatMulNBits.  Seen on an "
-             "Intel Arc A380 and not on other DirectML devices, but a "
-             "session picks its adapter inside the runtime, so no DirectML "
-             "device is sent this graph; the same format is still measured "
-             "by the accuracy row, a single matmul, where it runs";
+    if (ep.providerKey != "DmlExecutionProvider" || v.wDtype != ONNX_DT_INT8 ||
+        v.qdq || v.wBlock <= 0)
+      return std::string();
+    const std::string fault =
+        "DirectML takes the process down (an integer divide by zero while "
+        "the session is created, ONNX Runtime 1.24.4) on this block's "
+        "blocked int8 weights, which ORT hands it unfused because only "
+        "4-bit weights become MatMulNBits.  Seen on an Intel Arc A380 and "
+        "not on other DirectML devices";
+    const std::string still =
+        "; the same format is still measured by the accuracy row, a single "
+        "matmul, where it runs";
+    if (ep.hwVendorId == kIntelVendorId && ep.hwDeviceId == kArcA380DeviceId)
+      return fault + ", and this device is that A380" + still;
+    if (ep.hwVendorId == 0)
+      return fault + ", but this device's adapter is picked inside the "
+                     "runtime, so it is not sent this graph" + still;
     return std::string();
   }
 

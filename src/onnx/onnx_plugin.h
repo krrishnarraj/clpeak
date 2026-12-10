@@ -59,11 +59,22 @@ void onnxSyncEpLibraries(const OrtRuntime &rt, OrtEnv *env);
 // API.
 std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt);
 
+// The built-in provider `ep` as one device per adapter, when it is one that
+// can be pointed at an adapter and the environment pairs it with several:
+// DirectML, whose `device_id` is the DXGI adapter number the environment
+// gives each of its hardware devices (onnx_ep_info_t::dxgiAdapter) -- what
+// ONNX Runtime's own DirectML factory does with that device.  Each carries
+// its hardware device, as onnxAttachBuiltinHardware attaches one.  Empty
+// otherwise, and `ep` stays the one device it was.  Needs the 1.22 API.
+std::vector<onnx_ep_info_t> onnxSplitByAdapter(const OrtRuntime &rt, const onnx_ep_info_t &ep);
+
 // For each built-in provider in `eps` (no OrtEpDevice behind it), the
 // hardware device the environment pairs with it, when it pairs exactly one
 // of the provider's kind: its ids, vendor and metadata, which are what link
-// the device to the other backends' views of it.  One the environment pairs
-// with several (DirectML on a machine with two adapters) is left without.
+// the device to the other backends' views of it.  The WebGPU provider takes
+// no adapter from its device, only Dawn's high-performance choice, so of
+// several it is attached to the one discrete GPU where there is exactly one.
+// Any other provider the environment pairs with several is left without.
 // Needs the 1.22 API and an environment; a no-op otherwise.
 void onnxAttachBuiltinHardware(const OrtRuntime &rt, std::vector<onnx_ep_info_t> &eps);
 

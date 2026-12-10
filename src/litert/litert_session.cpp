@@ -791,6 +791,7 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
     return fail(std::string("LiteRT could not compile the model for the ") + s->accelName_, compileSt);
   s->createUs = elapsedUs(t0);
   const std::string creationLog = console + litertDrainLog(rt);
+  s->creationLog_ = creationLog;
   noteRoutine(dev.accel, creationLog);
   noteCreate(dev.accel, s->createUs);
   s->took_ = partitionWords(creationLog, s->accelName_);

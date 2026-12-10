@@ -64,6 +64,11 @@ struct litert_device_info_t
   DeviceType deviceType = DeviceType::Unknown;
   std::string vendor;        // NPU: which dispatch library ("Qualcomm", "MediaTek", ...); GPU: the backend name
   std::string detail;        // GPU device name / NPU SoC, when known
+  // GPU: the adapter the accelerator selected, as its WebGPU environment
+  // logs it (litertSelectedAdapter): its vendor in Dawn's word ("nvidia")
+  // and whether it is integrated (-1 when not said).  Its name is `detail`.
+  std::string adapterVendor;
+  int adapterIntegrated = -1;
 };
 
 class LitertPeak : public Peak

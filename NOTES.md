@@ -113,11 +113,13 @@ stay measured.  Lifting either is deleting its `if`.
 - **Gate**: `variantFence()` in `src/onnx/block.cpp`, asked at the top of
   `validateVariant` -- before the fusion probe, which is the session that
   dies.
-- **Withheld**: on `DmlExecutionProvider`, both `int8_weight` rows of the
-  block test (`transformer-block.prefill`, `transformer-block.decode`).  The
-  whole variant goes because one probe session gates both and it is
-  prefill-shaped whichever row asked.  The `numeric-error` row still
-  measures the format.
+- **Withheld**: on a `DmlExecutionProvider` device on an Arc A380 (PCI
+  8086:56a5), and on one whose adapter is not known -- registered without a
+  `device_id` on a machine where the runtime pairs it with several GPUs, or a
+  runtime older than 1.22 -- both `int8_weight` rows of the block test
+  (`transformer-block.prefill`, `transformer-block.decode`).  The whole
+  variant goes because one probe session gates both and it is prefill-shaped
+  whichever row asked.  The `numeric-error` row still measures the format.
 - **Fault**: seven `DequantizeLinear`(int8, one fp16 scale per 32 rows: opset
   21, `block_size=32`, `axis=0`) feeding 2048-wide MatMuls ends the process
   with an integer divide by zero (exit 0xC0000094) inside session creation,
@@ -134,13 +136,12 @@ stay measured.  Lifting either is deleting its `if`.
 - **Wider than the fault, and why**: it needs this provider *and* this graph
   *and* that GPU -- the `int8_weight` matmul ladder ran on the same A380,
   and an RTX 4060, a UHD 630, an Adreno X1-45 and the DirectML CPU all run
-  this block.  XpuPeak cannot key on the third: DirectML is registered with no
-  device id, ORT picks the adapter, and a built-in provider's
-  `onnx_ep_info_t` carries no hardware identity.  Keying on a guess that is
-  wrong on a two-GPU box would take the run down, so the row is withheld on
-  every DirectML device and says so.  (Narrowing it needs a DirectML device
-  per adapter, which ORT 1.22+ makes possible through `GetEpDevices`; vendor
-  alone would not do -- the UHD 630 is Intel and runs the graph.)
+  this block.  The GPU is keyed on its PCI ids where XpuPeak knows them: a
+  DirectML device per adapter (`onnxSplitByAdapter()`, pinned by
+  `device_id`), or the one hardware device ORT pairs with it.  Vendor alone
+  would not do -- the UHD 630 is Intel and runs the graph.  A device whose
+  adapter ORT picks keeps the fence, since a guess that is wrong on a
+  two-GPU box takes the run down.
 - **To lift**: delete the `if` and run `xpupeak --onnx --transformer-block
   --verbose` on an Arc.  The `int8_weight` fusion probe is the reproducer,
   about 30 s in, after the int4_weight rows.  A newer DirectML may arrive as

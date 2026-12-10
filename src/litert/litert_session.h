@@ -118,6 +118,11 @@ public:
   // said it fell back to OpenGL ES, whatever its requirements list.
   const std::string &gpuBackend() const { return gpuBackend_; }
 
+  // What LiteRT said while it loaded and compiled the model.  The WebGPU
+  // accelerator brings its device up at the first model an environment
+  // compiles, and names the adapter it selected there.
+  const std::string &creationLog() const { return creationLog_; }
+
 private:
   LitertSession() = default;
   const LitertRuntime *rt_ = nullptr;
@@ -131,6 +136,7 @@ private:
   bool fullyAccelerated_ = true;
   std::string took_;   // partitionWords: what a compiler plugin took, when not all
   std::string gpuBackend_;
+  std::string creationLog_;
   bool profile_ = false;
   bool holdsEnv_ = false;
   bool ran_ = false;

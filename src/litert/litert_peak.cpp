@@ -320,6 +320,60 @@ std::string gpuBackendFromLoadedLibrary(const LitertRuntime &rt)
   return std::string();
 }
 
+// The adapter LiteRT's WebGPU accelerator selected, from the line it logs
+// as it brings its device up at an environment's first compiled model
+// (LiteRT 2.3.0, Dawn on Vulkan):
+//
+//   ... environment.cc:532] Selected adapter: NVIDIA GeForce RTX 5060,
+//   arch=blackwell, vendor=nvidia, backend=Vulkan, adapterType=Discrete GPU
+//
+// The C API names no adapter, and the accelerator carries its own Dawn and
+// exports none of it, so this line is the only word on which GPU it took.
+// Fills the name, Dawn's vendor word and whether the adapter is integrated;
+// false when the log has no such line (the Metal and OpenCL accelerators).
+bool litertSelectedAdapter(const std::string &log, litert_device_info_t &dev)
+{
+  static const std::string kTag = "Selected adapter: ";
+  const size_t at = log.find(kTag);
+  if (at == std::string::npos)
+    return false;
+  const size_t begin = at + kTag.size();
+  size_t end = log.find('\n', begin);
+  if (end == std::string::npos)
+    end = log.size();
+  const std::string line = log.substr(begin, end - begin);
+  auto field = [&](const char *key) {
+    const std::string k = std::string(", ") + key + "=";
+    const size_t p = line.find(k);
+    if (p == std::string::npos)
+      return std::string();
+    const size_t v = p + k.size();
+    const size_t e = line.find(',', v);
+    std::string s = line.substr(v, e == std::string::npos ? std::string::npos : e - v);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+      s.pop_back();
+    return s;
+  };
+  const size_t comma = line.find(", arch=");
+  std::string name = line.substr(0, comma == std::string::npos ? line.find(',') : comma);
+  while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back())))
+    name.pop_back();
+  if (name.empty())
+    return false;
+  dev.detail = name;
+  dev.adapterVendor = field("vendor");
+  const std::string type = field("adapterType");
+  if (type == "Discrete GPU")
+    dev.adapterIntegrated = 0;
+  else if (type == "Integrated GPU")
+    dev.adapterIntegrated = 1;
+  // A CPU adapter (llvmpipe, SwiftShader) is software on the host: no GPU's
+  // vendor is said for it, so it links to no GPU.
+  if (type == "CPU")
+    dev.adapterVendor.clear();
+  return true;
+}
+
 // The usable-device list, probed once per runtime and NPU directory.  The
 // runtime is identified by its library handle, not by the address of the
 // record litertRuntime() returns: that record is the loader's one static,
@@ -376,6 +430,14 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
                    dev.vendor.empty() ? "no known accelerator library is loaded either"
                                       : ("named from the loaded accelerator library: " + dev.vendor).c_str());
     }
+    // The probe is the environment's first model, which is where the WebGPU
+    // accelerator brings its device up.
+    if (litertSelectedAdapter(s->creationLog() + litertEnvironmentLog(LitertAccel::Gpu), dev))
+      XPUPEAK_VLOG("litert: the GPU accelerator selected the %s adapter (%s)\n",
+                   dev.adapterIntegrated == 0   ? "discrete"
+                   : dev.adapterIntegrated == 1 ? "integrated"
+                                                : "unclassified",
+                   dev.adapterVendor.empty() ? "no GPU vendor" : dev.adapterVendor.c_str());
   }
   return true;
 }
@@ -597,8 +659,10 @@ static const char *litertNativeApi(const std::string &backend)
 // adapter, so it is what the accelerator is for: the NPU is the SoC's, a GPU
 // delegate on Android the SoC's GPU, and elsewhere -- Metal on Apple, WebGPU
 // on a desktop -- the platform's default GPU, which joins the run's only GPU
-// and never one of several.  The CPU is the host.  The NPU's vendor is
-// whose dispatch library LiteRT loaded.
+// and never one of several.  The WebGPU accelerator's log says which adapter
+// it selected (litertSelectedAdapter), and that adapter's vendor joins the
+// device to the one GPU of that vendor, however many GPUs the run has.  The
+// CPU is the host.  The NPU's vendor is whose dispatch library LiteRT loaded.
 //
 // How it is reached: the accelerator, and for the GPU the API its
 // accelerator library runs on.  No driver: LiteRT reports no version of its
@@ -626,6 +690,10 @@ static DeviceDescription litertDescribe(const LitertRuntime &rt, const litert_de
 #else
     d.identity.defaultGpu = true;
 #endif
+    // The adapter its WebGPU environment says it selected: its vendor is
+    // what links it to the one GPU of that vendor the other backends see.
+    d.facts.vendorName = dev.adapterVendor;
+    d.facts.integrated = dev.adapterIntegrated;
     d.software.accelerator = "gpu";
     d.software.nativeApi   = litertNativeApi(dev.vendor);
     break;

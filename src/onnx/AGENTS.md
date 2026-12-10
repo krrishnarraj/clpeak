@@ -45,7 +45,7 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | `onnx_session.{h,cpp}` | `onnxEnv()`, `onnxCreateSession()` (its flags are documented in the header), `onnxStatusText()`; per-EP options (`appendProvider()`, `genericEpOptions()`), the CPU-fallback guard and the placement guard; `onnxDeviceLost()` / `onnxFailureStatus()`; `onnxProviderFenceReason()`; `onnxNonFiniteReason()`; `onnxHeldBytes()`; `onnxCollectExecutedOps()` and the fusion judgement (`onnxOpsRanQuantizedMatMul()`); `onnxDtypeUnsupportedReason()` |
 | `onnx_threads.{h,cpp}` | `OnnxCallerPin` -- on a CPU provider, the thread that calls `Run()` pinned to the CPUs ONNX Runtime's intra-op pool leaves free |
 | `onnx_coreml_plan.{h,cpp}` | The CoreML provider's compute plan, parsed from the lines it logs under `ProfileComputePlan=1`, and the 5%-of-cost judgement; pure string handling, no Apple headers |
-| `onnx_plugin.{h,cpp}` | Plugin execution providers (ORT 1.22+): `onnxSetEpLibraries()`, `onnxSyncEpLibraries()` (called by `onnxEnv()`), `onnxPluginDevices()` (one device per `OrtEpDevice`), `onnxAppendPluginDevice()` (the `_V2` append), `onnxAttachBuiltinHardware()` |
+| `onnx_plugin.{h,cpp}` | Plugin execution providers (ORT 1.22+): `onnxSetEpLibraries()`, `onnxSyncEpLibraries()` (called by `onnxEnv()`), `onnxPluginDevices()` (one device per `OrtEpDevice`), `onnxAppendPluginDevice()` (the `_V2` append), `onnxSplitByAdapter()`, `onnxAttachBuiltinHardware()` |
 | `onnx_winml.{h,cpp}` | Windows ML's execution-provider catalog through the flat C API of `Microsoft.Windows.AI.MachineLearning.dll`, dlopen'd: enumerate, install from the Store, read each provider's library path |
 | `onnx_model.{h,cpp}` | `OnnxGraph` -- emits ONNX protobuf directly; `reduceRows()` and `OnnxReduceView`; the model recipes (`onnxMatMulModel()`, `onnxQdqMatMulModel()`, `onnxWeightOnlyMatMulModel()`, the `onnxResident*Model()` family, `onnxBlockModel()`, `onnxTransferModel()`); `OnnxLiveShape` / `OnnxLiveSeed`; `onnxFloatScalar()` and float4 (fp16, bf16 and fp8 are `include/common/float_formats.h`); `onnxOpsetForDtype()` / `onnxMinOrtApiForOpset()`; `onnxQuantScaleFor()` |
 | `onnx_probe.{h,cpp}` | `onnxProbeGemmCache()` -- the 32³ probe: per variant, which quantization scheme fuses and which live shapes build; `onnxPrefersRank4Reduce()`, `onnxGemmReduceView()`; the streaming-width probe (`onnxStreamDtype()`, `onnxStreamBps()`, `onnxFp32Narrowed()`); the fold record (`onnxGemmFolded()`); `onnxEpViable()` |
@@ -74,7 +74,17 @@ plugin device's own, and a built-in provider's where the environment pairs
 exactly one (`onnxAttachBuiltinHardware()`) -- its PCI ids and vendor
 (`facts.vendor_name`), and from its metadata the CUDA plugin's
 `pci_bus_id`, DXGI's `LUID` and OpenVINO's `DEVICE_PCI_INFO`, `DEVICE_UUID`
-and `DEVICE_LUID`.
+and `DEVICE_LUID`.  Two built-in GPU providers choose an adapter of their
+own when several are paired:
+
+- **DirectML is one device per adapter** (`onnxSplitByAdapter()`, called by
+  `onnxAvailableEps()`): each session passes `device_id` = the hardware
+  device's `DxgiAdapterNumber` (`onnx_ep_info_t::dxgiAdapter`), which is what
+  ONNX Runtime's own DirectML factory does with that device.  The second is
+  "DirectML #2", its `epDevice` "GPU#2" keying the probe memos.
+- **WebGPU takes Dawn's high-performance adapter** whatever device it is
+  created for, and only one per process, so it stays one device, attached to
+  the one discrete GPU where exactly one is, and to none otherwise.
 
 **How it is reached** (`software`): `provider` and ONNX Runtime's `version`
 -- the runtime is part of what is measured, since one provider's rows move

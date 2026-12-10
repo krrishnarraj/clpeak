@@ -113,6 +113,13 @@ struct onnx_ep_info_t
   uint32_t hwDeviceId = 0;
   std::string hwVendor;
   std::vector<std::pair<std::string, std::string>> hwMetadata;
+
+  // The built-in DirectML provider on a machine with several adapters is
+  // one device per adapter (onnxSplitByAdapter): the DXGI adapter number
+  // its sessions pass as `device_id`, which is the hardware device above.
+  // -1 for one registered without, which DirectML points at an adapter of
+  // its own choosing.
+  int dxgiAdapter = -1;
 };
 
 // The set of plugin libraries onnxSetEpLibraries() last gave

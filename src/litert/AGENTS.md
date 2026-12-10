@@ -61,7 +61,11 @@ Each accelerator is described once, by `litertDescribe()` in
 `beginDevice()`).  The C API names no adapter, so a device is what its
 accelerator is for: the NPU is the SoC's (its dispatch library's vendor in
 `facts.vendor_name`), a GPU on Android the SoC's GPU, a GPU elsewhere the
-platform's default GPU, and the CPU the host.  `software.accelerator` is
+platform's default GPU, and the CPU the host.  The WebGPU accelerator logs
+the adapter it selected as its first model compiles, and the probe reads it
+(`litertSelectedAdapter()`, from the session's `creationLog()`): its name is
+the `Device` property, its vendor `facts.vendor_name` -- which links it to
+that vendor's one GPU -- and its type `facts.integrated`.  `software.accelerator` is
 `npu`, `gpu` or `cpu`; the GPU's `native_api` is the API of the GPU memory
 its probe's compiled model asks for (`LitertSession::gpuBackend()`), OpenGL
 ES where the OpenCL accelerator says it fell back to it, and where neither

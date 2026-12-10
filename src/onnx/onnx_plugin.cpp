@@ -592,6 +592,107 @@ std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt)
   return out;
 }
 
+// The hardware devices the environment pairs with the built-in provider
+// `ep` -- its name and kind, and no plugin registration behind the
+// OrtEpDevice (a plugin can serve a provider of the same name) -- in the
+// environment's order.
+static std::vector<const OrtHardwareDevice *> builtinHardware(const OrtRuntime &rt, OrtEnv *env,
+                                                              const onnx_ep_info_t &ep)
+{
+  std::vector<const OrtEpDevice *> plugin;
+  {
+    std::lock_guard<std::mutex> lock(g_envMutex);
+    if (g_statusEnv == env)
+      for (const auto &r : g_regs)
+        plugin.insert(plugin.end(), r.devices.begin(), r.devices.end());
+  }
+  std::vector<const OrtHardwareDevice *> out;
+  for (const OrtEpDevice *d : epDevices(rt, env))
+  {
+    const char *name = rt.api->EpDevice_EpName(d);
+    const OrtHardwareDevice *hw = rt.api->EpDevice_Device(d);
+    if (!name || ep.providerKey != name || !hw ||
+        classOf(rt.api->HardwareDevice_Type(hw)) != ep.deviceType ||
+        std::find(plugin.begin(), plugin.end(), d) != plugin.end())
+      continue;
+    out.push_back(hw);
+  }
+  return out;
+}
+
+static void attachHardware(const OrtRuntime &rt, const OrtHardwareDevice *hw, onnx_ep_info_t &ep)
+{
+  ep.hwVendorId = rt.api->HardwareDevice_VendorId(hw);
+  ep.hwDeviceId = rt.api->HardwareDevice_DeviceId(hw);
+  ep.hwVendor.clear();
+  if (const char *v = rt.api->HardwareDevice_Vendor(hw))
+    ep.hwVendor = v;
+  ep.hwMetadata.clear();
+  appendPairs(rt, rt.api->HardwareDevice_Metadata(hw), ep.hwMetadata);
+}
+
+// A hardware device's metadata value, or empty.
+static std::string metadataValue(const OrtRuntime &rt, const OrtHardwareDevice *hw, const char *key)
+{
+  const OrtKeyValuePairs *kvps = rt.api->HardwareDevice_Metadata(hw);
+  if (!kvps)
+    return std::string();
+  const char *v = rt.api->GetKeyValue(kvps, key);
+  return v ? std::string(v) : std::string();
+}
+
+std::vector<onnx_ep_info_t> onnxSplitByAdapter(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+{
+  std::vector<onnx_ep_info_t> out;
+  // DirectML only.  The WebGPU provider would be the other one, but it
+  // ignores the device it is created for, picks its adapter once per
+  // process and refuses a second (WebGpuContext::Initialize), so it is one
+  // device on Dawn's high-performance adapter (onnxAttachBuiltinHardware).
+  if (rt.apiVersion < kMinPluginApiVersion || ep.epDevicePtr ||
+      ep.providerKey != "DmlExecutionProvider")
+    return out;
+  OrtEnv *env = onnxEnv(rt);
+  if (!env)
+    return out;
+  // ONNX Runtime's DirectML factory gives each GPU's OrtEpDevice the
+  // `device_id` its hardware device's DxgiAdapterNumber names
+  // (ep_factory_dml.cc), and the provider opens that DXGI adapter
+  // (EnumAdapters1(device_id)).  The string-keyed append with the same
+  // `device_id` opens the same adapter, on every runtime that has the
+  // option -- the V2 append would treat the device as a plugin's.
+  std::vector<std::pair<int, const OrtHardwareDevice *>> adapters;
+  for (const OrtHardwareDevice *hw : builtinHardware(rt, env, ep))
+  {
+    const std::string n = metadataValue(rt, hw, "DxgiAdapterNumber");
+    if (n.empty() || n.find_first_not_of("0123456789") != std::string::npos || n.size() > 4)
+    {
+      XPUPEAK_VLOG("onnx: %s pairs with a hardware device that names no DXGI adapter; "
+                   "it stays one device on the adapter DirectML picks\n",
+                   ep.providerKey.c_str());
+      return out;
+    }
+    adapters.emplace_back(std::atoi(n.c_str()), hw);
+  }
+  if (adapters.size() < 2)
+    return out;
+  std::stable_sort(adapters.begin(), adapters.end(),
+                   [](const auto &a, const auto &b) { return a.first < b.first; });
+  for (size_t i = 0; i < adapters.size(); i++)
+  {
+    onnx_ep_info_t e = ep;
+    e.dxgiAdapter = adapters[i].first;
+    // The label keys the probe memos (epIdentity) as a plugin's does.
+    e.epDevice = ep.typeStr + (i ? "#" + std::to_string(i + 1) : "");
+    if (i)
+      e.displayName += " #" + std::to_string(i + 1);
+    attachHardware(rt, adapters[i].second, e);
+    XPUPEAK_VLOG("onnx: %s on DXGI adapter %d is %s\n", ep.providerKey.c_str(),
+                 adapters[i].first, e.displayName.c_str());
+    out.push_back(std::move(e));
+  }
+  return out;
+}
+
 void onnxAttachBuiltinHardware(const OrtRuntime &rt, std::vector<onnx_ep_info_t> &eps)
 {
   if (rt.apiVersion < kMinPluginApiVersion)
@@ -604,40 +705,61 @@ void onnxAttachBuiltinHardware(const OrtRuntime &rt, std::vector<onnx_ep_info_t>
   OrtEnv *env = onnxEnv(rt);
   if (!env)
     return;
-  const std::vector<const OrtEpDevice *> devices = epDevices(rt, env);
   for (auto &ep : eps)
   {
     if (ep.epDevicePtr)
       continue;
     // OpenVINO's devices are told apart by its `device_type`, which the
-    // environment's list does not carry.
+    // environment's list does not carry; a provider split by adapter
+    // (onnxSplitByAdapter) has its device already.
     if (!ep.epDevice.empty())
       continue;
-    const OrtHardwareDevice *match = nullptr;
-    int matches = 0;
-    for (const OrtEpDevice *d : devices)
+    const std::vector<const OrtHardwareDevice *> hws = builtinHardware(rt, env, ep);
+    const OrtHardwareDevice *match = hws.size() == 1 ? hws.front() : nullptr;
+    // The WebGPU provider asks Dawn for the high-performance adapter
+    // (WebGpuContextConfig's default) whatever device it was created for,
+    // and Dawn ranks a discrete GPU ahead of an integrated one: where
+    // exactly one of the devices is discrete, that is the one.  Two
+    // discrete GPUs it orders by its own enumeration, which nothing here
+    // can see.
+    if (!match && hws.size() > 1 && ep.providerKey == "WebGpuExecutionProvider")
     {
-      const char *name = rt.api->EpDevice_EpName(d);
-      const OrtHardwareDevice *hw = rt.api->EpDevice_Device(d);
-      if (!name || ep.providerKey != name || !hw ||
-          classOf(rt.api->HardwareDevice_Type(hw)) != ep.deviceType)
+      int discrete = 0;
+      bool allSaid = true;
+      for (const OrtHardwareDevice *hw : hws)
+      {
+        const std::string v = metadataValue(rt, hw, "Discrete");
+        allSaid = allSaid && (v == "0" || v == "1");
+        if (v == "1")
+        {
+          discrete++;
+          match = hw;
+        }
+      }
+      if (!allSaid || discrete != 1)
+      {
+        match = nullptr;
+        XPUPEAK_VLOG("onnx: %s pairs with %d hardware devices, %s; it runs on Dawn's "
+                     "high-performance adapter, which is not known, so it is not linked "
+                     "by them\n",
+                     ep.providerKey.c_str(), (int)hws.size(),
+                     !allSaid ? "not all saying whether they are discrete"
+                              : (std::to_string(discrete) + " of them discrete").c_str());
         continue;
-      match = hw;
-      matches++;
+      }
+      XPUPEAK_VLOG("onnx: %s pairs with %d hardware devices and runs on Dawn's "
+                   "high-performance adapter: the one discrete GPU\n",
+                   ep.providerKey.c_str(), (int)hws.size());
     }
-    if (matches != 1)
+    if (!match)
     {
-      if (matches > 1)
+      if (hws.size() > 1)
         XPUPEAK_VLOG("onnx: %s pairs with %d hardware devices; which one it runs on is "
                      "not known, so it is not linked by them\n",
-                     ep.providerKey.c_str(), matches);
+                     ep.providerKey.c_str(), (int)hws.size());
       continue;
     }
-    ep.hwVendorId = rt.api->HardwareDevice_VendorId(match);
-    ep.hwDeviceId = rt.api->HardwareDevice_DeviceId(match);
-    if (const char *v = rt.api->HardwareDevice_Vendor(match))
-      ep.hwVendor = v;
-    appendPairs(rt, rt.api->HardwareDevice_Metadata(match), ep.hwMetadata);
+    attachHardware(rt, match, ep);
   }
 }
 

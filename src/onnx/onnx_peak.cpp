@@ -219,6 +219,15 @@ std::vector<onnx_ep_info_t> onnxAvailableEps(const OrtRuntime &rt)
     {
       ep.displayName = key;   // unrecognised EP: show it as-is
     }
+    // DirectML on a machine with several adapters: one device each, so a
+    // row says which GPU it measured (onnxSplitByAdapter).
+    std::vector<onnx_ep_info_t> split = onnxSplitByAdapter(rt, ep);
+    if (!split.empty())
+    {
+      for (auto &e : split)
+        out.push_back(std::move(e));
+      continue;
+    }
     out.push_back(std::move(ep));
   }
   // Documented as never failing, but it is ORT_API2_STATUS so it still

@@ -546,7 +546,13 @@ bool genericEpOptions(const onnx_ep_info_t &ep, EpOptions &out, bool wantPlan)
   }
   if (providerKey == "DmlExecutionProvider")
   {
+    // One device per adapter where the environment names several
+    // (onnxSplitByAdapter): DXGI's adapter number, the one ONNX Runtime's
+    // own DirectML factory passes for that adapter's device.  Without it
+    // DirectML opens the first adapter of its own high-performance order.
     out = {"DML", {}};
+    if (ep.dxgiAdapter >= 0)
+      out.kv.emplace_back("device_id", std::to_string(ep.dxgiAdapter));
     return true;
   }
   if (providerKey == "WebGpuExecutionProvider")

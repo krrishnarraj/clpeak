@@ -460,11 +460,12 @@ rules and no others:
   else links merge when the run shows only one: no backend lists two of that
   kind and vendor, and nothing says two of them are different devices — two
   vendors, two PCI device ids, one integrated and one not, two different
-  LUIDs, PCI bus addresses or registry IDs, or one backend listing both. A
-  GPU whose vendor is unknown and that nothing identifies — the platform's
-  default GPU (LiteRT's WebGPU and Metal accelerators, which name no
-  adapter), a runtime that names none — joins the run's one GPU on the same
-  terms. Never one of several.
+  LUIDs, PCI bus addresses or registry IDs, or one backend listing both.
+  LiteRT's WebGPU accelerator names no adapter but logs the vendor of the
+  one it selected (`facts.vendor_name`), so it joins that vendor's one GPU
+  this way. A GPU whose vendor is unknown and that nothing identifies — the
+  platform's default GPU (LiteRT's Metal accelerator), a runtime that names
+  none — joins the run's one GPU on the same terms. Never one of several.
 - **Nothing else merges.** A device left alone is a processor of its own.
 
 A processor is in the host package when it is the host CPU, is on the SoC by
