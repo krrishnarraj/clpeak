@@ -31,7 +31,8 @@ struct OnnxSessionResult
   bool offDevice = false;
 };
 
-// Build a session for `ep` from in-memory model bytes.  For non-CPU EPs the
+// Build a session for `ep` from in-memory model bytes (through a temporary
+// file for a provider that needs one: onnxProviderNeedsModelFile).  For non-CPU EPs the
 // EP is appended with XpuPeak's default options for that provider and CPU
 // fallback is disabled.  On failure `error` carries a one-line reason
 // suitable for a skip row.
@@ -191,11 +192,19 @@ bool onnxProviderHasOwnMemory(const onnx_ep_info_t &ep);
 // Windows ML Compute Graph provider (WinMLCGEp.dll, Windows ML 2.9
 // experimental) is configured so in Microsoft's own sample
 // (microsoft/WindowsML Samples/Runtime/interop/onnx-runtime-winmlcgep), for
-// sessions and compilation alike; at the default level it gave every node of
-// every probe graph -- a single fp16 Mul included -- back to the CPU, and the
-// fallback guard refused it on an RTX 4070 (issue 238).  Its devices say so
-// in their properties ("Graph optimization").
+// sessions and compilation alike.  Its devices say so in their properties
+// ("Graph optimization").
 bool onnxProviderNeedsUnoptimizedGraph(const onnx_ep_info_t &ep);
+
+// Whether `ep` compiles only a model loaded from a file, so its sessions are
+// built from the model's bytes written to a temporary file instead of from
+// memory.  The Compute Graph provider is one: "WinMLCGEP currently requires
+// file-backed ONNX for JIT compilation" (the same sample's README).  Given a
+// model from memory it declines every node in GetCapability without a word
+// -- a single fp16 Mul included, unoptimized -- and the fallback guard
+// refuses the session (Adreno X1-45, Arc A380, RTX 4060, RTX 4070; issue
+// 238).  The file goes when the session is built.
+bool onnxProviderNeedsModelFile(const onnx_ep_info_t &ep);
 
 // While held (nesting-safe) and --verbose is on, every non-CPU session is
 // built with its logger at VERBOSE, so ONNX Runtime lists which provider took

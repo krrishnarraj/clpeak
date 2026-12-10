@@ -56,6 +56,11 @@ bool onnxProviderNeedsUnoptimizedGraph(const onnx_ep_info_t &ep)
   return ep.providerKey == "WinMLCGExecutionProvider";
 }
 
+bool onnxProviderNeedsModelFile(const onnx_ep_info_t &ep)
+{
+  return ep.providerKey == "WinMLCGExecutionProvider";
+}
+
 static std::atomic<int> g_placementLogDepth{0};
 
 void onnxLogPlacements(bool on)
@@ -827,6 +832,62 @@ static void removeProfileArtifacts(const std::string &prefix)
   }
 }
 
+// A model's bytes in a file of their own, for a provider that compiles only
+// a model on disk, removed when this goes out of scope -- once the session is
+// built, which is when the provider compiles it.  The path is built and
+// handed to the runtime in the platform's own encoding (wide on Windows,
+// which is what ORTCHAR_T is there), never through the ANSI code page: a
+// %TEMP% under a user name with no spelling there must not fail the build.
+struct ModelFile
+{
+  std::filesystem::path path;
+
+  std::string write(const std::string &bytes)
+  {
+    static std::atomic<uint64_t> serial{0};
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
+    if (ec)
+      return "no temporary directory to write the model to: " + ec.message();
+#ifdef _WIN32
+    const uint64_t pid = static_cast<uint64_t>(_getpid());
+#else
+    const uint64_t pid = static_cast<uint64_t>(getpid());
+#endif
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    const std::string name = "xpupeak_onnx_model_" + std::to_string(pid) + "_" +
+                             std::to_string(now) + "_" +
+                             std::to_string(serial.fetch_add(1, std::memory_order_relaxed)) +
+                             ".onnx";
+    const std::filesystem::path file = dir / name;
+    {
+      std::ofstream out(file, std::ios::binary | std::ios::trunc);
+      out.write(bytes.data(), (std::streamsize)bytes.size());
+      out.close();
+      if (!out)
+      {
+        std::filesystem::remove(file, ec);
+        return "could not write the model to the temporary directory";
+      }
+    }
+    path = file;
+    return std::string();
+  }
+
+  ~ModelFile()
+  {
+    if (path.empty())
+      return;
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    if (ec)
+      XPUPEAK_VLOG("onnx: could not remove the model file %s: %s\n",
+                   path.u8string().c_str(), ec.message().c_str());
+  }
+};
+
 const char *onnxProfileTypeName(int dtype)
 {
   switch (dtype)
@@ -1220,6 +1281,23 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
                    onnxStatusText(rt, st).c_str());
   }
 
+  // A provider that compiles only a model on disk gets one: the bytes in a
+  // file of their own, removed as soon as the session is built (see the
+  // header).
+  ModelFile modelFile;
+  if (onnxProviderNeedsModelFile(ep))
+  {
+    res.error = modelFile.write(modelBytes);
+    if (!res.error.empty())
+    {
+      api->ReleaseSessionOptions(so);
+      removeProfileArtifacts(profilePrefix);
+      return res;
+    }
+    XPUPEAK_VLOG("onnx: %s builds from a model file, %s (%zu bytes)\n", ep.providerKey.c_str(),
+                 modelFile.path.u8string().c_str(), modelBytes.size());
+  }
+
   // Registering a provider can drag in a second copy of the ONNX schema
   // registry -- the XNNPACK EP emits hundreds of "Schema error: ... already
   // registered" lines from the bundled ONNX library, straight to the console
@@ -1232,8 +1310,11 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   {
     xpupeak::ScopedConsoleMute mute(wantPlan ? xpupeak::ScopedConsoleMute::Capture::Always
                                              : xpupeak::ScopedConsoleMute::Capture::Verbose);
-    st = api->CreateSessionFromArray(env, modelBytes.data(), modelBytes.size(),
-                                     so, &session);
+    if (modelFile.path.empty())
+      st = api->CreateSessionFromArray(env, modelBytes.data(), modelBytes.size(),
+                                       so, &session);
+    else
+      st = api->CreateSession(env, modelFile.path.native().c_str(), so, &session);
     if (wantPlan)
     {
       mute.finish();

@@ -232,7 +232,10 @@ refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
   and the viability probe's sessions log there which provider took each
   node (`OnnxPlacementLogGuard`).  A provider that takes only the graph as
   authored runs at `ORT_DISABLE_ALL` (`onnxProviderNeedsUnoptimizedGraph()`:
-  Windows ML's Compute Graph provider), and its devices say so.
+  Windows ML's Compute Graph provider), and its devices say so; one that
+  compiles only a model on disk gets its bytes in a temporary file
+  (`onnxProviderNeedsModelFile()`, the same provider), removed once the
+  session is built.
 - **The runtime's log reaches the run log.**  The environment is created
   with `CreateEnvWithCustomLogger` (`ortLogMessage`) at INFO, and the
   callback applies the current run's verbosity.  Console output from
