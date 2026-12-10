@@ -161,7 +161,7 @@ android {
 dependencies {
     // Packaged for its jni/<abi>/libonnxruntime.so; the Java API that comes
     // with it is unused (XpuPeak talks to the C API through the FFI library).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     // LiteRT: jni/<abi>/libLiteRt.so from `litert` and its OpenCL GPU
     // accelerator (libLiteRtClGlAccelerator.so) from `litert-gpu`, which

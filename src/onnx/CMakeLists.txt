@@ -36,8 +36,8 @@ target_compile_definitions(peak_common PRIVATE ENABLE_ONNX)
 
 # XPUPEAK_ONNX_STATIC: the runtime is linked into this binary rather than
 # dlopen'd, so OrtGetApiBase is called directly and there is no library path
-# to choose.  Set by the iOS build, where Apple's official pod is a static
-# framework and dlopen is not available to an app anyway.
+# to choose.  Set by the iOS build, where Microsoft's official runtime is a
+# static framework and dlopen is not available to an app anyway.
 if(XPUPEAK_ONNX_STATIC)
     target_compile_definitions(peak_onnx PRIVATE XPUPEAK_ONNX_STATIC)
 endif()

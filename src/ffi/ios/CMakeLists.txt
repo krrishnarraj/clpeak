@@ -82,17 +82,14 @@ set(XPUPEAK_ENABLE_COREML ON CACHE BOOL "" FORCE)
 add_subdirectory(${XPUPEAK_ROOT}/src/coreml ${CMAKE_BINARY_DIR}/coreml)
 
 # ---- ONNX Runtime backend (CoreML / XNNPACK / CPU) -------------------------
-# Statically linked, and it has to be: Apple's official pod ships
-# onnxruntime.xcframework as a *static* framework (`static_framework = true`
-# in its podspec), and iOS will not dlopen a library that was not built into
-# the app to begin with.  So iOS is the one platform where the runtime is
+# Statically linked, and it has to be: Microsoft ships onnxruntime.xcframework
+# as a *static* framework, and iOS will not dlopen a library that was not built
+# into the app to begin with.  So iOS is the one platform where the runtime is
 # baked in -- which is also why --onnx-lib and the settings screen's library
 # picker do nothing here: there is no second runtime to choose.
 #
 # tools/build_ios_native.sh fetches the xcframework from the NuGet package, then
-# passes its path in.  Point XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK at an existing
-# onnxruntime.xcframework to use your own build; the backend is left out
-# entirely when it is absent.
+# passes its path in; the backend is left out entirely when it is absent.
 set(XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK "" CACHE PATH
     "onnxruntime.xcframework to link into xpupeak_ffi (empty = no ONNX backend)")
 set(XPUPEAK_IOS_ONNX_AVAILABLE OFF)
@@ -164,9 +161,9 @@ endif()
 
 if(XPUPEAK_IOS_ONNX_AVAILABLE)
   # The framework binary is a plain ar archive, so it links as a static
-  # library by path.  The accompanying system frameworks are the ones the
-  # official podspec declares -- CoreML weak-linked, exactly as the pod does,
-  # since the EP is optional at run time.
+  # library by path, with the system frameworks and libraries it references
+  # -- CoreML weak-linked, since the EP is optional at run time.  zlib and
+  # SQLite are new in 1.32.
   target_link_libraries(xpupeak_ffi PRIVATE
       "${_ort_fw}/onnxruntime"
       "-weak_framework CoreML"
@@ -175,7 +172,9 @@ if(XPUPEAK_IOS_ONNX_AVAILABLE)
       "-framework Network"
       "-framework Security"
       "-framework SystemConfiguration"
-      "-framework UIKit")
+      "-framework UIKit"
+      "-lz"
+      "-lsqlite3")
 endif()
 
 foreach(_dep peak_common peak_metal peak_cpu peak_vulkan peak_webgpu peak_onnx peak_coreml peak_litert)

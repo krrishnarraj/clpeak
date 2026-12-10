@@ -89,10 +89,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 - iOS: `tools/build_ios_native.sh` first (stages
   `ios/xpupeak_native/xpupeak_ffi.xcframework` + optional Vulkan pieces), then
   `flutter build ios` / `flutter run`.  That script also fetches ONNX
-  Runtime (Microsoft's NuGet package, ~157 MB, its iOS xcframework cached
-  under `build-ios/`) and links it in;
-  `--no-onnx` skips it, `XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK` points at your
-  own build.  It fetches LiteRT too -- Google's iOS dylibs of the runtime
+  Runtime (Microsoft's NuGet package at the vendored headers' release, its
+  iOS xcframework cached under `build-ios/`) and links it in; `--no-onnx`
+  skips it.  It fetches LiteRT too -- Google's iOS dylibs of the runtime
   and its Metal accelerator, device and simulator slices, ~42 MB, from its
   litert bucket -- and stages them under `ios/xpupeak_native/embed-{device,
   simulator}/`, from where the Runner's embed phase copies and signs them

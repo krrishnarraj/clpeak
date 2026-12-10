@@ -57,8 +57,12 @@ trap 'rm -rf "$staging"' EXIT INT TERM
 
 # Fetch everything before touching the tree, so a 404 on the last file cannot
 # leave a half-updated mix of two releases behind.
+# A short connect timeout, because a GitHub address that does not answer
+# otherwise stalls each fetch for a minute before curl tries the next one.
 for f in $files; do
-    if ! curl -sfL --max-time 120 "$raw/$tag/$srcdir/$f" -o "$staging/$f"; then
+    echo "fetching $f"
+    if ! curl -sSfL --connect-timeout 10 --retry 3 --max-time 120 \
+            "$raw/$tag/$srcdir/$f" -o "$staging/$f"; then
         echo "update_onnx_headers.sh: cannot fetch $f at $tag" >&2
         echo "  check the tag exists: $repo/releases" >&2
         exit 1

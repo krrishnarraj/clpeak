@@ -16,8 +16,7 @@
 # ~/VulkanSDK/1.4.350.0/iOS; otherwise the framework ships Metal + CPU only.
 #
 # ONNX Runtime is fetched (the static xcframework in Microsoft's NuGet
-# package) and linked into the framework; --no-onnx leaves it out, and
-# XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK points the build at a local one instead.
+# package) and linked into the framework; --no-onnx leaves it out.
 #
 # LiteRT is fetched (Google's iOS dylibs for the release the vendored headers
 # came from) and embedded beside the framework, to be dlopen'd like on every
@@ -54,60 +53,31 @@ done
 EXTRA_ARGS+=(-DXPUPEAK_IOS_ENABLE_VULKAN=$VULKAN)
 
 # ---- ONNX Runtime (static, from the official NuGet package) -----------------
-# iOS is the one platform where the runtime cannot be dlopen'd: Apple ships it
-# as a static framework and iOS will not load a library that was not built into
-# the app.  So it is fetched here and linked in.  The source is the
-# Microsoft.ML.OnnxRuntime package on nuget.org, which carries the iOS
-# xcframework as a zip inside it; the CocoaPods archive's host,
-# download.onnxruntime.ai, fails TLS verification.  The two builds of 1.30.0
-# are not the same: the NuGet one lacks the pod's KleidiAI SME2 matmul kernels
-# and some of its other KleidiAI ones, so CPU rows can differ.  Cached under
-# build-ios/, not checked in.  Set XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK to point
-# at another build (the pod's, or your own), or pass --no-onnx to leave the
-# backend out.
-ORT_VERSION="${XPUPEAK_IOS_ONNXRUNTIME_VERSION:-1.30.0}"
-ORT_DIR="$BUILD/onnxruntime/$ORT_VERSION-nuget"
-# The package's SHA-512 in base64, as nuget.org's catalog publishes it.  A new
-# default version needs its own line here.
-case "$ORT_VERSION" in
-    1.30.0) ORT_SHA512="xTgo+P2WWI1BrKQb91+G8YR1s/SFH07xZuc42kdgS2I6GLGOAKnMVhFqCk7nmce6L6ajho8wAcqixYAiwfE79g==" ;;
-    *)      ORT_SHA512="" ;;
-esac
-
+# iOS is the one platform where the runtime cannot be dlopen'd: Microsoft ships
+# it as a static framework and iOS will not load a library that was not built
+# into the app.  So it is fetched here and linked in: the iOS xcframework zip
+# inside the Microsoft.ML.OnnxRuntime package on nuget.org, at the release the
+# vendored headers came from (third_party/onnxruntime/README.md).  Cached
+# under build-ios/.  --no-onnx leaves the backend out.
+ORT_XCFRAMEWORK=""
 if [[ $NO_ONNX -eq 0 ]]; then
-    if [[ -n "${XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK:-}" ]]; then
-        ORT_XCFRAMEWORK="$XPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK"
-    else
-        ORT_XCFRAMEWORK="$ORT_DIR/onnxruntime.xcframework"
-        if [[ ! -d "$ORT_XCFRAMEWORK" ]]; then
-            echo "==> Fetching ONNX Runtime $ORT_VERSION (NuGet package)"
-            rm -rf "$ORT_DIR"
-            mkdir -p "$ORT_DIR/unpack"
-            curl -fsSL -o "$ORT_DIR/ort.nupkg" \
-                "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
-            if [[ -n "$ORT_SHA512" ]]; then
-                got="$(openssl dgst -sha512 -binary "$ORT_DIR/ort.nupkg" | openssl base64 -A)"
-                if [[ "$got" != "$ORT_SHA512" ]]; then
-                    echo "error: ONNX Runtime $ORT_VERSION package SHA-512 mismatch: $got" >&2
-                    exit 1
-                fi
-            else
-                echo "warning: no pinned SHA-512 for ONNX Runtime $ORT_VERSION -- not verified" >&2
-            fi
-            unzip -p "$ORT_DIR/ort.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip \
-                > "$ORT_DIR/xcframework.zip"
-            unzip -q "$ORT_DIR/xcframework.zip" -d "$ORT_DIR/unpack"
-            # Moved into place last: its presence is what marks the cache good.
-            mv "$ORT_DIR/unpack/onnxruntime.xcframework" "$ORT_XCFRAMEWORK"
-            rm -rf "$ORT_DIR/unpack" "$ORT_DIR/ort.nupkg" "$ORT_DIR/xcframework.zip"
-        fi
-    fi
+    ORT_VERSION="$(sed -n 's/^- \*\*Tag:\*\* `v\([0-9.]*\)`.*/\1/p' \
+        "$ROOT/third_party/onnxruntime/README.md")"
+    ORT_DIR="$BUILD/onnxruntime/$ORT_VERSION"
+    ORT_XCFRAMEWORK="$ORT_DIR/onnxruntime.xcframework"
     if [[ ! -d "$ORT_XCFRAMEWORK" ]]; then
-        echo "==> ONNX Runtime not available at $ORT_XCFRAMEWORK — skipping backend"
-        ORT_XCFRAMEWORK=""
+        echo "==> Fetching ONNX Runtime $ORT_VERSION (NuGet package)"
+        rm -rf "$ORT_DIR"
+        mkdir -p "$ORT_DIR/unpack"
+        curl -fsSL -o "$ORT_DIR/ort.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
+        unzip -p "$ORT_DIR/ort.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip \
+            > "$ORT_DIR/xcframework.zip"
+        unzip -q "$ORT_DIR/xcframework.zip" -d "$ORT_DIR/unpack"
+        # Moved into place last: its presence is what marks the cache good.
+        mv "$ORT_DIR/unpack/onnxruntime.xcframework" "$ORT_XCFRAMEWORK"
+        rm -rf "$ORT_DIR/unpack" "$ORT_DIR/ort.nupkg" "$ORT_DIR/xcframework.zip"
     fi
-else
-    ORT_XCFRAMEWORK=""
 fi
 EXTRA_ARGS+=(-DXPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK="$ORT_XCFRAMEWORK")
 

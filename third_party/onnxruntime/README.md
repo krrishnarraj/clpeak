@@ -4,7 +4,7 @@ Copied verbatim from the ONNX Runtime source tree, MIT licensed
 (copyright notices retained in each file).
 
 - **Upstream:** https://github.com/microsoft/onnxruntime
-- **Tag:** `v1.31.0`  (`ORT_API_VERSION` 31)
+- **Tag:** `v1.32.0`  (`ORT_API_VERSION` 32)
 - **Path:** `include/onnxruntime/core/session/`
 
 | File | |
