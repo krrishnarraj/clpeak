@@ -1009,7 +1009,11 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const uint64_t needed = weightBytes(v) + kvBytes(v, kDecodeKv) +
                               (64ull << 20) * onnxElemBytes(v.actDtype, 1) / 2;
       const uint64_t budget = xpupeak::memoryBudget(~0ull, 8);
-      if (budget && budget < needed)
+      const std::string onDevice = onnxDeviceMemoryShortfall(ep, needed, 0);
+      if (!onDevice.empty())
+        XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(), v.label,
+                     onDevice.c_str());
+      if ((budget && budget < needed) || !onDevice.empty())
       {
         XPUPEAK_VLOG("transformer-block[%s/%s]: needs %llu MB, budget %llu MB\n",
                      ep.providerKey.c_str(), v.label,

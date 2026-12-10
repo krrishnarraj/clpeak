@@ -261,7 +261,7 @@ int OnnxPeak::runMemoryBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // vectors are nothing beside it.
         const uint64_t held = onnxHeldBytes(ep, bytes, 0);
         if (held <= budget)
-          return std::string();
+          return onnxDeviceMemoryShortfall(ep, bytes, 0);
         return "a session would hold " + std::to_string(held >> 20) + " MB of a " +
                std::to_string(budget >> 20) + " MB memory budget";
       },

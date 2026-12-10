@@ -403,13 +403,19 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         const uint64_t map = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp * elemBytes;
         const uint64_t filter =
             (uint64_t)kChannels * (uint64_t)kChannels * (uint64_t)(v.kernel * v.kernel) * elemBytes;
-        const uint64_t bytes = onnxHeldBytes(ep, map + filter, map + map / (uint64_t)(v.stride * v.stride));
+        const uint64_t activations = map + map / (uint64_t)(v.stride * v.stride);
+        const uint64_t bytes = onnxHeldBytes(ep, map + filter, activations);
         const uint64_t budget = maxRungBytes();
-        if (bytes > budget)
+        const std::string onDevice = onnxDeviceMemoryShortfall(ep, map + filter, activations);
+        if (bytes > budget || !onDevice.empty())
         {
-          XPUPEAK_VLOG("convolution[%s]: %lldx%lld needs %llu MB of a %llu MB budget, stopping\n", tag,
-                       (long long)sp, (long long)sp, (unsigned long long)(bytes >> 20),
-                       (unsigned long long)(budget >> 20));
+          if (bytes > budget)
+            XPUPEAK_VLOG("convolution[%s]: %lldx%lld needs %llu MB of a %llu MB budget, stopping\n", tag,
+                         (long long)sp, (long long)sp, (unsigned long long)(bytes >> 20),
+                         (unsigned long long)(budget >> 20));
+          else
+            XPUPEAK_VLOG("convolution[%s]: %lldx%lld: %s, stopping\n", tag, (long long)sp,
+                         (long long)sp, onDevice.c_str());
           race.drop(second);
           continue;
         }

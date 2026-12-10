@@ -383,22 +383,26 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // as fp32 -- and on a phone an under-estimate here is an out-of-memory
       // kill rather than a slow row.
       const uint64_t weightBytes = operandBytes(v, D, shape, layers);
-      const uint64_t held = onnxHeldBytes(
-          ep, weightBytes, (uint64_t)(layers + 1) * layerOutputBytes(v, D));
+      const uint64_t outputBytes = (uint64_t)(layers + 1) * layerOutputBytes(v, D);
+      const uint64_t held = onnxHeldBytes(ep, weightBytes, outputBytes);
       const uint64_t budget = maxRungBytes();
-      if (weightBytes > kProtobufCeiling || held > budget)
+      const std::string onDevice = onnxDeviceMemoryShortfall(ep, weightBytes, outputBytes);
+      if (weightBytes > kProtobufCeiling || held > budget || !onDevice.empty())
       {
         if (weightBytes > kProtobufCeiling)
           XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 needs %llu MB of operands, "
                        "past protobuf's 2 GB, stopping\n",
                        ep.providerKey.c_str(), tag,
                        (long long)D, (unsigned long long)(weightBytes >> 20));
-        else
+        else if (held > budget)
           XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 needs %llu MB of a %llu MB "
                        "budget, stopping\n",
                        ep.providerKey.c_str(), tag, (long long)D,
                        (unsigned long long)(held >> 20),
                        (unsigned long long)(budget >> 20));
+        else
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3: %s, stopping\n", ep.providerKey.c_str(), tag,
+                       (long long)D, onDevice.c_str());
         endedOnWork = true;
         break;
       }
@@ -889,10 +893,10 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           break;
         const std::string size = std::to_string(M) + " x " + std::to_string(K);
         const uint64_t weightBytes = operandBytes(v, K, shape, layers, M);
-        const uint64_t held = onnxHeldBytes(
-            ep, weightBytes,
-            (uint64_t)(layers + 1) * layerOutputBytes(v, K, M));
-        if (weightBytes > kProtobufCeiling || held > maxRungBytes())
+        const uint64_t outputBytes = (uint64_t)(layers + 1) * layerOutputBytes(v, K, M);
+        const uint64_t held = onnxHeldBytes(ep, weightBytes, outputBytes);
+        if (weightBytes > kProtobufCeiling || held > maxRungBytes() ||
+            !onnxDeviceMemoryShortfall(ep, weightBytes, outputBytes).empty())
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s needs %llu MB, past the memory "
                        "budget or protobuf's 2 GB, stopping\n",

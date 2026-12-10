@@ -382,6 +382,8 @@ sit beside the code named here.
   an allocation.  What is checked against it is the backend's count:
   `onnxHeldBytes()` and `litertHeldBytes()` count three copies of the
   constants, `coremlHeldBytes()` two, each plus every intermediate tensor.
+  A discrete GPU's own memory is a second ceiling where the runtime reports
+  it (ONNX Runtime: `onnxDeviceMemoryShortfall()`).
   The main-memory ladder asks it of each rung before the rung is built, and
   the block, whose geometry cannot shrink, checks each variant up front.
 - **Main memory is the slope of a plateau, not a floor subtracted**

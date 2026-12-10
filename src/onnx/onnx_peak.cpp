@@ -480,6 +480,7 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
   facts.vendorId   = xpupeak::pciIdText(ep.hwVendorId);
   facts.deviceId   = xpupeak::pciIdText(ep.hwDeviceId);
   facts.vendorName = ep.hwVendor;
+  facts.memoryBytes = ep.deviceMemoryBytes;
 
   // A plugin device's metadata and its provider's (`hardware`), and the
   // device the environment pairs with a built-in one (`hwMetadata`).

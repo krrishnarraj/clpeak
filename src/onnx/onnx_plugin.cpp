@@ -451,6 +451,30 @@ std::string onnxEpLibraryPath(const std::string &registrationName)
 // Devices
 // ---------------------------------------------------------------------------
 
+// The device's default memory, total, as its provider reports it
+// (EpDevice_GetMemoryCapacity, 1.32); 0 when it does not.  A provider that
+// has not implemented the factory callback answers NOT_IMPLEMENTED, which
+// is most of them in 1.32 -- only CUDA's answer -- so the refusal is noted
+// under --verbose and nothing else.  A CPU's memory is the host's, which
+// the run's system section already says.
+static uint64_t deviceMemoryOf(const OrtRuntime &rt, const OrtEpDevice *d, const onnx_ep_info_t &ep)
+{
+  if (rt.apiVersion < 32 || !rt.api->EpDevice_GetMemoryCapacity || ep.deviceType == DeviceType::Cpu)
+    return 0;
+  const std::string &providerKey = ep.providerKey;
+  uint64_t total = 0;
+  const std::string why = onnxStatusText(
+      rt, rt.api->EpDevice_GetMemoryCapacity(d, OrtDeviceMemoryType_DEFAULT, &total, nullptr));
+  if (!why.empty())
+  {
+    XPUPEAK_VLOG("onnx: %s reports no device memory: %s\n", providerKey.c_str(), why.c_str());
+    return 0;
+  }
+  XPUPEAK_VLOG("onnx: %s reports %llu MB of device memory\n", providerKey.c_str(),
+               (unsigned long long)(total >> 20));
+  return total;
+}
+
 std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt)
 {
   std::vector<onnx_ep_info_t> out;
@@ -510,6 +534,7 @@ std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt)
         hw ? rt.api->HardwareDevice_Type(hw) : OrtHardwareDeviceType_CPU;
     ep.typeStr    = describeType(hwType);
     ep.deviceType = classOf(hwType);
+    ep.deviceMemoryBytes = deviceMemoryOf(rt, d, ep);
     if (hw)
     {
       if (const char *v = rt.api->HardwareDevice_Vendor(hw))
@@ -596,8 +621,8 @@ std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt)
 // `ep` -- its name and kind, and no plugin registration behind the
 // OrtEpDevice (a plugin can serve a provider of the same name) -- in the
 // environment's order.
-static std::vector<const OrtHardwareDevice *> builtinHardware(const OrtRuntime &rt, OrtEnv *env,
-                                                              const onnx_ep_info_t &ep)
+static std::vector<const OrtEpDevice *> builtinDevices(const OrtRuntime &rt, OrtEnv *env,
+                                                       const onnx_ep_info_t &ep)
 {
   std::vector<const OrtEpDevice *> plugin;
   {
@@ -606,7 +631,7 @@ static std::vector<const OrtHardwareDevice *> builtinHardware(const OrtRuntime &
       for (const auto &r : g_regs)
         plugin.insert(plugin.end(), r.devices.begin(), r.devices.end());
   }
-  std::vector<const OrtHardwareDevice *> out;
+  std::vector<const OrtEpDevice *> out;
   for (const OrtEpDevice *d : epDevices(rt, env))
   {
     const char *name = rt.api->EpDevice_EpName(d);
@@ -615,13 +640,15 @@ static std::vector<const OrtHardwareDevice *> builtinHardware(const OrtRuntime &
         classOf(rt.api->HardwareDevice_Type(hw)) != ep.deviceType ||
         std::find(plugin.begin(), plugin.end(), d) != plugin.end())
       continue;
-    out.push_back(hw);
+    out.push_back(d);
   }
   return out;
 }
 
-static void attachHardware(const OrtRuntime &rt, const OrtHardwareDevice *hw, onnx_ep_info_t &ep)
+static void attachHardware(const OrtRuntime &rt, const OrtEpDevice *d, onnx_ep_info_t &ep)
 {
+  const OrtHardwareDevice *hw = rt.api->EpDevice_Device(d);
+  ep.deviceMemoryBytes = deviceMemoryOf(rt, d, ep);
   ep.hwVendorId = rt.api->HardwareDevice_VendorId(hw);
   ep.hwDeviceId = rt.api->HardwareDevice_DeviceId(hw);
   ep.hwVendor.clear();
@@ -660,9 +687,10 @@ std::vector<onnx_ep_info_t> onnxSplitByAdapter(const OrtRuntime &rt, const onnx_
   // (EnumAdapters1(device_id)).  The string-keyed append with the same
   // `device_id` opens the same adapter, on every runtime that has the
   // option -- the V2 append would treat the device as a plugin's.
-  std::vector<std::pair<int, const OrtHardwareDevice *>> adapters;
-  for (const OrtHardwareDevice *hw : builtinHardware(rt, env, ep))
+  std::vector<std::pair<int, const OrtEpDevice *>> adapters;
+  for (const OrtEpDevice *d : builtinDevices(rt, env, ep))
   {
+    const OrtHardwareDevice *hw = rt.api->EpDevice_Device(d);
     const std::string n = metadataValue(rt, hw, "DxgiAdapterNumber");
     if (n.empty() || n.find_first_not_of("0123456789") != std::string::npos || n.size() > 4)
     {
@@ -671,7 +699,7 @@ std::vector<onnx_ep_info_t> onnxSplitByAdapter(const OrtRuntime &rt, const onnx_
                    ep.providerKey.c_str());
       return out;
     }
-    adapters.emplace_back(std::atoi(n.c_str()), hw);
+    adapters.emplace_back(std::atoi(n.c_str()), d);
   }
   if (adapters.size() < 2)
     return out;
@@ -714,8 +742,8 @@ void onnxAttachBuiltinHardware(const OrtRuntime &rt, std::vector<onnx_ep_info_t>
     // (onnxSplitByAdapter) has its device already.
     if (!ep.epDevice.empty())
       continue;
-    const std::vector<const OrtHardwareDevice *> hws = builtinHardware(rt, env, ep);
-    const OrtHardwareDevice *match = hws.size() == 1 ? hws.front() : nullptr;
+    const std::vector<const OrtEpDevice *> hws = builtinDevices(rt, env, ep);
+    const OrtEpDevice *match = hws.size() == 1 ? hws.front() : nullptr;
     // The WebGPU provider asks Dawn for the high-performance adapter
     // (WebGpuContextConfig's default) whatever device it was created for,
     // and Dawn ranks a discrete GPU ahead of an integrated one: where
@@ -726,14 +754,14 @@ void onnxAttachBuiltinHardware(const OrtRuntime &rt, std::vector<onnx_ep_info_t>
     {
       int discrete = 0;
       bool allSaid = true;
-      for (const OrtHardwareDevice *hw : hws)
+      for (const OrtEpDevice *d : hws)
       {
-        const std::string v = metadataValue(rt, hw, "Discrete");
+        const std::string v = metadataValue(rt, rt.api->EpDevice_Device(d), "Discrete");
         allSaid = allSaid && (v == "0" || v == "1");
         if (v == "1")
         {
           discrete++;
-          match = hw;
+          match = d;
         }
       }
       if (!allSaid || discrete != 1)

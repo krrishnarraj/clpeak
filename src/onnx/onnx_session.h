@@ -182,6 +182,19 @@ std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
 // stop at the caller's operands and the model (onnx_model.cpp, build()).
 uint64_t onnxHeldBytes(const onnx_ep_info_t &ep, uint64_t constants, uint64_t activations);
 
+// The device-side half of a test's memory gate: empty when a session
+// holding `constants` and `activations` fits `ep`'s own memory, or the
+// reason it does not.  onnxHeldBytes bounds what the host holds; a provider
+// with memory of its own (onnxProviderHasOwnMemory) also holds one copy of
+// the constants and every intermediate tensor on the device, which can be
+// far smaller than the host.  The bound is half the device's memory as the
+// runtime reports it (onnx_ep_info_t::deviceMemoryBytes), the rest left to
+// the provider's own workspace -- cuBLAS's, a TensorRT build's -- and to
+// whatever else holds the GPU.  Empty, too, where the device's memory is
+// not known: the host gate is then the only one, as before 1.32.
+std::string onnxDeviceMemoryShortfall(const onnx_ep_info_t &ep, uint64_t constants,
+                                      uint64_t activations);
+
 // Whether `ep` computes in memory of its own -- a discrete GPU's -- rather
 // than the host's: the providers that only run on one.  DirectML and WebGPU
 // also drive integrated GPUs, so they are counted as the host's.

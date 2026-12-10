@@ -83,6 +83,19 @@ uint64_t onnxHeldBytes(const onnx_ep_info_t &ep, uint64_t constants, uint64_t ac
   return 3 * constants + (onnxProviderHasOwnMemory(ep) ? 0 : activations);
 }
 
+std::string onnxDeviceMemoryShortfall(const onnx_ep_info_t &ep, uint64_t constants,
+                                      uint64_t activations)
+{
+  if (!ep.deviceMemoryBytes || !onnxProviderHasOwnMemory(ep))
+    return std::string();
+  const uint64_t resident = constants + activations;
+  const uint64_t bound = ep.deviceMemoryBytes / 2;
+  if (resident <= bound)
+    return std::string();
+  return "a session would hold " + std::to_string(resident >> 20) + " MB on a device of " +
+         std::to_string(ep.deviceMemoryBytes >> 20) + " MB, past the half of it a session may take";
+}
+
 std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
                                     bool qdq, int64_t blockSize)
 {

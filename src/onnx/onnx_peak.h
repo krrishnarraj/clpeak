@@ -120,6 +120,13 @@ struct onnx_ep_info_t
   // -1 for one registered without, which DirectML points at an adapter of
   // its own choosing.
   int dxgiAdapter = -1;
+
+  // The device's own memory as its OrtEpDevice reports it
+  // (EpDevice_GetMemoryCapacity, ONNX Runtime 1.32+): the total of the
+  // default memory, a discrete GPU's VRAM.  0 where the runtime is older,
+  // the device is not known, or the provider does not answer -- in 1.32 only
+  // the CUDA providers, built-in and plugin, do.
+  uint64_t deviceMemoryBytes = 0;
 };
 
 // The set of plugin libraries onnxSetEpLibraries() last gave
