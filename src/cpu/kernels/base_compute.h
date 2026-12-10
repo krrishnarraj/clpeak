@@ -4,8 +4,9 @@
 #ifdef ENABLE_CPU
 
 // ===========================================================================
-// Base compute chains present in EVERY TU: fp32 / fp64 / int32 FMA-chains and
-// the streaming XOR read used by the bandwidth path.  All of these go through
+// Base compute chains present in EVERY TU: fp32 / fp64 / int32 FMA-chains, the
+// int16 / int8 lane multiply-adds (x86 int16 and AArch64 only), and the
+// streaming XOR read used by the bandwidth path.  All of these go through
 // the cpu_simd.h vector abstraction (or its scalar fallback), so this header
 // compiles at any ISA level -- the SIMD width is chosen by the TU's build flags.
 // ===========================================================================
@@ -177,6 +178,92 @@ static double runInt32Chain(uint64_t outer)
   for (int j = 1; j < I32_NACC; j++) s = i32_add(s, acc[j]);
   return (double)i32_hsum(s);
 }
+
+// ---- INT16 / INT8 lane multiply-add chains ---------------------------------
+// The non-widening multiply-add on 16- and 8-bit lanes (the low half of each
+// product, wrapping), 2 ops per lane -- what integer-compute-short / -char
+// count on the GPUs.  x86 has a 16-bit multiply (PMULLW) but no 8-bit one, so
+// the int8 chain is AArch64's alone; the scalar floor has neither.
+#if defined(__aarch64__) || defined(_M_ARM64)
+// NEON MLA accumulates into its first operand, so the affine acc*b + c would
+// need a MOV of c per MLA (the trap the fp32 chain's comment above measured on
+// Neoverse).  Nor can a chain square itself: clang rewrites acc + acc*acc as
+// acc*(acc+1), an ADD and a MUL -- two instructions per step, half MLA's rate
+// on M1 Pro (observed).  So each chain adds the square of its neighbour,
+// acc[j] += acc[j+1]^2, which nothing factors: one MLA whose accumulator dies
+// in it, the neighbour read before its own update (the last chain reads chain
+// 0's new value, a dependency that stays off the critical path).  The seed is
+// volatile, so the compiler cannot evaluate it.  24 chains: MLA is 3-4 cycles
+// at up to six per clock on current cores.
+#define CPU_HAS_INT16_LANE_KERNEL 1
+#define CPU_HAS_INT8_LANE_KERNEL 1
+static constexpr int I16L_LANES = 8, I8L_LANES = 16, IL_NACC = 24;
+static double runInt16Chain(uint64_t outer)
+{
+  int16x8_t acc[IL_NACC];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  for (int j = 0; j < IL_NACC; j++) acc[j] = vdupq_n_s16((int16_t)(seed + j));
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < IL_NACC; j++)
+        acc[j] = vmlaq_s16(acc[j], acc[(j + 1) % IL_NACC], acc[(j + 1) % IL_NACC]);
+    }
+  int16x8_t s = acc[0];
+  for (int j = 1; j < IL_NACC; j++) s = vaddq_s16(s, acc[j]);
+  return (double)vaddlvq_s16(s);
+}
+
+static double runInt8Chain(uint64_t outer)
+{
+  int8x16_t acc[IL_NACC];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  for (int j = 0; j < IL_NACC; j++) acc[j] = vdupq_n_s8((int8_t)(seed + j));
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < IL_NACC; j++)
+        acc[j] = vmlaq_s8(acc[j], acc[(j + 1) % IL_NACC], acc[(j + 1) % IL_NACC]);
+    }
+  int8x16_t s = acc[0];
+  for (int j = 1; j < IL_NACC; j++) s = vaddq_s8(s, acc[j]);
+  return (double)vaddlvq_s8(s);
+}
+#elif defined(CPU_HAS_I16V)
+// PMULLW + PADDW in the int32 chain's affine form: the two-operand SSE2
+// encoding is destructive on the product, which dies in the add, so no copy is
+// needed.  The multiplier is read through volatile for the int32 chain's
+// reason: a known constant lets the compiler strength-reduce the multiply.
+#define CPU_HAS_INT16_LANE_KERNEL 1
+static double runInt16Chain(uint64_t outer)
+{
+  i16v acc[I16L_NACC];
+  volatile int vmul = 25173, vadd = 13849;   // the classic 16-bit LCG pair
+  const i16v b = i16_set(vmul);
+  const i16v c = i16_set(vadd);
+  for (int j = 0; j < I16L_NACC; j++) acc[j] = i16_set(j + 1);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < I16L_NACC; j++) acc[j] = i16_madd(acc[j], b, c);
+    }
+  i16v s = acc[0];
+  for (int j = 1; j < I16L_NACC; j++) s = i16_add(s, acc[j]);
+  int16_t lanes[sizeof(i16v) / sizeof(int16_t)];
+  std::memcpy(lanes, &s, sizeof(lanes));
+  int sum = 0;
+  for (int16_t v : lanes) sum += v;
+  return (double)sum;
+}
+#endif
 
 // ---- FP divide / sqrt throughput -------------------------------------------
 // The divider/sqrt unit is where CPUs differ 5-10x, and none of the FMA chains

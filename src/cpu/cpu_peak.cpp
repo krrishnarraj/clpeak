@@ -434,6 +434,11 @@ int CpuPeak::runAll()
   if (auto run = admit(Benchmark::ComputeFP8DP)) runComputeFP8DP(cfg);
   if (auto run = admit(Benchmark::ComputeDivSqrt)) runComputeDivSqrt(cfg);
   if (auto run = admit(Benchmark::ComputeInt))     runComputeInt32(cfg);
+  if (auto run = admit(Benchmark::ComputeShort))   runComputeInt16(cfg);
+  // No int8 lane test on x86: it has no byte multiply (compute_int.cpp).
+#if !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
+  if (auto run = admit(Benchmark::ComputeChar))    runComputeInt8(cfg);
+#endif
   if (auto run = admit(Benchmark::ComputeInt8DP))  runComputeInt8DP(cfg);
   if (auto run = admit(Benchmark::ComputeInt16DP)) runComputeInt16DP(cfg);
   if (auto run = admit(Benchmark::ComputeIntDiv))  runComputeIntDiv(cfg);

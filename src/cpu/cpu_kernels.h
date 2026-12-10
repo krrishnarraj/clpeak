@@ -106,6 +106,9 @@ struct CpuKernelTable {
   // int16 dot (x86 PMADDWD / VPDPWSSD / VPDPWSUD, ARM SVE SDOT into int64) and
   // ARM fp8 dot (FEAT_FP8DOT4 FDOT).
   ChainVariant int16dp, fp8dp;
+  // The int32 chain's multiply-add on 16- and 8-bit lanes (non-widening):
+  // x86 PMULLW+PADDW (int16 only -- no x86 byte multiply), NEON MLA, SVE MAD.
+  ChainVariant int16, int8;
   // ARM SME: fp32/fp64 ZA outer products (no x86 engine has these dtypes) and
   // the streaming-SVE vector chains (the only scalable-vector path on Apple,
   // which has SME but no non-streaming SVE): MAD chains and the int8/int16
@@ -115,6 +118,7 @@ struct CpuKernelTable {
   // int32 tiles (`mat_int16`, the usual int16 accumulator) and FEAT_SME_I16I64's
   // 4-way SMOPA into int64 tiles (`mat_int16_i64`).
   ChainVariant mat_fp32, mat_fp64, ssve_fp32, ssve_fp64, ssve_int8dp, ssve_int16dp;
+  ChainVariant ssve_int16, ssve_int8;
   ChainVariant mat_int16, mat_int16_i64;
   // Crypto/hash kernels (opsPerIter counts BYTES processed per outer iteration,
   // so emitCompute's rate() yields B/s) and the fp divide/sqrt + scalar u64
@@ -178,10 +182,12 @@ struct CpuKernelMenu {
   MenuSlot fp32lat;
   MenuSlot mat_fp16, mat_fp8, bf16fma;
   MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64, mat_int16, mat_int16_i64;
+  MenuSlot int16, int8;
   MenuSlot aes, sha256, sha512, crc32c;
   MenuSlot div32, div64, sqrt32, sqrt64;
-  // (the SME streaming-SVE fp32/fp64 chains and int8/int16 dots ride in the
-  //  fp32/fp64/int8dp/int16dp menus above, labeled "SSVE" -- they are just
+  // (the SME streaming-SVE fp32/fp64 chains, int8/int16 dots and int16/int8
+  //  lane chains ride in the fp32/fp64/int8dp/int16dp/int16/int8 menus above,
+  //  labeled "SSVE" -- they are just
   //  another ISA variant of those tests.
   //  The scalar u64 intdiv has no per-ISA variants: it is read directly from
   //  kernels().intdiv, identical in every TU.)

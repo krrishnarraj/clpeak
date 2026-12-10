@@ -302,6 +302,56 @@ static double runSsveFp64Chain(uint64_t outer)
   return (double)svaddv_f64(pg, s);
 }
 
+// int16 / int8 lane multiply-adds: sve_compute.h's MAD chains, locally
+// streaming, at the streaming VL on the SME unit.  2 ops per lane.
+__arm_locally_streaming
+static double runSsveInt16Chain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b16();
+  volatile int vmul = 25173, vadd = 13849;
+  const svint16_t b = svdup_s16((int16_t)vmul), c = svdup_s16((int16_t)vadd);
+#define DECL(i) svint16_t a##i = svdup_s16((i) + 1);
+  SME_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) a##i = svmad_s16_x(pg, a##i, b, c);
+      SME_REP24(STEP)
+#undef STEP
+    }
+  svint16_t s = svdup_s16(0);
+#define RED(i) s = svadd_s16_x(pg, s, a##i);
+  SME_REP24(RED)
+#undef RED
+  return (double)svaddv_s16(pg, s);
+}
+
+__arm_locally_streaming
+static double runSsveInt8Chain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b8();
+  volatile int vmul = 109, vadd = 89;
+  const svint8_t b = svdup_s8((int8_t)vmul), c = svdup_s8((int8_t)vadd);
+#define DECL(i) svint8_t a##i = svdup_s8((i) + 1);
+  SME_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) a##i = svmad_s8_x(pg, a##i, b, c);
+      SME_REP24(STEP)
+#undef STEP
+    }
+  svint8_t s = svdup_s8(0);
+#define RED(i) s = svadd_s8_x(pg, s, a##i);
+  SME_REP24(RED)
+#undef RED
+  return (double)svaddv_s8(pg, s);
+}
+
 // Streaming-SVE dot products: SDOT is legal in streaming mode on base SME, the
 // int8 4-way form into int32 lanes and the int16 4-way form into int64 lanes
 // (the vector forms need no FEAT_SME_I16I64, which is the ZA outer product's).

@@ -128,6 +128,56 @@ static double runSveInt32Chain(uint64_t outer)
   return (double)svaddv_s32(pg, s);
 }
 
+// int16 / int8 lane multiply-adds: the int32 chain's MAD on 16- and 8-bit
+// lanes (low half of each product, wrapping), 2 ops per lane.  MAD is
+// destructive on the multiplicand, which is the accumulator, so the affine
+// form needs no copies here (unlike NEON's MLA, see base_compute.h).
+static double runSveInt16Chain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b16();
+  volatile int vmul = 25173, vadd = 13849;
+  const svint16_t b = svdup_s16((int16_t)vmul), c = svdup_s16((int16_t)vadd);
+#define DECL(i) svint16_t a##i = svdup_s16((i) + 1);
+  SVE_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) a##i = svmad_s16_x(pg, a##i, b, c);
+      SVE_REP24(STEP)
+#undef STEP
+    }
+  svint16_t s = svdup_s16(0);
+#define RED(i) s = svadd_s16_x(pg, s, a##i);
+  SVE_REP24(RED)
+#undef RED
+  return (double)svaddv_s16(pg, s);
+}
+
+static double runSveInt8Chain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b8();
+  volatile int vmul = 109, vadd = 89;   // odd multiplier: a full-period LCG mod 256
+  const svint8_t b = svdup_s8((int8_t)vmul), c = svdup_s8((int8_t)vadd);
+#define DECL(i) svint8_t a##i = svdup_s8((i) + 1);
+  SVE_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) a##i = svmad_s8_x(pg, a##i, b, c);
+      SVE_REP24(STEP)
+#undef STEP
+    }
+  svint8_t s = svdup_s8(0);
+#define RED(i) s = svadd_s8_x(pg, s, a##i);
+  SVE_REP24(RED)
+#undef RED
+  return (double)svaddv_s8(pg, s);
+}
+
 // FP divide / sqrt (same Moebius / sqrt-fixed-point chains as base_compute.h:
 // divisor is loop-carried so -freciprocal-math can't hoist a reciprocal, and
 // the recurrences have no closed form).  One divide or sqrt per lane per step.

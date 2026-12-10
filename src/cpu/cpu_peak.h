@@ -246,6 +246,8 @@ public:
   int runComputeFP8DP(benchmark_config_t &cfg);
   int runComputeDivSqrt(benchmark_config_t &cfg);
   int runComputeInt32(benchmark_config_t &cfg);
+  int runComputeInt16(benchmark_config_t &cfg);
+  int runComputeInt8(benchmark_config_t &cfg);
   int runComputeInt8DP(benchmark_config_t &cfg);
   int runComputeInt16DP(benchmark_config_t &cfg);
   int runComputeIntDiv(benchmark_config_t &cfg);

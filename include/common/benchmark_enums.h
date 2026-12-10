@@ -70,8 +70,8 @@ enum class Benchmark : unsigned int {
     ComputeBF16,
     ComputeInt,
     ComputeIntFast,     // mad24 (OpenCL)
-    ComputeChar,        // 8-bit integer vectors (OpenCL)
-    ComputeShort,       // 16-bit integer vectors (OpenCL)
+    ComputeChar,        // 8-bit integer multiply-add (OpenCL vectors; CPU NEON/SVE lanes)
+    ComputeShort,       // 16-bit integer multiply-add (OpenCL vectors; CPU lanes)
     ComputeInt8DP,      // int8 dot product (DP4a / VNNI / SDOT / dot(): packed)
     ComputeInt16DP,     // int16 dot product (x86 PMADDWD / VPDPWSSD / AVX-VNNI-INT16, Arm SVE SDOT)
     ComputeFP8DP,       // fp8 dot product (ARM FEAT_FP8DOT4)

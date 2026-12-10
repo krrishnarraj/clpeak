@@ -288,6 +288,42 @@ CPU_SIMD_ALWAYS_INLINE int   i32_hsum(i32v a)           { return a; }
 #endif
 
 // ===========================================================================
+// int16 lanes on x86 (PMULLW + PADDW: the low 16 bits of each product, wrapping;
+// mul + add = 2 ops).  x86 has no 8-bit multiply, so there is no i8 wrapper;
+// AArch64's int16/int8 lane chains are NEON MLA, written in base_compute.h.
+// Accumulator counts as for int32: PMULLW's latency is 3-5 cycles at one or
+// two per clock, plus the PADDW, and AVX2/SSE2 keep b and c in registers too.
+// ===========================================================================
+#if defined(__AVX512BW__)
+#define CPU_HAS_I16V 1
+using i16v = __m512i;
+constexpr int I16L_LANES = 32;
+constexpr int I16L_NACC  = 24;
+CPU_SIMD_ALWAYS_INLINE i16v i16_set(int a) { return _mm512_set1_epi16((short)a); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_madd(i16v a, i16v b, i16v c) { return _mm512_add_epi16(_mm512_mullo_epi16(a, b), c); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm512_add_epi16(a, b); }
+#elif defined(__AVX2__)
+#define CPU_HAS_I16V 1
+using i16v = __m256i;
+constexpr int I16L_LANES = 16;
+constexpr int I16L_NACC  = 12;
+CPU_SIMD_ALWAYS_INLINE i16v i16_set(int a) { return _mm256_set1_epi16((short)a); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_madd(i16v a, i16v b, i16v c) { return _mm256_add_epi16(_mm256_mullo_epi16(a, b), c); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm256_add_epi16(a, b); }
+#elif defined(__SSE2__) || \
+    (defined(_MSC_VER) && !defined(__clang__) && \
+     (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
+// cl.exe defines no __SSE2__; SSE2 is its x64 baseline.  clang-cl defines it.
+#define CPU_HAS_I16V 1
+using i16v = __m128i;
+constexpr int I16L_LANES = 8;
+constexpr int I16L_NACC  = 12;
+CPU_SIMD_ALWAYS_INLINE i16v i16_set(int a) { return _mm_set1_epi16((short)a); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_madd(i16v a, i16v b, i16v c) { return _mm_add_epi16(_mm_mullo_epi16(a, b), c); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm_add_epi16(a, b); }
+#endif
+
+// ===========================================================================
 // divide / sqrt (for the divider-throughput chains in base_compute.h)
 //
 // These must NOT inherit fast-math: x86 clang under -ffast-math rewrites the

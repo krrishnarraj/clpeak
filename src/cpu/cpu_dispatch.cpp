@@ -656,6 +656,10 @@ const CpuKernelMenu &kernelMenu()
 #else
       addBase(t, genIsa, nullptr);
 #endif
+      // The 16- and 8-bit lane multiply-adds: PMULLW + PADDW on x86 (no int8:
+      // x86 has no byte multiply), MLA on NEON, none on the scalar floor.
+      add(m.int16, t->int16, genIsa, nullptr);
+      add(m.int8, t->int8, genIsa, nullptr);
       addDivSqrt(t, genIsa, nullptr);
       // On Apple the generic (apple-m1) floor also carries the advanced NEON
       // dtypes; push whatever it actually provides, labeled by feature.
@@ -692,6 +696,7 @@ const CpuKernelMenu &kernelMenu()
       addDivSqrt(t, avx2, "AVX2");   // no FMA in a div/sqrt chain
       add(m.int8dp, t->int8dp, avx2, "AVX2");     // the pre-VNNI sequences
       add(m.int16dp, t->int16dp, avx2, "AVX2");
+      add(m.int16, t->int16, avx2, "AVX2");
     }
     if (f.avx512f && f.avx512bw && f.avx512vl && f.avx512dq)
     {
@@ -701,6 +706,7 @@ const CpuKernelMenu &kernelMenu()
       addDivSqrt(t, avx512, "AVX-512");
       add(m.int8dp, t->int8dp, avx512, "AVX-512");   // AVX-512BW, pre-VNNI
       add(m.int16dp, t->int16dp, avx512, "AVX-512");
+      add(m.int16, t->int16, avx512, "AVX-512");     // AVX-512BW VPMULLW
     }
     // ---- x86 feature TUs (advanced dtypes only) ----
     // The dot instructions.  The tier TUs above already pushed the int8/int16
@@ -804,6 +810,8 @@ const CpuKernelMenu &kernelMenu()
       add(m.int32, t->int32, sveBase, "FEAT_SVE");
       add(m.int8dp, t->int8dp, sveBase, "FEAT_SVE");
       add(m.int16dp, t->int16dp, sveBase, "FEAT_SVE");   // SDOT 16->64, base SVE
+      add(m.int16, t->int16, sveBase, "FEAT_SVE");
+      add(m.int8, t->int8, sveBase, "FEAT_SVE");
       addDivSqrt(t, sveBase, "FEAT_SVE");
     }
     if (f.sve && f.svebf16)
@@ -819,8 +827,8 @@ const CpuKernelMenu &kernelMenu()
     // ---- ARM SME (streaming; Apple M4+, Snapdragon X2 / 8 Elite Gen 5) ----
     // ZA outer products go to the matrix slots (SME is the ARM analogue of AMX,
     // labeled by the instruction like BFMMLA/SMMLA are), and the streaming-SVE
-    // vector chains ride the fp32/fp64 and int8/int16 dot menus as an "SSVE"
-    // ISA variant.
+    // vector chains ride the fp32/fp64, int8/int16 dot and int16/int8 lane
+    // menus as an "SSVE" ISA variant.
     // Note the SME unit is shared per cluster on all current cores, so the MT
     // rows scale with cluster count, not core count.
     // Streaming SVE runs on the SME unit, so its chains are `sme` kernels
@@ -832,6 +840,8 @@ const CpuKernelMenu &kernelMenu()
       add(m.fp64, t->ssve_fp64, sme("SSVE"), "FEAT_SME");
       add(m.int8dp, t->ssve_int8dp, sme("SSVE"), "FEAT_SME");
       add(m.int16dp, t->ssve_int16dp, sme("SSVE"), "FEAT_SME");
+      add(m.int16, t->ssve_int16, sme("SSVE"), "FEAT_SME");
+      add(m.int8, t->ssve_int8, sme("SSVE"), "FEAT_SME");
       add(m.mat_fp32, t->mat_fp32, sme("SME FMOPA"), "FEAT_SME");
       add(m.mat_fp, t->mat_fp, sme("SME BFMOPA"), "FEAT_SME");
       add(m.mat_fp16, t->mat_fp16, sme("SME FMOPA-FP16"), "FEAT_SME");

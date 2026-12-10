@@ -18,6 +18,33 @@ int CpuPeak::runComputeInt32(benchmark_config_t &cfg)
   return 0;
 }
 
+// The int32 test's multiply-add on 16- and 8-bit lanes, non-widening (the low
+// half of each product), under the families the GPUs' 16- and 8-bit integer
+// vectors report in -- integer-compute-short / -char, 2 ops per lane, so a
+// CPU's and a GPU's readings meet under one measure.  x86 has a 16-bit
+// multiply (PMULLW) but no 8-bit one, so on x86 runAll() opens no int8 test
+// rather than time a stand-in sequence.
+int CpuPeak::runComputeInt16(benchmark_config_t &cfg)
+{
+  emitVariants(*this, withDims({"ops",
+                                "Peak speed on 16-bit whole numbers: a multiply and an add on "
+                                "every lane, keeping the low 16 bits -- the arithmetic of "
+                                "pixel, audio and video-codec loops."},
+                               {{Dim::Dtype, DType::Int16}}),
+               kernelMenu().int16, "no SIMD int16 path for this CPU", cfg);
+  return 0;
+}
+
+int CpuPeak::runComputeInt8(benchmark_config_t &cfg)
+{
+  emitVariants(*this, withDims({"ops",
+                                "Peak speed on 8-bit whole numbers: a multiply and an add on "
+                                "every lane, keeping the low 8 bits."},
+                               {{Dim::Dtype, DType::Int8}}),
+               kernelMenu().int8, "no SIMD int8 path for this CPU", cfg);
+  return 0;
+}
+
 // The integer dot products: int8 under --int8-dot-product-compute and int16
 // under --int16-dot-product-compute, a test each, as each family's admit opens
 // it.  Where the CPU has a dot instruction (VPDPBUSD / SDOT, VPDPWSSD) a row
