@@ -57,9 +57,12 @@ set(XPUPEAK_VK_SHADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp16.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp16_f16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_bf16.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_bf16_bf16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_int8.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e4m3.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e4m3_f16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e5m2.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e5m2_f16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp32.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/local_bandwidth_v1.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/local_bandwidth_v2.comp

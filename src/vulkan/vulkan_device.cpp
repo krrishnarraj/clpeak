@@ -184,9 +184,13 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
   self->info.fp8Supported = false;
   self->info.coopmatFP32 = {};
   self->info.coopmatFP16 = {};
+  self->info.coopmatFP16F16 = {};
   self->info.coopmatBF16 = {};
+  self->info.coopmatBF16BF16 = {};
   self->info.coopmatFP8E4M3 = {};
+  self->info.coopmatFP8E4M3F16 = {};
   self->info.coopmatFP8E5M2 = {};
+  self->info.coopmatFP8E5M2F16 = {};
   self->info.coopmatINT8 = {};
   self->info.calibratedTimestampsSupported = false;
   self->info.maintenance4Supported = false;

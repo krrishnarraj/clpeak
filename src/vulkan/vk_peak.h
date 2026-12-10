@@ -20,10 +20,11 @@ struct BackendInventory; // forward decl
 
 // Convenience: defined if any cooperative-matrix shader compiled.  Used by
 // vk_peak.cpp to gate extension / feature enablement and dispatch.
-#if defined(VK_HAS_COOPMAT_FP8_E4M3) || defined(VK_HAS_COOPMAT_FP8_E5M2)
+#if defined(VK_HAS_COOPMAT_FP8_E4M3) || defined(VK_HAS_COOPMAT_FP8_E5M2) || \
+    defined(VK_HAS_COOPMAT_FP8_E4M3_F16ACC) || defined(VK_HAS_COOPMAT_FP8_E5M2_F16ACC)
 #define VK_HAS_ANY_COOPMAT_FP8 1
 #endif
-#if defined(VK_HAS_COOPMAT_FP16) || defined(VK_HAS_COOPMAT_FP16_F16ACC) || defined(VK_HAS_COOPMAT_BF16) || defined(VK_HAS_COOPMAT_INT8) || defined(VK_HAS_ANY_COOPMAT_FP8) || defined(VK_HAS_COOPMAT_FP32)
+#if defined(VK_HAS_COOPMAT_FP16) || defined(VK_HAS_COOPMAT_FP16_F16ACC) || defined(VK_HAS_COOPMAT_BF16) || defined(VK_HAS_COOPMAT_BF16_BF16ACC) || defined(VK_HAS_COOPMAT_INT8) || defined(VK_HAS_ANY_COOPMAT_FP8) || defined(VK_HAS_COOPMAT_FP32)
 #define VK_HAS_ANY_COOPMAT 1
 #endif
 
@@ -135,8 +136,12 @@ struct vk_device_info_t {
                                   // and on GeForce a separate rate: consumer
                                   // parts run fp32 accumulation at half speed
   coopmat_tiles_t coopmatBF16;    // bf16 A/B,    fp32 C
+  coopmat_tiles_t coopmatBF16BF16; // bf16 A/B,   bf16 C -- NVIDIA offers none
   coopmat_tiles_t coopmatFP8E4M3; // fp8 E4M3 A/B, fp32 C
+  coopmat_tiles_t coopmatFP8E4M3F16; // fp8 E4M3 A/B, fp16 C -- on GeForce a
+                                     // separate rate, as for fp16
   coopmat_tiles_t coopmatFP8E5M2; // fp8 E5M2 A/B, fp32 C
+  coopmat_tiles_t coopmatFP8E5M2F16; // fp8 E5M2 A/B, fp16 C
   coopmat_tiles_t coopmatINT8;    // int8 A/B,    int32 C
 };
 
@@ -710,15 +715,30 @@ namespace vk_shaders {
 #else
   #define VK_ALT_coopmat_bf16 nullptr, 0
 #endif
+#ifdef VK_HAS_COOPMAT_BF16_BF16ACC_ALT
+  #define VK_ALT_coopmat_bf16_bf16acc vk_shaders::coopmat_bf16_bf16acc_alt, vk_shaders::coopmat_bf16_bf16acc_alt_size
+#else
+  #define VK_ALT_coopmat_bf16_bf16acc nullptr, 0
+#endif
 #ifdef VK_HAS_COOPMAT_FP8_E4M3_ALT
   #define VK_ALT_coopmat_fp8_e4m3 vk_shaders::coopmat_fp8_e4m3_alt, vk_shaders::coopmat_fp8_e4m3_alt_size
 #else
   #define VK_ALT_coopmat_fp8_e4m3 nullptr, 0
 #endif
+#ifdef VK_HAS_COOPMAT_FP8_E4M3_F16ACC_ALT
+  #define VK_ALT_coopmat_fp8_e4m3_f16acc vk_shaders::coopmat_fp8_e4m3_f16acc_alt, vk_shaders::coopmat_fp8_e4m3_f16acc_alt_size
+#else
+  #define VK_ALT_coopmat_fp8_e4m3_f16acc nullptr, 0
+#endif
 #ifdef VK_HAS_COOPMAT_FP8_E5M2_ALT
   #define VK_ALT_coopmat_fp8_e5m2 vk_shaders::coopmat_fp8_e5m2_alt, vk_shaders::coopmat_fp8_e5m2_alt_size
 #else
   #define VK_ALT_coopmat_fp8_e5m2 nullptr, 0
+#endif
+#ifdef VK_HAS_COOPMAT_FP8_E5M2_F16ACC_ALT
+  #define VK_ALT_coopmat_fp8_e5m2_f16acc vk_shaders::coopmat_fp8_e5m2_f16acc_alt, vk_shaders::coopmat_fp8_e5m2_f16acc_alt_size
+#else
+  #define VK_ALT_coopmat_fp8_e5m2_f16acc nullptr, 0
 #endif
 #ifdef VK_HAS_COOPMAT_INT8_ALT
   #define VK_ALT_coopmat_int8 vk_shaders::coopmat_int8_alt, vk_shaders::coopmat_int8_alt_size
@@ -913,6 +933,14 @@ namespace vk_shaders {
   extern const uint32_t coopmat_bf16_alt[];
   extern const size_t   coopmat_bf16_alt_size;
 #endif
+#ifdef VK_HAS_COOPMAT_BF16_BF16ACC
+  extern const uint32_t coopmat_bf16_bf16acc[];
+  extern const size_t   coopmat_bf16_bf16acc_size;
+#endif
+#ifdef VK_HAS_COOPMAT_BF16_BF16ACC_ALT
+  extern const uint32_t coopmat_bf16_bf16acc_alt[];
+  extern const size_t   coopmat_bf16_bf16acc_alt_size;
+#endif
 #ifdef VK_HAS_COOPMAT_INT8
   extern const uint32_t coopmat_int8[];       // M/N/K bound via spec constants
   extern const size_t   coopmat_int8_size;
@@ -929,6 +957,14 @@ namespace vk_shaders {
   extern const uint32_t coopmat_fp8_e4m3_alt[];
   extern const size_t   coopmat_fp8_e4m3_alt_size;
 #endif
+#ifdef VK_HAS_COOPMAT_FP8_E4M3_F16ACC
+  extern const uint32_t coopmat_fp8_e4m3_f16acc[];
+  extern const size_t   coopmat_fp8_e4m3_f16acc_size;
+#endif
+#ifdef VK_HAS_COOPMAT_FP8_E4M3_F16ACC_ALT
+  extern const uint32_t coopmat_fp8_e4m3_f16acc_alt[];
+  extern const size_t   coopmat_fp8_e4m3_f16acc_alt_size;
+#endif
 #ifdef VK_HAS_COOPMAT_FP8_E5M2
   extern const uint32_t coopmat_fp8_e5m2[];
   extern const size_t   coopmat_fp8_e5m2_size;
@@ -936,6 +972,14 @@ namespace vk_shaders {
 #ifdef VK_HAS_COOPMAT_FP8_E5M2_ALT
   extern const uint32_t coopmat_fp8_e5m2_alt[];
   extern const size_t   coopmat_fp8_e5m2_alt_size;
+#endif
+#ifdef VK_HAS_COOPMAT_FP8_E5M2_F16ACC
+  extern const uint32_t coopmat_fp8_e5m2_f16acc[];
+  extern const size_t   coopmat_fp8_e5m2_f16acc_size;
+#endif
+#ifdef VK_HAS_COOPMAT_FP8_E5M2_F16ACC_ALT
+  extern const uint32_t coopmat_fp8_e5m2_f16acc_alt[];
+  extern const size_t   coopmat_fp8_e5m2_f16acc_alt_size;
 #endif
 #ifdef VK_HAS_COOPMAT_FP32
   extern const uint32_t coopmat_fp32[];

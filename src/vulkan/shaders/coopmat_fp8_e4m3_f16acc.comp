@@ -1,0 +1,58 @@
+#version 450
+#extension GL_KHR_cooperative_matrix       : require
+#extension GL_KHR_memory_scope_semantics   : require
+#extension GL_EXT_float_e4m3               : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+
+// Cooperative-matrix FP8 x FP8 + FP16 accumulator, E4M3 -- the variant that spends its bits on accuracy rather than range.
+//
+// coopmat_fp8_e4m3.comp with the running total kept in 16 bits, for the reason
+// coopmat_fp16_f16acc.comp gives: GeForce parts run fp32 accumulation at half
+// rate, so on them this is a different rate, not a different spelling (an
+// RTX 5060's driver advertises both, 16x16x32 each).  Gated on
+// VK_EXT_shader_float8, shaderFloat16 and an fp8 + fp16 tile in the
+// advertised property list.  See coopmat_chain.glsl for the shape of the
+// MulAdd run and coopmat_fp16.comp for how M/N/K reach the shader.
+
+layout(local_size_x_id = 3, local_size_x = 32) in;
+
+// fp32, as in coopmat_fp16_f16acc.comp: the tile is converted once on the way
+// out rather than gating the row on storageBuffer16BitAccess as well.
+layout(set = 0, binding = 0) buffer Output {
+    float data[];
+} outputBuf;
+
+layout(push_constant) uniform PushConstants {
+    float A;
+    int   trips;
+    int   spread;
+} pc;
+
+layout(constant_id = 0) const uint M = 16u;
+layout(constant_id = 1) const uint N = 16u;
+layout(constant_id = 2) const uint K = 16u;
+
+#define CM_AB     floate4m3_t
+#define CM_ACC    float16_t
+#define CM_VAL(i, n) floate4m3_t(pc.A + (float(i) + float(n) / 256.0))
+#define CM_STORE(mat, slot)                                                   \
+    {                                                                         \
+        coopmat<float, gl_ScopeSubgroup, M, N, gl_MatrixUseAccumulator> out32 = \
+            coopmat<float, gl_ScopeSubgroup, M, N, gl_MatrixUseAccumulator>(mat); \
+        coopMatStore(out32, outputBuf.data,                                   \
+                     (gl_WorkGroupID.x * CM_TILES + (slot)) * M * N, N,       \
+                     gl_CooperativeMatrixLayoutRowMajor);                     \
+    }
+#include "coopmat_chain.glsl"
+
+void main()
+{
+    CM_DECLARE
+
+    for (int i = 0; i < pc.trips; i++)
+    {
+        CM_MMA_TRIP
+    }
+
+    CM_STORE_ALL
+}

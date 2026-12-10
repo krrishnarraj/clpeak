@@ -711,16 +711,22 @@ int vkPeak::runAll()
       dev.info.coopmatFP16    = rankTiles(VK_COMPONENT_TYPE_FLOAT16_KHR,     VK_COMPONENT_TYPE_FLOAT32_KHR);
       dev.info.coopmatFP16F16 = rankTiles(VK_COMPONENT_TYPE_FLOAT16_KHR,     VK_COMPONENT_TYPE_FLOAT16_KHR);
       dev.info.coopmatBF16    = rankTiles(VK_COMPONENT_TYPE_BFLOAT16_KHR,    VK_COMPONENT_TYPE_FLOAT32_KHR);
+      dev.info.coopmatBF16BF16 = rankTiles(VK_COMPONENT_TYPE_BFLOAT16_KHR,   VK_COMPONENT_TYPE_BFLOAT16_KHR);
       dev.info.coopmatFP8E4M3 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR);
+      dev.info.coopmatFP8E4M3F16 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR);
       dev.info.coopmatFP8E5M2 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR);
+      dev.info.coopmatFP8E5M2F16 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR);
       dev.info.coopmatINT8    = rankTiles(VK_COMPONENT_TYPE_SINT8_KHR,       VK_COMPONENT_TYPE_SINT32_KHR);
 
       logPickedTiles("fp32",    dev.info.coopmatFP32,    dev.info);
       logPickedTiles("fp16",    dev.info.coopmatFP16,    dev.info);
       logPickedTiles("fp16+f16", dev.info.coopmatFP16F16, dev.info);
       logPickedTiles("bf16",    dev.info.coopmatBF16,    dev.info);
+      logPickedTiles("bf16+bf16", dev.info.coopmatBF16BF16, dev.info);
       logPickedTiles("fp8e4m3", dev.info.coopmatFP8E4M3, dev.info);
+      logPickedTiles("fp8e4m3+f16", dev.info.coopmatFP8E4M3F16, dev.info);
       logPickedTiles("fp8e5m2", dev.info.coopmatFP8E5M2, dev.info);
+      logPickedTiles("fp8e5m2+f16", dev.info.coopmatFP8E5M2F16, dev.info);
       logPickedTiles("int8",    dev.info.coopmatINT8,    dev.info);
 
       XPUPEAK_VLOG("  subgroup: device reports %u, range %u..%u, size control %s\n",

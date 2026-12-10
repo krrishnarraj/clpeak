@@ -254,7 +254,8 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
 
   // One scope for the whole family -- all data types in one test.
   // The int8 row carries its own unit (ops) so it shares the test.  Each row
-  // carries its data type (and fp16 f16acc its accumulator) on metricDims.
+  // carries its data type (and, where it is not the usual one, its
+  // accumulator) on metricDims.
   logger::TestSpec spec = {"flops",
                            "Peak cooperative-matrix multiply-add rate, on the device's "
                            "matrix engine where it has one.",
@@ -507,6 +508,34 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       runTiles(d, dev.info.coopmatBF16, fill);
     }
 #endif
+#ifdef VK_HAS_COOPMAT_BF16_BF16ACC
+    {
+      CoopPush fill = {};
+      fill.A.f = 1.3f;
+      vk_compute_desc_t d = {};
+      d.scope = &test;
+      d.unit = "flops";
+      d.metricDescription = "bf16 inputs and accumulator.";
+      // Not the usual fp32, so said, as for fp16 acc_fp16.
+      d.metricDims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Bf16}};
+
+      d.elemSize = sizeof(float);
+      if (dev.info.bfloat16CoopmatSupported && !dev.info.coopmatBF16BF16.empty())
+      {
+        d.spirv = vk_shaders::coopmat_bf16_bf16acc;
+        d.spirvSize = vk_shaders::coopmat_bf16_bf16acc_size;
+        setAlt(d, VK_ALT_SHADER(coopmat_bf16_bf16acc));
+      }
+      else
+      {
+        d.skip = true;
+        d.skipMsg = dev.info.bfloat16Supported && !dev.info.coopmatBF16BF16.empty()
+            ? "No bf16 cooperative-matrix feature (shaderBFloat16CooperativeMatrix)! Skipped"
+            : "No bf16xbf16+bf16 coopmat support (shaderBFloat16Type or property)! Skipped";
+      }
+      runTiles(d, dev.info.coopmatBF16BF16, fill);
+    }
+#endif
 #ifdef VK_HAS_COOPMAT_FP8_E4M3
     {
       CoopPush fill = {};
@@ -535,6 +564,36 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       runTiles(d, dev.info.coopmatFP8E4M3, fill);
     }
 #endif
+#ifdef VK_HAS_COOPMAT_FP8_E4M3_F16ACC
+    {
+      CoopPush fill = {};
+      fill.A.f = 1.3f;
+      vk_compute_desc_t d = {};
+      d.scope = &test;
+      d.unit = "flops";
+      d.metricDescription = "fp8 E4M3 inputs (more precision, less range), fp16 "
+                            "accumulator.";
+      // Not the usual fp32, so said, as for fp16 acc_fp16.
+      d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Acc, DType::Fp16}};
+
+      d.elemSize = sizeof(float);
+      // The fp8 row's two gates, and shaderFloat16 for the accumulator.
+      if (dev.info.fp8Supported && dev.info.float16Supported &&
+          !dev.info.coopmatFP8E4M3F16.empty())
+      {
+        d.spirv = vk_shaders::coopmat_fp8_e4m3_f16acc;
+        d.spirvSize = vk_shaders::coopmat_fp8_e4m3_f16acc_size;
+        setAlt(d, VK_ALT_SHADER(coopmat_fp8_e4m3_f16acc));
+      }
+      else
+      {
+        d.skip = true;
+        d.skipMsg = "No fp8-E4M3+fp16 coopmat support (VK_EXT_shader_float8, "
+                    "shaderFloat16 or property)! Skipped";
+      }
+      runTiles(d, dev.info.coopmatFP8E4M3F16, fill);
+    }
+#endif
 #ifdef VK_HAS_COOPMAT_FP8_E5M2
     {
       CoopPush fill = {};
@@ -559,6 +618,36 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
         d.skipMsg = "No fp8-E5M2 coopmat support (VK_EXT_shader_float8 or property)! Skipped";
       }
       runTiles(d, dev.info.coopmatFP8E5M2, fill);
+    }
+#endif
+#ifdef VK_HAS_COOPMAT_FP8_E5M2_F16ACC
+    {
+      CoopPush fill = {};
+      fill.A.f = 1.3f;
+      vk_compute_desc_t d = {};
+      d.scope = &test;
+      d.unit = "flops";
+      d.metricDescription = "fp8 E5M2 inputs (more range, less precision), fp16 "
+                            "accumulator.";
+      // Not the usual fp32, so said, as for fp16 acc_fp16.
+      d.metricDims = {{Dim::Dtype, DType::Fp8E5m2}, {Dim::Acc, DType::Fp16}};
+
+      d.elemSize = sizeof(float);
+      // The fp8 row's two gates, and shaderFloat16 for the accumulator.
+      if (dev.info.fp8Supported && dev.info.float16Supported &&
+          !dev.info.coopmatFP8E5M2F16.empty())
+      {
+        d.spirv = vk_shaders::coopmat_fp8_e5m2_f16acc;
+        d.spirvSize = vk_shaders::coopmat_fp8_e5m2_f16acc_size;
+        setAlt(d, VK_ALT_SHADER(coopmat_fp8_e5m2_f16acc));
+      }
+      else
+      {
+        d.skip = true;
+        d.skipMsg = "No fp8-E5M2+fp16 coopmat support (VK_EXT_shader_float8, "
+                    "shaderFloat16 or property)! Skipped";
+      }
+      runTiles(d, dev.info.coopmatFP8E5M2F16, fill);
     }
 #endif
 

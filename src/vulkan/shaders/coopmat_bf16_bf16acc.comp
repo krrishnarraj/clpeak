@@ -1,0 +1,58 @@
+#version 450
+#extension GL_KHR_cooperative_matrix     : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_bfloat16               : require
+
+// Cooperative-matrix BF16 x BF16 + BF16 accumulator.
+//
+// coopmat_bf16.comp with the running total kept in bf16, the bf16 twin of
+// coopmat_fp16_f16acc.comp.  A separate property a driver may or may not
+// advertise: NVIDIA's tensor cores have no bf16 accumulator and its driver
+// offers none (an RTX 5060 lists bf16 with fp32 only), while hardware with a
+// bf16-output matrix instruction (RDNA3's WMMA has one) may.  Gated on
+// shaderBFloat16CooperativeMatrix and a bf16 + bf16 tile in the advertised
+// property list.  See coopmat_chain.glsl for the shape of the MulAdd run and
+// coopmat_fp16.comp for how M/N/K reach the shader.
+
+layout(local_size_x_id = 3, local_size_x = 32) in;
+
+// fp32, as in coopmat_fp16_f16acc.comp: the tile is converted once on the way
+// out, so the buffer needs no bf16 storage.
+layout(set = 0, binding = 0) buffer Output {
+    float data[];
+} outputBuf;
+
+layout(push_constant) uniform PushConstants {
+    float A;
+    int   trips;
+    int   spread;
+} pc;
+
+layout(constant_id = 0) const uint M = 16u;
+layout(constant_id = 1) const uint N = 16u;
+layout(constant_id = 2) const uint K = 16u;
+
+#define CM_AB     bfloat16_t
+#define CM_ACC    bfloat16_t
+#define CM_VAL(i, n) bfloat16_t(pc.A + (float(i) + float(n) / 256.0))
+#define CM_STORE(mat, slot)                                                   \
+    {                                                                         \
+        coopmat<float, gl_ScopeSubgroup, M, N, gl_MatrixUseAccumulator> out32 = \
+            coopmat<float, gl_ScopeSubgroup, M, N, gl_MatrixUseAccumulator>(mat); \
+        coopMatStore(out32, outputBuf.data,                                   \
+                     (gl_WorkGroupID.x * CM_TILES + (slot)) * M * N, N,       \
+                     gl_CooperativeMatrixLayoutRowMajor);                     \
+    }
+#include "coopmat_chain.glsl"
+
+void main()
+{
+    CM_DECLARE
+
+    for (int i = 0; i < pc.trips; i++)
+    {
+        CM_MMA_TRIP
+    }
+
+    CM_STORE_ALL
+}
