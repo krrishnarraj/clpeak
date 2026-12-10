@@ -1,6 +1,8 @@
 # fetch_winml.ps1 -- stage the Windows ML runtime for XpuPeak's --onnx-winml.
 #
-#   tools\fetch_winml.ps1 [-Version 2.3.42] [-Arch x64|arm64] [-Dest <dir>]
+#   tools\fetch_winml.ps1 [-Version <version>] [-Arch x64|arm64] [-Dest <dir>]
+#
+# -Version defaults to the winml pin in third_party\runtimes.properties.
 #
 # Windows ML (Windows 11 24H2+) installs the vendor execution providers --
 # Qualcomm QNN, Intel OpenVINO, AMD Vitis AI, NVIDIA TensorRT for RTX -- from
@@ -24,7 +26,7 @@
 # installs whatever certified providers fit the machine -- a download that
 # can take a few minutes.  The GUI's Settings has the same switch.
 param(
-    [string]$Version = "2.3.42",
+    [string]$Version = "",
     [ValidateSet("x64", "arm64", "")]
     [string]$Arch = "",
     [string]$Dest = ""
@@ -36,6 +38,10 @@ if ($Arch -eq "") {
     $Arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 }
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+if ($Version -eq "") {
+    $pins = Get-Content -Raw (Join-Path $root "third_party\runtimes.properties") | ConvertFrom-StringData
+    $Version = $pins["winml"]
+}
 if ($Dest -eq "") {
     $Dest = Join-Path $root "build\winml\$Arch"
 }

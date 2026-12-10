@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// The runtime versions: third_party/runtimes.properties, the one place they
+// are written.
+val runtimes = Properties().apply {
+    rootProject.file("../../third_party/runtimes.properties").inputStream().use { load(it) }
+}
+fun runtime(key: String): String =
+    runtimes.getProperty(key) ?: error("no $key in third_party/runtimes.properties")
 
 // NPU libraries staged by tools/fetch_android_libs.sh -- every vendor's, or
 // none -- into the NPU runtime modules (../npu/), which
@@ -13,12 +23,12 @@ plugins {
 // vendor's libraries and nobody else's.  Qualcomm's set serves two stacks,
 // one QNN runtime under both:
 //  - LiteRT, through its Qualcomm shims (libLiteRtDispatch_Qualcomm.so and
-//    the compiler plugin), built against QAIRT 2.50 for LiteRT 2.3.0;
+//    the compiler plugin);
 //  - ONNX Runtime, through Qualcomm's plugin execution provider
 //    (libonnxruntime_providers_qnn.so, which the app registers on the
 //    packaged onnxruntime at run time by its bare soname, see
 //    SettingsService.effectiveOnnxEpLibraries), validated by Qualcomm
-//    against QAIRT 2.50, the runtime staged.
+//    against the QAIRT staged (third_party/runtimes.properties).
 // It is 74 MB compressed in all: qualcomm_runtime (45 MB, libQnnHtpPrepare
 // alone 35) and one 4-5 MB Skel/Stub module per Hexagon generation
 // v68..v81, of which a Snapdragon gets its own.  LiteRT finds a dispatch
@@ -161,7 +171,7 @@ android {
 dependencies {
     // Packaged for its jni/<abi>/libonnxruntime.so; the Java API that comes
     // with it is unused (XpuPeak talks to the C API through the FFI library).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:${runtime("onnxruntime")}")
 
     // LiteRT: jni/<abi>/libLiteRt.so from `litert` and its OpenCL GPU
     // accelerator (libLiteRtClGlAccelerator.so) from `litert-gpu`, which
@@ -174,10 +184,10 @@ dependencies {
     // packages too, but each is a module of its own that Play installs on
     // its chipsets only: see tools/fetch_android_libs.sh, which stages them
     // into the NPU modules (../npu/).
-    implementation("com.google.ai.edge.litert:litert:2.3.0") {
+    implementation("com.google.ai.edge.litert:litert:${runtime("litert")}") {
         exclude(group = "com.google.ai.edge.litert", module = "litert-api")
     }
-    implementation("com.google.ai.edge.litert:litert-gpu:2.3.0") {
+    implementation("com.google.ai.edge.litert:litert-gpu:${runtime("litert")}") {
         exclude(group = "com.google.ai.edge.litert", module = "litert-api")
     }
 }

@@ -10,7 +10,7 @@
 // weight buffers, the "TFL3" file identifier.
 //
 // Field ids and enum values are transcribed from tflite/converter/schema/
-// schema.fbs at the LiteRT release pinned in third_party/litert/README.md.
+// schema.fbs at the LiteRT release pinned in third_party/runtimes.properties.
 // A FlatBuffer reader tolerates a *missing* field (it reads the default),
 // so a table written here with fewer fields than the schema has is valid;
 // what must be exact is the id of every field written and the position of

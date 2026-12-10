@@ -4,7 +4,8 @@ Copied verbatim from `webgpu-native/webgpu-headers`, BSD-3-Clause licensed
 (copyright notice retained in the file).
 
 - **Upstream:** https://github.com/webgpu-native/webgpu-headers
-- **Commit:** `706853a9da45b8e89b7ea005aa267294d115f8ce`
+- **Revision:** the commit `wgpu_native` in `../runtimes.properties` was
+  built against (its `ffi/webgpu-headers` submodule)
 - **Path:** `webgpu.h`
 
 Header only — the WebGPU backend dlopens a conforming `webgpu.h` runtime at
@@ -18,19 +19,15 @@ by the Android build (`android.yml`). Desktop CI workflows, Snap/Flatpak
 builds, GitHub release source tarballs, and plain `git clone` builds do not
 initialize submodules. Checking in the single ~250 KB `webgpu.h` header keeps
 the WebGPU backend built out of the box everywhere (matching `onnxruntime/`
-and `litert/`), while `tools/update_webgpu_headers.sh` keeps updating cheap
-and records the exact upstream commit pinned above.
+and `litert/`), while `tools/update_runtimes.sh` keeps updating cheap.
 
 ## Updating
 
 ```sh
-tools/update_webgpu_headers.sh --check                                     # pinned commit vs upstream HEAD
-tools/update_webgpu_headers.sh 706853a9da45b8e89b7ea005aa267294d115f8ce    # refetch webgpu.h, rewrite the pin
-tools/update_webgpu_headers.sh main                                        # refetch upstream main, record its SHA
+tools/update_runtimes.sh wgpu_native=29.0.1.1
 ```
 
-Because `webgpu.h` is pre-1.0, the pinned revision must stay ABI-compatible
-with the runtime libraries dlopen'd at run time. The script fetches `webgpu.h`
-before touching the tree and rewrites the **Commit** line above from the
-resolved SHA so the pin cannot drift from the file contents. After updating,
-rebuild and verify against a conforming WebGPU runtime.
+The header follows the runtime the apps carry, so the two cannot drift.
+Because `webgpu.h` is pre-1.0, a new revision must stay ABI-compatible with
+the runtimes dlopen'd at run time: after updating, rebuild and run the
+WebGPU backend on wgpu-native (and on Dawn where one is at hand).

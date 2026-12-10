@@ -3,8 +3,8 @@
 `WebgpuPeak` class implementation: dynamic WebGPU C API loader (`--webgpu-lib`
 or standard library search), adapter/device setup, WGSL compute shaders, and
 per-benchmark runners. Built as `peak_webgpu` static library with only the
-vendored standard `webgpu.h` header (`third_party/webgpu/webgpu.h`, refreshed
-via `tools/update_webgpu_headers.sh`) needed at build time.
+vendored standard `webgpu.h` header (`third_party/webgpu/webgpu.h`, the
+revision the pinned wgpu-native was built against) needed at build time.
 
 ## Key Files
 

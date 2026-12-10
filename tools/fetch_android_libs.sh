@@ -3,10 +3,9 @@
 # beyond the two runtimes Gradle fetches itself (the onnxruntime-android and
 # LiteRT AARs): the NPU libraries, and the WebGPU runtime.
 #
-#   tools/fetch_android_libs.sh [tag]
-#                                       tag: the LiteRT release whose shims
-#                                       are staged, by default the one
-#                                       pinned in third_party/litert/README.md
+#   tools/fetch_android_libs.sh
+#
+# Every version is the one third_party/runtimes.properties pins.
 #
 # Each run stages both sets, replacing whatever was staged before, into
 # directories git ignores; the build packages whatever it finds staged, and
@@ -16,9 +15,7 @@
 # as on desktop, and Android has none of its own.  The script stages
 # wgpu-native's release build of libwgpu_native.so for both ABIs the app
 # builds into app/android/webgpu/jniLibs/<abi>/, which the base APK packages
-# (build.gradle.kts): every phone's GPU runs it.  The version is pinned
-# below with each zip's SHA-256; webgpu.h is pre-1.0, so a bump is checked
-# against the backend first (third_party/webgpu/README.md).
+# (build.gradle.kts): every phone's GPU runs it.
 #
 # NPU: two backends reach an Android NPU -- LiteRT through vendor shims,
 # ONNX Runtime through Qualcomm's plugin execution provider -- and neither's
@@ -70,22 +67,22 @@
 # Each Hexagon generation's Skel/Stub pair goes into that generation's
 # module (qualcomm_runtime_vNN) and the rest into qualcomm_runtime, which
 # every Snapdragon on the whitelist gets.
-# A generation the runtime brings with no module for it stops the script
-# before anything is replaced.  The build refuses a Qualcomm set with any
+# A generation the runtime brings with no module for it is left out, with a
+# note: a module installs only on the chipsets of its device group, and a
+# generation gets a group once LiteRT names a chipset of it (app/AGENTS.md,
+# NPU delivery) -- until then no phone could be given it.  The build refuses a Qualcomm set with any
 # of the QNN libraries missing: it would install, run and list no Hexagon
 # NPU.
 #
-# Uses curl, unzip and sha256sum (or shasum) from the base system.
+# Uses curl and unzip from the base system.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-readme=$here/third_party/litert/README.md
-case "${1:-}" in
-    ''|v*) ;;
-    *)
-        echo "usage: tools/fetch_android_libs.sh [tag]   (a LiteRT release tag, e.g. v2.3.0)" >&2
-        exit 2 ;;
-esac
+if [ $# -ne 0 ]; then
+    echo "usage: tools/fetch_android_libs.sh   (versions: third_party/runtimes.properties)" >&2
+    exit 2
+fi
+pin() { sed -n "s/^$1=//p" "$here/third_party/runtimes.properties"; }
 # Each vendor's shims: the AAR on Google's Maven, and the module they go in.
 vendors="qualcomm google_tensor mediatek"
 artifact_of() {
@@ -102,27 +99,21 @@ module_of() {
         mediatek)      echo mediatek_runtime ;;
     esac
 }
-tag=${1:-$(sed -n 's/^- \*\*Tag:\*\* `\([^`]*\)`.*/\1/p' "$readme")}
-litert=${tag#v}
+litert=$(pin litert)
 google_maven=https://dl.google.com/android/maven2/com/google/ai/edge/litert
 npu=$here/app/android/npu
 
 # Qualcomm's set, one QNN build for every library in the APK: the Maven
-# runtime (2.50.0 carries v2.50.0.260828221209, QAIRT 2.50.0.260828) and
-# the ONNX Runtime plugin Qualcomm validated against it.  LiteRT 2.3.0's
-# shims were built against the same QAIRT build
-# (third_party/qairt/workspace.bzl at the tag); its QnnManager accepts a
-# runtime whose API minor version is newer, with a warning, and refuses
-# only a major mismatch.  Bump the two together, and with LiteRT.
-qnn=2.50.0
-ort_qnn=2.6.0
+# runtime (qairt) and the ONNX Runtime plugin Qualcomm validated against it
+# (onnxruntime_qnn).  LiteRT's shims accept the runtime when its API minor
+# version is newer than theirs, with a warning, and refuse only a major
+# mismatch.
+qnn=$(pin qairt)
+ort_qnn=$(pin onnxruntime_qnn)
 maven=https://repo1.maven.org/maven2/com/qualcomm/qti
 
-# wgpu-native, one release for both ABIs: its tag, and the SHA-256 of each
-# zip (the release publishes none, so these are of the files as fetched).
-# 29.0.1.1 is the release the backend was checked against on desktop, with
-# the same webgpu.h and the same exports.
-wgpu=v29.0.1.1
+# wgpu-native, one release for both ABIs.
+wgpu=v$(pin wgpu_native)
 wgpu_release=https://github.com/gfx-rs/wgpu-native/releases/download/$wgpu
 wgpu_abis="arm64-v8a x86_64"
 wgpu_target_of() {
@@ -131,36 +122,17 @@ wgpu_target_of() {
         x86_64)    echo android-x86_64 ;;
     esac
 }
-wgpu_sha256_of() {
-    case "$1" in
-        android-aarch64) echo 721741f1b05a20c1738166bedf7a5efb2ba4b382da689526d3fc33de22bdd573 ;;
-        android-x86_64)  echo ef16fc0644bf0e308a39ac4516742da8e22d8c201d3a542cc5baf533d272c491 ;;
-    esac
-}
 webgpu=$here/app/android/webgpu/jniLibs
 
 staging=$(mktemp -d "${TMPDIR:-/tmp}/xpupeak-android-libs.XXXXXX")
 trap 'rm -rf "$staging"' EXIT INT TERM
 
-sha256() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
-    else
-        shasum -a 256 "$1" | cut -d' ' -f1
-    fi
-}
-
 # wgpu-native first, each ABI's library into $staging/webgpu/<abi>.
 for abi in $wgpu_abis; do
     t=$(wgpu_target_of "$abi")
     zip=$staging/wgpu-$t.zip
-    if ! curl -sfL --max-time 300 "$wgpu_release/wgpu-$t-release.zip" -o "$zip"; then
+    if ! curl -sSfL --connect-timeout 10 --retry 3 --max-time 300 "$wgpu_release/wgpu-$t-release.zip" -o "$zip"; then
         echo "fetch_android_libs.sh: cannot fetch wgpu-native $wgpu ($t)" >&2
-        exit 1
-    fi
-    got=$(sha256 "$zip")
-    if [ "$got" != "$(wgpu_sha256_of "$t")" ]; then
-        echo "fetch_android_libs.sh: wgpu-native $wgpu ($t) SHA-256 mismatch: $got" >&2
         exit 1
     fi
     mkdir -p "$staging/webgpu/$abi"
@@ -170,7 +142,7 @@ done
 # fetch_aar <artifact> <version> <dir>: the arm64 libraries of one of
 # Qualcomm's AARs on Maven Central into <dir>.
 fetch_aar() {
-    curl -sfL --max-time 900 "$maven/$1/$2/$1-$2.aar" -o "$staging/$1.aar" &&
+    curl -sSfL --connect-timeout 10 --retry 3 --max-time 900 "$maven/$1/$2/$1-$2.aar" -o "$staging/$1.aar" &&
         unzip -q -j -o "$staging/$1.aar" 'jni/arm64-v8a/*.so' -d "$3"
 }
 
@@ -179,7 +151,7 @@ fetch_aar() {
 for v in $vendors; do
     a=$(artifact_of "$v")
     mkdir -p "$staging/$(module_of "$v")"
-    if ! curl -sfL --max-time 300 "$google_maven/$a/$litert/$a-$litert.aar" -o "$staging/$a.aar" ||
+    if ! curl -sSfL --connect-timeout 10 --retry 3 --max-time 300 "$google_maven/$a/$litert/$a-$litert.aar" -o "$staging/$a.aar" ||
         ! unzip -q -j -o "$staging/$a.aar" 'jni/arm64-v8a/libLiteRt*.so' -d "$staging/$(module_of "$v")"; then
         echo "fetch_android_libs.sh: cannot fetch com.google.ai.edge.litert:$a:$litert" >&2
         exit 1
@@ -228,6 +200,10 @@ for v in $vendors; do
             case "$base" in
                 libQnnHtpV[0-9]*Skel.so|libQnnHtpV[0-9]*Stub.so)
                     gen=$(echo "$base" | sed 's/^libQnnHtpV\([0-9]*\).*/\1/')
+                    if [ ! -d "$npu/qualcomm_runtime_v$gen" ]; then
+                        echo "left out $base: no module for Hexagon v$gen (no chipset in a device group)"
+                        continue
+                    fi
                     place "$so" "qualcomm_runtime_v$gen" "$from" ;;
                 *)
                     place "$so" qualcomm_runtime "$from" ;;

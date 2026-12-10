@@ -70,7 +70,7 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `litert/python/aot/vendors/google_tensor/target.py` and the MediaTek
   models in `kPluginSocModels` (`litert/vendors/mediatek/compiler/
   compiler_plugin.cc`) and `litert/vendors/mediatek/supported_soc.csv`,
-  at the tag `third_party/litert/README.md` pins, and add each new
+  at the release `third_party/runtimes.properties` pins, and add each new
   Snapdragon to its generation's group under both "QTI" and "Qualcomm"
   (Play cannot tell them apart), each MediaTek under "Mediatek".  A
   chipset with no published generation stays out until one is published

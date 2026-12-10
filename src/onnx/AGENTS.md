@@ -503,7 +503,7 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
 - Adding EP support → `kEpTable` (`onnx_peak.cpp`) **and** its registration in
   `appendProvider()` (`onnx_session.cpp`; `genericEpOptions()` for a
   string-keyed provider). Both, or the EP enumerates but refuses to run.
-- Bumping the vendored header → `tools/update_onnx_headers.sh <tag>` (never by
-  hand: it refetches all three files from one release tag and rewrites the
-  recorded pin). Then check `kMinApiVersion` still names the oldest runtime
+- Bumping ONNX Runtime → `tools/update_runtimes.sh onnxruntime=<version>`
+  (never by hand: it sets the pin every build reads and refetches the
+  headers). Then check `kMinApiVersion` still names the oldest runtime
   worth supporting.

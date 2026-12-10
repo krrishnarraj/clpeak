@@ -313,4 +313,4 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   `nm -gU libLiteRt.dylib`.
 - A new recipe: `litert_model.h` declares, `litert_model.cpp` builds
   through `Recipe`.
-- Update `third_party/litert` with `tools/update_litert_headers.sh <tag>`.
+- Bump LiteRT with `tools/update_runtimes.sh litert=<version>`.

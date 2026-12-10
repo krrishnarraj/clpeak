@@ -30,6 +30,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Every runtime version is the one third_party/runtimes.properties pins.
+pin() { sed -n "s/^$1=//p" "$ROOT/third_party/runtimes.properties"; }
 OUT="$ROOT/app/ios/xpupeak_native"
 BUILD="$ROOT/build-ios"
 
@@ -56,20 +58,18 @@ EXTRA_ARGS+=(-DXPUPEAK_IOS_ENABLE_VULKAN=$VULKAN)
 # iOS is the one platform where the runtime cannot be dlopen'd: Microsoft ships
 # it as a static framework and iOS will not load a library that was not built
 # into the app.  So it is fetched here and linked in: the iOS xcframework zip
-# inside the Microsoft.ML.OnnxRuntime package on nuget.org, at the release the
-# vendored headers came from (third_party/onnxruntime/README.md).  Cached
-# under build-ios/.  --no-onnx leaves the backend out.
+# inside the Microsoft.ML.OnnxRuntime package on nuget.org.  Cached under
+# build-ios/.  --no-onnx leaves the backend out.
 ORT_XCFRAMEWORK=""
 if [[ $NO_ONNX -eq 0 ]]; then
-    ORT_VERSION="$(sed -n 's/^- \*\*Tag:\*\* `v\([0-9.]*\)`.*/\1/p' \
-        "$ROOT/third_party/onnxruntime/README.md")"
+    ORT_VERSION="$(pin onnxruntime)"
     ORT_DIR="$BUILD/onnxruntime/$ORT_VERSION"
     ORT_XCFRAMEWORK="$ORT_DIR/onnxruntime.xcframework"
     if [[ ! -d "$ORT_XCFRAMEWORK" ]]; then
         echo "==> Fetching ONNX Runtime $ORT_VERSION (NuGet package)"
         rm -rf "$ORT_DIR"
         mkdir -p "$ORT_DIR/unpack"
-        curl -fsSL -o "$ORT_DIR/ort.nupkg" \
+        curl -fsSL --connect-timeout 10 --retry 3 -o "$ORT_DIR/ort.nupkg" \
             "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
         unzip -p "$ORT_DIR/ort.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip \
             > "$ORT_DIR/xcframework.zip"
@@ -92,22 +92,16 @@ EXTRA_ARGS+=(-DXPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK="$ORT_XCFRAMEWORK")
 # accelerator for the device and the simulator, 8-13 MB each.  The GitHub
 # release's CLiteRT.xcframework (since 2.3.0, for its Swift package) is not
 # the same runtime: it is built without the profiler (LiteRtStartProfiler
-# and its kin), which names the kernel behind every GPU row.  The version
-# is the one the vendored headers came from
-# (third_party/litert/README.md): the ABI is checked at load, and a mismatch
-# is a backend that reports itself absent.  Cached under build-ios/.
-LITERT_VERSION="${XPUPEAK_IOS_LITERT_VERSION:-$(sed -n 's/^- \*\*Tag:\*\* `v\([0-9.]*\)`.*/\1/p' \
-    "$ROOT/third_party/litert/README.md")}"
+# and its kin), which names the kernel behind every GPU row.  The ABI is
+# checked at load, and a mismatch is a backend that reports itself absent.
+# Cached under build-ios/.
+LITERT_VERSION="$(pin litert)"
 LITERT_DIR="$BUILD/litert/$LITERT_VERSION"
 LITERT_BUCKET="https://storage.googleapis.com/litert/binaries/$LITERT_VERSION"
 LITERT_FILES=(libLiteRt.dylib libLiteRtMetalAccelerator.dylib)
 LITERT_SRC=""
 
 if [[ $NO_LITERT -eq 0 ]]; then
-    if [[ -z "$LITERT_VERSION" ]]; then
-        echo "error: could not read the LiteRT tag from third_party/litert/README.md" >&2
-        exit 1
-    fi
     if [[ -n "${XPUPEAK_IOS_LITERT_DIR:-}" ]]; then
         LITERT_SRC="$XPUPEAK_IOS_LITERT_DIR"
     else
@@ -117,7 +111,7 @@ if [[ $NO_LITERT -eq 0 ]]; then
                 if [[ ! -f "$LITERT_DIR/$slice/$f" ]]; then
                     echo "==> Fetching LiteRT $LITERT_VERSION $slice/$f"
                     mkdir -p "$LITERT_DIR/$slice"
-                    curl -fsSL -o "$LITERT_DIR/$slice/$f.part" "$LITERT_BUCKET/$slice/$f"
+                    curl -fsSL --connect-timeout 10 --retry 3 -o "$LITERT_DIR/$slice/$f.part" "$LITERT_BUCKET/$slice/$f"
                     mv "$LITERT_DIR/$slice/$f.part" "$LITERT_DIR/$slice/$f"
                 fi
             done
@@ -143,28 +137,18 @@ fi
 # The backend dlopens a webgpu.h implementation, as on every platform, and
 # iOS loads one only from inside the signed bundle -- so the app carries one:
 # wgpu-native over Metal, its release builds of libwgpu_native.dylib for the
-# device and the simulator (7 MB each), from its GitHub release.  The tag is
-# pinned with each zip's SHA-256 (the release publishes none): 29.0.1.1 is
-# the release the backend was checked against on desktop, with the same
-# webgpu.h and exports, and webgpu.h is pre-1.0, so a bump is checked
-# against the backend first (third_party/webgpu/README.md).  The release's
+# device and the simulator (7 MB each), from its GitHub release.  The release's
 # dylibs carry their builder's absolute install name; the copy cached gets
 # @rpath's, as LiteRT's have, and an ad-hoc signature for the edit (the
 # embed phase signs it again with the app's identity).  Cached under
 # build-ios/.
-WGPU_VERSION=29.0.1.1
+WGPU_VERSION="$(pin wgpu_native)"
 WGPU_DIR="$BUILD/wgpu-native/$WGPU_VERSION"
 WGPU_RELEASE="https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU_VERSION"
 wgpu_target_of() {
     case "$1" in
         ios_arm64)     echo ios-aarch64 ;;
         ios_sim_arm64) echo ios-aarch64-simulator ;;
-    esac
-}
-wgpu_sha256_of() {
-    case "$1" in
-        ios-aarch64)           echo e36c9913b9e5095a530fa9121c50b16a4e3dd020e1eebf601f2f47ce24d56941 ;;
-        ios-aarch64-simulator) echo 750e706765bef3744313745194774d095c916fc21d2a0e7d4d7b0bc4d0c92789 ;;
     esac
 }
 
@@ -175,12 +159,7 @@ if [[ $NO_WEBGPU -eq 0 ]]; then
         t="$(wgpu_target_of "$slice")"
         echo "==> Fetching wgpu-native $WGPU_VERSION ($t)"
         mkdir -p "$WGPU_DIR/$slice"
-        curl -fsSL -o "$WGPU_DIR/$slice/wgpu.zip" "$WGPU_RELEASE/wgpu-$t-release.zip"
-        got="$(shasum -a 256 "$WGPU_DIR/$slice/wgpu.zip" | cut -d' ' -f1)"
-        if [[ "$got" != "$(wgpu_sha256_of "$t")" ]]; then
-            echo "error: wgpu-native $WGPU_VERSION ($t) SHA-256 mismatch: $got" >&2
-            exit 1
-        fi
+        curl -fsSL --connect-timeout 10 --retry 3 -o "$WGPU_DIR/$slice/wgpu.zip" "$WGPU_RELEASE/wgpu-$t-release.zip"
         unzip -p "$WGPU_DIR/$slice/wgpu.zip" lib/libwgpu_native.dylib > "$lib.part"
         install_name_tool -id @rpath/libwgpu_native.dylib "$lib.part" 2>/dev/null
         codesign --force --sign - "$lib.part"
