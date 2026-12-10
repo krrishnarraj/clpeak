@@ -52,7 +52,7 @@ static const CpuKernelTable *tuTable()
     t.fp32  = {runFp32Chain,  (double)INNER * F32_NACC * F32_LANES * 2.0};
     t.fp32lat = {runFp32LatChain, (double)INNER * F32_LANES * 2.0};
     t.fp64  = {runFp64Chain,  (double)INNER * F64_NACC * F64_LANES * 2.0};
-    t.int32 = {runInt32Chain, (double)INNER * I32_NACC * I32_LANES * 2.0};
+    t.int32 = {runInt32Chain, (double)INNER * I32_CHAINS * I32_LANES * 2.0};
 #if defined(CPU_HAS_INT16_LANE_KERNEL) && (defined(__aarch64__) || defined(_M_ARM64))
     t.int16 = {runInt16Chain, (double)INNER * IL_NACC * I16L_LANES * 2.0};
 #elif defined(CPU_HAS_INT16_LANE_KERNEL)

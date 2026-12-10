@@ -156,6 +156,35 @@ static double runFp64Chain(uint64_t outer)
 #endif // aarch64 NEON vs generic
 
 // ---- INT32 multiply-accumulate chain --------------------------------------
+#if defined(__aarch64__) || defined(_M_ARM64)
+// NEON MLA accumulates into its first operand, so the affine acc*b + c below
+// costs a MOV of c per MLA, which read 57 GOPS ST on M1 Pro, 55% of MLA's
+// rate (observed).  The int16 / int8 lane chains' shape instead -- each chain
+// adds its neighbour's square, read before the neighbour's own update; their
+// comment below says why nothing factors it.  The seed is volatile, so the
+// compiler cannot evaluate it.
+static constexpr int I32_CHAINS = 24;
+static double runInt32Chain(uint64_t outer)
+{
+  constexpr int NACC = I32_CHAINS;
+  int32x4_t acc[NACC];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  for (int j = 0; j < NACC; j++) acc[j] = vdupq_n_s32(seed + j);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < NACC; j++)
+        acc[j] = vmlaq_s32(acc[j], acc[(j + 1) % NACC], acc[(j + 1) % NACC]);
+    }
+  int32x4_t s = acc[0];
+  for (int j = 1; j < NACC; j++) s = vaddq_s32(s, acc[j]);
+  return (double)vaddvq_s32(s);
+}
+#else
+static constexpr int I32_CHAINS = I32_NACC;
 static double runInt32Chain(uint64_t outer)
 {
   i32v acc[I32_NACC];
@@ -178,6 +207,7 @@ static double runInt32Chain(uint64_t outer)
   for (int j = 1; j < I32_NACC; j++) s = i32_add(s, acc[j]);
   return (double)i32_hsum(s);
 }
+#endif
 
 // ---- INT16 / INT8 lane multiply-add chains ---------------------------------
 // The non-widening multiply-add on 16- and 8-bit lanes (the low half of each
