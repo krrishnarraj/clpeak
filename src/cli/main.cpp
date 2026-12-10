@@ -7,9 +7,47 @@
 #include <common/logger_text.h>
 #include <common/measures.h>
 #include <common/run_compare.h>
+#include <common/diagnostics.h>
+#include <common/run_log.h>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <vector>
+
+namespace {
+
+// --list-devices has no run, so no RunLog: its diagnostics (what --verbose
+// is for) go to the terminal as with no sink, and with -o also to the
+// `<output>.log` beside the listing, as a run's do.
+class ListingLog : public xpupeak::LogSink
+{
+public:
+    ListingLog(const std::string &path, bool verbose) : verbose_(verbose)
+    {
+        if (!path.empty()) file_ = std::fopen(path.c_str(), "w");
+    }
+    ~ListingLog() override { if (file_) std::fclose(file_); }
+    bool opened() const { return file_ != nullptr; }
+
+    void onLog(xpupeak::LogLevel level, const std::string &, const std::string &message) override
+    {
+        if (level == xpupeak::LogLevel::Debug && !verbose_) return;
+        xpupeak::stderrWrite(message + "\n");
+        if (file_)
+        {
+            std::fputs(message.c_str(), file_);
+            std::fputs("\n", file_);
+            std::fflush(file_);
+        }
+    }
+
+private:
+    FILE *file_ = nullptr;
+    bool  verbose_;
+};
+
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -26,6 +64,16 @@ int main(int argc, char **argv)
     if (opts.listDevices)
     {
         xpupeak::setVerbose(opts.verbose);
+        const bool sidecar = opts.enableOutput && opts.verbose;   // no diagnostics, no file
+        ListingLog log(sidecar ? RunLog::sidecarPathFor(opts.outputFile) : "",
+                       opts.verbose);
+        if (sidecar && !log.opened())
+        {
+            std::cerr << programName() << ": cannot write "
+                      << RunLog::sidecarPathFor(opts.outputFile) << "\n";
+            return 1;
+        }
+        xpupeak::setLogSink(&log);
         configureBackends(opts);
         for (Backend b : opts.requestedButNotBuilt())
             std::cout << programName() << ": the " << backendInfo(b).name
@@ -34,6 +82,18 @@ int main(int argc, char **argv)
             enumerateBackends([&](Backend b) { return opts.backendEnabled(b); });
         const InventoryHardware hw = linkInventory(invs);
         printInventory(invs, std::cout, &hw);
+        xpupeak::setLogSink(nullptr);
+        // -o: the same listing as JSON, the document the app's catalog reads.
+        if (opts.enableOutput)
+        {
+            std::ofstream f(opts.outputFile);
+            f << inventoryToJson(invs, &hw) << "\n";
+            if (!f)
+            {
+                std::cerr << programName() << ": cannot write " << opts.outputFile << "\n";
+                return 1;
+            }
+        }
         return 0;
     }
 

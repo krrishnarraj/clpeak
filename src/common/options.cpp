@@ -315,7 +315,9 @@ static std::string helpText()
   helpLine(s, "--describe", "explain what each test and each reading measures");
   helpLine(s, "--list-devices", "list the system, each processor and the devices that\n"
                                 "reach it -- the names --devices takes -- then exit;\n"
-                                "with --verbose, each one's detail");
+                                "with --verbose, each one's detail; with -o, also\n"
+                                "saved as JSON; with --verbose, its diagnostics\n"
+                                "go to <file>.log too");
   helpLine(s, "-o, --output file", "save results to a JSON file");
   helpLine(s, "--resume file", "continue a run that was saved to this file and ended\n"
                                "part-way or was cancelled: only what it had not\n"

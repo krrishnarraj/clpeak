@@ -402,6 +402,8 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
   tokenWidth += 3;
   const size_t right = std::max(tokenWidth + lineWidth, nameWidth) + 3;
   const std::string under(1 + idWidth, ' ');
+  // Devices one step in from their processor's facts, so the two read apart.
+  const std::string deviceIndent = under + "  ";
 
   if (hw)
   {
@@ -428,7 +430,7 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
     for (const Listed *l : g.devices)
     {
       const std::string &driver = l->device.software.driver;
-      os << trimmed(under + padded(l->token, tokenWidth) + padded(l->line, right - tokenWidth) +
+      os << trimmed(deviceIndent + padded(l->token, tokenWidth) + padded(l->line, right - tokenWidth) +
                     (driver.empty() ? "" : "driver " + driver))
          << "\n";
       if (!verbose)
@@ -443,7 +445,7 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
       for (const xpupeak::DeviceRow &r : rows)
         labelWidth = std::max(labelWidth, columns(r.label));
       for (const xpupeak::DeviceRow &r : rows)
-        os << under << std::string(tokenWidth, ' ') << padded(r.label, labelWidth) << " : "
+        os << deviceIndent << std::string(tokenWidth, ' ') << padded(r.label, labelWidth) << " : "
            << r.value << "\n";
     }
   }
