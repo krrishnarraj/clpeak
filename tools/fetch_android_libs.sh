@@ -63,7 +63,7 @@
 # saver_output_dir, neither of which XpuPeak sets, so the Maven package's
 # lack of both costs nothing.  (2.2.0's Android compiler plugin was linked
 # against them, and Android's linker refuses a library one of whose
-# DT_NEEDED entries it cannot find; 2.3.0's links no QNN library.)
+# DT_NEEDED entries it cannot find; 2.3.0's and 2.4.1's link no QNN library.)
 # Each Hexagon generation's Skel/Stub pair goes into that generation's
 # module (qualcomm_runtime_vNN) and the rest into qualcomm_runtime, which
 # every Snapdragon on the whitelist gets.

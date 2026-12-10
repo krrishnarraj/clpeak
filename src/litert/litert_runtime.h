@@ -50,7 +50,7 @@
 // not here: those `Lrt*` builders are client-side source in LiteRT's C++
 // SDK, not exports of libLiteRt.  What the runtime actually receives is an
 // opaque payload -- a TOML string under an identifier such as "gpu_options"
-// or "xnnpack" -- and litert_session.cpp writes those strings directly.
+// or "cpu_options" -- and litert_session.cpp writes those strings directly.
 #define XPUPEAK_LITERT_REQUIRED(X)                                    \
   X(LiteRtCreateEnvironment)                                          \
   X(LiteRtDestroyEnvironment)                                         \
@@ -88,11 +88,13 @@
 // ai-edge-litert 2.2.0 does not export it (the macOS and Android libraries
 // do); litertStatusText() falls back to the numeric code.
 // LiteRtCompiledModelIsNonCpuFullyAccelerated is ABI 1.1.0's (LiteRT
-// 2.3.0), and its presence is how the runtime's ABI is told
-// (LitertRuntime::abi11).
+// 2.3.0), and its presence is how an older runtime's ABI is told
+// (LitertRuntime::abi11); LiteRtGetRuntimeAbiVersion (LiteRT 2.4) reports
+// it outright.
 #define XPUPEAK_LITERT_OPTIONAL(X)                                    \
   X(LiteRtGetStatusString)                                            \
   X(LiteRtCompiledModelIsNonCpuFullyAccelerated)                      \
+  X(LiteRtGetRuntimeAbiVersion)                                       \
   X(LiteRtCreateSinkLogger)                                           \
   X(LiteRtDestroyLogger)                                              \
   X(LiteRtSetDefaultLogger)                                           \
@@ -129,11 +131,12 @@ struct LitertRuntime
   std::string path;        // the file that loaded (resolved when known)
   std::string libraryDir;  // its directory; where accelerator libraries live
   // The loaded library's ABI, which may be older than the headers'
-  // (LITERT_RUNTIME_ABI_VERSION): `--litert-lib` takes any wheel.  LiteRT has
-  // no call that reports its own version, so it is read from what the
-  // library exports -- 1.1.0 (LiteRT 2.3.0) added
+  // (LITERT_RUNTIME_ABI_VERSION): `--litert-lib` takes any wheel.  A library
+  // that exports LiteRtGetRuntimeAbiVersion (LiteRT 2.4) says; an older one
+  // is told by what it exports -- 1.1.0 (LiteRT 2.3.0) added
   // LiteRtCompiledModelIsNonCpuFullyAccelerated, and a library without it is
-  // 1.0.0 or older.  The GPU faults 2.3.0 fixed stay fenced on the rest.
+  // 1.0.0 or older.  abi11 is that entry point's presence, so it holds for
+  // every later ABI too; the GPU faults 2.3.0 fixed stay fenced on the rest.
   std::string abiVersion;
   bool abi11 = false;
 };

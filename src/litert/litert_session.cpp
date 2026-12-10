@@ -703,8 +703,14 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
       threads = (int)std::thread::hardware_concurrency();
     if (threads <= 0)
       threads = 1;
-    if (!addOpaque(rt, s->options_, "xnnpack", "num_threads = " + std::to_string(threads) + "\n", optErr))
-      return fail(optErr, kLiteRtStatusErrorInvalidArgument);
+    // Under both identifiers the CPU accelerator has read: "xnnpack" up to
+    // LiteRT 2.3, "cpu_options" from 2.4.  A runtime ignores the one it does
+    // not know, and without the one it does XNNPACK runs one thread -- 2.4.1
+    // read a seventh of 2.3.0's rates on an M1 Pro.
+    const std::string payload = "num_threads = " + std::to_string(threads) + "\n";
+    for (const char *identifier : {"cpu_options", "xnnpack"})
+      if (!addOpaque(rt, s->options_, identifier, payload, optErr))
+        return fail(optErr, kLiteRtStatusErrorInvalidArgument);
   }
   if (dev.accel == LitertAccel::Gpu)
   {

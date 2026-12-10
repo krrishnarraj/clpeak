@@ -89,11 +89,11 @@ and the device detail, an NPU's `SoC model` where Android gives one.
 - **Never `dlclose` the runtime**, nor a file that failed to be one
   (`include/common/dynlib.h`).
 - **The ABI a run reports is the library's, not the headers'.**
-  `litertRuntime()` reads it from the exports: a library with
+  `litertRuntime()` asks `LiteRtGetRuntimeAbiVersion` (LiteRT 2.4 on); an
+  older library is read from its exports: one with
   `LiteRtCompiledModelIsNonCpuFullyAccelerated` is ABI 1.1.0 (LiteRT 2.3.0),
-  `LitertRuntime::abi11`, and one without is 1.0.0.  The fences for faults
-  2.3.0 fixed key on it (`NOTES.md`).  A later ABI needs its own new entry
-  point added to the probe.
+  and one without is 1.0.0.  `LitertRuntime::abi11` is that entry point's
+  presence, and the fences for faults 2.3.0 fixed key on it (`NOTES.md`).
 - **One LiteRT per process**, the ONNX backend's rule for the same reasons
   (`src/onnx/AGENTS.md` § The runtime is dlopen'd): the first library that
   loads is kept, and a later choice waits for the next start
@@ -108,8 +108,11 @@ and the device detail, an NPU's `SoC model` where Android gives one.
 - **Options are TOML payloads, not linked helpers.**  The `Lrt*Options`
   builders in `litert/c/options/*.h` are client-side SDK sources, not
   exports of libLiteRt, so `litert_session.cpp` writes the opaque payloads
-  itself (`addOpaque()`: `"xnnpack"`, `"gpu_options"`, a vendor's
-  identifier, `"runtime_options_string"`).  The vendored option headers are
+  itself (`addOpaque()`: `"cpu_options"` and the pre-2.4 `"xnnpack"`,
+  `"gpu_options"`, a vendor's identifier, `"runtime_options_string"`).  An
+  identifier the runtime does not know is ignored, not refused: a rename
+  upstream shows as a setting that silently stops applying, so a bump
+  diffs each one against `litert/c/options/*.cc` at the new tag.  The vendored option headers are
   kept for their enums.  An NPU session asks its dispatch library's vendor
   for peak clocks, as the ONNX backend asks QNN for burst.
 - **One environment per accelerator**, created with only its own

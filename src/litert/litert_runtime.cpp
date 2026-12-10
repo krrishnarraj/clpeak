@@ -99,6 +99,10 @@ static void loadRuntime()
   cur.libraryDir = dirOf(cur.path);
   cur.abi11 = cur.api.LiteRtCompiledModelIsNonCpuFullyAccelerated != nullptr;
   cur.abiVersion = cur.abi11 ? "1.1.0" : "1.0.0";
+  const char *reported = nullptr;
+  if (cur.api.LiteRtGetRuntimeAbiVersion &&
+      cur.api.LiteRtGetRuntimeAbiVersion(&reported) == kLiteRtStatusOk && reported && *reported)
+    cur.abiVersion = reported;
 
   // Deliberately never dlclosed: see the header.  The library is fixed from
   // here on.

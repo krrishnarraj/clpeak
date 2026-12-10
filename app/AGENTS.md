@@ -74,7 +74,7 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   Snapdragon to its generation's group under both "QTI" and "Qualcomm"
   (Play cannot tell them apart), each MediaTek under "Mediatek".  A
   chipset with no published generation stays out until one is published
-  (SM8735, SM7750 and SM7635 at LiteRT 2.3.0) -- the wrong Skel loads
+  (SM8735, SM7750 and SM7635 at LiteRT 2.4.1) -- the wrong Skel loads
   nothing.  A new generation needs a module directory and
   a group of its own; `fetch_android_libs.sh` stops on a Skel with no
   module.  bundletool refuses a bundle whose modules carry native

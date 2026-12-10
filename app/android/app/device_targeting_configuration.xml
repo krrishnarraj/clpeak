@@ -10,7 +10,7 @@
   Qualcomm: one group per Hexagon generation, which picks the Skel/Stub
   module (qualcomm_runtime_vNN) beside the shared qualcomm_runtime.  The
   generations are LiteRT's own (litert/vendors/qualcomm/supported_soc.csv,
-  v2.3.0): every row at v68 or later, less automotive (SA*) parts; v65/v66
+  v2.4.1): every row at v68 or later, less automotive (SA*) parts; v65/v66
   rows have no HTP.  SC8380XP and SC8480XP are Snapdragon X Elite and X2
   Elite, in the Snapdragon Googlebooks (Android laptops).  Each chipset is listed under both
   manufacturer names, as LiteRT's AI Pack export does: Play cannot tell

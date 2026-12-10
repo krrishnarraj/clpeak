@@ -63,7 +63,7 @@
              that does not name them here.  Every one is optional: a phone
              without it loads nothing by that name, as before.  LiteRT's own
              list is in its litert-api AAR, which the build leaves out
-             (build.gradle.kts), so it is repeated here, as of 2.3.0. -->
+             (build.gradle.kts), so it is repeated here, as of 2.4.1. -->
         <!-- OpenCL: XpuPeak's OpenCL stub and LiteRT's GPU accelerator, which
              also opens a Pixel's and a car's own names for it. -->
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
