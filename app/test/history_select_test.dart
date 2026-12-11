@@ -84,10 +84,6 @@ const _desktopName = 'Threadripper workstation';
 Finder _row(String name) => find.descendant(
     of: find.byKey(const ValueKey('history-list')), matching: find.text(name));
 
-/// A pick in the bar: its run's name and day.
-Finder _pick(String text) => find.byWidgetPredicate(
-    (w) => w is Semantics && w.properties.label == text);
-
 Future<void> _settle(WidgetTester tester, Finder until) async {
   for (var i = 0; i < 60 && until.evaluate().isEmpty; i++) {
     await tester.runAsync(
