@@ -654,7 +654,7 @@ struct Group
     std::string   deviceId;                // with a known vendor: a model id
     int           integrated = -1;
     std::map<std::string, std::set<std::string>> universal;
-    std::map<std::string, int> backends;   // devices per backend
+    std::map<std::string, int> backends;   // devices per backend, per API under it
 };
 
 class Linker
@@ -757,7 +757,11 @@ std::map<size_t, Group> Linker::groups()
             auto t = n.d->evidence.tokens.find(k);
             if (t != n.d->evidence.tokens.end()) g.universal[k].insert(t->second);
         }
-        g.backends[n.d->backend]++;
+        // A backend listing a GPU once per API under it (WebGPU over D3D12
+        // and Vulkan, oneAPI over Level Zero and OpenCL) shows one GPU, not
+        // two: what it lists is counted per API.
+        g.backends[n.d->nativeApi.empty() ? n.d->backend
+                                          : n.d->backend + " over " + n.d->nativeApi]++;
     }
     return out;
 }
@@ -1268,7 +1272,8 @@ void linkHardware(RunDocument &doc, LinkHost how)
     std::vector<LinkDevice> devices;
     devices.reserve(doc.devices.size());
     for (const DeviceResult &d : doc.devices)
-        devices.push_back({d.backend, d.deviceIndex, d.name, d.type, d.evidence, d.facts});
+        devices.push_back({d.backend, d.software.nativeApi, d.deviceIndex, d.name, d.type,
+                           d.evidence, d.facts});
 
     HostCpu host;
     if (how == LinkHost::Probe)

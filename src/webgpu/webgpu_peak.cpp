@@ -76,15 +76,27 @@ struct InstanceHolder
 
     // Probe adapters via standard requestAdapter: high-performance GPU,
     // low-power GPU, and fallback (CPU), deduplicating identical adapters.
+    // Then the same GPUs over each API an implementation may run them on, so
+    // a GPU it can reach two ways is listed twice: Dawn on Windows answers
+    // the plain probes with D3D12 only, and its Vulkan adapter of the same
+    // GPU compiles the same WGSL through another driver -- on an Adreno
+    // X1-45, D3D12 read fp16 at the fp32 rate.  The plain probes' adapters
+    // come first, so a device's index stays where it was.  An implementation
+    // without that API, or a GPU it does not expose there, answers nothing.
     struct Probe
     {
       WGPUPowerPreference power;
       WGPUBool fallback;
+      WGPUBackendType backend;
     };
     const Probe probes[] = {
-      {WGPUPowerPreference_HighPerformance, WGPU_FALSE},
-      {WGPUPowerPreference_LowPower, WGPU_FALSE},
-      {WGPUPowerPreference_Undefined, WGPU_TRUE},
+      {WGPUPowerPreference_HighPerformance, WGPU_FALSE, WGPUBackendType_Undefined},
+      {WGPUPowerPreference_LowPower, WGPU_FALSE, WGPUBackendType_Undefined},
+      {WGPUPowerPreference_Undefined, WGPU_TRUE, WGPUBackendType_Undefined},
+      {WGPUPowerPreference_HighPerformance, WGPU_FALSE, WGPUBackendType_D3D12},
+      {WGPUPowerPreference_LowPower, WGPU_FALSE, WGPUBackendType_D3D12},
+      {WGPUPowerPreference_HighPerformance, WGPU_FALSE, WGPUBackendType_Vulkan},
+      {WGPUPowerPreference_LowPower, WGPU_FALSE, WGPUBackendType_Vulkan},
     };
 
     struct AdapterKey
@@ -108,6 +120,7 @@ struct InstanceHolder
       WGPURequestAdapterOptions opts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
       opts.powerPreference = p.power;
       opts.forceFallbackAdapter = p.fallback;
+      opts.backendType = p.backend;
 
       struct ReqState
       {

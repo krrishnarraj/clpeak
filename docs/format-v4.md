@@ -460,7 +460,11 @@ rules and no others:
   else links merge when the run shows only one: no backend lists two of that
   kind and vendor, and nothing says two of them are different devices — two
   vendors, two PCI device ids, one integrated and one not, two different
-  LUIDs, PCI bus addresses or registry IDs, or one backend listing both.
+  LUIDs, PCI bus addresses or registry IDs, or one backend listing both
+  over one API. A backend that lists a GPU once per API under it (WebGPU's
+  D3D12 and Vulkan adapters, oneAPI's Level Zero and OpenCL devices: their
+  `software.native_api`) lists it once per API, which says nothing of how
+  many GPUs there are.
   LiteRT's WebGPU accelerator names no adapter but logs the vendor of the
   one it selected (`facts.vendor_name`), so it joins that vendor's one GPU
   this way. A GPU whose vendor is unknown and that nothing identifies — the
