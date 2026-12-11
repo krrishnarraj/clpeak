@@ -242,6 +242,12 @@ class _ResultsBodyState extends State<ResultsBody> {
     final catalog = _catalog;
     if (catalog == null) _loadCatalog();
     final measures = RunMeasures.of(doc);
+    // Only the processors something ran on: the file lists every
+    // processor of the machine, run or not.
+    final ran = [
+      for (final g in measures.groups)
+        if (g.devices.isNotEmpty) g,
+    ];
     final unlinked = doc.processors.isEmpty;
     final gap = wide ? 30.0 : 26.0;
     return [
@@ -252,10 +258,10 @@ class _ResultsBodyState extends State<ResultsBody> {
               "backend's view of one is listed on its own."),
           padBottom: 14,
         ),
-      if (catalog != null && measures.groups.isNotEmpty)
+      if (catalog != null && ran.isNotEmpty)
         _WidgetRow(FlagshipGrid(
           cards: [
-            for (final group in measures.groups)
+            for (final group in ran)
               (
                 group: group,
                 facts: flagshipFacts(doc, group),

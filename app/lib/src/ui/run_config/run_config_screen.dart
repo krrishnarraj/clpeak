@@ -275,6 +275,19 @@ class _GroupCard extends StatelessWidget {
       label: group.label,
       title: group.name,
       compact: compact,
+      // The processor as a whole: all its devices on, or all off.
+      trailing: group.devices.length > 1
+          ? _AllCheck(
+              hue: h,
+              value: group.devices.every(
+                  (d) => config.isDeviceSelected(d.backend.name, d.ref)),
+              onChanged: (on) => service.updateConfig((c) {
+                for (final d in group.devices) {
+                  c.toggleDevice(d.backend.name, d.ref, on);
+                }
+              }),
+            )
+          : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -294,6 +307,46 @@ class _GroupCard extends StatelessWidget {
                   (c) => c.toggleDevice(d.backend.name, d.ref, on)),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The check box in a processor card's head: all its devices at once.
+class _AllCheck extends StatelessWidget {
+  const _AllCheck(
+      {required this.hue, required this.value, required this.onChanged});
+
+  final KindHue hue;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    return CTap(
+      onTap: () => onChanged(!value),
+      button: false,
+      checked: value,
+      builder: (context, hovered, pressed) => SizedBox.square(
+        dimension: 44,
+        child: Center(
+          child: Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: value
+                  ? t.ink
+                  : (hovered || pressed ? hue.rule : Colors.transparent),
+              border: Border.all(color: value ? t.ink : hue.tintSub, width: 2),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: value
+                ? CGlyph(CGlyphs.check, size: 16, color: t.inkOn, stroke: 3)
+                : null,
+          ),
+        ),
       ),
     );
   }

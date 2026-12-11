@@ -616,7 +616,11 @@ class CKindCard extends StatelessWidget {
     this.title,
     required this.child,
     this.compact = false,
+    this.trailing,
   });
+
+  /// A control at the head's right edge (the custom run's check box).
+  final Widget? trailing;
 
   /// `cpu`, `gpu`, `npu`, …: picks the hue ([CP.kind]).
   final String kind;
@@ -652,7 +656,11 @@ class CKindCard extends StatelessWidget {
               padding: compact
                   ? const EdgeInsets.fromLTRB(20, 17, 20, 4)
                   : const EdgeInsets.fromLTRB(24, 22, 24, 8),
-              child: Column(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -675,6 +683,10 @@ class CKindCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                ],
+                    ),
+                  ),
+                  ?trailing,
                 ],
               ),
             ),
