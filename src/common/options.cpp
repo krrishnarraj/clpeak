@@ -185,7 +185,7 @@ static const TestFlag testFlags[] = {
     {Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
     {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
     {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
-    {Benchmark::SmtScaling, "fp32 FMA at one thread per core vs every SMT thread"},
+    {Benchmark::SmtScaling, "a latency-bound fp32 FMA chain at one thread per core vs every SMT thread"},
 
     {Benchmark::CryptoAes, "AES-128 (AES-NI / VAES / ARM AES)"},
     {Benchmark::CryptoSha256, "SHA-256 (SHA-NI / ARM SHA2)"},

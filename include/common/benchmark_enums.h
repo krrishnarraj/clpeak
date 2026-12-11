@@ -82,7 +82,7 @@ enum class Benchmark : unsigned int {
     Attention,          // scaled-dot-product attention through the vendor library (MPSGraph)
     Conv,               // 2-D convolution peak through a graph runtime (ONNX / Core ML)
     NumericError,       // accuracy cost of each dtype vs an fp32 reference (ONNX / Core ML)
-    SmtScaling,         // CPU fp32 FMA at 1 thread/core vs all SMT threads (GFLOPS)
+    SmtScaling,         // CPU latency-bound fp32 FMA chain at 1 thread/core vs all SMT threads
 
     // ---- Crypto (CPU fixed-function) ----------------------------------------
     CryptoAes,          // AES-128 encrypt throughput (AES-NI / VAES-512 / ARM FEAT_AES)
