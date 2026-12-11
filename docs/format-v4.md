@@ -458,7 +458,7 @@ rules and no others:
   SoC and names no one unit: an `accelerator` of its own, on the SoC.
 - **Sole.** The views of one vendor's GPU (NPU, accelerator) that nothing
   else links merge when the run shows only one: no backend lists two of that
-  kind and vendor, and nothing says two of them are different devices — two
+  kind and vendor (two of its devices the rules above joined are one), and nothing says two of them are different devices — two
   vendors, two PCI device ids, one integrated and one not, two different
   LUIDs, PCI bus addresses or registry IDs, or one backend listing both
   over one API. A backend that lists a GPU once per API under it (WebGPU's

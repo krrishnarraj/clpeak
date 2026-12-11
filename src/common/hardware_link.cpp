@@ -914,9 +914,12 @@ void Linker::ruleSole()
         {
             const std::vector<size_t> &roots = bv.second;
             if (roots.size() < 2) continue;
+            // How many of these sets each backend is in: two of its devices
+            // the strong rules already joined (ONNX's DirectML and TensorRT
+            // providers on one GPU, by LUID) are one GPU, not two.
             std::map<std::string, int> perBackend;
             for (size_t r : roots)
-                for (const auto &b : gs[r].backends) perBackend[b.first] += b.second;
+                for (const auto &b : gs[r].backends) perBackend[b.first]++;
             std::string why;
             for (const auto &b : perBackend)
                 if (b.second > 1)
@@ -998,7 +1001,7 @@ void Linker::ruleWildcard()
     std::map<std::string, int> gpusPerBackend;
     for (const auto &kv : gs)
         if (!kv.second.host && kv.second.kind == ProcessorKind::Gpu)
-            for (const auto &b : kv.second.backends) gpusPerBackend[b.first] += b.second;
+            for (const auto &b : kv.second.backends) gpusPerBackend[b.first]++;
     std::string why;
     for (const auto &b : gpusPerBackend)
         if (b.second > 1) why = b.first + " lists " + std::to_string(b.second) + " GPUs";

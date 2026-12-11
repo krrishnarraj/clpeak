@@ -127,6 +127,7 @@ struct InstanceHolder
         std::atomic<bool> done{false};
         WGPURequestAdapterStatus status = WGPURequestAdapterStatus_Error;
         WGPUAdapter adapter = nullptr;
+        std::string message;
       };
       auto [req, ud] = wgpuMakeCallbackState<ReqState>();
 
@@ -134,11 +135,12 @@ struct InstanceHolder
       cb.mode = timedWaitAny ? WGPUCallbackMode_WaitAnyOnly
                              : WGPUCallbackMode_AllowProcessEvents;
       cb.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adp,
-                       WGPUStringView, void *ud1, void *)
+                       WGPUStringView message, void *ud1, void *)
       {
         auto s = wgpuTakeCallbackState<ReqState>(ud1);
         s->status = status;
         s->adapter = adp;
+        s->message = wgpuToStdString(message);
         s->done.store(true, std::memory_order_release);
       };
       cb.userdata1 = ud;
@@ -147,7 +149,17 @@ struct InstanceHolder
       bool waited = wgpuWaitOne(*rt, instance, timedWaitAny, f, &req->done);
       if (!waited || !req->done.load(std::memory_order_acquire) ||
           req->status != WGPURequestAdapterStatus_Success || !req->adapter)
+      {
+        // Said for the probes that name an API: whether the implementation
+        // has it, and what it says when it gives no adapter there.
+        if (p.backend != WGPUBackendType_Undefined)
+          XPUPEAK_VLOG("WebGPU: no %s adapter (%s power): %s\n",
+                       wgpuBackendTypeName(p.backend),
+                       p.power == WGPUPowerPreference_LowPower ? "low" : "high",
+                       !waited ? "no answer"
+                       : req->message.empty() ? "none offered" : req->message.c_str());
         continue;
+      }
 
       AdapterKey key = {};
       WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
