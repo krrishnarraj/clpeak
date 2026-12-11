@@ -177,6 +177,9 @@ SoftwareParts softwareParts(const DeviceResult &d)
         if (p.size() > suffix.size() && p.compare(p.size() - suffix.size(), suffix.size(), suffix) == 0)
             p.erase(p.size() - suffix.size());
         out.provider = p + " provider";
+        // A plugin provider's own version goes with its name: ONNX Runtime
+        // keeps it in `driver`, and a built-in provider has none.
+        if (d.backend == "ONNX" && !s.driver.empty()) out.provider += " " + s.driver;
     }
     out.accelerator = acceleratorTitle(s.accelerator);
 
@@ -223,6 +226,11 @@ std::string processorLine(const ProcessorInfo &p, const PackageInfo *package,
     if (package && !package->name.empty() && package->name != p.name)
         parts.push_back("in " + package->name);
     return joined(parts);
+}
+
+bool driverInLine(const DeviceResult &d)
+{
+    return d.backend == "ONNX" && !d.software.provider.empty();
 }
 
 std::string deviceLine(const DeviceResult &d, bool withIndex)
@@ -278,7 +286,7 @@ std::vector<DeviceRow> deviceRows(const DeviceResult &d, const ProcessorInfo *pr
     row("Implementation", s.implementation);
     row("Provider", s.provider);
     row("Accelerator", s.accelerator);
-    row("Driver", d.software.driver);
+    if (!driverInLine(d)) row("Driver", d.software.driver);
     for (const DeviceProp &p : d.properties) row(p.key, p.value, true);
     row("Linked by", d.link, true);
     return rows;

@@ -1122,7 +1122,7 @@ backend's name: these parts, each where it says something, joined by ` · `:
 | API | the backend's API -- `Vulkan`, `OpenCL`, `CUDA`, `HIP` (ROCm), `Metal`, `SYCL` (oneAPI), `WebGPU`; none for the CPU backend and the ML runtimes -- and `software.api_version` |
 | Platform | `platform`, for a backend with platforms |
 | Implementation | `software.implementation`, else an ML runtime's own name (`ONNX Runtime`, `Core ML`, `LiteRT`) where `software.version` is its; then `software.version` |
-| Provider | `software.provider`, its `ExecutionProvider` suffix dropped, and `provider` |
+| Provider | `software.provider`, its `ExecutionProvider` suffix dropped, and `provider`; for ONNX then `software.driver`, a plugin provider's own version (`QNN provider 2.8.0`) |
 | Accelerator | `software.accelerator`: `Neural Engine`, `NPU`, `GPU`, `CPU`, else as written |
 
 `software.native_api` follows what runs on it, as `on <API>`: the
@@ -1130,8 +1130,9 @@ implementation, else the accelerator, else the backend's API, which it then
 shows even without a version (`SYCL on Level Zero`). Its names are `Vulkan`,
 `Metal`, `Direct3D 12`, `Direct3D 11`, `OpenGL`, `OpenGL ES`, `OpenCL`, `Level
 Zero`, `CUDA`, `HIP`, `WebGPU` and `native CPU`, and any other word as
-written. A line never holds the name, the hardware, the driver or the
-extras. Devices of one backend on one processor whose lines read alike get
+written. A line never holds the name, the hardware, the driver -- but an
+ONNX Runtime plugin provider's version, which its Provider part holds -- or
+the extras. Devices of one backend on one processor whose lines read alike get
 `#<device_index>` as one more part (MoltenVK's twin of one GPU). A list with
 room adds the driver: the CLI listing as its last column.
 
@@ -1146,6 +1147,7 @@ room adds the driver: the CLI listing as its last column.
 | Metal | `Metal 4` | |
 | oneAPI | `SYCL on Level Zero` | `1.6.33578` |
 | ONNX | `ONNX Runtime 1.31.0 · CoreML provider` | |
+| ONNX, a plugin provider | `ONNX Runtime 1.30.1 · QNN provider 2.8.0` | |
 | Core ML | `Neural Engine` | |
 | LiteRT | `GPU on OpenCL` | |
 
@@ -1158,7 +1160,7 @@ shows these rows, each where known, in this order:
 | Processor | `processor` |
 | Name | `name`, where the title above the rows is not it: the processor's name, or with no processor the device's own |
 | API, Platform, Implementation, Provider, Accelerator | the parts of its line |
-| Driver | `software.driver` |
+| Driver | `software.driver`, where the line does not hold it |
 | *More from <backend>*, folded | each of `properties` |
 | *Linked by*, folded | `link` |
 

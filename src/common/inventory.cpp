@@ -429,7 +429,8 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
 
     for (const Listed *l : g.devices)
     {
-      const std::string &driver = l->device.software.driver;
+      const std::string driver =
+          xpupeak::driverInLine(l->device) ? std::string() : l->device.software.driver;
       os << trimmed(deviceIndent + padded(l->token, tokenWidth) + padded(l->line, right - tokenWidth) +
                     (driver.empty() ? "" : "driver " + driver))
          << "\n";

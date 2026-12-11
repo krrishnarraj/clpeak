@@ -42,12 +42,19 @@ std::string processorLine(const ProcessorInfo &p, const PackageInfo *package = n
 // A device's software path in one line, as a list shows it after its token
 // or its backend's name: API · Platform · Implementation · Provider ·
 // Accelerator -- "Vulkan 1.4.359 · KosmicKrisp on Metal", "OpenCL 3.0 ·
-// Portable Computing Language", "ONNX Runtime 1.31.0 · CoreML provider".
-// Never the name, the hardware, the driver or the extras.  Empty where the
+// Portable Computing Language", "ONNX Runtime 1.31.0 · CoreML provider",
+// "ONNX Runtime 1.30.1 · QNN provider 2.8.0" (a plugin's own version).
+// Never the name, the hardware, the driver (but a plugin provider's
+// version) or the extras.  Empty where the
 // backend has nothing to say beyond itself (the CPU backend).  `withIndex`
 // adds "#<device_index>", for a device that reads like another
 // (deviceLines()).
 std::string deviceLine(const DeviceResult &d, bool withIndex = false);
+
+// Whether a device's line already holds its driver: an ONNX Runtime plugin
+// provider's own version, which reads after the provider ("QNN provider
+// 2.8.0"), so no list or row repeats it as a driver.
+bool driverInLine(const DeviceResult &d);
 
 // Each device's line in a list of devices, "#<device_index>" added to those
 // of one backend on one processor whose lines read alike (MoltenVK's twin of
@@ -65,7 +72,7 @@ struct DeviceRow {
 
 // The rows of one device, each only when known, in order: Hardware,
 // Processor, Name, API, Platform, Implementation, Provider, Accelerator,
-// Driver, then the extras -- each property, and "Linked by".  Hardware is
+// Driver (where the line does not hold it), then the extras -- each property, and "Linked by".  Hardware is
 // the processor's units count and facts line where `processor` is given,
 // else the device's own facts (the CLI's run header, before anything is
 // linked).  Name is the device's name where it is not the title above the

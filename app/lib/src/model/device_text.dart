@@ -171,6 +171,11 @@ String _runtimeTitle(String backend) => switch (backend) {
       p = p.substring(0, p.length - suffix.length);
     }
     provider = '$p provider';
+    // A plugin provider's own version goes with its name: ONNX Runtime
+    // keeps it in `driver`, and a built-in provider has none.
+    if (d.backend == 'ONNX' && s.driver.isNotEmpty) {
+      provider = '$provider ${s.driver}';
+    }
   }
   var accelerator = _acceleratorTitle(s.accelerator);
 
@@ -232,7 +237,8 @@ String processorLine(ProcessorInfo p,
 
 /// A device's software path in one line, as a list shows it after its
 /// token or its backend's name: API · Platform · Implementation · Provider
-/// · Accelerator.  Never the name, the hardware, the driver or the extras;
+/// · Accelerator.  Never the name, the hardware, the driver (but a plugin
+/// provider's version: `QNN provider 2.8.0`) or the extras;
 /// empty where the backend has nothing to say beyond itself.  [withIndex]
 /// adds `#<device_index>`, for a device that reads like another
 /// ([deviceLines]).
@@ -247,6 +253,12 @@ String deviceLine(DeviceDescription d, {bool withIndex = false}) {
     if (withIndex) '#${d.index}',
   ]);
 }
+
+/// Whether a device's line already holds its driver: an ONNX Runtime plugin
+/// provider's own version, which reads after the provider (`QNN provider
+/// 2.8.0`), so no list or row repeats it as a driver.
+bool driverInLine(DeviceDescription d) =>
+    d.backend == 'ONNX' && d.software.provider.isNotEmpty;
 
 /// Each device's line in a list of devices, `#<device_index>` added to
 /// those of one backend on one processor whose lines read alike.
@@ -279,7 +291,7 @@ class DeviceRow {
 
 /// The rows of one device, each only when known, in order: Hardware,
 /// Processor, Name, API, Platform, Implementation, Provider, Accelerator,
-/// Driver, then the extras -- each property, and `Linked by`.  Hardware is
+/// Driver (where the line does not hold it), then the extras -- each property, and `Linked by`.  Hardware is
 /// the processor's units count and facts line where [processor] is given,
 /// else the device's own facts.  Name is the device's name where it is not
 /// the title above the rows: the processor's name, or with no processor the
@@ -312,7 +324,7 @@ List<DeviceRow> deviceRows(DeviceDescription d,
   row('Implementation', s.implementation);
   row('Provider', s.provider);
   row('Accelerator', s.accelerator);
-  row('Driver', d.software.driver);
+  if (!driverInLine(d)) row('Driver', d.software.driver);
   for (final p in d.properties) {
     row(p.key, p.value, extra: true);
   }
