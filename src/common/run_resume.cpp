@@ -260,6 +260,7 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
     opts.enableOutput = true;
     opts.resumeFile   = given.resumeFile;
     opts.skipCrashed  = given.skipCrashed;
+    opts.inProcess    = given.inProcess;
     if (opts.skipCrashed && plan.cancelled)
     {
         error = std::string(programName()) + ": " + plan.outputFile +
@@ -267,12 +268,20 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
         return false;
     }
 
-    for (const std::string &name : plan.progress.backendsDone)
+    opts.resume = resumeSkipFrom(plan.progress);
+    out = std::move(opts);
+    return true;
+}
+
+ResumeSkip resumeSkipFrom(const RunProgress &progress)
+{
+    ResumeSkip skip;
+    for (const std::string &name : progress.backendsDone)
     {
         Backend b;
-        if (backendFromName(name, b)) opts.resume.backendsDone.set(static_cast<size_t>(b));
+        if (backendFromName(name, b)) skip.backendsDone.set(static_cast<size_t>(b));
     }
-    for (const RunProgress::Device &d : plan.progress.devices)
+    for (const RunProgress::Device &d : progress.devices)
     {
         Backend b;
         if (!backendFromName(d.backend, b) || d.deviceIndex < 0) continue;
@@ -281,7 +290,7 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
         sel.index   = d.deviceIndex;
         if (d.done)
         {
-            opts.resume.devicesDone.push_back(sel);
+            skip.devicesDone.push_back(sel);
             continue;
         }
         std::bitset<static_cast<size_t>(Benchmark::COUNT)> done;
@@ -290,11 +299,9 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
             Benchmark bench;
             if (benchmarkFromFlag(flag, bench)) done.set(static_cast<size_t>(bench));
         }
-        if (done.any()) opts.resume.benchmarksDone.emplace_back(sel, done);
+        if (done.any()) skip.benchmarksDone.emplace_back(sel, done);
     }
-
-    out = std::move(opts);
-    return true;
+    return skip;
 }
 
 void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc,

@@ -39,6 +39,10 @@ struct RunHost
     // "Resuming" line and its --compare baseline.  False ends the run
     // there, unstarted, having said why.
     std::function<bool(const ResumePlan *resumed)> ready;
+    // Optional: an event a backend's `run` worker sent of its host's own
+    // (an `E` frame, include/common/run_workers.h), in the order it sent it
+    // -- the app's, whose worker's logger is its event logger.
+    std::function<void(std::string &event)> relayEvent;
 };
 
 // The run `opts` asks for, from --resume to the save: the run's own options
@@ -46,8 +50,9 @@ struct RunHost
 // (configureBackends()), `--devices` processor ids resolved, the document's
 // meta stamped, its RunLog, checkpoint and sidecar, every enabled backend in
 // registry order with the machine held awake (keep_awake.h) and paused while
-// too hot (thermal.h), then the devices linked to their processors and,
-// with -o, the document saved.  A cancellation (xpupeak::requestCancel())
+// too hot (thermal.h) -- each in a `run` worker of its own when a worker
+// launcher is set (include/common/run_workers.h), else here -- then the
+// devices linked to their processors and, with -o, the document saved.  A cancellation (xpupeak::requestCancel())
 // skips the backends left and marks the document `cancelled`, whose
 // checkpoint then stays for --resume.
 //
@@ -57,12 +62,26 @@ struct RunHost
 std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc,
                                  char **argv, RunDocument &doc);
 
+// Backend `b` run in this process: its Peak, reporting through the host's
+// logger (`mirror`: --verbose with -o, as makeLogger takes it), runAll(),
+// then `finished` given the logger's document while the backend still lives,
+// and this process's Core ML compile cache purged.  runBenchmarks() runs each
+// backend so when no worker launcher is set, and a `run` worker its one
+// (include/common/run_workers.h).  runAll()'s status.
+int runBackendHere(const RunHost &host, Backend b, const CliOptions &opts, bool mirror,
+                   const std::function<void(const RunDocument &)> &finished);
+
 // Every backend's runtime options (BackendEntry::configure), before anything
 // enumerates: enumerating is what loads a runtime.
 void configureBackends(const CliOptions &opts);
 
 // The inventory of every backend `on` says, in registry order, each
 // enumerated with vendor stderr muted (a listing's table is on stdout).
-std::vector<BackendInventory> enumerateBackends(const std::function<bool(Backend)> &on);
+// With a worker launcher set, each in a `list` worker of its own
+// (include/common/run_workers.h), which parses `args` -- the run's options
+// as its argv gave them, less the program's name -- for the runtimes'
+// options and --verbose; without one, here, after configureBackends().
+std::vector<BackendInventory> enumerateBackends(const std::function<bool(Backend)> &on,
+                                                const std::vector<std::string> &args);
 
 #endif // XPUPEAK_RUN_HOST_H

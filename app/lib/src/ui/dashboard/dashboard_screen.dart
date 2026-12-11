@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../model/catalog.dart';
 import '../../model/device_text.dart';
 import '../../model/run_config.dart';
 import '../../services/benchmark_service.dart';
@@ -14,8 +15,9 @@ import '../run_config/run_config_screen.dart';
 import 'processor_groups.dart';
 
 /// The Benchmark tab while no run is in flight: a run the app died in, to
-/// be continued; the full run and the way to a custom one; and this
-/// system's processors, each with the devices that reach it.
+/// be continued; the full run and the way to a custom one; this system's
+/// processors, each with the devices that reach it; and the backends that
+/// reach none, each with why.
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
 
@@ -24,6 +26,10 @@ class DashboardScreen extends StatelessWidget {
     final service = context.watch<BenchmarkService>();
     final catalog = service.catalog;
     final usable = catalog.usable;
+    final unusable = [
+      for (final b in catalog.backends)
+        if (!usable.contains(b)) b,
+    ];
     final devices = usable.fold<int>(0, (n, b) => n + b.deviceCount);
     final wide = cIsWide(context);
     final side = wide ? 34.0 : 16.0;
@@ -39,19 +45,21 @@ class DashboardScreen extends StatelessWidget {
           detail: 'Probing backends. The app is usable meanwhile.',
         )
       else if (service.catalogError case final error?)
-        // The scan itself failed (the engine crashed, the library would not
-        // load): say why, since "no devices" would blame the hardware.
+        // The scan itself failed (the library would not load, its catalog
+        // would not parse): say why, since "no devices" would blame the
+        // hardware.
         _Waiting(
           title: "Couldn't detect devices",
           detail: '${error.endsWith('.') ? error : '$error.'} '
               'History still works.',
         )
-      else if (usable.isEmpty)
+      else if (usable.isEmpty) ...[
         const _Waiting(
           title: 'No compute devices found',
           detail: 'No backend could enumerate a device on this system.',
-        )
-      else ...[
+        ),
+        if (unusable.isNotEmpty) _Unavailable(backends: unusable),
+      ] else ...[
         _Labelled(
           label: 'Run benchmark',
           child: _RunLauncher(service: service, deviceCount: devices),
@@ -66,6 +74,7 @@ class DashboardScreen extends StatelessWidget {
               _ProcessorCard(group: group, compact: !wide),
           ]),
         ),
+        if (unusable.isNotEmpty) _Unavailable(backends: unusable),
       ],
     ];
 
@@ -163,6 +172,57 @@ class _Waiting extends StatelessWidget {
           const SizedBox(height: 4),
           Text(detail, style: t.prose, textAlign: TextAlign.center),
         ],
+      ),
+    );
+  }
+}
+
+/// The backends in this build that reach no device here, one line each with
+/// why: a runtime not installed, no device, a scan that crashed ("the device
+/// scan crashed (signal 6, SIGABRT)").  Quiet, under what can run: it
+/// explains an absence and offers nothing to do.
+class _Unavailable extends StatelessWidget {
+  const _Unavailable({required this.backends});
+
+  final List<CatalogBackend> backends;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    final wide = cIsWide(context);
+    final line = t.caption.copyWith(fontSize: wide ? 13 : 12.5);
+    final name = line.copyWith(color: t.ink, fontWeight: FontWeight.w700);
+
+    Widget row(CatalogBackend b, {required bool rule}) => CRow(
+          rule: rule,
+          padding: wide
+              ? const EdgeInsets.fromLTRB(20, 11, 20, 11)
+              : const EdgeInsets.fromLTRB(18, 10, 18, 10),
+          child: Text.rich(
+            TextSpan(children: [
+              TextSpan(text: backendTitle(b.name), style: name),
+              // An available backend that listed nothing gives no reason
+              // of its own.
+              TextSpan(
+                  text: ' — '
+                      '${b.reason.isNotEmpty ? b.reason : 'no devices found'}'),
+            ]),
+            style: line,
+          ),
+        );
+
+    return _Labelled(
+      label: 'Not available',
+      trailing: '${backends.length} '
+          '${backends.length == 1 ? 'backend' : 'backends'}',
+      child: CPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < backends.length; i++)
+              row(backends[i], rule: i < backends.length - 1),
+          ],
+        ),
       ),
     );
   }

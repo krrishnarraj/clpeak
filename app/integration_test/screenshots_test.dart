@@ -54,6 +54,10 @@ class _StubBindings implements XpuPeakBindings {
 
   final Map<String, dynamic> _catalog;
 
+  // The desktop app's: each backend in a worker process.
+  @override
+  bool runsInWorkers() => true;
+
   @override
   XpuPeakLaunch get launch => (_, _, _, _) => 0;
 

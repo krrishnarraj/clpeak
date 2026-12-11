@@ -25,6 +25,9 @@ import 'package:xpupeak/src/ui/history/history_screen.dart';
 
 class _StubBindings implements XpuPeakBindings {
   @override
+  bool runsInWorkers() => false;
+
+  @override
   XpuPeakLaunch get launch => (_, _, _, _) => 0;
 
   @override

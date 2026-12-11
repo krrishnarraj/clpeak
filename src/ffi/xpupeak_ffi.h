@@ -4,9 +4,16 @@
 // ── XpuPeak C ABI ────────────────────────────────────────────────────────────
 //
 // The single native bridge for every XpuPeak GUI (Flutter desktop, Android,
-// iOS — all consume this via Dart FFI).  Exposes device enumeration, a
-// blocking benchmark launch with a streaming event callback, cooperative
-// cancellation, and saved-result loading.
+// iOS — all consume this via Dart FFI, in the app's own process).  Exposes
+// device enumeration, a blocking benchmark launch with a streaming event
+// callback, cooperative cancellation, and the runtime setup.
+//
+// On desktop the app's process only supervises: each backend's device scan
+// and each backend's run happen in a worker process of their own
+// (xpupeak_runs_in_workers, xpupeak_engine_main), so a vendor runtime never
+// loads beside the GUI toolkit and its GL driver, nor beside another
+// backend's runtime, and a native crash costs one backend instead of the
+// app.  On Android and iOS everything runs in the app's process.
 //
 // String ownership: functions returning `char *` return a malloc'd UTF-8
 // string the caller must release with xpupeak_free_string().  `const char *`
@@ -34,9 +41,23 @@ XPUPEAK_FFI_EXPORT const char *xpupeak_version(void);
 //    system?, packages?, processors?}
 // `flag` is the backend's command-line name; `--devices <flag>:<index>`
 // names a device, and a run's argv narrows to exactly the devices listed.
-// `reason` says why an unavailable backend is unavailable; `warnings` what
-// the listing says of an available one in any case.
+// `reason` says why an unavailable backend is unavailable -- with workers,
+// also a scan that ended without its listing: "the device scan crashed
+// (signal 6, SIGABRT)"; `warnings` what the listing says of an available
+// one in any case.
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_backend_catalog_json(void);
+
+// 1 when this library runs each backend's scan and run in a worker process
+// -- desktop, with the worker host `xpupeak-engine` found beside the library
+// (its directory or its parent; an Apple framework's directory, or the
+// app's Contents/MacOS) or beside the executable -- else 0: Android and
+// iOS, and a desktop build without the host, which says so once on the log
+// and runs every backend in this process.  With workers each one loads the
+// runtime setup afresh, so a change applies from the next catalog or launch
+// and no status ever has a `pendingRuntime`; without them the setup is fixed
+// for the process by the first runtime that loads.  Cheap after its first
+// call, which looks for the host.
+XPUPEAK_FFI_EXPORT int xpupeak_runs_in_workers(void);
 
 XPUPEAK_FFI_EXPORT void xpupeak_free_string(char *s);
 
@@ -49,8 +70,10 @@ XPUPEAK_FFI_EXPORT void xpupeak_free_string(char *s);
 // catalog is asked for.
 //
 // The library and the Windows ML catalog (xpupeak_set_onnx_winml) are one
-// runtime setup, fixed for the process by the first runtime that loads
-// (src/onnx/onnx_runtime.h).  Until one has, a choice takes effect on the
+// runtime setup.  With workers (xpupeak_runs_in_workers) every scan and run
+// loads it afresh, so a choice takes effect on the next one.  In this
+// process it is fixed by the first runtime that loads
+// (src/onnx/onnx_runtime.h): until one has, a choice takes effect on the
 // next enumeration or run, however many attempts that takes; after, it is
 // kept and loads the next time the process starts
 // (xpupeak_copy_onnx_status_json's `pendingRuntime`).  Call it between runs
@@ -80,8 +103,9 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_ep_libraries(const char *spec);
 // onnxruntime.dll beside the catalog becomes the runtime.  Installing a
 // provider is a download, which is why this is a switch and not a default.
 // Part of the runtime setup, so a change after a runtime has loaded waits
-// for the next start, as xpupeak_set_onnx_library()'s does.  Accepted
-// everywhere; off Windows the status reports the catalog as unavailable.
+// for the next start, as xpupeak_set_onnx_library()'s does (not with
+// workers, which load it afresh).  Accepted everywhere; off Windows the
+// status reports the catalog as unavailable.
 XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_winml(int enabled, const char *path);
 
 // The three runtime statuses below share one envelope: `builtIn` (the build
@@ -89,7 +113,11 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_winml(int enabled, const char *path);
 // loaded) and, when a choice waits for the next start, `pendingRuntime`
 // {"path":str, ...}; then the runtime's own keys.  Without the backend each
 // is {"builtIn":false,"available":false,"version":"","path":"",
-// "error":"<backend> backend not built in"}.
+// "error":"<backend> backend not built in"}.  With workers
+// (xpupeak_runs_in_workers) each is what the last catalog's worker for that
+// backend loaded -- before any catalog, nothing, with an empty `error`; for
+// a scan that died, its end in `error` -- since nothing loads in this
+// process.
 //
 // State of the ONNX Runtime, for a settings screen to report back with:
 //   {"builtIn":true,"available":bool,"linkedIn":bool,"version":str,"path":str,"error":str,
@@ -120,9 +148,10 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_onnx_status_json(void);
 // directory holding the NPU dispatch / compiler-plugin libraries and the
 // vendor runtime (NULL/"" = beside the LiteRT library).  Between runs only;
 // no-ops on a build without the backend.  The library, like ONNX Runtime's,
-// is fixed for the process by the first one that loads: a later choice
-// loads at the next start (xpupeak_copy_litert_status_json's
-// `pendingRuntime`).  The NPU directory stays live.  On iOS the runtime is
+// loads afresh in each worker, and in this process is fixed by the first
+// one that loads: a later choice loads at the next start
+// (xpupeak_copy_litert_status_json's `pendingRuntime`).  The NPU directory
+// stays live.  On iOS the runtime is
 // dlopen'd from the app bundle's own Frameworks directory, the one place
 // the platform loads a library from, so a path named here could never be
 // loaded there and the settings screen does not offer one.
@@ -149,8 +178,9 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_litert_status_json(void);
 // The same for WebGPU: which webgpu.h implementation to load (absolute path,
 // or NULL/"" to search the conventional names: libwebgpu, wgpu-native,
 // Dawn).  Between runs only; a no-op on a build without the backend.  The
-// library is fixed for the process by the first one that loads, as LiteRT's
-// is: a later choice loads at the next start.
+// library loads afresh in each worker, and in this process is fixed by the
+// first one that loads, as LiteRT's is: a later choice loads at the next
+// start.
 XPUPEAK_FFI_EXPORT void xpupeak_set_webgpu_library(const char *path);
 
 // State of the WebGPU runtime, for a settings screen:
@@ -223,7 +253,9 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_webgpu_status_json(void);
 // Callbacks fire on the thread that called xpupeak_launch(), except `log`
 // events relayed from a vendor runtime's own logging callback or a console
 // capture, which fire on whatever thread produced them.  The Dart listener
-// (NativeCallable.listener) is built for exactly that.
+// (NativeCallable.listener) is built for exactly that.  With workers a
+// backend's events are made in its worker and arrive on the launching
+// thread, in the order they were made, among the launch's own.
 typedef void (*XpuPeakEventCallback)(void *user_data, char *event_json);
 
 // ---- Run -----------------------------------------------------------------------
@@ -236,7 +268,8 @@ typedef void (*XpuPeakEventCallback)(void *user_data, char *event_json);
 
 // Run benchmarks.  Blocking — call from a worker thread; events stream via
 // on_event as they happen and a final `done` event is emitted before this
-// returns (including on bad args).  argv follows the CLI flag grammar
+// returns (including on bad args, and on XPUPEAK_RUN_BUSY: then the only
+// event on this call's callback, the launch in flight's untouched).  argv follows the CLI flag grammar
 // (src/common/options.cpp); --help/--version/--list-devices are not
 // meaningful here and are rejected.  `-o <file>` is honored at the end of the
 // run exactly like the CLI, so partial results of a cancelled run still get
@@ -248,7 +281,9 @@ typedef void (*XpuPeakEventCallback)(void *user_data, char *event_json);
 // left behind mean the process died mid-run -- except that a cancelled run
 // keeps its checkpoint beside the document it saved.  `--resume <file>` then
 // continues that run into the same document, with its own options
-// (run_resume.h).
+// (run_resume.h).  With workers a backend whose worker dies part-way keeps
+// what it had finished; one that died in a test goes on in a new worker
+// with that test recorded as crashed (include/common/run_workers.h).
 // Never calls exit().
 XPUPEAK_FFI_EXPORT int xpupeak_launch(int argc, const char **argv,
                                       XpuPeakEventCallback on_event,
@@ -258,8 +293,9 @@ XPUPEAK_FFI_EXPORT int xpupeak_launch(int argc, const char **argv,
 
 // Request cooperative cancellation of the in-flight launch.  Observed at
 // test boundaries (the currently-running test finishes first); remaining
-// tests and devices are skipped silently.  Safe to call from any thread.
-// The flag auto-resets at the start of the next xpupeak_launch().
+// tests and devices are skipped silently.  Safe to call from any thread; a
+// backend's worker is told within a moment.  The flag auto-resets at the
+// start of the next xpupeak_launch().
 XPUPEAK_FFI_EXPORT void xpupeak_request_cancel(void);
 
 // ---- The app on screen -----------------------------------------------------------
@@ -281,7 +317,7 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_on_screen(int on_screen);
 // cancelled; it logs `held until the run is resumed` in the scope of the test
 // it stopped in once it waits.  Each change during a run is recorded on its
 // log with source "app".  Every xpupeak_launch() starts unpaused.  Safe to
-// call from any thread.
+// call from any thread; a backend's worker is told within a moment.
 XPUPEAK_FFI_EXPORT void xpupeak_set_paused(int paused);
 
 // ---- Facts only the app can read ----------------------------------------------------
@@ -297,41 +333,31 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_paused(int paused);
 // leaves out, or whose value is not one of those words, keeps the probe's.
 // Each call replaces the last, and NULL or "" clears them.  Call it just
 // before xpupeak_launch(): a run records the state it started in.  Mobile
-// only -- on desktop the engine process reads these itself.  Safe to call
+// only -- on desktop the native probe reads these itself.  Safe to call
 // from any thread.
 XPUPEAK_FFI_EXPORT void xpupeak_set_host_facts(const char *json);
 
-// ---- Engine process (desktop) ----------------------------------------------------
+// ---- Workers (desktop) -----------------------------------------------------------
 //
-// The desktop app runs its catalog and its runs in `xpupeak-engine`, a process
-// of their own (src/ffi/engine_host.cpp loads this library and calls this),
-// so a vendor runtime never shares a process with the app's GUI toolkit and
-// GL driver (src/ffi/engine.cpp says what that broke).  Mobile calls the
-// functions above in-process.
+// The worker host `xpupeak-engine` (src/ffi/engine_host.cpp) loads this
+// library and calls this, once per worker this library's catalog or launch
+// starts (include/common/run_workers.h has the frames and the phases):
 //
-//   xpupeak-engine <this library> <mode> [setup...] [-- run argv...]
+//   xpupeak-engine <this library> [setup...] --worker <phase> <backend> ...
 //
-// argv here starts at <mode>.  Setup options, each the xpupeak_set_* call of
-// the same name, applied before anything loads:
+// argv here starts after <this library>.  The setup is the runtime setup as
+// the xpupeak_set_* calls stored it in the app's process, each option the
+// call of the same name, applied before anything loads:
 //   --set-onnx-library PATH   --set-onnx-ep [!]NAME=PATH (one per library)
 //   --set-onnx-winml PATH (switches the catalog on; PATH may be "")
-//   --set-litert-library PATH   --set-webgpu-library PATH
-// Modes:
-//   catalog  writes one line to stdout,
-//              {"t":"catalog","catalog":<xpupeak_copy_backend_catalog_json>,
-//               "onnx":<xpupeak_copy_onnx_status_json>,
-//               "litert":<xpupeak_copy_litert_status_json>,
-//               "webgpu":<xpupeak_copy_webgpu_status_json>}
-//            the statuses as that enumeration left them.
-//   launch   xpupeak_launch() with the argv after `--` (no program name),
-//            each event one line of stdout, ending with `done`.  A "cancel"
-//            line on stdin is xpupeak_request_cancel(); stdin closing is too,
-//            since it means the app has gone.  "pause" and "resume" lines
-//            are xpupeak_set_paused(1) and (0).
-// Nothing else reaches stdout: what a library prints there goes to stderr.
-// Returns only on a usage error (64); otherwise the process ends when the
-// mode does, without running static destructors -- every result is saved by
-// then, and runtime teardown is where some crash.
+//   --set-litert-library PATH   --set-litert-npu-dir DIR
+//   --set-webgpu-library PATH
+// The rest is the worker's argv, from `--worker` on.  A `run` worker's
+// backend reports through this library's event logger, each event going to
+// the app's process as an `E` frame, which its launch hands to the launch's
+// callback.  Returns only on a usage error (64); otherwise the process ends
+// when the worker is done, without static destructors -- runtime teardown is
+// where some crash.
 XPUPEAK_FFI_EXPORT int xpupeak_engine_main(int argc, const char **argv);
 
 // ---- Saved results ------------------------------------------------------------------

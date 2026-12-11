@@ -24,8 +24,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 - Desktop dev loop: build `xpupeak_ffi` and `xpupeak-engine` once, then
   `XPUPEAK_FFI_PATH=<build>/xpupeak_ffi.framework/xpupeak_ffi flutter run -d macos`
   (a plain `flutter build macos` does NOT embed the framework — the
-  xpupeak-gui target owns final assembly).  The engine host is found beside
-  that library at the build root; `XPUPEAK_ENGINE_PATH` names one outright.
+  xpupeak-gui target owns final assembly).  The library finds its worker
+  host beside itself at the build root (`src/ffi/engine.cpp`); without it,
+  every backend runs in the app's process, as on a phone.
 - Android: `flutter build apk --release` / `flutter build appbundle --release`
   (Gradle drives `src/ffi/android/CMakeLists.txt`; needs
   `git submodule update --init`). The bundle includes ONNX Runtime and
@@ -118,7 +119,15 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 
 - Native bindings, event decoding, the run's threading? → `lib/src/ffi/`:
   `xpupeak_bindings.dart`, `xpupeak_events.dart`, `XpuPeakRun` (`xpupeak_runner.dart`)
-- Where the catalog and runs execute? → `XpuPeakEngine` (`lib/src/ffi/xpupeak_engine.dart`)
+- Where the catalog and runs execute? → through the C ABI in the app's
+  process, the catalog and each run on a worker isolate; on desktop the
+  native side runs each backend in a worker process of its own
+  (`XpuPeakBindings.runsInWorkers`, `src/ffi/AGENTS.md`), so whether a
+  runtime choice waits for the next launch is
+  `BenchmarkService.runtimeFixedOnceLoaded`
+- Backends that reach no device, and why? → the dashboard's Not available
+  list (`_Unavailable`, `ui/dashboard/dashboard_screen.dart`), from
+  `CatalogBackend.reason`
 - A run's lifecycle: launch, pause, cooling down, saving? → `BenchmarkService`
   (`lib/src/services/benchmark_service.dart`)
 - A phone run's power state in `conditions`? → `HostFacts` (`lib/src/services/host_facts.dart`)

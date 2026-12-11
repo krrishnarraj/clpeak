@@ -59,6 +59,11 @@ Peak::Admission Peak::admit(Benchmark b)
                 benchmarkFinished(b);
                 admitted = false;
             }
+    // In a worker, the supervisor learns where it is: if the process dies
+    // now, this Benchmark is where (include/common/run_workers.h).
+    if (admitted && log && log->openDeviceIndex() >= 0)
+        if (RunCheckpoint *checkpoint = RunCheckpoint::current())
+            checkpoint->benchmarkAdmitted(backendInfo(backend()).name, log->openDeviceIndex(), b);
     return Admission(this, b, admitted);
 }
 

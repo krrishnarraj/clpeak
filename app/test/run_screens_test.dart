@@ -161,6 +161,9 @@ Map<String, dynamic> _device(int index, String name, String type,
 
 class _StubBindings implements XpuPeakBindings {
   @override
+  bool runsInWorkers() => false;
+
+  @override
   XpuPeakLaunch get launch => (_, _, _, _) => 0;
 
   @override

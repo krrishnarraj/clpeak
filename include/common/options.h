@@ -149,6 +149,12 @@ struct CliOptions {
   // launch errors, library exceptions) that are suppressed by default.
   bool verbose = false;
 
+  // --in-process: every backend in this one process, for a debugger.  By
+  // default each backend's device scan, and its run, is a worker process of
+  // its own (include/common/run_workers.h); this is the CLI's to decide, at
+  // its start, and the app's runs never take it.
+  bool inProcess = false;
+
   // Print, alongside the readings, what each test and each reading measures
   // (the descriptions authored at the beginTest()/emit() call sites).  Off by
   // default: the plain output is a table for people who already know it.
@@ -157,7 +163,8 @@ struct CliOptions {
   // --resume FILE: continue the run whose -o file FILE was, after the
   // process it ran in ended part-way, with the options it started with --
   // read back from its checkpoint, so the parser takes no other option
-  // beside it but --skip-crashed (include/common/run_resume.h).
+  // beside it but --skip-crashed and --in-process
+  // (include/common/run_resume.h).
   std::string resumeFile;
   // --skip-crashed: that process crashed, so the Benchmark it died in is
   // recorded as where it died instead of run again.

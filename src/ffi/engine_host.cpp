@@ -1,9 +1,9 @@
-// xpupeak-engine: the desktop app's engine process -- a loader for
+// xpupeak-engine: the desktop app's worker host -- a loader for
 // xpupeak_engine_main (xpupeak_ffi.h), and nothing else.
 //
-//   xpupeak-engine <xpupeak_ffi library> <catalog|launch> [...]
+//   xpupeak-engine <xpupeak_ffi library> [--set-* ...] --worker ...
 //
-// The app names the library it resolved for itself, so this binary needs no
+// The library names itself when it starts a worker, so this binary needs no
 // rpath per layout (build tree, app bundle, `flutter run` dev loop) and no
 // link-time dependency on the library.
 
@@ -23,7 +23,7 @@
 typedef int (*EngineMain)(int argc, const char **argv);
 
 static const char kUsage[] =
-    "usage: xpupeak-engine <xpupeak_ffi library> <catalog|launch> [...]\n";
+    "usage: xpupeak-engine <xpupeak_ffi library> [--set-* ...] --worker ...\n";
 
 #ifdef _WIN32
 
@@ -38,8 +38,8 @@ static std::string utf8(const wchar_t *w)
 }
 
 // A GUI-subsystem binary: started from the app, a console one would open a
-// console window for every catalog and run.  stdin/stdout/stderr are still
-// the pipes the app hands over.
+// console window for every worker.  stdin, stdout and stderr are still the
+// handles the app's process hands over.
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
     int argc = 0;
@@ -85,8 +85,8 @@ int main(int argc, char **argv)
         std::fputs(kUsage, stderr);
         return 64;
     }
-    // Global, as the CLI has its runtimes: nothing in the engine should see
-    // a narrower symbol scope than the binary it stands in for.
+    // Global, as the CLI has its runtimes: nothing in a worker should see a
+    // narrower symbol scope than the binary it stands in for.
     void *lib = dlopen(argv[1], RTLD_LAZY | RTLD_GLOBAL);
     if (!lib)
     {

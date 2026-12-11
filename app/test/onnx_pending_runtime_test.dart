@@ -48,6 +48,11 @@ class _StubBindings implements XpuPeakBindings {
   final OnnxStatus onnx;
   final LitertStatus litert;
 
+  // The backends in this process: a runtime choice waits for the next
+  // launch once one has loaded.
+  @override
+  bool runsInWorkers() => false;
+
   @override
   XpuPeakLaunch get launch => (_, _, _, _) => 0;
 

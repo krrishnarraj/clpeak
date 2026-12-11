@@ -484,6 +484,19 @@ struct RunProgress {
     bool    backendDone(const std::string &backend) const;
 };
 
+// Where a part of a run died, as far as is known: the Benchmark that the
+// next part is first admitted to is recorded there, as crashed, instead of
+// run again (RunCheckpoint::armCrashSkip, Peak::admit).  Read from the part's
+// log on --resume --skip-crashed; given to a backend's next worker in its seed
+// (include/common/run_workers.h).
+struct CrashSite {
+    std::string backend;           // where the part before was last, by its log
+    int         deviceIndex = -1;
+    std::string testId;            // its family, and a facet after a dot
+    std::string variant;
+    std::string reason;            // the row's: why the test is not run again
+};
+
 // What wrote the document: `generator` in the file.
 struct GeneratorInfo {
     std::string name;               // RESULT_GENERATOR_NAME
@@ -603,6 +616,11 @@ std::string dimsToJson(const Dims &dims);
 // so a live device card reads the saved one's fields.
 std::string softwareToJson(const SoftwareInfo &software);
 std::string factsToJson(const HardwareFacts &facts);
+// And back, from the object either wrote: how a worker's listing carries a
+// device's software and facts (include/common/run_workers.h).
+class JsonValue;
+void softwareFromJson(const JsonValue &v, SoftwareInfo &software);
+void factsFromJson(const JsonValue &v, HardwareFacts &facts);
 
 // The `system`, `packages` and `processors` keys as a result writes them,
 // in the object open in `w`, each left out when empty: the device catalog
@@ -674,13 +692,27 @@ bool parseRunJson(const std::string &text, const std::string &name, RunDocument 
 // A run's checkpoint (include/common/run_checkpoint.h): the document so far
 // -- meta (the evidence key included), hardware and devices, no log or
 // inventory -- with schema "xpupeak/run-partial" and its `progress`, on one
-// line.
-std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress);
+// line.  With `armed`, it is a `run` worker's seed (include/common/run_workers.h),
+// which also says where the backend's worker before it crashed, as
+// `armed_crash`: a key no checkpoint on disk has.
+std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress,
+                             const CrashSite *armed = nullptr);
 
 // Read one back.  false with `error` set for a missing file, malformed JSON,
 // a checkpoint clpeak 3.x wrote, or a schema or format_version this build
 // does not write.
 bool loadPartialJson(const std::string &filename, RunDocument &out,
                      RunProgress &progress, std::string &error);
+
+// The same, from its text, which a worker's frames and seed carry; `name` is
+// what a message calls it.  `armed`, when given, takes a seed's
+// `armed_crash`, and is left as it was when there is none.
+bool parsePartialJson(const std::string &text, const std::string &name, RunDocument &out,
+                      RunProgress &progress, std::string &error, CrashSite *armed = nullptr);
+
+// loadRunJson()'s note on a file from a newer minor, left out from here on
+// in this process: a `run` worker's, whose supervisor has given it already
+// for the run's --compare baseline, once (include/common/run_workers.h).
+void silenceNewerFormatNotes();
 
 #endif  // XPUPEAK_RUN_DOCUMENT_H

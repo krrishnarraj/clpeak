@@ -27,13 +27,18 @@ Peak (src/common/peak.cpp, include/common/peak.h)   ← abstract base
 Shared code lives in `src/common/` and `include/common/`. Each backend has its
 own `CMakeLists.txt` that builds a static library (`peak_opencl`, etc.).
 The CLI entry point is `src/cli/main.cpp`. The Flutter GUI (`app/`) drives the
-same backends through the `xpupeak_ffi` C-ABI bridge (`src/ffi/`) -- on
-desktop from a `xpupeak-engine` process per catalog and run, never inside the
-GUI's own process. Both run benchmarks through one function,
-`runBenchmarks()` (`include/common/run_host.h`), over the one backend
-registry (`src/registry/`), which is sorted by the `Backend` enum -- the
-single order that `--help`, `--list-devices`, the GUI catalog, a run and the
-result document all share.
+same backends through the `xpupeak_ffi` C-ABI bridge (`src/ffi/`), in its own
+process. Both run benchmarks through one function, `runBenchmarks()`
+(`include/common/run_host.h`), over the one backend registry
+(`src/registry/`), which is sorted by the `Backend` enum -- the single order
+that `--help`, `--list-devices`, the GUI catalog, a run and the result
+document all share. On desktop that function and the listing only
+supervise: each backend's device scan and each backend's run is a worker
+process of its own (`include/common/run_workers.h`) -- the CLI's is itself
+again (`--in-process` keeps one process, for a debugger), the app's the
+`xpupeak-engine` host -- so no vendor runtime loads beside the GUI or
+another backend's runtime, and a crash costs one backend. Android and iOS
+run everything in the app's process.
 
 ## Directory Map
 
@@ -55,7 +60,7 @@ result document all share.
 | `src/litert/` | LiteRT backend: `LitertPeak` class + per-benchmark `.cpp`. Each accelerator (NPU via a vendor dispatch library / GPU / CPU) is one device; `.tflite` models are emitted as FlatBuffer bytes in memory, the runtime is dlopen'd, and `IsFullyAccelerated` plus the profiler prove what ran where |
 | `src/registry/` | `backend_registry.cpp` — the one list of backends in this build (`backendRegistry()`, `include/common/backend_registry.h`), sorted by the `Backend` enum; compiled into both `xpupeak` and `xpupeak_ffi` by `src/common/cmake/backends.cmake`, which also links the backend libraries and sets `ENABLE_*` for both |
 | `src/cli/` | Desktop CLI: `main.cpp` |
-| `src/ffi/` | `xpupeak_ffi` C-ABI bridge for the GUI (event-stream logger, launch/cancel, catalog); the desktop engine process (`xpupeak-engine`); `xpupeak-gui` CMake target; Android/iOS build superprojects |
+| `src/ffi/` | `xpupeak_ffi` C-ABI bridge for the GUI (event-stream logger, launch/cancel, catalog, the runtime setup); the desktop app's worker host (`xpupeak-engine`), which the library finds beside itself; `xpupeak-gui` CMake target; Android/iOS build superprojects |
 | `app/` | Flutter GUI — one codebase for Android, iOS, macOS, Linux, Windows (Dart FFI over `src/ffi`) |
 | `third_party/` | Vendored submodules: `libopencl-stub`, `Vulkan-Headers` (Android build); vendored headers: `onnxruntime/`, `litert/` and `webgpu/` (C APIs — no library needed to build); `runtimes.properties`, the one place each runtime's version is written |
 | `tools/` | Helper scripts (`build_ios_native.sh` — stages the iOS xcframework and the runtimes the app embeds; `make_dmg.sh` — macOS GUI disk image; `update_runtimes.sh` — change a runtime version in `third_party/runtimes.properties` and refetch the headers vendored from it, `--check` for what is newer; `fetch_android_libs.sh` — stage the libraries the Android app packages beyond its AARs: wgpu-native for WebGPU, and the NPU libraries -- LiteRT's vendor shims and, for Qualcomm, the QNN runtime and ONNX Runtime's QNN plugin; `fetch_winml.ps1` — stage the Windows ML runtime for `--onnx-winml`; `icons/generate_icons.py` — regenerate every platform's app icon from `icons/xpupeak_master_1024.png`; `screenshots.sh` — regenerate the README/site screenshots from `results/`, via `app/integration_test/screenshots_test.dart` and `screenshots/frame.py`) |

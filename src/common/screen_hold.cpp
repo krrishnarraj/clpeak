@@ -51,6 +51,11 @@ void setRunPaused(bool on)
     RunLog::hostNote(LogLevel::Info, "app", "the run was resumed after a pause");
 }
 
+bool runPaused()
+{
+  return paused.load();
+}
+
 bool holdGate(const std::function<void()> &beforeWaiting)
 {
   // The run's own line, in the scope of the test it stopped in -- again

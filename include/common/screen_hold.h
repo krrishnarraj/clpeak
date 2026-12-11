@@ -22,8 +22,9 @@
 // app is meanwhile.
 //
 // Only an app says where it is (xpupeak_set_on_screen, src/ffi/xpupeak_ffi.h),
-// and only an app pauses (xpupeak_set_paused; the desktop engine process's
-// "pause" line).  The CLI never does either, so its runs never wait.
+// and only an app pauses (xpupeak_set_paused, which a backend's worker hears
+// as a "pause" line, include/common/run_workers.h).  The CLI never does
+// either, so its runs never wait.
 
 #include <functional>
 
@@ -38,6 +39,8 @@ void setHostOnScreen(bool onScreen);
 // launch.  Each change during a run is recorded on its log.  Safe from any
 // thread.
 void setRunPaused(bool paused);
+// Whether it is: what a backend's worker is told (include/common/run_workers.h).
+bool runPaused();
 
 // A boundary between readings: while the run is paused or the app is off
 // screen, log where the run stopped and wait.  A cancelled run stops waiting

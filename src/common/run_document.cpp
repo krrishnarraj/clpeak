@@ -1088,7 +1088,7 @@ void writeGenerator(JsonWriter &w, const GeneratorInfo &g)
 // log, and the checkpoint is rewritten whole at every boundary that adds to
 // it, so it carries nothing it does not need to.
 void writeDocument(const RunDocument &doc, std::ostream &out,
-                   const RunProgress *progress = nullptr)
+                   const RunProgress *progress = nullptr, const CrashSite *armed = nullptr)
 {
     JsonWriter w(out, /*compact=*/progress != nullptr);
     w.beginObject();
@@ -1115,6 +1115,18 @@ void writeDocument(const RunDocument &doc, std::ostream &out,
         // The checkpoint's alone: a resumed run's tokens must match the part
         // before's, and the result must never carry what made them.
         w.strIf("evidence_key", meta.evidenceKey);
+        // A worker's seed alone: the Benchmark its backend's worker before
+        // it died in, which it records as crashed instead of running.
+        if (armed)
+        {
+            w.beginObject("armed_crash");
+            w.str("backend", armed->backend);
+            w.integer("device_index", armed->deviceIndex);
+            w.str("test", armed->testId);
+            w.strIf("variant", armed->variant);
+            w.str("reason", armed->reason);
+            w.endObject();
+        }
     }
 
     writePackages(w, doc.packages);
@@ -1272,10 +1284,11 @@ std::string runDocumentToJson(const RunDocument &doc)
     return ss.str();
 }
 
-std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress)
+std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress,
+                             const CrashSite *armed)
 {
     std::ostringstream ss;
-    writeDocument(doc, ss, &progress);
+    writeDocument(doc, ss, &progress, armed);
     return ss.str();
 }
 
@@ -1777,6 +1790,18 @@ bool parseRunJson(const std::string &text, const std::string &name, RunDocument 
     return true;
 }
 
+namespace {
+std::mutex            g_newerNoteLock;
+std::set<std::string> g_newerNoteSaid;
+bool                  g_newerNotesSilenced = false;
+} // namespace
+
+void silenceNewerFormatNotes()
+{
+    std::lock_guard<std::mutex> lock(g_newerNoteLock);
+    g_newerNotesSilenced = true;
+}
+
 bool loadRunJson(const std::string &filename, RunDocument &out)
 {
     std::string text;
@@ -1793,12 +1818,10 @@ bool loadRunJson(const std::string &filename, RunDocument &out)
         return false;
     }
     // Said once per file: each backend's logger reads a --compare baseline.
-    static std::mutex            saidLock;
-    static std::set<std::string> said;
-    if (newer)
+    std::lock_guard<std::mutex> lock(g_newerNoteLock);
+    if (newer && !g_newerNotesSilenced)
     {
-        std::lock_guard<std::mutex> lock(saidLock);
-        if (said.insert(filename).second)
+        if (g_newerNoteSaid.insert(filename).second)
             std::cerr << programName() << ": " << filename << " was written by a newer XpuPeak "
                       << "(format " << RESULT_FORMAT_VERSION << "." << out.meta.formatMinor
                       << "); some details aren't shown\n";
@@ -1814,6 +1837,16 @@ bool logEntryFromJson(const std::string &line, LogEntry &out)
     return true;
 }
 
+void softwareFromJson(const JsonValue &v, SoftwareInfo &software)
+{
+    readSoftware(v, software);
+}
+
+void factsFromJson(const JsonValue &v, HardwareFacts &facts)
+{
+    readFacts(v, facts);
+}
+
 bool loadPartialJson(const std::string &filename, RunDocument &out,
                      RunProgress &progress, std::string &error)
 {
@@ -1823,6 +1856,12 @@ bool loadPartialJson(const std::string &filename, RunDocument &out,
         error = "cannot open " + filename;
         return false;
     }
+    return parsePartialJson(text, filename, out, progress, error);
+}
+
+bool parsePartialJson(const std::string &text, const std::string &filename, RunDocument &out,
+                      RunProgress &progress, std::string &error, CrashSite *armed)
+{
     std::string why;
     JsonValue   root = jsonParse(text, &why);
     if (root.isObject() && writtenBy3x(root))
@@ -1847,5 +1886,13 @@ bool loadPartialJson(const std::string &filename, RunDocument &out,
     out.meta.evidenceKey = root.str("evidence_key");
     progress = RunProgress();
     if (const JsonValue *p = root.find("progress")) readProgress(*p, progress);
+    if (const JsonValue *c = root.find("armed_crash"); armed && c && c->isObject())
+    {
+        armed->backend     = c->str("backend");
+        armed->deviceIndex = static_cast<int>(c->num("device_index", -1));
+        armed->testId      = c->str("test");
+        armed->variant     = c->str("variant");
+        armed->reason      = c->str("reason");
+    }
     return true;
 }

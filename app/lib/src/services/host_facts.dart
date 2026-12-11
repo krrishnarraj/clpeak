@@ -12,7 +12,7 @@ import 'package:flutter/services.dart';
 /// iOS's power source is UIKit's.  So just before each launch
 /// [BenchmarkService] reads them here and hands them to the native side
 /// (xpupeak_set_host_facts) -- every launch, so that none records the state
-/// another started in.  On desktop the engine process reads them itself.
+/// another started in.  On desktop the native side reads them itself.
 ///
 /// Android and iOS only, and best effort: what the platform cannot answer
 /// is left out, and the run records what the native side read instead.  The

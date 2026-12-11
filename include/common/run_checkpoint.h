@@ -2,6 +2,7 @@
 #define XPUPEAK_RUN_CHECKPOINT_H
 
 #include <chrono>
+#include <functional>
 #include <set>
 #include <string>
 
@@ -32,6 +33,11 @@
 //
 // One per run, owned by the host beside its RunLog and current() while it
 // lives.  Called on the run's thread only.
+//
+// A backend run in a worker process of its own (include/common/run_workers.h)
+// has one there too, which writes no file: it relays each write and each
+// Benchmark admitted to the supervisor, whose checkpoint takes the worker's
+// part into its own file (relayed()).
 class RunCheckpoint
 {
 public:
@@ -96,16 +102,27 @@ public:
     // (RunDocument::append).
     void held(const std::string &backend, int deviceIndex, const RunDocument &live);
 
+    // ---- A backend in a worker process ------------------------------------
+    // The worker's side: every write goes to `write` instead of a file -- the
+    // backend's document so far and the progress, which the worker was
+    // seeded with and adds to -- and each Benchmark Peak::admit() lets run
+    // to `admitted`, so that a supervisor whose worker dies knows where.
+    struct Relay {
+        std::function<void(const RunDocument &live, const RunProgress &progress)> write;
+        std::function<void(const std::string &backend, int deviceIndex, Benchmark b)> admitted;
+    };
+    void relayTo(Relay relay);
+    void benchmarkAdmitted(const std::string &backend, int deviceIndex, Benchmark b);
+
+    // The supervisor's side: what the worker running `backend` relayed --
+    // its progress, which replaces this run's for that backend, and its
+    // document so far -- written as this process would have written it.
+    void relayed(const std::string &backend, const RunProgress &part, const RunDocument &live);
+
     // ---- --skip-crashed ----------------------------------------------------
     // The part before died in a Benchmark: the first one a resumed run is
     // admitted to is where, so it is recorded instead of run (Peak::admit).
-    struct Crash {
-        std::string backend;           // where the part before was last, by its log
-        int         deviceIndex = -1;
-        std::string testId;            // its family, and a facet after a dot
-        std::string variant;
-        std::string reason;            // the row's: why the test is not run again
-    };
+    using Crash = CrashSite;
     void armCrashSkip(Crash crash);
     // True once, for the first Benchmark asked after armCrashSkip().
     bool takeCrashSkip();
@@ -113,6 +130,7 @@ public:
 
     // Where the skipped Benchmark's row was recorded, for `resumed[].skipped`.
     void noteCrashRecorded(const RunPlace &where) { crashPlace = where; }
+    const RunPlace &crashRecorded() const { return crashPlace; }
 
 private:
     void write(const RunDocument &live);
@@ -127,6 +145,8 @@ private:
     double       priorS = 0.0;
     std::chrono::steady_clock::time_point start;
     bool         warned = false;       // a failed write said so once
+
+    Relay        relay;
 
     bool         armed = false;
     Crash        crashInfo;

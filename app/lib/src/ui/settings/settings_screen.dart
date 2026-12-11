@@ -20,13 +20,14 @@ import '../common/kit.dart';
 /// backend, ONNX has no single driver on a machine: NPU vendors ship their own
 /// builds, and which one is loaded decides which execution providers appear at
 /// all — a stock build offers CPU and nothing else.  So the library is a
-/// setting.  Where the backends run in this process (mobile) it is set once
-/// per launch: the first runtime that loads fixes it (with Windows ML, which
-/// can choose the runtime and adds providers to it), so a change made after
-/// that is saved for the next launch, and the panel shows both — the runtime
-/// active now, and the one the next launch loads.  On desktop every
-/// enumeration and run is a new engine process, so a change applies to the
-/// next one ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's and
+/// setting.  Where the backends run in the app's process (mobile) it is set
+/// once per launch: the first runtime that loads fixes it (with Windows ML,
+/// which can choose the runtime and adds providers to it), so a change made
+/// after that is saved for the next launch, and the panel shows both — the
+/// runtime active now, and the one the next launch loads.  On desktop each
+/// backend's scan and run is a worker process of its own that loads the
+/// setup afresh, so a change applies to the next one
+/// ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's and
 /// WebGPU's libraries work the same way; WebGPU's section shows only in a
 /// build with that backend.  Plugin libraries stay live.  Nothing relaunches
 /// the app to apply a change: a process that has loaded every backend's
@@ -647,7 +648,8 @@ class _RuntimeView {
   /// of the setup shown.
   ///
   /// [perLaunch]: a runtime choice waits for the next launch once one has
-  /// loaded (in-process); otherwise it applies to the next enumeration.
+  /// loaded (the backends in the app's process); otherwise it applies to the
+  /// next device scan.
   factory _RuntimeView.onnx(OnnxStatus? s,
       {required bool winml, required bool perLaunch}) {
     final pending = s?.pendingRuntime;

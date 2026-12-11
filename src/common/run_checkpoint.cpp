@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace {
 RunCheckpoint *g_current = nullptr;
@@ -136,7 +137,7 @@ void RunCheckpoint::deviceFinished(const std::string &backend, int deviceIndex,
 
 void RunCheckpoint::held(const std::string &backend, int deviceIndex, const RunDocument &live)
 {
-    if (path.empty()) return;
+    if (path.empty() && !relay.write) return;
     RunProgress::Device &d = prog.device(backend, deviceIndex);
     if (d.done) return;
     // Whatever this device has that no finished Benchmark accounts for: the
@@ -180,6 +181,33 @@ void RunCheckpoint::backendFinished(const std::string &backend, const RunDocumen
     write(live);
 }
 
+void RunCheckpoint::relayTo(Relay r)
+{
+    relay = std::move(r);
+}
+
+void RunCheckpoint::benchmarkAdmitted(const std::string &backend, int deviceIndex, Benchmark b)
+{
+    if (relay.admitted) relay.admitted(backend, deviceIndex, b);
+}
+
+void RunCheckpoint::relayed(const std::string &backend, const RunProgress &part,
+                            const RunDocument &live)
+{
+    // The worker was seeded with this run's progress on its backend, so what
+    // it says of that backend is the whole of it.
+    prog.devices.erase(std::remove_if(prog.devices.begin(), prog.devices.end(),
+                                      [&](const RunProgress::Device &d) {
+                                          return d.backend == backend;
+                                      }),
+                       prog.devices.end());
+    for (const RunProgress::Device &d : part.devices)
+        if (d.backend == backend) prog.devices.push_back(d);
+    if (part.backendDone(backend) && !prog.backendDone(backend))
+        prog.backendsDone.push_back(backend);
+    write(live);
+}
+
 void RunCheckpoint::armCrashSkip(Crash crash)
 {
     crashInfo = std::move(crash);
@@ -195,6 +223,12 @@ bool RunCheckpoint::takeCrashSkip()
 
 void RunCheckpoint::write(const RunDocument &live)
 {
+    // A worker's: the supervisor writes the file, from this.
+    if (relay.write)
+    {
+        relay.write(live, prog);
+        return;
+    }
     if (path.empty()) return;
 
     // The host's document has the backends already folded in; the one in

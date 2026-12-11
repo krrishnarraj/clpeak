@@ -9,28 +9,7 @@ import 'xpupeak_bindings.dart';
 import '../model/run_document.dart';
 import 'xpupeak_events.dart';
 
-/// One in-flight benchmark run, wherever it executes: in this process
-/// ([XpuPeakRun]) or in the engine process (`ChildRun`, xpupeak_engine.dart).
-abstract interface class EngineRun {
-  /// Decoded run events, ending with [DoneEvent].
-  Stream<XpuPeakEvent> get events;
-
-  /// The xpupeak_launch return code (XPUPEAK_RUN_* / OR'd backend status).
-  Future<int> get result;
-
-  /// Why the run ended without finishing, when it did not end by itself: the
-  /// engine process crashed or could not start.  Null otherwise.
-  String? get failure;
-
-  /// Request cooperative cancellation; the current test finishes first.
-  void cancel();
-
-  /// Pause the run at its next boundary between readings, or let it go on
-  /// (xpupeak_set_paused).
-  void setPaused(bool paused);
-}
-
-/// A single in-flight benchmark run in this process.
+/// A single in-flight benchmark run.
 ///
 /// Threading contract: the blocking `xpupeak_launch` runs in a short-lived
 /// worker isolate; native events fire on that isolate's thread and are
@@ -38,7 +17,12 @@ abstract interface class EngineRun {
 /// delivers on the main isolate in emission order.  The final native `done`
 /// event is the drain barrier — the listener is closed only after both the
 /// done event has been consumed and the launch call has returned.
-class XpuPeakRun implements EngineRun {
+///
+/// On desktop the native side runs each backend in a worker process of its
+/// own (xpupeak_runs_in_workers) and relays its events here in order, so a
+/// backend that crashes ends its worker, not the app: the run goes on, and
+/// its log says how the worker ended.
+class XpuPeakRun {
   XpuPeakRun._(this._bindings, List<String> args) {
     _callable = NativeCallable<XpuPeakEventCallbackNative>.listener(_onNative);
     _spawn(_callable.nativeFunction.address, args).then((rc) {
@@ -61,20 +45,17 @@ class XpuPeakRun implements EngineRun {
   bool _launchReturned = false;
   bool _finished = false;
 
-  @override
+  /// Decoded run events, ending with [DoneEvent].
   Stream<XpuPeakEvent> get events => _events.stream;
 
-  @override
+  /// The xpupeak_launch return code (XPUPEAK_RUN_* / OR'd backend status).
   Future<int> get result => _rc.future;
 
-  /// Always null: a native crash here ends the app along with the run.
-  @override
-  String? get failure => null;
-
-  @override
+  /// Request cooperative cancellation; the current test finishes first.
   void cancel() => _bindings.requestCancel();
 
-  @override
+  /// Pause the run at its next boundary between readings, or let it go on
+  /// (xpupeak_set_paused).
   void setPaused(bool paused) => _bindings.setPaused(paused);
 
   void _onNative(Pointer<Void> userData, Pointer<Utf8> eventJson) {

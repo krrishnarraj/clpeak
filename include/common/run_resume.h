@@ -60,6 +60,11 @@ bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &erro
 bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &out,
                    std::string &error);
 
+// What `progress` says a run finished, as the sets a run skips: how a
+// resumed run's options take its checkpoint's, and how a backend's worker
+// takes its seed's (include/common/run_workers.h).
+ResumeSkip resumeSkipFrom(const RunProgress &progress);
+
 // Seed the host's document, log and checkpoint with the parts before.  Before
 // the sidecar is opened.
 void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc,

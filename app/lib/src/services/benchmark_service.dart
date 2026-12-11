@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
 import '../ffi/xpupeak_bindings.dart';
-import '../ffi/xpupeak_engine.dart';
 import '../ffi/xpupeak_events.dart';
 import '../ffi/xpupeak_runner.dart';
 import '../model/catalog.dart';
@@ -32,18 +32,18 @@ enum BenchmarkState { idle, running, cancelling, finished }
 /// [ready] completes for anyone that must wait (run start, AUTORUN).  Runs
 /// never see a partial catalog — [start] refuses while loading.
 ///
-/// Enumeration and runs go through [XpuPeakEngine]: on desktop a process of
-/// their own, in this one when none is given (tests, and mobile).
+/// Enumeration and runs call the native bridge in this process, off the UI
+/// thread.  On desktop the native side keeps every vendor runtime out of it:
+/// each backend's scan and run is a worker process of its own
+/// ([XpuPeakBindings.runsInWorkers]).
 class BenchmarkService extends ChangeNotifier {
-  BenchmarkService(this._bindings, this._history, {XpuPeakEngine? engine})
-      : _engine = engine ?? InProcessEngine(_bindings) {
+  BenchmarkService(this._bindings, this._history) {
     _catalog = BackendCatalog(const []);
     _config = RunConfig.allDevices(_catalog);
     version = _bindings.version();
   }
 
   final XpuPeakBindings _bindings;
-  final XpuPeakEngine _engine;
   final RunHistoryStore _history;
 
   late BackendCatalog _catalog;
@@ -117,8 +117,8 @@ class BenchmarkService extends ChangeNotifier {
   int exitCode = 0;
   bool cancelled = false;
 
-  /// Why the last run ended early without being cancelled -- the engine
-  /// process crashed, say -- or null; see [EngineRun.failure].
+  /// Why the last run did not start -- a continuation the native side
+  /// would not resume, say -- or null.
   String? runFailure;
 
   /// Whether that run's diagnostic sidecar survived it, so History lists it
@@ -149,7 +149,7 @@ class BenchmarkService extends ChangeNotifier {
   ResumeOffer? _resumeOffer;
   ResumeOffer? get resumeOffer => _resumeOffer;
 
-  EngineRun? _run;
+  XpuPeakRun? _run;
   String? _runId;
   String? _resultPath;
 
@@ -210,18 +210,19 @@ class BenchmarkService extends ChangeNotifier {
   }
 
   /// Which ONNX Runtime the backend has loaded, or why none is.
-  OnnxStatus onnxStatus() => _engine.onnxStatus();
+  OnnxStatus onnxStatus() => _bindings.onnxStatus();
 
   /// Which LiteRT the backend has loaded, or why none is.
-  LitertStatus litertStatus() => _engine.litertStatus();
+  LitertStatus litertStatus() => _bindings.litertStatus();
 
   /// Which WebGPU implementation the backend has loaded, or why none is.
-  WebgpuStatus webgpuStatus() => _engine.webgpuStatus();
+  WebgpuStatus webgpuStatus() => _bindings.webgpuStatus();
 
   /// Whether a runtime choice waits for the next launch once a runtime has
-  /// loaded ([XpuPeakEngine.runtimeFixedOnceLoaded]); on desktop it applies
-  /// to the next enumeration and run instead.
-  bool get runtimeFixedOnceLoaded => _engine.runtimeFixedOnceLoaded;
+  /// loaded: where the backends run in this process (mobile, or a desktop
+  /// build without its worker host).  With workers each scan and run loads
+  /// the setup afresh, so a choice applies to the next one.
+  bool get runtimeFixedOnceLoaded => !_bindings.runsInWorkers();
 
   /// Point the LiteRT backend at a library; see [setOnnxLibrary] for when
   /// that re-enumerates and why the startup load is awaited first.
@@ -229,8 +230,8 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.litertStatus().available);
-    _engine.setLitertLibrary(path);
+    final fixed = _runtimeFixed(_bindings.litertStatus().available);
+    _bindings.setLitertLibrary(path);
     if (!fixed) await reloadCatalog();
   }
 
@@ -239,19 +240,20 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.webgpuStatus().available);
-    _engine.setWebgpuLibrary(path);
+    final fixed = _runtimeFixed(_bindings.webgpuStatus().available);
+    _bindings.setWebgpuLibrary(path);
     if (!fixed) await reloadCatalog();
   }
 
-  /// Point the ONNX backend at a library.  In-process the runtime setup is
-  /// fixed for the launch by the first runtime that loads
-  /// (src/onnx/onnx_runtime.h): while none has, the choice applies now and
-  /// the catalog is re-enumerated so the device list shows its providers;
-  /// once one has, the native side keeps the choice for the next launch
-  /// ([OnnxStatus.pendingRuntime]) and there is nothing to re-enumerate.  An
-  /// engine process loads the setup fresh, so there it always applies now.
-  /// Empty path = back to searching the conventional names.
+  /// Point the ONNX backend at a library.  Where the backends run in this
+  /// process the runtime setup is fixed for the launch by the first runtime
+  /// that loads (src/onnx/onnx_runtime.h): while none has, the choice applies
+  /// now and the catalog is re-enumerated so the device list shows its
+  /// providers; once one has, the native side keeps the choice for the next
+  /// launch ([OnnxStatus.pendingRuntime]) and there is nothing to
+  /// re-enumerate.  A worker loads the setup afresh, so with workers it
+  /// always applies now.  Empty path = back to searching the conventional
+  /// names.
   Future<void> setOnnxLibrary(String path) async {
     if (isRunning) return;
     // A startup load may still be in flight; re-enumerating under it would
@@ -259,8 +261,8 @@ class BenchmarkService extends ChangeNotifier {
     // Awaiting a null future is a no-op, so this is free when idle.
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.onnxStatus().available);
-    _engine.setOnnxLibrary(path);
+    final fixed = _runtimeFixed(_bindings.onnxStatus().available);
+    _bindings.setOnnxLibrary(path);
     if (!fixed) await reloadCatalog();
   }
 
@@ -272,7 +274,7 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    _engine.setOnnxEpLibraries(libs);
+    _bindings.setOnnxEpLibraries(libs);
     await reloadCatalog();
   }
 
@@ -284,14 +286,14 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.onnxStatus().available);
-    _engine.setOnnxWinml(enabled: enabled, path: path);
+    final fixed = _runtimeFixed(_bindings.onnxStatus().available);
+    _bindings.setOnnxWinml(enabled: enabled, path: path);
     if (!fixed) await reloadCatalog();
   }
 
-  /// Whether a runtime choice made now waits for the next launch: in-process,
-  /// once the runtime it replaces has loaded.
-  bool _runtimeFixed(bool loaded) => _engine.runtimeFixedOnceLoaded && loaded;
+  /// Whether a runtime choice made now waits for the next launch: without
+  /// workers, once the runtime it replaces has loaded.
+  bool _runtimeFixed(bool loaded) => runtimeFixedOnceLoaded && loaded;
 
   /// Re-enumerate after something changed what the native side can see —
   /// a runtime the settings screen chose before any had loaded, or the
@@ -317,13 +319,14 @@ class BenchmarkService extends ChangeNotifier {
   }
 
   /// Single-flight catalog load shared by [init] and [reloadCatalog]: the
-  /// enumeration runs off the UI thread -- in the engine process, or on a
-  /// worker isolate -- while the UI stays interactive.
+  /// enumeration runs on a worker isolate while the UI stays interactive.
+  /// Same process, so the native side's state -- the runtime statuses this
+  /// enumeration leaves -- is the one later calls read.
   Future<void> _loadCatalog() async {
     _loadingCatalog = true;
     notifyListeners();
     try {
-      final json = await _engine.backendCatalog();
+      final json = await Isolate.run(_fetchCatalog);
       _catalog = BackendCatalog.fromJson(json);
       _catalogError = null;
 
@@ -361,6 +364,11 @@ class BenchmarkService extends ChangeNotifier {
     // devices it finds now.
     unawaited(refreshResumeOffer());
   }
+
+  // Static so the Isolate.run closure captures only sendable values; the
+  // worker reopens the library there (the same pattern as runs).
+  static Map<String, dynamic> _fetchCatalog() =>
+      XpuPeakBindings.open().backendCatalog();
 
   /// Launch a run.  [verbose] passes `--verbose`, so the document written
   /// for history carries the debug-level diagnostics as well (see
@@ -466,14 +474,13 @@ class BenchmarkService extends ChangeNotifier {
 
     // The power state the run starts in, which on a phone only the app can
     // read (HostFacts).
-    if (HostFacts.supported) _engine.setHostFacts(await HostFacts.read());
-    final run = _engine.start(args(resultPath));
+    if (HostFacts.supported) _bindings.setHostFacts(await HostFacts.read());
+    final run = XpuPeakRunner(_bindings).start(args(resultPath));
     _run = run;
     run.events.listen(_onEvent, onDone: () async {
       exitCode = await run.result.catchError((_) => 1);
       cancelled = exitCode == xpuPeakRunCancelled;
-      runFailure = run.failure;
-      if (runFailure == null && exitCode == xpuPeakRunBadArgs) {
+      if (exitCode == xpuPeakRunBadArgs) {
         // Refused before anything ran -- a continuation the native side
         // will not resume says why on the log.
         final why = _document.log.lastWhere(
@@ -583,18 +590,18 @@ class BenchmarkService extends ChangeNotifier {
     return AppExitResponse.exit;
   }
 
-  /// App-lifecycle hook: the engine is told whether the app is on screen,
-  /// and a run in this process waits at its next boundary between readings
-  /// while it is not.  On a phone an app off screen runs on background cores
+  /// App-lifecycle hook: the native side is told whether the app is on
+  /// screen, and a run waits at its next boundary between readings while it
+  /// is not.  On a phone an app off screen runs on background cores
   /// at background clocks until it is frozen: a Galaxy Z Fold8 froze XpuPeak
   /// about 45 and 70 s after it left, once inside a test, and its CPU
   /// backend, which started as the app came back, ran on four of eight
-  /// cores.  The run's log records each change.  Desktop runs live in the
-  /// engine process, which nothing pauses.
+  /// cores.  The run's log records each change.  A desktop pauses nothing
+  /// that is out of sight, so there it is never said.
   void onLifecycleState(AppLifecycleState state) {
     if (!Platform.isAndroid && !Platform.isIOS) return;
     if (state == AppLifecycleState.hidden) {
-      _engine.setOnScreen(false);
+      _bindings.setOnScreen(false);
       _offScreen = true;
       // Posted now, while the process still runs: the phone freezes it
       // soon after (RunNotice).
@@ -602,7 +609,7 @@ class BenchmarkService extends ChangeNotifier {
         RunNotice.show(title: 'Run paused', body: _pausedText());
       }
     } else if (state == AppLifecycleState.resumed) {
-      _engine.setOnScreen(true);
+      _bindings.setOnScreen(true);
       _offScreen = false;
       RunNotice.clear();
     }
@@ -704,10 +711,10 @@ class BenchmarkService extends ChangeNotifier {
     held = false;
     ProcessExit.markRun(null);
     final startedAt = _startedAt ?? DateTime.now();
-    // Indexed only once written: a run whose engine died has no document,
-    // just the sidecar History lists on its own.  A cancelled run continued
-    // has its first part's result on disk already, so the file has to be
-    // this launch's (with slack for a filesystem's coarse timestamps).
+    // Indexed only once written: a run refused before it started has no
+    // document of its own.  A cancelled run continued has its first part's
+    // result on disk already, so the file has to be this launch's (with
+    // slack for a filesystem's coarse timestamps).
     final result = _resultPath == null ? null : File(_resultPath!);
     final saved = runFailure == null &&
         result != null &&

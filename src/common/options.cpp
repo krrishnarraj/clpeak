@@ -309,6 +309,10 @@ static std::string helpText()
   helpLine(s, "--verbose", "print backend debug logs (kernel build logs, API errors);\n"
                            "with -o, record them in the file's log, with the device\n"
                            "inventory, so the file alone can be debugged");
+  helpLine(s, "--in-process", "every backend in this one process, for a debugger;\n"
+                              "by default each backend finds its devices, and runs, in\n"
+                              "a process of its own, so a runtime that crashes, or\n"
+                              "clashes with another's, takes only its own backend down");
   helpLine(s, "--describe", "explain what each test and each reading measures");
   helpLine(s, "--list-devices", "list the system, each processor and the devices that\n"
                                 "reach it -- the names --devices takes -- then exit;\n"
@@ -590,8 +594,9 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
   bool forcedBackends = false;
   bool forcedTests = false;
   bool forcedCategories = false;
-  // Options other than --resume and --skip-crashed, which --resume refuses:
-  // a continued run is the run it continues, and its options are that run's.
+  // Options other than --resume, --skip-crashed and --in-process, which
+  // --resume refuses: a continued run is the run it continues, and its
+  // options are that run's.
   const char *otherOption = nullptr;
 
   for (int i = 1; i < argc; i++)
@@ -614,6 +619,13 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
     if (!strcmp(a, "--skip-crashed"))
     {
       out.skipCrashed = true;
+      continue;
+    }
+    // Where the backends run, not what the run is: --resume takes it too,
+    // so a continued run can be debugged.
+    if (!strcmp(a, "--in-process"))
+    {
+      out.inProcess = true;
       continue;
     }
     if (!otherOption)
@@ -850,7 +862,7 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
   {
     err = std::string(programName()) +
           ": --resume continues a run with the options it started with, "
-          "so it takes none but --skip-crashed; got '" +
+          "so it takes none but --skip-crashed and --in-process; got '" +
           otherOption + "'\n";
     return ParseResult::Error;
   }

@@ -49,8 +49,11 @@ typedef _LitertStatusNative = Pointer<Utf8> Function();
 typedef _SetWebgpuLibNative = Void Function(Pointer<Utf8> path);
 typedef _SetWebgpuLib = void Function(Pointer<Utf8> path);
 typedef _WebgpuStatusNative = Pointer<Utf8> Function();
+typedef _RunsInWorkersNative = Int32 Function();
+typedef _RunsInWorkers = int Function();
 
-/// Thin, manual dart:ffi bindings over the 15 xpupeak_* symbols.
+/// Thin, manual dart:ffi bindings over the xpupeak_* C ABI
+/// (src/ffi/xpupeak_ffi.h).
 class XpuPeakBindings {
   XpuPeakBindings._(DynamicLibrary lib)
       : _version = lib.lookupFunction<_VersionNative, _VersionNative>(
@@ -93,7 +96,10 @@ class XpuPeakBindings {
                 'xpupeak_set_webgpu_library'),
         _webgpuStatus =
             lib.lookupFunction<_WebgpuStatusNative, _WebgpuStatusNative>(
-                'xpupeak_copy_webgpu_status_json');
+                'xpupeak_copy_webgpu_status_json'),
+        _runsInWorkers =
+            lib.lookupFunction<_RunsInWorkersNative, _RunsInWorkers>(
+                'xpupeak_runs_in_workers');
 
   factory XpuPeakBindings.open() => XpuPeakBindings._(openXpuPeakLibrary());
 
@@ -114,6 +120,14 @@ class XpuPeakBindings {
   final _LitertStatusNative _litertStatus;
   final _SetWebgpuLib _setWebgpuLibrary;
   final _WebgpuStatusNative _webgpuStatus;
+  final _RunsInWorkers _runsInWorkers;
+
+  /// Whether each backend's device scan and run happen in a worker process
+  /// of its own (xpupeak_runs_in_workers): desktop, where the library found
+  /// its worker host.  Each worker loads the runtime setup afresh, so a
+  /// runtime choice applies from the next scan; without workers the first
+  /// runtime that loads fixes the setup for this launch.
+  bool runsInWorkers() => _runsInWorkers() != 0;
 
   /// Whether the app is on screen (xpupeak_set_on_screen): while it is not,
   /// a run in this process waits at its next boundary between readings,
@@ -129,8 +143,8 @@ class XpuPeakBindings {
   /// `power_source` ("ac" | "battery") and `low_power_mode` (bool), in the
   /// document's words.  Each key replaces what the native probe read, one
   /// left out keeps the probe's, and each call replaces the last -- so an
-  /// empty map clears them.  Just before a launch, and in this process
-  /// only: an engine process reads these itself.
+  /// empty map clears them.  Just before a launch, on a phone: on desktop
+  /// the native side reads these itself.
   void setHostFacts(Map<String, Object> facts) {
     final ptr = jsonEncode(facts).toNativeUtf8();
     try {
@@ -164,10 +178,11 @@ class XpuPeakBindings {
   /// platform's conventional names; an empty path goes back to searching.
   ///
   /// Takes effect on the next [backendCatalog] (which is what loads the
-  /// runtime) until a runtime has loaded; from then on a different choice is
-  /// kept for the next launch and reported as [OnnxStatus.pendingRuntime].
-  /// Between runs only.  A no-op where ONNX Runtime is linked in (iOS) or the
-  /// backend is absent.
+  /// runtime) -- with workers ([runsInWorkers]) always, and otherwise until a
+  /// runtime has loaded; from then on a different choice is kept for the
+  /// next launch and reported as [OnnxStatus.pendingRuntime].  Between runs
+  /// only.  A no-op where ONNX Runtime is linked in (iOS) or the backend is
+  /// absent.
   void setOnnxLibrary(String path) {
     final ptr = path.toNativeUtf8();
     try {
@@ -202,8 +217,8 @@ class XpuPeakBindings {
   /// on the next enumeration or run.  [path] names
   /// Microsoft.Windows.AI.MachineLearning.dll or its directory, or is empty
   /// to search beside the loaded runtime and the executable.  Part of the
-  /// runtime setup, so the same contract as [setOnnxLibrary]: once a runtime
-  /// has loaded, a change waits for the next launch.
+  /// runtime setup, so the same contract as [setOnnxLibrary]: without
+  /// workers, once a runtime has loaded, a change waits for the next launch.
   void setOnnxWinml({required bool enabled, required String path}) {
     final ptr = path.toNativeUtf8();
     try {
@@ -222,8 +237,9 @@ class XpuPeakBindings {
 
   /// The same for LiteRT: which libLiteRt the backend loads, ahead of the
   /// platform's conventional names (on Android the one packaged in the app).
-  /// Same contract as [setOnnxLibrary]: once a LiteRT has loaded, a different
-  /// choice waits for the next launch ([LitertStatus.pendingPath]).
+  /// Same contract as [setOnnxLibrary]: without workers, once a LiteRT has
+  /// loaded, a different choice waits for the next launch
+  /// ([LitertStatus.pendingPath]).
   void setLitertLibrary(String path) {
     final ptr = path.toNativeUtf8();
     try {

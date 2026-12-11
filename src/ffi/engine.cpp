@@ -1,222 +1,290 @@
-// xpupeak_engine_main: the desktop app's engine process (xpupeak_ffi.h has the
-// protocol).
+// The desktop app's workers: finding the worker host, `xpupeak-engine`, and
+// xpupeak_engine_main, the entry it calls in each worker (xpupeak_ffi.h).
 //
-// The desktop app never enumerates or runs in its own process.  That process
-// holds a GUI toolkit, a GL driver and whatever those load, and a vendor
-// runtime loaded beside them can break on it.  The case that moved this out:
-// on a Radeon 890M with a user-local ROCm, HIP's first stream compiles its
-// blit kernels with LLVM, and inside the GUI that compile failed LLVM's own
+// The app calls this library in its own process, which then only
+// supervises: every backend's device scan and every backend's run happen in
+// a worker of their own (include/common/run_workers.h).  Two reasons, each
+// enough.  The app's process holds a GUI toolkit, a GL driver and whatever
+// those load, and a vendor runtime loaded beside them can break on it: on a
+// Radeon 890M with a user-local ROCm, HIP's first stream compiles its blit
+// kernels with LLVM, and inside the GUI that compile failed LLVM's own
 // verifier ("Attribute list does not match Module context!") while the CLI
-// was fine.  Mesa's radeonsi, drawing the app's window, had already loaded
-// the system LLVM.  A process of its own gives each catalog and run what the
-// CLI has: no toolkit, a main-thread stack, a runtime setup loaded fresh, and
-// a native crash that ends the run instead of the app.
+// was fine -- Mesa's radeonsi, drawing the app's window, had already loaded
+// the system LLVM.  And two runtimes can break each other the same way
+// (Debian's ROCm comgr and Mesa Rusticl share one libLLVM), so each backend
+// is alone with its own, and a native crash costs that backend, not the app.
 
 #include "xpupeak_ffi.h"
 #include "launch.h"
 
-#include <common/common.h>
+#include <common/diagnostics.h>
+#include <common/options.h>
+#include <common/run_workers.h>
 
+#include <atomic>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
-#include <io.h>
 #else
-#include <cerrno>
-#include <csignal>
-#include <fcntl.h>
+#include <climits>
+#include <cstdlib>
+#include <dlfcn.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace
 {
 
-// The app reads events off stdout, one JSON document per line, so nothing
-// else may reach it.  The sink takes stdout for itself and points the
-// process's stdout at stderr, where a library's stray printf lands instead,
-// and where the app forwards it to its own stderr.
-class EventSink
+// This process is a worker (xpupeak_engine_main ran): it starts none.
+std::atomic<bool> g_isWorker{false};
+
+#ifdef _WIN32
+
+const char kHostName[] = "xpupeak-engine.exe";
+const char kSeparators[] = "\\/";   // the first is the one joined with
+
+std::string utf8(const wchar_t *w)
 {
-public:
-    bool open()
-    {
-        std::fflush(stdout);
-#ifdef _WIN32
-        HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-        if (out == nullptr || out == INVALID_HANDLE_VALUE)
-            return false;
-        // Not inheritable: a process some runtime starts must not hold the
-        // app's pipe open past this one's exit.
-        if (!DuplicateHandle(GetCurrentProcess(), out, GetCurrentProcess(),
-                             &handle_, 0, FALSE, DUPLICATE_SAME_ACCESS))
-            return false;
-        SetStdHandle(STD_OUTPUT_HANDLE, GetStdHandle(STD_ERROR_HANDLE));
-        // Closes the CRT's copy of the original, the last inheritable one.
-        (void)_dup2(_fileno(stderr), _fileno(stdout));
-        return true;
-#else
-        // Close-on-exec for the same reason as above.
-        fd_ = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
-        if (fd_ < 0)
-            return false;
-        if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
-        {
-            close(fd_);
-            fd_ = -1;
-            return false;
-        }
-        // A write to an app that has gone must fail, not kill the process
-        // before -o has saved what ran.
-        std::signal(SIGPIPE, SIG_IGN);
-        return true;
-#endif
-    }
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1)
+        return std::string();
+    std::string s(static_cast<size_t>(n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    return s;
+}
 
-    // One event, whole, as one line.  Vendor runtimes emit `log` events from
-    // their own threads, hence the lock.
-    void emit(const char *json)
+std::wstring wide(const std::string &s)
+{
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (n <= 1)
+        return std::wstring();
+    std::wstring w(static_cast<size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+}
+
+// A module's file, UTF-8: nullptr is the executable.
+std::string moduleFile(HMODULE module)
+{
+    std::vector<wchar_t> buffer(MAX_PATH);
+    for (;;)
     {
-        std::string line(json);
-        line += '\n';
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (broken_)
-            return;
-        if (!writeAll(line.data(), line.size()))
+        const DWORD n = GetModuleFileNameW(module, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (n == 0)
+            return std::string();
+        if (n < buffer.size())
+            return utf8(buffer.data());
+        if (buffer.size() >= 32768)
+            return std::string();
+        buffer.resize(buffer.size() * 2);
+    }
+}
+
+std::string thisLibrary()
+{
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&thisLibrary), &self))
+        return std::string();
+    return moduleFile(self);
+}
+
+std::string thisExecutable()
+{
+    return moduleFile(nullptr);
+}
+
+bool isFile(const std::string &path)
+{
+    const DWORD attrs = GetFileAttributesW(wide(path).c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+#else
+
+const char kHostName[] = "xpupeak-engine";
+const char kSeparators[] = "/";   // the first is the one joined with
+
+std::string realPath(const char *path)
+{
+    char real[PATH_MAX];
+    return path && realpath(path, real) ? std::string(real) : std::string(path ? path : "");
+}
+
+// The file the dynamic loader mapped this library from, resolved: dladdr
+// gives it as it was opened, which may be relative or a framework's link.
+std::string thisLibrary()
+{
+    Dl_info info;
+    if (!dladdr(reinterpret_cast<const void *>(&thisLibrary), &info) || !info.dli_fname)
+        return std::string();
+    return realPath(info.dli_fname);
+}
+
+std::string thisExecutable()
+{
+#if defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> buffer(size + 1, '\0');
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0)
+        return std::string();
+    return realPath(buffer.data());
+#else
+    return realPath("/proc/self/exe");
+#endif
+}
+
+bool isFile(const std::string &path)
+{
+    return access(path.c_str(), X_OK) == 0;
+}
+
+#endif
+
+std::string dirOf(const std::string &path)
+{
+    const size_t sep = path.find_last_of(kSeparators);
+    return sep == std::string::npos ? std::string() : path.substr(0, sep);
+}
+
+// Where the worker host is, by the layouts that put it beside this library:
+// the library's directory (a flat Windows bundle, a build tree), its parent
+// (a Linux bundle: lib/libxpupeak_ffi.so under the bundle's root), an Apple
+// framework's directory (the build tree) and the app's Contents/MacOS beside
+// its Contents/Frameworks, then the executable's own directory.  Empty when
+// none holds it.
+std::string findHost(const std::string &library)
+{
+    std::vector<std::string> dirs;
+    if (!library.empty())
+    {
+        const std::string dir = dirOf(library);
+        dirs.push_back(dir);
+        dirs.push_back(dirOf(dir));
+        // .../xpupeak_ffi.framework/Versions/A/xpupeak_ffi
+        const size_t framework = library.rfind(".framework/");
+        if (framework != std::string::npos)
         {
-            // The app is gone: stop at the next test boundary, which also
-            // saves what ran (-o).
-            broken_ = true;
-            xpupeak::requestCancel();
+            const std::string holder = dirOf(library.substr(0, framework));
+            dirs.push_back(holder);
+            dirs.push_back(dirOf(holder) + "/MacOS");
         }
     }
-
-private:
-    bool writeAll(const char *p, size_t n)
+    dirs.push_back(dirOf(thisExecutable()));
+    for (const std::string &d : dirs)
     {
-        while (n > 0)
-        {
-#ifdef _WIN32
-            DWORD wrote = 0;
-            const DWORD chunk = n > 0x40000000u ? 0x40000000u : static_cast<DWORD>(n);
-            if (!WriteFile(handle_, p, chunk, &wrote, nullptr))
-                return false;
-#else
-            const ssize_t wrote = write(fd_, p, n);
-            if (wrote < 0)
-            {
-                if (errno == EINTR)
-                    continue;
-                return false;
-            }
-#endif
-            p += wrote;
-            n -= static_cast<size_t>(wrote);
-        }
-        return true;
+        if (d.empty())
+            continue;
+        const std::string candidate = d + kSeparators[0] + kHostName;
+        if (isFile(candidate))
+            return candidate;
     }
+    return std::string();
+}
 
-    std::mutex mutex_;
-    bool broken_ = false;
-#ifdef _WIN32
-    HANDLE handle_ = INVALID_HANDLE_VALUE;
-#else
-    int fd_ = -1;
-#endif
+struct HostFound
+{
+    std::string host;
+    std::string library;
 };
 
-void onEvent(void *userData, char *json)
+// Looked for once: what a bundle holds does not change while it runs.
+const HostFound &hostFound()
+{
+    static const HostFound found = [] {
+        HostFound f;
+        f.library = thisLibrary();
+        f.host    = f.library.empty() ? std::string() : findHost(f.library);
+        if (f.host.empty())
+            XPUPEAK_LOG(Warning,
+                        "no %s beside %s or the app: every backend's scan and run happen in the "
+                        "app's own process, where a runtime that crashes ends the app",
+                        kHostName, f.library.empty() ? "this library" : f.library.c_str());
+        return f;
+    }();
+    return found;
+}
+
+std::mutex g_launcherMutex;
+
+// What a worker's events go out on: the supervisor's channel, as `E` frames.
+void sendToSupervisor(void *, char *json)
 {
     if (!json)
         return;
-    static_cast<EventSink *>(userData)->emit(json);
+    xpupeak::sendWorkerEvent(json);
     xpupeak_free_string(json);
 }
 
-// Cancellation, from the app: a "cancel" line, or stdin closing.  A closed
-// stdin means the app has gone, and without it the run would go on alone to
-// the end.  Either way the run stops at the next test boundary with -o
-// saving what ran, as a cancel in the app's own process did.  "pause" and
-// "resume" lines are xpupeak_set_paused.
-void watchStdin()
+RunHost workerHost(const CliOptions &)
 {
-    char line[256];
-    while (std::fgets(line, sizeof line, stdin))
-    {
-        if (std::strncmp(line, "cancel", 6) == 0)
-            xpupeak::requestCancel();
-        else if (std::strncmp(line, "pause", 5) == 0)
-            xpupeak_set_paused(1);
-        else if (std::strncmp(line, "resume", 6) == 0)
-            xpupeak_set_paused(0);
-    }
-    xpupeak::requestCancel();
+    return eventHost(&sendToSupervisor, nullptr);
 }
 
-std::string take(char *s, const char *fallback)
-{
-    std::string out = s ? s : fallback;
-    xpupeak_free_string(s);
-    return out;
-}
-
-// Everything this process was for is on disk and down the pipe by now, so it
-// ends without static destructors or library finalizers: tearing down
-// runtimes is where ONNX Runtime and LiteRT crash, and a crash report for a
-// run that finished would say the opposite of what happened.
-[[noreturn]] void endProcess(int code)
-{
-    std::fflush(stderr);
-#ifdef _WIN32
-    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
-#endif
-    _exit(code);
-}
-
-int usage(const char *why)
+int usage(const std::string &why)
 {
     std::fprintf(stderr,
                  "xpupeak-engine: %s\n"
-                 "usage: xpupeak-engine <xpupeak_ffi library> <catalog|launch> "
-                 "[--set-onnx-library PATH] [--set-onnx-ep [!]NAME=PATH]... "
-                 "[--set-onnx-winml PATH] [--set-litert-library PATH] "
-                 "[--set-webgpu-library PATH] "
-                 "[-- run arguments]\n",
-                 why);
+                 "usage: xpupeak-engine <xpupeak_ffi library> [--set-onnx-library PATH] "
+                 "[--set-onnx-ep [!]NAME=PATH]... [--set-onnx-winml PATH] "
+                 "[--set-litert-library PATH] [--set-litert-npu-dir DIR] "
+                 "[--set-webgpu-library PATH] --worker ...\n",
+                 why.c_str());
     return 64;  // EX_USAGE
 }
 
 } // namespace
 
+bool appWorkersOn()
+{
+    if (!xpupeak::workersInThisBuild() || g_isWorker.load())
+        return false;
+    const HostFound &found = hostFound();
+    if (found.host.empty())
+        return false;
+    xpupeak::WorkerLauncher launcher;
+    launcher.path     = found.host;
+    launcher.head     = {found.host, found.library};
+    launcher.utf8Argv = true;
+    for (std::string &a : runtimeSetupArgs())
+        launcher.head.push_back(std::move(a));
+    // Set only when it changes: a worker reads the launcher as it starts, and
+    // the setup changes only between runs.
+    std::lock_guard<std::mutex> lock(g_launcherMutex);
+    const xpupeak::WorkerLauncher *current = xpupeak::workerLauncher();
+    if (!current || current->head != launcher.head)
+        xpupeak::setWorkerLauncher(std::move(launcher));
+    return true;
+}
+
 int xpupeak_engine_main(int argc, const char **argv)
 {
-    if (argc < 1 || !argv || !argv[0])
-        return usage("no mode given");
-    const std::string mode = argv[0];
-    if (mode != "catalog" && mode != "launch")
-        return usage(("unknown mode '" + mode + "'").c_str());
-
-    // The runtime setup, through the same setters the in-process app calls,
-    // so it stays out of the run's argv -- which the saved document records.
+    g_isWorker.store(true);
+    // The runtime setup first, through the setters the app's process calls,
+    // so it stays out of the run's options -- which a run records.
     std::string epSpec;
-    int i = 1;
-    for (; i < argc; i++)
+    int i = 0;
+    for (; i < argc && std::strcmp(argv[i], "--worker") != 0; i++)
     {
         const char *a = argv[i];
-        if (!std::strcmp(a, "--"))
-        {
-            i++;
-            break;
-        }
         if (i + 1 >= argc)
-            return usage((std::string("missing value for ") + a).c_str());
+            return usage(std::string("missing value for ") + a);
         const char *v = argv[++i];
         if (!std::strcmp(a, "--set-onnx-library"))
             xpupeak_set_onnx_library(v);
@@ -226,42 +294,24 @@ int xpupeak_engine_main(int argc, const char **argv)
             xpupeak_set_onnx_winml(1, v);
         else if (!std::strcmp(a, "--set-litert-library"))
             xpupeak_set_litert_library(v);
+        else if (!std::strcmp(a, "--set-litert-npu-dir"))
+            xpupeak_set_litert_npu_dir(v);
         else if (!std::strcmp(a, "--set-webgpu-library"))
             xpupeak_set_webgpu_library(v);
         else
-            return usage((std::string("unknown option ") + a).c_str());
+            return usage(std::string("unknown option ") + a);
     }
+    if (i >= argc)
+        return usage("no --worker");
     if (!epSpec.empty())
         xpupeak_set_onnx_ep_libraries(epSpec.c_str());
 
-    EventSink sink;
-    if (!sink.open())
-    {
-        std::fprintf(stderr, "xpupeak-engine: no stdout to send events on\n");
-        return 70;  // EX_SOFTWARE
-    }
-
-    if (mode == "catalog")
-    {
-        // The statuses after the enumeration, which is what loads the
-        // runtimes they describe.
-        std::string doc = "{\"t\":\"catalog\",\"catalog\":";
-        doc += take(xpupeak_copy_backend_catalog_json(), "{\"backends\":[]}");
-        doc += ",\"onnx\":" + take(xpupeak_copy_onnx_status_json(), "{}");
-        doc += ",\"litert\":" + take(xpupeak_copy_litert_status_json(), "{}");
-        doc += ",\"webgpu\":" + take(xpupeak_copy_webgpu_status_json(), "{}");
-        doc += "}";
-        sink.emit(doc.c_str());
-        endProcess(0);
-    }
-
-    std::thread(watchStdin).detach();
-    std::vector<const char *> run{"xpupeak"};
+    // The worker itself, named as the app names its runs' program.  Its
+    // backend's events go to the supervisor, which hands them to the app's
+    // callback; everything else it sends is the run's (run_workers.h).
+    std::vector<char *> workerArgv = {const_cast<char *>("xpupeak")};
     for (; i < argc; i++)
-        run.push_back(argv[i]);
-    const int rc = xpuPeakLaunch(static_cast<int>(run.size()), run.data(),
-                                 &onEvent, &sink, /*resetControls=*/false);
-    // The status itself travels on the `done` event; the exit code only says
-    // whether there was one worth reading.
-    endProcess(rc == 0 ? 0 : 1);
+        workerArgv.push_back(const_cast<char *>(argv[i]));
+    return xpupeak::runWorker(static_cast<int>(workerArgv.size()), workerArgv.data(),
+                              &workerHost);
 }

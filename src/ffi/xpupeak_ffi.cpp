@@ -12,6 +12,7 @@
 #include <common/run_document.h>
 #include <common/run_host.h>
 #include <common/run_log.h>
+#include <common/run_workers.h>
 #include <version.h>
 
 // The setters of the three runtimes the app lets a person choose.
@@ -29,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -85,7 +87,81 @@ void emitDone(XpuPeakEventCallback cb, void *userData, int status, bool cancelle
 // One launch at a time — the run loop and the cancel flag are process-global.
 std::atomic<bool> g_running{false};
 
+// The runtime setup as the setters were last given it, for the workers,
+// which take it as --set-* options (runtimeSetupArgs()).  This process hands
+// it to the backends too, for a build whose backends run here.
+struct RuntimeSetup
+{
+    std::string onnxLibrary;
+    std::string onnxEpLibraries;   // the setter's spec: [!]NAME=PATH per line
+    bool        onnxWinml = false;
+    std::string onnxWinmlPath;
+    std::string litertLibrary;
+    std::string litertNpuDir;
+    std::string webgpuLibrary;
+};
+std::mutex   g_setupMutex;
+RuntimeSetup g_setup;
+
+// A change of the setup, made between runs: the worker launcher takes it at
+// once, so a catalog or a launch never changes the launcher another may be
+// starting a worker from.
+template <class Change>
+void changeSetup(Change &&change)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_setupMutex);
+        change(g_setup);
+    }
+    appWorkersOn();
+}
+
 } // namespace
+
+std::vector<std::string> runtimeSetupArgs()
+{
+    std::lock_guard<std::mutex> lock(g_setupMutex);
+    std::vector<std::string> args;
+    const auto add = [&args](const char *flag, const std::string &value) {
+        args.push_back(flag);
+        args.push_back(value);
+    };
+    if (!g_setup.onnxLibrary.empty())
+        add("--set-onnx-library", g_setup.onnxLibrary);
+    // One option per library, as the spec's lines are.
+    std::stringstream spec(g_setup.onnxEpLibraries);
+    for (std::string line; std::getline(spec, line);)
+    {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!line.empty())
+            add("--set-onnx-ep", line);
+    }
+    if (g_setup.onnxWinml)
+        add("--set-onnx-winml", g_setup.onnxWinmlPath);
+    if (!g_setup.litertLibrary.empty())
+        add("--set-litert-library", g_setup.litertLibrary);
+    if (!g_setup.litertNpuDir.empty())
+        add("--set-litert-npu-dir", g_setup.litertNpuDir);
+    if (!g_setup.webgpuLibrary.empty())
+        add("--set-webgpu-library", g_setup.webgpuLibrary);
+    return args;
+}
+
+RunHost eventHost(XpuPeakEventCallback onEvent, void *userData)
+{
+    RunHost host;
+    host.makeLogger = [onEvent, userData](bool mirror) -> std::unique_ptr<logger> {
+        return std::make_unique<LoggerFfi>(onEvent, userData, mirror);
+    };
+    host.renderLog = [onEvent, userData](const LogEntry &e) {
+        emitLogEntry(onEvent, userData, e);
+    };
+    host.refuse = [onEvent, userData](const std::string &why) {
+        refuseLaunch(onEvent, userData, why);
+    };
+    return host;
+}
 
 const char *xpupeak_version(void)
 {
@@ -96,19 +172,31 @@ namespace
 {
 
 // The status of a runtime the app lets a person choose: its backend's
-// (BackendEntry::runtimeStatus) after `builtIn`, or in a build without the
-// backend, the same envelope saying so.
+// (BackendEntry::runtimeStatus) after `builtIn` -- with workers, what the
+// last scan's worker loaded, since nothing loads in this process -- or in a
+// build without the backend, the same envelope saying so.
 char *copyRuntimeStatus(Backend b)
 {
     const BackendEntry *entry = nullptr;
     for (const auto &be : backendRegistry())
         if (be.id == b)
             entry = &be;
+    const bool built = entry && entry->runtimeStatus;
+    if (built && appWorkersOn())
+    {
+        // The worker's object, `builtIn` first.  Before any scan, nothing
+        // loaded and no reason yet.
+        std::string fields = xpupeak::workerRuntimeStatus(b);
+        if (fields.size() < 2 || fields.front() != '{')
+            fields = "{\"available\":false,\"version\":\"\",\"path\":\"\",\"error\":\"\"}";
+        const bool empty = fields.find_first_not_of(" \t\r\n", 1) == fields.size() - 1;
+        return copyString("{\"builtIn\":true" + std::string(empty ? "" : ",") + fields.substr(1));
+    }
     std::ostringstream out;
     JsonWriter w(out, /*compact=*/true);
     w.beginObject();
     w.boolean("builtIn", entry != nullptr);
-    if (entry && entry->runtimeStatus)
+    if (built)
         entry->runtimeStatus(w);
     else
     {
@@ -125,7 +213,12 @@ char *copyRuntimeStatus(Backend b)
 
 char *xpupeak_copy_backend_catalog_json(void)
 {
-    std::vector<BackendInventory> inv = enumerateBackends([](Backend) { return true; });
+    // Each backend's scan in a worker of its own where there are workers:
+    // one runtime that aborts, or clashes with another's, then loses only
+    // its own backend, which the catalog lists unavailable with how its
+    // scan ended.
+    appWorkersOn();
+    std::vector<BackendInventory> inv = enumerateBackends([](Backend) { return true; }, {});
     // The hardware the devices are views of, linked as a run links them:
     // the processors a run screen can group its devices by.
     const InventoryHardware hw = linkInventory(inv);
@@ -142,8 +235,16 @@ char *xpupeak_copy_onnx_status_json(void)
     return copyRuntimeStatus(Backend::Onnx);
 }
 
+int xpupeak_runs_in_workers(void)
+{
+    return appWorkersOn() ? 1 : 0;
+}
+
 void xpupeak_set_onnx_library(const char *path)
 {
+    changeSetup([&](RuntimeSetup &s) {
+        s.onnxLibrary = path ? path : "";
+    });
 #ifdef ENABLE_ONNX
     onnxSetLibraryOverride(path ? path : "");
 #else
@@ -153,6 +254,9 @@ void xpupeak_set_onnx_library(const char *path)
 
 void xpupeak_set_onnx_ep_libraries(const char *spec)
 {
+    changeSetup([&](RuntimeSetup &s) {
+        s.onnxEpLibraries = spec ? spec : "";
+    });
 #ifdef ENABLE_ONNX
     std::vector<OnnxEpLibrary> libs;
     std::string text = spec ? spec : "";
@@ -188,6 +292,10 @@ void xpupeak_set_onnx_ep_libraries(const char *spec)
 
 void xpupeak_set_onnx_winml(int enabled, const char *path)
 {
+    changeSetup([&](RuntimeSetup &s) {
+        s.onnxWinml     = enabled != 0;
+        s.onnxWinmlPath = path ? path : "";
+    });
 #ifdef ENABLE_ONNX
     onnxSetWinml(enabled != 0, path ? path : "");
 #else
@@ -203,6 +311,9 @@ char *xpupeak_copy_litert_status_json(void)
 
 void xpupeak_set_litert_library(const char *path)
 {
+    changeSetup([&](RuntimeSetup &s) {
+        s.litertLibrary = path ? path : "";
+    });
 #ifdef ENABLE_LITERT
     litertSetLibraryOverride(path ? path : "");
 #else
@@ -217,6 +328,9 @@ char *xpupeak_copy_webgpu_status_json(void)
 
 void xpupeak_set_webgpu_library(const char *path)
 {
+    changeSetup([&](RuntimeSetup &s) {
+        s.webgpuLibrary = path ? path : "";
+    });
 #ifdef ENABLE_WEBGPU
     webgpuSetLibraryOverride(path ? path : "");
 #else
@@ -226,6 +340,9 @@ void xpupeak_set_webgpu_library(const char *path)
 
 void xpupeak_set_litert_npu_dir(const char *dir)
 {
+    changeSetup([&](RuntimeSetup &s) {
+        s.litertNpuDir = dir ? dir : "";
+    });
 #ifdef ENABLE_LITERT
     litertSetNpuDirOverride(dir ? dir : "");
 #else
@@ -233,6 +350,8 @@ void xpupeak_set_litert_npu_dir(const char *dir)
 #endif
 }
 
+// Android's alone, where every backend runs in the app's process: no worker
+// is told it.
 void xpupeak_set_litert_npu_stage_dir(const char *dir)
 {
 #ifdef ENABLE_LITERT
@@ -265,21 +384,18 @@ void xpupeak_set_host_facts(const char *json)
 int xpupeak_launch(int argc, const char **argv,
                    XpuPeakEventCallback on_event, void *user_data)
 {
-    return xpuPeakLaunch(argc, argv, on_event, user_data, /*resetControls=*/true);
-}
-
-int xpuPeakLaunch(int argc, const char **argv, XpuPeakEventCallback on_event,
-                  void *user_data, bool resetControls)
-{
     bool expected = false;
     if (!g_running.compare_exchange_strong(expected, true))
-        return XPUPEAK_RUN_BUSY;  // no done event: the in-flight run owns the stream
-
-    if (resetControls)
     {
-        xpupeak::resetCancel();
-        xpupeak::setRunPaused(false);
+        // Its own `done` on its own callback, so the caller's stream ends;
+        // the run in flight's goes on untouched.
+        emitDone(on_event, user_data, XPUPEAK_RUN_BUSY, false);
+        return XPUPEAK_RUN_BUSY;
     }
+
+    // Each belongs to the launch it was aimed at.
+    xpupeak::resetCancel();
+    xpupeak::setRunPaused(false);
 
     std::vector<char *> mutableArgv;
     mutableArgv.reserve(static_cast<size_t>(argc));
@@ -287,14 +403,16 @@ int xpuPeakLaunch(int argc, const char **argv, XpuPeakEventCallback on_event,
         mutableArgv.push_back(const_cast<char *>(argv[i]));
 
     // The run (include/common/run_host.h), as events: a backend's results
-    // through its LoggerFfi, an entry recorded between backends as the same
-    // `log` event a logger would have sent.
-    RunHost host;
-    host.makeLogger = [&](bool mirror) -> std::unique_ptr<logger> {
-        return std::make_unique<LoggerFfi>(on_event, user_data, mirror);
+    // through its LoggerFfi -- in this process, or in the backend's worker,
+    // whose events come back as they were made and go out as they came --
+    // and an entry recorded between backends as the same `log` event a
+    // logger would have sent.  This process only supervises then: it loads
+    // no vendor runtime, and its console is never muted.
+    appWorkersOn();
+    RunHost host = eventHost(on_event, user_data);
+    host.relayEvent = [on_event, user_data](std::string &json) {
+        ffiEmitJson(on_event, user_data, json);
     };
-    host.renderLog = [&](const LogEntry &e) { emitLogEntry(on_event, user_data, e); };
-    host.refuse = [&](const std::string &why) { refuseLaunch(on_event, user_data, why); };
 
     CliOptions opts;
     std::string parseError;

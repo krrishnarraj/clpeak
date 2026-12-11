@@ -120,9 +120,9 @@ void main() {
     test('bad args are rejected without side effects', () async {
       final run = XpuPeakRunner(bindings).start(['--bogus-flag']);
       final rc = await run.result;
-      // A busy launch emits no events at all, so the drain below would hang
-      // until this test's own timeout and blame the wrong run.  Say plainly
-      // that an earlier run is still holding the process-global guard.
+      // A busy launch emits its `done` and nothing else, so the checks below
+      // would blame the wrong run.  Say plainly that an earlier run is still
+      // holding the process-global guard.
       expect(rc, isNot(xpuPeakRunBusy),
           reason: 'a previous run is still in flight (XPUPEAK_RUN_BUSY) — it '
               'overran its timeout rather than this test misbehaving');

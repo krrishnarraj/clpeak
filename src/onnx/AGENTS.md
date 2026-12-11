@@ -125,9 +125,9 @@ status's `pendingRuntime`, a listing's info line, a run's notes, the GUI's
 library stays bound to the runtime that loaded it, and runtimes crash
 releasing their environment.  So `onnxEnv()` creates the process's one
 environment and never releases it (`onnx_session.cpp` has the faults), and
-a change of plugin libraries is synced onto it.  The desktop GUI enumerates
-and runs in a new engine process each time (`src/ffi/engine.cpp`), so a
-change there applies to the next enumeration.
+a change of plugin libraries is synced onto it.  On desktop each scan and
+each run is a worker process of its own (`include/common/run_workers.h`),
+which loads the setup afresh, so a change applies to the next one there.
 
 **iOS is the exception** (`XPUPEAK_ONNX_STATIC`): the official pod ships a
 static framework and iOS loads no library outside the app, so the runtime is

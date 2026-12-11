@@ -112,6 +112,22 @@ public:
     // that dies leaves no tree, and the sidecar keeps the numbers it got to.
     void recordToSidecar(LogEntry &entry);
 
+    // An entry a backend's worker recorded (include/common/run_workers.h),
+    // its scope as the worker's logger gave it: stamped with this run's clock
+    // as it arrives -- a frame takes no time to cross, and the run's clock is
+    // the one every other entry and a resumed part are on -- and recorded,
+    // onto the document too unless `toDocument` is false (a reading line of
+    // a run without --verbose, which only the sidecar keeps).  Never
+    // rendered: the worker's own logger has shown it.
+    void relayed(LogEntry &entry, bool toDocument);
+
+    // The worker's side: every entry, scoped and scrubbed as it would be
+    // here, goes to `relay` -- the supervisor's RunLog, as an `L` frame --
+    // and to neither this document nor a sidecar, which are the
+    // supervisor's.  Notes from the app hosting the run (hostNote()) are
+    // the supervisor's to record, and are dropped here.
+    void relayTo(std::function<void(const LogEntry &)> relay);
+
     // LogSink: a message with no logger context of its own.  Scoped by the
     // attached logger when there is one, else recorded as-is.
     void onLog(xpupeak::LogLevel level, const std::string &source,
@@ -152,6 +168,7 @@ private:
     std::mutex   mutex;
     logger      *active = nullptr;
     std::function<void(const LogEntry &)> fallback;
+    std::function<void(const LogEntry &)> relay;   // set before the run, then only read
 
     FILE        *sidecar = nullptr;
     std::string  sidecarPath;

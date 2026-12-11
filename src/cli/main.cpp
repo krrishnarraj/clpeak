@@ -9,11 +9,14 @@
 #include <common/run_compare.h>
 #include <common/diagnostics.h>
 #include <common/run_log.h>
+#include <common/run_workers.h>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -58,6 +61,34 @@ private:
     bool  verbose_;
 };
 
+// The CLI's run host: each backend's results as text on stdout, an entry
+// recorded between backends printed the way LoggerText would print it,
+// refusals on stderr.  A backend's `run` worker reports through the same
+// (include/common/run_workers.h), straight to the stdout it inherits.  Every
+// hook reads `opts` as it is when called: for the run, a resumed run's own
+// options.
+RunHost textHost(const CliOptions &opts)
+{
+    RunHost host;
+    host.makeLogger = [&opts](bool mirror) -> std::unique_ptr<logger> {
+        return std::make_unique<LoggerText>(std::cout, opts.compareFile, opts.describe,
+                                            opts.verbose, mirror);
+    };
+    // Between backends no logger is open to print an entry, so it prints the
+    // way LoggerText would.
+    host.renderLog = [&opts](const LogEntry &e) {
+        if (!e.source.empty() || e.level == xpupeak::LogLevel::Debug ||
+            e.level == xpupeak::LogLevel::Info)
+        {
+            if (opts.verbose) xpupeak::stderrWrite(e.message + "\n");
+            return;
+        }
+        std::cout << e.message << "\n";
+    };
+    host.refuse = [](const std::string &why) { std::cerr << why << "\n"; };
+    return host;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -73,8 +104,17 @@ int main(int argc, char **argv)
     // `clpeak` (the 3.x command) and `xpupeak` are one program; its messages
     // use the name it was started as.
     setProgramName(argc > 0 ? argv[0] : nullptr);
+    // One backend's worker, which this program starts as itself
+    // (include/common/run_workers.h): its hidden head is not an option.
+    if (xpupeak::isWorkerArgv(argc, argv))
+        return xpupeak::runWorker(argc, argv, textHost);
     CliOptions opts;
     parseCliOptions(argc, argv, opts);
+    // Each backend in a process of its own, this executable again, unless
+    // --in-process asks for one process to debug.
+    xpupeak::WorkerLauncher self;
+    if (!opts.inProcess && xpupeak::selfWorkerLauncher(argc > 0 ? argv[0] : nullptr, self))
+        xpupeak::setWorkerLauncher(std::move(self));
 
     // --list-devices: the hardware -- the system, its packages, its
     // processors and the devices that reach each, linked as a run links
@@ -98,7 +138,8 @@ int main(int argc, char **argv)
             std::cout << programName() << ": the " << backendInfo(b).name
                       << " backend is not in this build\n";
         std::vector<BackendInventory> invs =
-            enumerateBackends([&](Backend b) { return opts.backendEnabled(b); });
+            enumerateBackends([&](Backend b) { return opts.backendEnabled(b); },
+                              std::vector<std::string>(argv + 1, argv + argc));
         const InventoryHardware hw = linkInventory(invs);
         printInventory(invs, std::cout, &hw);
         xpupeak::setLogSink(nullptr);
@@ -119,23 +160,7 @@ int main(int argc, char **argv)
     // The run (include/common/run_host.h), in text on stdout.  Every hook
     // reads `opts` as the run left it: a resumed run's own options.
     std::shared_ptr<const xpupeak::CompareBaseline> baseline;
-    RunHost host;
-    host.makeLogger = [&](bool mirror) -> std::unique_ptr<logger> {
-        return std::make_unique<LoggerText>(std::cout, opts.compareFile, opts.describe,
-                                            opts.verbose, mirror);
-    };
-    // Between backends no logger is open to print an entry, so it prints the
-    // way LoggerText would.
-    host.renderLog = [&](const LogEntry &e) {
-        if (!e.source.empty() || e.level == xpupeak::LogLevel::Debug ||
-            e.level == xpupeak::LogLevel::Info)
-        {
-            if (opts.verbose) xpupeak::stderrWrite(e.message + "\n");
-            return;
-        }
-        std::cout << e.message << "\n";
-    };
-    host.refuse = [](const std::string &why) { std::cerr << why << "\n"; };
+    RunHost host = textHost(opts);
     host.ready = [&](const ResumePlan *resumed) {
         if (resumed)
         {

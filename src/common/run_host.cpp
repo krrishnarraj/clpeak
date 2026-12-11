@@ -14,6 +14,7 @@
 #include <common/run_log.h>
 #include <common/run_cancel.h>
 #include <common/run_resume.h>
+#include <common/run_workers.h>
 #include <common/thermal.h>
 #include <version.h>
 
@@ -23,18 +24,51 @@ void configureBackends(const CliOptions &opts)
         be.configure(opts);
 }
 
-std::vector<BackendInventory> enumerateBackends(const std::function<bool(Backend)> &on)
+std::vector<BackendInventory> enumerateBackends(const std::function<bool(Backend)> &on,
+                                                const std::vector<std::string> &args)
 {
     std::vector<BackendInventory> invs;
     for (const auto &be : backendRegistry())
         if (on(be.id))
         {
+            // A runtime that aborts or clashes with another's takes only its
+            // own worker down (include/common/run_workers.h).
+            if (xpupeak::workerLauncher())
+            {
+                invs.push_back(xpupeak::listInWorker(be.id, args));
+                continue;
+            }
             xpupeak::ScopedConsoleMute mute(
                 xpupeak::ScopedConsoleMute::Capture::Verbose, {},
                 /*stderrOnly=*/true);
             invs.push_back(be.enumerate());
         }
     return invs;
+}
+
+int runBackendHere(const RunHost &host, Backend b, const CliOptions &opts, bool mirror,
+                   const std::function<void(const RunDocument &)> &finished)
+{
+    for (const auto &be : backendRegistry())
+    {
+        if (be.id != b) continue;
+        auto peak = be.create();
+        // --verbose with -o: the base logger mirrors the metric rows onto the
+        // document's log beside the backend/device/test headers it always
+        // records, so the file's `log` reads as the run looked live.  The
+        // sidecar gets them either way.
+        peak->log = host.makeLogger(mirror);
+        peak->applyOptions(opts);
+        const int status = peak->runAll();
+        finished(peak->log->doc);
+        // Whatever this backend had Core ML compile is finished with; the
+        // backends that use Core ML clean up after themselves as they go,
+        // and this is the backstop for one that does not yet (see
+        // include/common/coreml_cache.h).  A no-op off Apple platforms.
+        xpupeak::purgeCoreMLCompileCache();
+        return status;
+    }
+    return 0;
 }
 
 std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc,
@@ -58,6 +92,19 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
     }
     xpupeak::setVerbose(opts.verbose);
     configureBackends(opts);
+    // The argv the run's options came from, less the program's name: what a
+    // worker parses them from again.  A resumed run's is its checkpoint's.
+    std::vector<std::string> runArgs;
+    if (resuming)
+    {
+        const std::vector<std::string> &given = resume.seed.meta.invocation.argv;
+        if (!given.empty())
+            runArgs.assign(given.begin() + 1, given.end());
+    }
+    else
+        for (int i = 1; i < argc; i++)
+            if (argv[i])
+                runArgs.push_back(argv[i]);
 
     // --devices gpu0: every device on that processor, as --list-devices with
     // these backend flags links them -- a listing of the backends the flags
@@ -65,7 +112,7 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
     if (!opts.deviceProcessors.empty())
     {
         std::vector<BackendInventory> invs = enumerateBackends(
-            [&](Backend b) { return opts.enabledBackends.test(static_cast<size_t>(b)); });
+            [&](Backend b) { return opts.enabledBackends.test(static_cast<size_t>(b)); }, runArgs);
         const InventoryHardware hw = linkInventory(invs);
         std::string error;
         if (!resolveProcessorSelectors(invs, hw, opts, error))
@@ -135,7 +182,7 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
     // run screen, the memoised probes make it cheap.
     if (opts.verbose && opts.enableOutput)
         for (BackendInventory &inv :
-             enumerateBackends([&](Backend b) { return opts.backendEnabled(b); }))
+             enumerateBackends([&](Backend b) { return opts.backendEnabled(b); }, runArgs))
             doc.inventory.push_back(std::move(inv));
 
     // Held for the run: it is compute with no user input, which every OS
@@ -159,20 +206,17 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
         if (opts.resume.backendsDone.test(static_cast<size_t>(be.id)))
             continue;
 
-        auto peak = be.create();
-        // --verbose with -o: the base logger mirrors the metric rows onto the
-        // document's log beside the backend/device/test headers it always
-        // records, so the file's `log` reads as the run looked live.  The
-        // sidecar gets them either way.
-        peak->log = host.makeLogger(opts.verbose && opts.enableOutput);
-        peak->applyOptions(opts);
-        status |= peak->runAll();
-        doc.append(peak->log->doc);
-        // Whatever this backend had Core ML compile is finished with; the
-        // backends that use Core ML clean up after themselves as they go,
-        // and this is the backstop for one that does not yet (see
-        // include/common/coreml_cache.h).  A no-op off Apple platforms.
-        xpupeak::purgeCoreMLCompileCache();
+        // A runtime that crashes takes only its own worker down, and two
+        // runtimes that cannot share a process never meet: the worker's
+        // readings, log and checkpoint writes come back here as they happen
+        // (include/common/run_workers.h).
+        if (xpupeak::workerLauncher())
+        {
+            status |= xpupeak::runInWorker(host, be.id, runArgs, opts, doc);
+            continue;
+        }
+        status |= runBackendHere(host, be.id, opts, opts.verbose && opts.enableOutput,
+                                 [&](const RunDocument &part) { doc.append(part); });
     }
 
     // Every device onto the processor it is a view of, before the file is

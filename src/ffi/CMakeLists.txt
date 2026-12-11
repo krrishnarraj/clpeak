@@ -63,7 +63,8 @@ xpupeak_setup_version(xpupeak_ffi)
 # ---- xpupeak-gui: the Flutter desktop app -----------------------------------
 # Builds the Flutter app in <root>/app and assembles a complete bundle at
 # ${CMAKE_BINARY_DIR}/xpupeak-gui/ with the xpupeak_ffi library placed where
-# the Dart resolver (app/lib/src/ffi/xpupeak_library.dart) expects it.  The
+# the Dart resolver (app/lib/src/ffi/xpupeak_library.dart) expects it, and
+# the worker host where the library looks for it (src/ffi/engine.cpp).  The
 # Flutter-generated runner projects are deliberately left untouched — this
 # target owns the final assembly, so `flutter create` upgrades can never
 # break the native wiring.  (Dev flow: `flutter run` with XPUPEAK_FFI_PATH.)
@@ -71,10 +72,11 @@ if(NOT XPUPEAK_FFI_STANDALONE)
     set(XPUPEAK_APP_DIR "${XPUPEAK_ROOT}/app")
     set(XPUPEAK_GUI_OUT "${CMAKE_BINARY_DIR}/xpupeak-gui")
 
-    # xpupeak-engine: the process the desktop app enumerates and runs in
-    # (xpupeak_engine_main in xpupeak_ffi.h).  It dlopens the library the app
-    # names, so it links nothing of ours; it sits next to the runner in every
-    # bundle, and at the build root beside xpupeak_ffi for the dev loop.
+    # xpupeak-engine: the desktop app's worker host, one process per backend
+    # scan and run (xpupeak_engine_main in xpupeak_ffi.h).  It dlopens the
+    # library that starts it, which names itself, so it links nothing of
+    # ours; it sits next to the runner in every bundle, and at the build root
+    # beside xpupeak_ffi for the dev loop -- where that library looks for it.
     add_executable(xpupeak-engine engine_host.cpp)
     xpupeak_enable_warnings(xpupeak-engine)
     set_target_properties(xpupeak-engine PROPERTIES

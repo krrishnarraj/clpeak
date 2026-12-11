@@ -179,7 +179,7 @@ void RunLog::hostNote(xpupeak::LogLevel level, const std::string &source,
 {
     std::lock_guard<std::mutex> current(g_currentMutex);
     RunLog *log = g_current;
-    if (!log || message.empty()) return;
+    if (!log || log->relay || message.empty()) return;
     LogEntry e;
     e.level    = level;
     e.source   = source;
@@ -187,6 +187,19 @@ void RunLog::hostNote(xpupeak::LogLevel level, const std::string &source,
     e.elapsedS = log->elapsedS();
     std::lock_guard<std::mutex> lock(log->mutex);
     log->appendLocked(e, /*toDocument=*/!log->finished);
+}
+
+void RunLog::relayed(LogEntry &entry, bool toDocument)
+{
+    entry.elapsedS = elapsedS();
+    std::lock_guard<std::mutex> lock(mutex);
+    appendLocked(entry, toDocument);
+}
+
+void RunLog::relayTo(std::function<void(const LogEntry &)> r)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    relay = std::move(r);
 }
 
 void RunLog::recordToSidecar(LogEntry &entry)
@@ -203,6 +216,12 @@ void RunLog::appendLocked(LogEntry &entry, bool toDocument)
     // install (include/common/path_scrub.h).  It is the entry the logger then
     // renders, so the console shows what the file holds.
     entry.message = xpupeak::scrubPaths(entry.message);
+    // In order, under this lock: the supervisor records them as they come.
+    if (relay)
+    {
+        relay(entry);
+        return;
+    }
     bool toSidecar = sidecar != nullptr;
     if (entry.level == xpupeak::LogLevel::Debug)
     {
