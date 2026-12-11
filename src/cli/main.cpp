@@ -10,10 +10,21 @@
 #include <common/diagnostics.h>
 #include <common/run_log.h>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -51,6 +62,14 @@ private:
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    // Every string the program prints is UTF-8 (the "·" between a device's
+    // facts); a console left on its OEM code page (437/850) shows those
+    // bytes as "┬À".  Switch it for this process and put it back on exit.
+    static const UINT previousCodePage = GetConsoleOutputCP();
+    if (previousCodePage != 0 && previousCodePage != CP_UTF8 && SetConsoleOutputCP(CP_UTF8))
+        std::atexit([] { SetConsoleOutputCP(previousCodePage); });
+#endif
     // `clpeak` (the 3.x command) and `xpupeak` are one program; its messages
     // use the name it was started as.
     setProgramName(argc > 0 ? argv[0] : nullptr);
