@@ -706,7 +706,7 @@ int OnnxPeak::runAll()
     if (deviceLost())
       XPUPEAK_LOG(Error,
                   "ONNX %s: the device was lost during the run (the driver reset "
-                  "it, and the provider cannot recover), so no further tests "
+                  "it, or the provider can no longer open it), so no further tests "
                   "were attempted on it; the readings taken before the loss "
                   "stand",
                   ep.displayName.c_str());

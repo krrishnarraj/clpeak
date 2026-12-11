@@ -209,21 +209,46 @@ bool onnxReasonIsOutOfMemory(const std::string &reason)
   return false;
 }
 
+// Has this provider built a session since the latch was last cleared?
+static std::atomic<bool> g_deviceOpened{false};
+
+// A device the provider opened before and can no longer open.  QNN's HTP,
+// after a 128 MB activation graph failed to finalize with
+// QNN_COMMON_ERROR_SYSTEM on a Snapdragon X, answered every later session with
+// "Failed to create device ... QNN_DEVICE_ERROR_INVALID_CONFIG" -- each after
+// 182 s, sixteen times, 49 minutes of a run that measured nothing more on it.
+// Only after a session has been built: a provider that never opens its device
+// is declining the hardware, which is an unsupported row, not a lost device.
+static bool reasonIsDeviceWedged(const std::string &reason)
+{
+  return g_deviceOpened.load(std::memory_order_relaxed) &&
+         reason.find("Failed to create device") != std::string::npos;
+}
+
+static bool reasonIsLoss(const std::string &reason)
+{
+  return onnxReasonIsDeviceLoss(reason) || reasonIsDeviceWedged(reason);
+}
+
 // Latch when `text` carries the loss; harmless for anything else.
 static void noteDeviceLost(const std::string &text)
 {
-  if (!g_deviceLost.load(std::memory_order_relaxed) && onnxReasonIsDeviceLoss(text))
+  if (!g_deviceLost.load(std::memory_order_relaxed) && reasonIsLoss(text))
     g_deviceLost.store(true, std::memory_order_relaxed);
 }
 
 bool onnxDeviceLost() { return g_deviceLost.load(std::memory_order_relaxed); }
-void onnxClearDeviceLost() { g_deviceLost.store(false, std::memory_order_relaxed); }
+void onnxClearDeviceLost()
+{
+  g_deviceLost.store(false, std::memory_order_relaxed);
+  g_deviceOpened.store(false, std::memory_order_relaxed);
+}
 
 ResultStatus onnxFailureStatus(const std::string &reason, ResultStatus current)
 {
   if (current == ResultStatus::Error)
     return current;
-  return onnxReasonIsDeviceLoss(reason) ? ResultStatus::Error : ResultStatus::Unsupported;
+  return reasonIsLoss(reason) ? ResultStatus::Error : ResultStatus::Unsupported;
 }
 
 std::string onnxNonFiniteReason(const void *data, int64_t count, int dtype,
@@ -1192,6 +1217,15 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   if (!res.error.empty())
     return res;
 
+  // A lost device is not asked again: the runtime takes as long to say so as
+  // it did the first time (182 s a session on a wedged HTP), and a test's
+  // ladder or its next form would otherwise keep asking until the test ends.
+  if (ep.deviceType != DeviceType::Cpu && onnxDeviceLost())
+  {
+    res.error = "device lost earlier in this run; no further sessions are built on it";
+    return res;
+  }
+
   // The one provider whose runtime can be asked where the work went.  The
   // unit is the one its MLComputeUnits request names; a request no single
   // unit answers for is not verified.
@@ -1401,6 +1435,7 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
     }
   }
 
+  g_deviceOpened.store(true, std::memory_order_relaxed);
   res.session = session;
   return res;
 }

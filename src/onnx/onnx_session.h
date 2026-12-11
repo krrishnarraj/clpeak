@@ -275,7 +275,11 @@ std::string onnxStatusText(const OrtRuntime &rt, OrtStatus *st);
 //
 // Set from the ORT logger (above any verbosity filter -- the WebGPU EP reports
 // the loss at INFO, so a non-verbose run would otherwise never see it) and
-// from onnxStatusText().  Cleared per provider in runAll().
+// from onnxStatusText().  A device the provider opened once and can no longer
+// open -- QNN's "Failed to create device" after an earlier session built --
+// counts as lost too.  Once latched, onnxCreateSession() refuses every new
+// session on the device at once.  Cleared per provider in runAll(), with the
+// record of whether it has opened its device.
 bool onnxDeviceLost();
 void onnxClearDeviceLost();
 
