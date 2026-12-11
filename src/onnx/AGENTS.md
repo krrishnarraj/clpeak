@@ -265,8 +265,8 @@ refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
   consults the probe inherits it) and the accuracy row asks again; a fault
   only one test's graph provokes is fenced in that test (`variantFence()` in
   `block.cpp`).  The row's reason names the fault.  `NOTES.md` § ONNX Runtime
-  backend lists each fence -- the TensorRT for RTX, TensorRT and DirectML
-  ones, and the `nvfp4` accuracy row -- with what lifting it takes.
+  backend lists each fence -- the TensorRT for RTX, TensorRT, DirectML and
+  Windows ML Compute Graph ones, and the `nvfp4` accuracy row -- with what lifting it takes.
 
 ## Models
 

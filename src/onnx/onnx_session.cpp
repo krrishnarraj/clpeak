@@ -99,6 +99,24 @@ std::string onnxDeviceMemoryShortfall(const onnx_ep_info_t &ep, uint64_t constan
 std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
                                     bool qdq, int64_t blockSize)
 {
+  // The Windows ML Compute Graph provider on any float4 graph: it claims the
+  // whole graph, and its compile ends the process with nothing logged after
+  // the import began.  Its compiler has no float4 type at all -- the fp8
+  // graphs just before it fail cleanly with the list of element types its
+  // ONNX import takes ("'onnx.Blob' op result #0 must be ranked tensor of
+  // bfloat16 ... or 8-bit unsigned integer values, but got
+  // 'tensor<32x32xf8E4M3FN>'"), which names no 8-bit or 4-bit float -- so a
+  // float4 graph only ever ends in that failure or this crash, and nvfp4,
+  // whose weights are the same float4 initializers, is withheld with the
+  // per-tensor row.  WinMLCGEp 0.4.0 (CGC 0.8.0) from Windows ML 2.9.42,
+  // ONNX Runtime 1.30.1: the fp4_e2m1 32-cube probe on an Intel UHD 630 and
+  // on an Adreno X1-45, 2026-12-10 (issue 238).
+  if (ep.providerKey == "WinMLCGExecutionProvider" && dtype == ONNX_DT_FLOAT4E2M1)
+    return "Windows ML's Compute Graph provider takes the process down while "
+           "compiling a float4 graph instead of declining it -- its compiler "
+           "has no float4 type, and its fp8 graphs fail with the list of the "
+           "types it takes -- so float4 graphs are not sent to it";
+
   // TensorRT for RTX on a per-tensor float4 QDQ matmul: GetCapability takes
   // the whole graph and the engine build that follows dies with an access
   // violation (exit 0xC0000005 -- NvTensorRTRTX EP 0.3.0 from the Windows ML

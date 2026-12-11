@@ -108,6 +108,28 @@ stay measured.  Lifting either is deleting its `if`.
   or a refusal carrying a message, is a fixed runtime; a run that ends there
   is not.
 
+### Windows ML Compute Graph: every float4 graph (`fp4_e2m1`, `nvfp4`)
+
+- **Gate**: `onnxProviderFenceReason()`, the `WinMLCGExecutionProvider`
+  branch, keyed on float4 alone.
+- **Withheld**: `gemm` and `numeric-error` rows `fp4_e2m1` and `nvfp4`.
+  The transformer block has no float4 format.
+- **Fault**: the provider claims the whole graph and its compile ends the
+  process; the log stops at `EPContext fallback`, where the fp8 graphs
+  instead print the compiler's error.  That error lists every element type
+  its ONNX import takes, and no 8-bit or 4-bit float is among them, so
+  `nvfp4`, whose weights are the same float4 initializers, is withheld
+  without having been seen to crash.
+- **Seen**: WinMLCGEp 0.4.0 (CGC 0.8.0) from Windows ML 2.9.42, ONNX Runtime
+  1.30.1, the `fp4_e2m1` 32-cube probe on an Intel UHD 630 and on an Adreno
+  X1-45, 2026-12-10.  fp32 and fp16 had built and run on the same provider
+  first; bf16 and both fp8s had been declined with a message.
+- **To lift**: delete the branch and run `xpupeak --onnx --gemm --verbose`
+  with the provider registered (`--onnx-ep
+  WinMLCGExecutionProvider=<path>\WinMLCGEp.dll`, and that package's
+  `onnxruntime.dll` as `--onnx-lib`).  A build, or a refusal carrying a
+  message, for both float4 rows is a fixed runtime.
+
 ### DirectML: the transformer block's `int8_weight`
 
 - **Gate**: `variantFence()` in `src/onnx/block.cpp`, asked at the top of
