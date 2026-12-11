@@ -308,7 +308,16 @@ struct FamilyRow {
                        benchmark_config_t &cfg)
 {
   logger::TestSpec spec = base;
-  spec.shape = TestShape::Heterogeneous;
+  // Several rows make a test of different measurements; one row is one
+  // kernel's ST/MT pair, the shape emitVariants gives a test (and the app
+  // collapses), whatever the family spec says.
+  if (rows.size() > 1)
+    spec.shape = TestShape::Heterogeneous;
+  else
+  {
+    spec.shape = TestShape::Homogeneous;
+    spec.axis = "threads";
+  }
 
   // When every row of THIS call shares one unit override, it is the unit of
   // the readings this opening produces, so it heads them.  A mixed-unit call

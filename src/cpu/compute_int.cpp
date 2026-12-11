@@ -107,7 +107,7 @@ const logger::TestSpec kInt8DotSpec = {"ops",
     "multiplied and summed, in one step where the CPU has a dot-product "
     "instruction and in three on older x86 -- the rows show both.  Having it "
     "fast is what makes a CPU worth running a quantized model on.",
-    TestShape::Heterogeneous, "data type"};
+    TestShape::Homogeneous, "threads"};
 
 const logger::TestSpec kInt16DotSpec = {"ops",
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -119,7 +119,7 @@ const logger::TestSpec kInt16DotSpec = {"ops",
     "multiplied and summed, in one step with VNNI and in two without -- the "
     "rows show both.",
 #endif
-    TestShape::Heterogeneous, "data type"};
+    TestShape::Homogeneous, "threads"};
 
 } // namespace
 
