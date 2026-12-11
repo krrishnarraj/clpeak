@@ -57,6 +57,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool _picking = false;
   final _picks = <RunSummary?>[];
 
+  /// Selecting runs to delete, and those selected, by id (a saved run's or
+  /// a run that did not finish: one id names one row).
+  bool _selecting = false;
+  final _selected = <String>{};
+
   /// The compare of the picks, read as soon as two or more are picked with
   /// no letter left empty: it is what says whether they are one machine's.
   String? _preparedFor;
@@ -119,7 +124,87 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return i < 0 ? null : runLetter(i);
   }
 
-  void _startPicking() => setState(() => _picking = true);
+  void _startPicking() => setState(() {
+        _picking = true;
+        _selecting = false;
+        _selected.clear();
+      });
+
+  void _startSelecting() => setState(() {
+        _selecting = true;
+        _selected.clear();
+        _picking = false;
+        _picks.clear();
+      });
+
+  void _stopSelecting() => setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
+
+  void _toggleSelect(String id) => setState(() {
+        if (!_selected.remove(id)) _selected.add(id);
+      });
+
+  /// Delete every selected row, after one confirmation.  A run being
+  /// continued is left alone: its continuation rewrites its file.
+  Future<void> _deleteSelected(List<_Entry> shown) async {
+    final history = context.read<RunHistoryStore>();
+    final service = context.read<BenchmarkService>();
+    final messenger = ScaffoldMessenger.of(context);
+    final chosen = [
+      for (final e in shown)
+        if (_selected.contains(e.run?.id ?? e.log!.id)) e,
+    ];
+    final doomed = [
+      for (final e in chosen)
+        if ((e.run?.id ?? e.log!.id) != service.inFlightRunId) e,
+    ];
+    final skipped = chosen.length - doomed.length;
+    if (doomed.isEmpty) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('A run being continued cannot be deleted.')));
+      return;
+    }
+    final t = CP.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => CDialog(
+        title: 'Delete ${plural(doomed.length, 'run')}?',
+        actions: [
+          CButton(
+              label: 'Cancel',
+              kind: CButtonKind.quiet,
+              onPressed: () => Navigator.pop(context, false)),
+          CButton(
+              label: 'Delete',
+              danger: true,
+              onPressed: () => Navigator.pop(context, true)),
+        ],
+        child: Text(
+          'This permanently removes the saved results'
+          '${doomed.any((e) => e.log != null) ? ', and the logs of runs that did not finish,' : ''}'
+          ' of the ${plural(doomed.length, 'selected run')}.'
+          '${skipped > 0 ? ' A run being continued is kept.' : ''}',
+          style: t.prose,
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    for (final e in doomed) {
+      final log = e.log;
+      if (log != null) {
+        await history.deleteCrashLog(log);
+      } else {
+        await history.delete(e.run!);
+      }
+    }
+    if (!mounted) return;
+    _stopSelecting();
+    _refresh();
+    messenger.showSnackBar(
+        SnackBar(content: Text('Deleted ${plural(doomed.length, 'run')}.')));
+  }
 
   void _stopPicking() => setState(() {
         _picking = false;
@@ -412,6 +497,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   offer: service.isRunning ? null : service.decideResume(log),
                   onChanged: _refresh,
                   picking: _picking,
+                  selecting: _selecting,
+                  selected: _selected.contains(log.id),
+                  onSelect: () => _toggleSelect(log.id),
                   wide: wide,
                 );
               }
@@ -424,6 +512,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 picking: _picking,
                 letter: letter,
                 onPick: () => _togglePick(run),
+                selecting: _selecting,
+                selected: _selected.contains(run.id),
+                onSelect: () => _toggleSelect(run.id),
                 onChanged: _refresh,
                 wide: wide,
               );
@@ -475,11 +566,41 @@ class _HistoryScreenState extends State<HistoryScreen> {
               onRefresh: () async => _refresh(),
               child: ListView.builder(
                 key: const ValueKey('history-list'),
-                padding: EdgeInsets.only(bottom: _picking ? 150 : 40),
+                padding: EdgeInsets.only(bottom: _picking || _selecting ? 150 : 40),
                 itemCount: items.length,
                 itemBuilder: (context, i) => items[i](context),
               ),
             );
+            if (_selecting) {
+              final ids = {for (final e in shown) e.run?.id ?? e.log!.id};
+              final all = ids.isNotEmpty && ids.every(_selected.contains);
+              return Stack(
+                children: [
+                  Positioned.fill(child: list),
+                  Positioned(
+                    left: pad,
+                    right: pad,
+                    bottom: wide ? 20 : 16,
+                    child: _SelectBar(
+                      count: _selected.where(ids.contains).length,
+                      allSelected: all,
+                      onToggleAll: () => setState(() {
+                        if (all) {
+                          _selected.removeAll(ids);
+                        } else {
+                          _selected.addAll(ids);
+                        }
+                      }),
+                      onCancel: _stopSelecting,
+                      onDelete: _selected.any(ids.contains)
+                          ? () => _deleteSelected(shown)
+                          : null,
+                      wide: wide,
+                    ),
+                  ),
+                ],
+              );
+            }
             if (!_picking) return list;
             final key = _pickKey;
             final ready = key != null && key == _preparedFor ? _ready : null;
@@ -540,6 +661,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
       kind: CButtonKind.primary,
       onPressed: _picking ? _stopPicking : (canPick ? _startPicking : null),
     );
+    final selectable = (contents?.runs.isNotEmpty ?? false) ||
+        (contents?.crashLogs.isNotEmpty ?? false);
+    final select = CButton(
+      key: const ValueKey('history-select'),
+      label: _selecting ? 'Cancel' : 'Select',
+      onPressed:
+          _selecting ? _stopSelecting : (selectable ? _startSelecting : null),
+    );
     return CHeader(
       title: 'History',
       subtitle: count,
@@ -557,7 +686,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
             filled: true,
             onPressed: _import,
           ),
-        pick,
+        if (wide)
+          select
+        else
+          CIconButton(
+            key: const ValueKey('history-select'),
+            glyph: CGlyphs.check,
+            tooltip: _selecting ? 'Cancel selecting' : 'Select runs',
+            filled: _selecting,
+            onPressed: _selecting
+                ? _stopSelecting
+                : (selectable ? _startSelecting : null),
+          ),
+        if (!_selecting) pick,
       ],
     );
   }
@@ -889,6 +1030,9 @@ class _RunRow extends StatelessWidget {
     required this.picking,
     required this.letter,
     required this.onPick,
+    required this.selecting,
+    required this.selected,
+    required this.onSelect,
     required this.onChanged,
     required this.wide,
   });
@@ -903,6 +1047,11 @@ class _RunRow extends StatelessWidget {
   /// A or B where picked.
   final String? letter;
   final VoidCallback onPick;
+
+  /// Selecting runs to delete, and whether this one is.
+  final bool selecting;
+  final bool selected;
+  final VoidCallback onSelect;
   final VoidCallback onChanged;
   final bool wide;
 
@@ -1058,6 +1207,10 @@ class _RunRow extends StatelessWidget {
           _PickRing(letter: letter, wide: wide),
           SizedBox(width: wide ? 14 : 12),
         ],
+        if (selecting) ...[
+          _SelectBox(selected: selected, wide: wide),
+          SizedBox(width: wide ? 14 : 12),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1098,8 +1251,10 @@ class _RunRow extends StatelessWidget {
       children: [
         Expanded(
           child: CTap(
-            onTap: picking ? onPick : () => _open(context),
-            selected: picking ? picked : null,
+            onTap: selecting
+                ? onSelect
+                : (picking ? onPick : () => _open(context)),
+            selected: selecting ? selected : (picking ? picked : null),
             semanticLabel: picking && picked ? 'Run $letter: $name' : null,
             focusRadius: BorderRadius.circular(wide ? CP.rWell : CP.rRow),
             builder: (context, hovered, pressed) => Container(
@@ -1110,7 +1265,9 @@ class _RunRow extends StatelessWidget {
               decoration: BoxDecoration(
                 color: picked
                     ? t.run(letter!).tint
-                    : (hovered || pressed
+                    : (selected
+                        ? t.surface2
+                        : hovered || pressed
                         ? t.surface2.withValues(alpha: t.isDark ? 0.7 : 0.6)
                         : Colors.transparent),
                 borderRadius:
@@ -1120,7 +1277,7 @@ class _RunRow extends StatelessWidget {
             ),
           ),
         ),
-        if (!picking && offer != null && offer.canContinue) ...[
+        if (!picking && !selecting && offer != null && offer.canContinue) ...[
           SizedBox(width: wide ? 6 : 2),
           // Into this result: only what the run had not finished.
           CButton(
@@ -1129,6 +1286,9 @@ class _RunRow extends StatelessWidget {
             onPressed: () => context.read<BenchmarkService>().resume(offer),
           ),
         ],
+        if (selecting)
+          SizedBox(width: wide ? 14 : 10)
+        else ...[
         SizedBox(width: wide ? 6 : 2),
         _RowMenu(
           label: 'Actions for $name, $day',
@@ -1144,6 +1304,7 @@ class _RunRow extends StatelessWidget {
             _MenuItem('Delete', () => _delete(context), danger: true),
           ],
         ),
+        ],
       ],
     );
   }
@@ -1159,10 +1320,18 @@ class _CrashRow extends StatelessWidget {
     required this.offer,
     required this.onChanged,
     required this.picking,
+    required this.selecting,
+    required this.selected,
+    required this.onSelect,
     required this.wide,
   });
 
   final CrashLog log;
+
+  /// Selecting runs to delete, and whether this one is.
+  final bool selecting;
+  final bool selected;
+  final VoidCallback onSelect;
 
   /// Whether it can be continued; null while another run is in flight.
   final ResumeOffer? offer;
@@ -1226,9 +1395,10 @@ class _CrashRow extends StatelessWidget {
     final checkpoint = log.checkpoint;
     final saved = checkpoint?.tests ?? 0;
     final offer = this.offer;
-    final canContinue = !picking && offer != null && offer.canContinue;
+    final canContinue =
+        !picking && !selecting && offer != null && offer.canContinue;
     final note = t.caption.copyWith(fontSize: wide ? 13 : 12.5);
-    return Padding(
+    final content = Padding(
       padding: wide
           ? const EdgeInsets.fromLTRB(14, 8, 0, 10)
           : const EdgeInsets.fromLTRB(12, 6, 0, 9),
@@ -1249,6 +1419,7 @@ class _CrashRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!selecting)
               _RowMenu(
                 label: 'Actions for the run of ${formatDay(log.startedAt)} '
                     'that did not finish',
@@ -1360,6 +1531,29 @@ class _CrashRow extends StatelessWidget {
         ],
       ),
     );
+    if (!selecting) return content;
+    return CTap(
+      onTap: onSelect,
+      selected: selected,
+      focusRadius: BorderRadius.circular(wide ? CP.rWell : CP.rRow),
+      builder: (context, hovered, pressed) => Container(
+        padding: EdgeInsets.only(left: wide ? 14 : 12),
+        decoration: BoxDecoration(
+          color: selected
+              ? t.surface2
+              : (hovered || pressed
+                  ? t.surface2.withValues(alpha: t.isDark ? 0.7 : 0.6)
+                  : Colors.transparent),
+          borderRadius: BorderRadius.circular(wide ? CP.rWell : CP.rRow),
+        ),
+        child: Row(
+          children: [
+            _SelectBox(selected: selected, wide: wide),
+            Expanded(child: content),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1410,6 +1604,100 @@ class _RowMenu extends StatelessWidget {
                         : (item.onTap == null ? t.muted : t.ink))),
           ),
       ],
+    );
+  }
+}
+
+/// While selecting, a row's tick box.
+class _SelectBox extends StatelessWidget {
+  const _SelectBox({required this.selected, required this.wide});
+
+  final bool selected;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    final size = wide ? 24.0 : 22.0;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(6),
+        color: selected ? t.ink : null,
+        border: Border.all(color: selected ? t.ink : t.muted, width: 2),
+      ),
+      child: selected
+          ? CGlyph(CGlyphs.check, size: 16, color: t.inkOn, stroke: 3)
+          : null,
+    );
+  }
+}
+
+/// The floating bar of a selection: how many are selected, Select all,
+/// Cancel and Delete.
+class _SelectBar extends StatelessWidget {
+  const _SelectBar({
+    required this.count,
+    required this.allSelected,
+    required this.onToggleAll,
+    required this.onCancel,
+    required this.onDelete,
+    required this.wide,
+  });
+
+  final int count;
+  final bool allSelected;
+  final VoidCallback onToggleAll;
+  final VoidCallback onCancel;
+  final VoidCallback? onDelete;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    return Semantics(
+      container: true,
+      label: 'Runs to delete',
+      child: CFloatingBar(
+        padding: wide
+            ? const EdgeInsets.fromLTRB(22, 10, 10, 10)
+            : const EdgeInsets.fromLTRB(18, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                count == 0 ? 'Select runs to delete' : '$count selected',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.body.copyWith(
+                    fontSize: wide ? 14.5 : 13,
+                    fontWeight: FontWeight.w700,
+                    color: t.inkOn),
+              ),
+            ),
+            _BarButton(
+                key: const ValueKey('select-bar-all'),
+                label: allSelected ? 'Select none' : 'Select all',
+                filled: false,
+                onTap: onToggleAll,
+                wide: wide),
+            if (wide) ...[
+              const SizedBox(width: 4),
+              _BarButton(
+                  label: 'Cancel', filled: false, onTap: onCancel, wide: wide),
+            ],
+            const SizedBox(width: 4),
+            _BarButton(
+                key: const ValueKey('select-bar-delete'),
+                label: 'Delete',
+                filled: true,
+                onTap: onDelete,
+                wide: wide),
+          ],
+        ),
+      ),
     );
   }
 }
