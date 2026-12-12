@@ -28,6 +28,7 @@ class ResultsBody extends StatefulWidget {
     required this.document,
     this.header,
     this.showDiagnostics = false,
+    this.ended = false,
     this.catalog,
     this.deviceCatalog,
   });
@@ -40,6 +41,11 @@ class ResultsBody extends StatefulWidget {
   /// Whether to show the diagnostics section when the log is non-empty:
   /// Settings' Verbose diagnostics, which every screen passes.
   final bool showDiagnostics;
+
+  /// Whether the run is over (a finished or saved run, not a live one).  A
+  /// run that ended without a single device has nothing more coming, so it
+  /// says so instead of waiting.
+  final bool ended;
 
   /// The headlines the Summary shows; the app's bundled catalog
   /// ([HeadlineCatalog.bundled]) when null.
@@ -172,7 +178,17 @@ class _ResultsBodyState extends State<ResultsBody> {
         children: [
           if (widget.header != null) widget.header!,
           const SizedBox(height: 40),
-          const CEmpty(title: 'Waiting for results…'),
+          if (widget.ended)
+            CEmpty(
+              title: 'No tests ran',
+              detail: _whyNothingRan(widget.document),
+            )
+          else
+            const CEmpty(title: 'Waiting for results…'),
+          if (widget.showDiagnostics && widget.document.log.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            _DiagnosticsSection(log: widget.document.log),
+          ],
         ],
       );
     }
@@ -1400,4 +1416,16 @@ class _DiagnosticsSection extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Why a run ended with nothing measured, as far as its log says: its last
+/// error, else its last warning -- the line a backend that gave up wrote.
+String _whyNothingRan(RunDocument doc) {
+  final problems = doc.problems;
+  if (problems.isEmpty) {
+    return 'The run ended before any device was measured.';
+  }
+  final last = problems.lastWhere((e) => e.level == LogLevel.error,
+      orElse: () => problems.last);
+  return 'The run ended before any device was measured. ${last.message}';
 }

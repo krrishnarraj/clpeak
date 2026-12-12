@@ -122,6 +122,7 @@ class LiveResultsScreen extends StatelessWidget {
               Expanded(
                   child: ResultsBody(
                       document: shown,
+                      ended: true,
                       showDiagnostics: context
                           .select<SettingsService, bool>((s) => s.verbose))),
             ],
@@ -185,7 +186,9 @@ class SavedResultsScreen extends StatelessWidget {
               ),
             Expanded(
                 child: ResultsBody(
-                    document: document, showDiagnostics: showDiagnostics)),
+                    document: document,
+                    ended: true,
+                    showDiagnostics: showDiagnostics)),
           ],
         ),
       ),
