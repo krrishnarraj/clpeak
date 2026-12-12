@@ -393,6 +393,7 @@ const PciVendor kPciVendors[] = {
     {0x10de, Vendor::Nvidia},
     {0x5143, Vendor::Qualcomm},     // Adreno, as Vulkan and OpenCL report it
     {0x17cb, Vendor::Qualcomm},
+    {0x4d4f4351, Vendor::Qualcomm}, // "QCOM", the ACPI id DXGI gives an Adreno on Windows
     {0x144d, Vendor::Samsung},      // Xclipse
     {0x1414, Vendor::Microsoft},    // WARP, the Basic Render Driver
     {0x14e4, Vendor::Broadcom},     // VideoCore

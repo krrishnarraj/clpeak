@@ -459,9 +459,10 @@ rules and no others:
 - **Sole.** The views of one vendor's GPU (NPU, accelerator) that nothing
   else links merge when the run shows only one: no backend lists two of that
   kind and vendor (two of its devices the rules above joined are one), and nothing says two of them are different devices — two
-  vendors, two PCI device ids, one integrated and one not, two different
-  LUIDs, PCI bus addresses or registry IDs, or one backend listing both
-  over one API. A backend that lists a GPU once per API under it (WebGPU's
+  vendors, two PCI device ids under one vendor id (one GPU can be numbered
+  twice: Windows gives an Adreno DXGI's `4d4f4351` ids beside Vulkan's
+  `5143` ones), one integrated and one not, two different LUIDs, PCI bus
+  addresses or registry IDs, or one backend listing both over one API. A backend that lists a GPU once per API under it (WebGPU's
   D3D12 and Vulkan adapters, oneAPI's Level Zero and OpenCL devices: their
   `software.native_api`) lists it once per API, which says nothing of how
   many GPUs there are.
@@ -854,7 +855,7 @@ vendor string or ARM MIDR implementer:
 | `intel` | 8086, 8087 | `GenuineIntel`, MIDR 0x69 |
 | `mediatek` | 14c3 | |
 | `nvidia` | 10de | MIDR 0x4e |
-| `qualcomm` | 5143, 17cb | MIDR 0x51 |
+| `qualcomm` | 5143, 17cb, 4d4f4351 | MIDR 0x51 |
 | `samsung` | 144d | MIDR 0x53 |
 | `microsoft` | 1414 | MIDR 0x6d |
 | `broadcom` | 14e4 | MIDR 0x42 |

@@ -651,7 +651,11 @@ struct Group
     bool          socGpuOnly = true;       // every member is an SoC GPU delegate
     bool          vendorKnown = false;
     Vendor        vendor = Vendor::COUNT;
-    std::string   deviceId;                // with a known vendor: a model id
+    // With a known vendor: the model ids its views report, by the vendor id
+    // they report them under.  One GPU can carry two numbering schemes --
+    // Windows gives an Adreno DXGI's 4d4f4351:37314430 beside Vulkan's
+    // 5143:<its own id> -- so ids are compared only under one vendor id.
+    std::map<std::string, std::set<std::string>> deviceIds;
     int           integrated = -1;
     std::map<std::string, std::set<std::string>> universal;
     std::map<std::string, int> backends;   // devices per backend, per API under it
@@ -749,9 +753,8 @@ std::map<size_t, Group> Linker::groups()
             g.vendor      = n.vendor;
         }
         if (g.integrated < 0) g.integrated = n.d->facts.integrated;
-        if (g.deviceId.empty() && n.vendorKnown && !n.d->facts.deviceId.empty() &&
-            !n.d->facts.vendorId.empty())
-            g.deviceId = n.d->facts.vendorId + ":" + n.d->facts.deviceId;
+        if (n.vendorKnown && !n.d->facts.deviceId.empty() && !n.d->facts.vendorId.empty())
+            g.deviceIds[n.d->facts.vendorId].insert(n.d->facts.deviceId);
         for (const char *k : kUniversal)
         {
             auto t = n.d->evidence.tokens.find(k);
@@ -773,10 +776,17 @@ bool Linker::distinct(const Group &a, const Group &b, std::string &why)
         why = "their vendors differ";
         return true;
     }
-    if (!a.deviceId.empty() && !b.deviceId.empty() && a.deviceId != b.deviceId)
+    for (const auto &ia : a.deviceIds)
     {
-        why = "their PCI device ids differ";
-        return true;
+        auto ib = b.deviceIds.find(ia.first);
+        if (ib == b.deviceIds.end()) continue;
+        bool shared = false;
+        for (const std::string &id : ia.second) shared = shared || ib->second.count(id);
+        if (!shared)
+        {
+            why = "their PCI device ids differ";
+            return true;
+        }
     }
     if (a.integrated >= 0 && b.integrated >= 0 && a.integrated != b.integrated)
     {
