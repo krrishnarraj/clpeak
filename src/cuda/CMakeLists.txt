@@ -14,6 +14,7 @@ add_library(peak_cuda STATIC
     local_bandwidth.cpp
     image_bandwidth.cpp
     transfer_bandwidth.cpp
+    host_memory_read.cpp
     kernel_latency.cpp
 )
 target_link_libraries(peak_cuda PUBLIC peak_common)
@@ -73,7 +74,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedCudaKernels.cmake)
 embed_cuda_kernels(TARGET peak_cuda MASTER_ARCHS "${XPUPEAK_CUDA_ARCHS}" MIN_ARCH 70
     KERNELS compute_sp compute_hp compute_dp compute_mp compute_int32
             compute_int8_dp global_bandwidth local_bandwidth image_bandwidth
-            kernel_latency wmma_fp16)
+            kernel_latency host_memory_read wmma_fp16)
 
 # INT8 wmma fragment tile (m16n16k16) -- sm_72+.
 embed_cuda_kernels(TARGET peak_cuda MASTER_ARCHS "${XPUPEAK_CUDA_ARCHS}" MIN_ARCH 72

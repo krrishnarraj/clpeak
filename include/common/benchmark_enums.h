@@ -107,6 +107,7 @@ enum class Benchmark : unsigned int {
 
     // ---- AI composite -----------------------------------------------------
     TransformerBlock,   // fixed transformer decoder block: prefill + decode (ONNX / Core ML)
+    HostMemoryRead,     // single-pass GPU reads from resident, mapped or staged input
 
     COUNT
 };

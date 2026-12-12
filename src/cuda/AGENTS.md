@@ -38,6 +38,7 @@ Built as `peak_cuda` static library.
 | `local_bandwidth.cpp` | `runLocalBandwidth` |
 | `image_bandwidth.cpp` | `runImageBandwidth` |
 | `transfer_bandwidth.cpp` | `runTransferBandwidth` |
+| `host_memory_read.cpp` | Opt-in `runHostMemoryRead`: one pass through resident, mapped or staged input. |
 | `kernel_latency.cpp` | `runKernelLatency` |
 | `cuda_kernels/` | CUDA kernel sources (`.cu`), AOT-compiled to fatbins and embedded as byte arrays |
 | `cmake/configure.cmake` | `XPUPEAK_ENABLE_CUDA`, the CUDA Toolkit search (`find_package(CUDAToolkit)`) and the configure-summary line; included by the root |
@@ -123,6 +124,8 @@ See `include/common/AGENTS.md` § `dims`.  CUDA specifics:
   first shipped (its history before a 3.0 rename included), in a way that
   moved its numbers; the reason is beside the line that sets it.  1
   otherwise.  The Vulkan and OpenCL backends count the same way.
+
+Host-memory read identifies each reading by `memory_path` (resident, mapped or staged).
 
 ## When You Change This Directory
 

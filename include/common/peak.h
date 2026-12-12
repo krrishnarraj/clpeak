@@ -31,6 +31,7 @@ public:
 
     Peak() {
         enabledTests.set();
+        enabledTests.reset(static_cast<size_t>(Benchmark::HostMemoryRead));
         enabledCategories.set();
     }
 
