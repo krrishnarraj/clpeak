@@ -7,6 +7,7 @@
 #include "onnx_session.h"
 
 #include "onnx_peak.h"
+#include <common/answer_check.h>
 #include <common/common.h>
 
 #include <algorithm>
@@ -388,33 +389,16 @@ struct StreamProbe
   bool fp32Narrowed = false;
 };
 
-// An fp32 matrix-vector product at full width lands within a few parts per
-// million of a double-precision reference: 2048 terms of rounding at 2^-24
-// is under 2 ppm on the values used here.  Holding the operands in 16 bits
-// rounds each one at 2^-11 and lands near 300 ppm; bf16 near 2000.  20 ppm
-// sits an order of magnitude from both.
-constexpr double kFp32ExactRelErr = 2.0e-5;
-
-// Narrowed storage streams the same bytes in half the time, so the fp32
-// reading comes out near twice fp16's; full-width fp32 comes out near equal.
-constexpr double kNarrowedRateRatio = 1.5;
-
-// The same question, asked so that the answer does not rest on time scaling
-// with work.  The ratio above sets fp16's product beside an fp32 one of half
-// its columns, so where fp32 is held at 16 bits it compares two shapes doing
-// different amounts of work -- and on an OpenVINO GPU (Arc A380) the two did
-// not scale together: fp32 read 1.28x fp16's rate while moving half its
-// credited bytes, because per byte it actually moved the narrower product
-// streamed 56 GB/s against fp16's 87, where onnx-tensor-bw's second-long
-// rungs read 102 to 127 on the same card.  So fp16 is also timed at the fp32
-// product's own shape.  Held at half width, the two are one 16-bit kernel over
-// the same bytes and take the same time whatever dispatch, clocks or shape
-// do; at full width fp32 moves twice the bytes.  The same time is within this
-// factor either way -- the block's decode rows read 0.99x and 1.01x on that
-// card.  On a full-width provider this fires only where fp32 streams 1.6x
-// (2 / 1.25) fp16's bytes per second, which the ratio above already calls
-// narrowed.
-constexpr double kSameShapeTimeRatio = 1.25;
+// Whether fp32 is held at half width is the rule the ML backends share
+// (xpupeak::fp32HeldNarrow, answer_check.h); this probe measures its inputs.
+// The rate ratio sets fp16's product beside an fp32 one of half its columns,
+// so where fp32 is held at 16 bits it compares two shapes doing different
+// amounts of work -- and on an OpenVINO GPU (Arc A380) the two did not scale
+// together: fp32 read 1.28x fp16's rate while moving half its credited bytes,
+// because per byte it actually moved the narrower product streamed 56 GB/s
+// against fp16's 87, where onnx-tensor-bw's second-long rungs read 102 to 127
+// on the same card.  So fp16 is also timed at the fp32 product's own shape,
+// the same-shape time ratio, which does not rest on time scaling with work.
 
 // The same-shape pair runs in alternating batches and each keeps its best, so
 // a clock that drifts while they run lands on both rather than on one.
@@ -445,7 +429,7 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
   // net, and TensorRT's two widths came out 561 and 965 on noise alone.
   // Sixty-four megabytes is four times the dispatch on the fastest provider
   // here and still one session per width, plus fp16 at fp32's shape where
-  // fp32 comes back rounded (kSameShapeTimeRatio) -- but the fp32 product is
+  // fp32 comes back rounded (the same-shape time ratio) -- but the fp32 product is
   // held while that one builds, 96 MB of weights counted as every gate counts
   // them (onnxHeldBytes), so a small device falls back to eight and reports
   // whatever it can.
@@ -601,7 +585,7 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
   double floorOf[2] = {0.0, 0.0}; // what each width's reading is net of
   double fp32RelErr = -1.0;
   // The fp32 product outlives its own reading: where it comes back rounded,
-  // it is timed again against fp16 at its shape (kSameShapeTimeRatio).
+  // it is timed again against fp16 at its shape.
   Gemv g32;
   for (size_t ci = 0; ci < 2; ci++)
   {
@@ -650,9 +634,11 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
 
   // fp32 came back rounded like a 16-bit type, which is storage held at half
   // width or arithmetic rounded the way TF32 rounds it.  fp16 at the fp32
-  // product's shape tells the two apart (kSameShapeTimeRatio), raced against
+  // product's shape tells the two apart (the same-shape time ratio), raced against
   // it after a fresh warm-up: the fp32 one sat idle while fp16 was built.
-  const bool fp32Rounded = fp32RelErr > kFp32ExactRelErr;
+  xpupeak::Fp32Width width;
+  width.fp32Ppm = (fp32RelErr >= 0.0) ? fp32RelErr * 1.0e6 : -1.0;
+  const bool fp32Rounded = xpupeak::fp32Rounded(width);
   double sameShapeRatio = 0.0; // fp32's net time over fp16's at that shape
   // Times fp16 at `p32`'s n columns against `p32` in alternating batches.
   // True when both gave a reading the floors leave standing, and then
@@ -739,10 +725,10 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
   // provider holds it at half width, and its reading counts bytes that never
   // moved (see onnxFp32Narrowed).
   const double bps16 = bpsOf[0], bps32 = bpsOf[1];
-  const bool fasterPerByte = bps32 > kNarrowedRateRatio * bps16;
-  const bool sameTime = sameShapeRatio >= 1.0 / kSameShapeTimeRatio &&
-                        sameShapeRatio <= kSameShapeTimeRatio;
-  best.fp32Narrowed = fp32Rounded && bps16 > 0.0 && (fasterPerByte || sameTime);
+  if (bps16 > 0.0)
+    width.rateRatio = bps32 / bps16;
+  width.sameShapeTimeRatio = sameShapeRatio;
+  best.fp32Narrowed = bps16 > 0.0 && xpupeak::fp32HeldNarrow(width);
   if (best.fp32Narrowed)
   {
     char same[64] = "";
@@ -754,7 +740,7 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
                  ep.providerKey.c_str(), fp32RelErr * 1.0e6, bps32 / bps16,
                  same);
   }
-  else if (sameShapeRatio > kSameShapeTimeRatio)
+  else if (sameShapeRatio > xpupeak::kSameShapeTimeRatio)
     XPUPEAK_VLOG("onnx-stream[%s]: fp32 is rounded in the arithmetic, not the "
                  "storage: it moves its full width\n",
                  ep.providerKey.c_str());

@@ -302,8 +302,9 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   `{op: roundtrip, form: trivial_op | small_matmul}`.
 - **`revision` is 2** for `gemm` (the sixteen-layer chain),
   `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` (the
-  prompt through a seed), all since 3.0.1, and `numeric-error` (fp8 codes
-  round ties to even, 4.0.0); 1 elsewhere, with the reason beside each
+  prompt through a seed), all since 3.0.1, `numeric-error` (fp8 codes
+  round ties to even, 4.0.0) and `transformer-block.decode` (fp32 held at
+  half width counted at two bytes, 4.0.0); 1 elsewhere, with the reason beside each
   line.
 
 ## When You Change This Directory

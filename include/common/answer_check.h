@@ -225,6 +225,89 @@ inline std::string integerMultiplyEvidence(const AnswerCheck &answer, const Answ
          " ppm against " + std::to_string((long long)widened.ppm) + " ppm " + what + ")";
 }
 
+// Whether a device holds an fp32 graph at half width.  Several accelerators
+// run an fp32 graph in 16 bits and store its weights that way -- QNN's HTP
+// (enable_htp_fp16_precision), OpenVINO's GPU and NPU, the XDNA NPUs in bf16,
+// MediaTek's NeuroPilot APU through LiteRT -- so a reading that credits four
+// bytes an element moved two and reads twice the rate the device has: the
+// APU's fp32 decode row read 31.9 GB/s against fp16's 16.1 and the 15.7 its
+// memory streams.  It takes both of two findings, each measured by the
+// backend on its own graphs:
+//
+//   rounded  the fp32 answer carries 16-bit rounding (a narrowed
+//            computation): above kFp32ExactPpm against a double-precision
+//            reference
+//   moved    the fp32 graph moved half the bytes it is credited with (a
+//            narrowed storage): fp32 streams more than kNarrowedRateRatio
+//            times fp16's bytes per second, or takes fp16's own time
+//            (within kSameShapeTimeRatio either way) where the two graphs
+//            hold the same number of elements -- one 16-bit kernel over the
+//            same bytes, whatever dispatch, clocks or shape do
+//
+// Rounding alone would condemn NVIDIA's TF32, which rounds the arithmetic and
+// still reads all four bytes (CUDA's fp32 answer, 261 ppm); speed alone would
+// condemn a CPU whose fp16 path converts and so takes fp32's time.
+struct Fp32Width
+{
+  // The fp32 answer's relative RMS error, in ppm; negative when unmeasured.
+  double fp32Ppm = -1.0;
+  // fp32's credited bytes per second over fp16's, from the same probe at
+  // different shapes; 0 when unmeasured.
+  double rateRatio = 0.0;
+  // fp32's time over fp16's where both hold the same number of elements;
+  // 0 when unmeasured.
+  double sameShapeTimeRatio = 0.0;
+};
+
+// A full-width fp32 answer lands within a part per million or so of a
+// double-precision reference -- 0.57 ppm for a 1024-deep product on every
+// full-width unit in results/, under 2 ppm for the 2048-deep matrix-vector
+// product ONNX Runtime's probe scores.  Operands held in 16 bits land near
+// 300 ppm (333 on QNN's HTP and MediaTek's APU), TF32 near 260, bf16 near
+// 2000.  20 ppm sits an order of magnitude from both.
+constexpr double kFp32ExactPpm = 20.0;
+
+// Narrowed storage streams the same bytes in half the time, so an fp32 rate
+// per credited byte comes out near twice fp16's; full width, near equal.
+constexpr double kNarrowedRateRatio = 1.5;
+
+// Held at half width, fp32 and fp16 over the same elements are one kernel and
+// take the same time: ONNX Runtime's decode rows read 0.99x and 1.01x on an
+// Arc A380's OpenVINO GPU, the LiteRT block 1.00x on MediaTek's APU.  At full
+// width fp32 moves twice the bytes, and only a device where fp32 streams 1.6x
+// (2 / 1.25) fp16's bytes per second -- which the rate ratio already calls
+// narrowed -- lands inside.
+constexpr double kSameShapeTimeRatio = 1.25;
+
+inline bool fp32Rounded(const Fp32Width &w)
+{
+  return w.fp32Ppm > kFp32ExactPpm;
+}
+
+inline bool fp32SameTime(const Fp32Width &w)
+{
+  return w.sameShapeTimeRatio >= 1.0 / kSameShapeTimeRatio && w.sameShapeTimeRatio <= kSameShapeTimeRatio;
+}
+
+inline bool fp32HeldNarrow(const Fp32Width &w)
+{
+  return fp32Rounded(w) && (w.rateRatio > kNarrowedRateRatio || fp32SameTime(w));
+}
+
+// The clause a row credited at half width adds to its description, after
+// its byte count and before its full stop: the figures that say so, `who`
+// naming the unit ("this accelerator").
+inline std::string fp32HeldNarrowEvidence(const Fp32Width &w, const std::string &who)
+{
+  char moved[96] = "";
+  if (fp32SameTime(w))
+    std::snprintf(moved, sizeof moved, ", and it takes %.2fx fp16's time over as many elements", w.sameShapeTimeRatio);
+  else if (w.rateRatio > kNarrowedRateRatio)
+    std::snprintf(moved, sizeof moved, ", and it streams %.2fx fp16's bytes per second", w.rateRatio);
+  return ", fp32 counted at the 2 bytes " + who + " holds it in: its fp32 answer is " +
+         std::to_string((long long)std::lround(w.fp32Ppm)) + " ppm off" + moved;
+}
+
 // The float formats a ladder's returned row comes back in.
 enum class RowFormat { Fp32, Fp16, Bf16 };
 

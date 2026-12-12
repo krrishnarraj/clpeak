@@ -109,21 +109,11 @@ int onnxStreamDtype(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 // numbers.
 double onnxStreamBps(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
-// Does this provider hold fp32 tensors at half width?
-//
-// Several accelerators run an fp32 graph in 16 bits by default and store its
-// weights that way -- QNN's HTP (enable_htp_fp16_precision), OpenVINO's GPU and
-// NPU, the XDNA NPUs in bf16 -- so an fp32 reading credited four bytes an
-// element moved two, and read twice the rate the device has.  The same
-// streaming probe answers it, and it takes both of two findings: the fp32
-// matrix-vector product came back with half-precision error against a host
-// reference (a narrowed *computation*), and it moved half its credited bytes
-// (narrowed *storage*) -- seen either as half again or more of fp16's bytes
-// per second, or as fp16's own time at the fp32 product's shape, where the
-// two are one 16-bit kernel; the second holds where time does not scale with
-// work.  Error alone would condemn NVIDIA's TF32, which rounds the arithmetic
-// and still reads all four bytes; speed alone would condemn a CPU whose fp16
-// path converts.  False when either width could not be timed.
+// Does this provider hold fp32 tensors at half width?  The rule is the ML
+// backends' (xpupeak::fp32HeldNarrow, answer_check.h); the streaming probe
+// gives it its inputs: the fp32 matrix-vector product's error against a
+// host reference, fp32's bytes per second over fp16's, and the two timed at
+// the fp32 product's shape.  False when either width could not be timed.
 bool onnxFp32Narrowed(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
 // Did this provider refuse a row reduction at some size and take the rank-4

@@ -875,6 +875,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
   // ---- Decode --------------------------------------------------------------
   {
     auto test = currentDeviceScope->beginTest(decodeSpec);
+    const Point *fp16Decode = nullptr;   // the reference row's point, once measured
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested())
@@ -886,8 +887,30 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
       const SpellingState *ss = pt ? spellingOf(vr, *pt) : nullptr;
       const CoremlWeight w = ss ? ss->sp.w : v.w;
-      const uint64_t wBytes = weightBytes(w);
-      const uint64_t kvB = kvBytes(w, kDecodeKv);
+      uint64_t wBytes = weightBytes(w);
+      uint64_t kvB = kvBytes(w, kDecodeKv);
+      // fp32 on a unit that holds it at half width moves two bytes an
+      // element, and that is what the row is credited with
+      // (xpupeak::fp32HeldNarrow) -- the LiteRT and ONNX blocks' rule.  The
+      // fp16 row is the same block over as many elements, so its time is the
+      // same-shape comparison, and the accuracy check, asked only once the
+      // times agree, says whether the arithmetic was rounded too.  No Apple
+      // unit has: the Neural Engine refuses fp32, and the GPU and CPU answer
+      // fp32 within a part per million.
+      std::string narrowed;
+      if (w == CoremlWeight::Fp32 && pt && pt->us > 0.0 && fp16Decode && fp16Decode->us > 0.0)
+      {
+        xpupeak::Fp32Width width;
+        width.sameShapeTimeRatio = pt->us / fp16Decode->us;
+        if (xpupeak::fp32SameTime(width))
+          width.fp32Ppm = answerCheck(dev, w).layout[pt->transposed ? 1 : 0].ppm;
+        if (xpupeak::fp32HeldNarrow(width))
+        {
+          wBytes /= 2;
+          kvB /= 2;
+          narrowed = xpupeak::fp32HeldNarrowEvidence(width, "this compute unit");
+        }
+      }
       const std::string token = std::string(v.note) + "  One token at 2048 context: " +
                                 std::to_string((unsigned long long)(wBytes >> 20)) + " MB of weights, " +
                                 std::to_string((unsigned long long)(kvB >> 20)) + " MB of cache";
@@ -904,11 +927,13 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
         continue; // cancelled before it was reached
       if (pt->us > 0.0)
       {
-        o.description = token + formNote(vr, *pt) + pt->glue + ".";
+        o.description = token + formNote(vr, *pt) + pt->glue + narrowed + ".";
         test.emit(metric, (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
       }
       else
         test.skip(metric, pt->status, pt->error, o);
+      if (w == CoremlWeight::Fp16)
+        fp16Decode = pt;
     }
     test.end();
   }

@@ -765,6 +765,10 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       "row far below fp16 means this accelerator unpacks the weights to full "
       "width first.",
       TestShape::Heterogeneous, "format"};
+  // Revision 2 (4.0.0): an fp32 row on an accelerator that holds fp32 at
+  // half width is credited the two bytes an element it moves, where it was
+  // credited four -- MediaTek's APU read 31.9 GB/s for a 16 GB/s memory.
+  decodeSpec.revision = 2;
   decodeSpec.facet = xpupeak::TestFacet::Decode;
 
   // ---- Prefill, flops and ops ----------------------------------------------
@@ -794,6 +798,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   // ---- Decode --------------------------------------------------------------
   {
     auto test = currentDeviceScope->beginTest(decodeSpec);
+    const Point *fp16Decode = nullptr;   // the reference row's point, once measured
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested())
@@ -805,8 +810,34 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       if (usable)
         measureDecode(vi);
       const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
-      const uint64_t wBytes = weightBytes(plan);
-      const uint64_t kvB = kvBytes(plan, kDecodeKv);
+      uint64_t wBytes = weightBytes(plan);
+      uint64_t kvB = kvBytes(plan, kDecodeKv);
+      // fp32 on an accelerator that holds it at half width moves two bytes
+      // an element, and that is what the row is credited with
+      // (xpupeak::fp32HeldNarrow).  The fp16 row is the same block over as
+      // many elements, so its time is the same-shape comparison -- though in
+      // the attention spelling that won it, which can only pull the two
+      // apart -- and the accuracy check, asked only once the times agree,
+      // says whether the arithmetic was rounded too.
+      std::string narrowed;
+      if (v.f == LitertFormat::Fp32 && pt && pt->us > 0.0 && fp16Decode && fp16Decode->us > 0.0)
+      {
+        xpupeak::Fp32Width width;
+        width.sameShapeTimeRatio = pt->us / fp16Decode->us;
+        if (xpupeak::fp32SameTime(width))
+        {
+          const LitertForm form = pt->form < vr.forms.size() ? vr.forms[pt->form].gpu : LitertForm();
+          width.fp32Ppm = answerCheck(rt, dev, v.f, form).ppm;
+          XPUPEAK_VLOG("transformer-block[%s/fp32]: decode %.2fx fp16's time, fp32 answer %.2f ppm\n",
+                       dev.displayName.c_str(), width.sameShapeTimeRatio, width.fp32Ppm);
+        }
+        if (xpupeak::fp32HeldNarrow(width))
+        {
+          wBytes /= 2;
+          kvB /= 2;
+          narrowed = xpupeak::fp32HeldNarrowEvidence(width, "this accelerator");
+        }
+      }
       logger::EmitOptions o;
       const std::string head = std::string(v.note) + "  One token at " + std::to_string(kDecodeKv) +
                                " context: " + std::to_string((unsigned long long)(wBytes >> 20)) +
@@ -822,11 +853,13 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       }
       if (!pt)
         continue; // cancelled before it was reached
-      o.description = head + formClause(vi, *pt, vr.decodeWithheld) + ".";
+      o.description = head + formClause(vi, *pt, vr.decodeWithheld) + narrowed + ".";
       if (pt->us > 0.0)
         test.emit(metric, (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
       else
         test.skip(metric, pt->status, pt->error, o);
+      if (v.f == LitertFormat::Fp16)
+        fp16Decode = pt;
     }
     test.end();
   }
