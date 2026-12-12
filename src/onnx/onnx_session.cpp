@@ -112,10 +112,10 @@ std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
   // ONNX Runtime 1.30.1: the fp4_e2m1 32-cube probe on an Intel UHD 630 and
   // on an Adreno X1-45, 2026-12-10 (issue 238).
   if (ep.providerKey == "WinMLCGExecutionProvider" && dtype == ONNX_DT_FLOAT4E2M1)
-    return "Windows ML's Compute Graph provider takes the process down while "
-           "compiling a float4 graph instead of declining it -- its compiler "
-           "has no float4 type, and its fp8 graphs fail with the list of the "
-           "types it takes -- so float4 graphs are not sent to it";
+    return "not run: Windows ML's Compute Graph provider has no float4 type "
+           "(its compiler lists the types it takes, and float4 is not one), and "
+           "given a float4 graph it ends the process instead of declining, so "
+           "XpuPeak does not send it one";
 
   // TensorRT for RTX on a per-tensor float4 QDQ matmul: GetCapability takes
   // the whole graph and the engine build that follows dies with an access
