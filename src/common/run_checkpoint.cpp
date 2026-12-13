@@ -191,6 +191,26 @@ void RunCheckpoint::benchmarkAdmitted(const std::string &backend, int deviceInde
     if (relay.admitted) relay.admitted(backend, deviceIndex, b);
 }
 
+void RunCheckpoint::stepBegun(const std::string &backend, int deviceIndex, const std::string &step,
+                              const std::string &skipped)
+{
+    if (relay.stepBegun) relay.stepBegun(backend, deviceIndex, step, skipped);
+}
+
+void RunCheckpoint::stepEnded()
+{
+    if (relay.stepEnded) relay.stepEnded();
+}
+
+const ArmedStep *RunCheckpoint::armedStep(const std::string &backend, int deviceIndex,
+                                          const std::string &step) const
+{
+    for (const ArmedStep &st : armedSteps)
+        if (st.backend == backend && st.deviceIndex == deviceIndex && st.step == step)
+            return &st;
+    return nullptr;
+}
+
 void RunCheckpoint::relayed(const std::string &backend, const RunProgress &part,
                             const RunDocument &live)
 {

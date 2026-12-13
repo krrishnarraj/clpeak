@@ -497,6 +497,17 @@ struct CrashSite {
     std::string reason;            // the row's: why the test is not run again
 };
 
+// A step outside every Benchmark that ended a backend's worker -- a probe
+// built as a device opens (Peak::riskyStep) -- which the worker after it
+// passes over in its place, as a respawned worker records a Benchmark its
+// predecessor died in instead of running it (include/common/run_workers.h).
+struct ArmedStep {
+    std::string backend;           // as the document names it: "ONNX"
+    int         deviceIndex = -1;
+    std::string step;              // the backend's words for it: "probing fp8_e4m3"
+    std::string ended;             // how the worker ended there: "exit code 1"
+};
+
 // What wrote the document: `generator` in the file.
 struct GeneratorInfo {
     std::string name;               // RESULT_GENERATOR_NAME
@@ -694,9 +705,11 @@ bool parseRunJson(const std::string &text, const std::string &name, RunDocument 
 // inventory -- with schema "xpupeak/run-partial" and its `progress`, on one
 // line.  With `armed`, it is a `run` worker's seed (include/common/run_workers.h),
 // which also says where the backend's worker before it crashed, as
-// `armed_crash`: a key no checkpoint on disk has.
+// `armed_crash`: a key no checkpoint on disk has -- and with `steps`, the
+// steps the workers before it died at, as `armed_steps`, another.
 std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress,
-                             const CrashSite *armed = nullptr);
+                             const CrashSite *armed = nullptr,
+                             const std::vector<ArmedStep> *steps = nullptr);
 
 // Read one back.  false with `error` set for a missing file, malformed JSON,
 // a checkpoint clpeak 3.x wrote, or a schema or format_version this build
@@ -706,9 +719,11 @@ bool loadPartialJson(const std::string &filename, RunDocument &out,
 
 // The same, from its text, which a worker's frames and seed carry; `name` is
 // what a message calls it.  `armed`, when given, takes a seed's
-// `armed_crash`, and is left as it was when there is none.
+// `armed_crash`, and is left as it was when there is none; `steps` its
+// `armed_steps`.
 bool parsePartialJson(const std::string &text, const std::string &name, RunDocument &out,
-                      RunProgress &progress, std::string &error, CrashSite *armed = nullptr);
+                      RunProgress &progress, std::string &error, CrashSite *armed = nullptr,
+                      std::vector<ArmedStep> *steps = nullptr);
 
 // loadRunJson()'s note on a file from a newer minor, left out from here on
 // in this process: a `run` worker's, whose supervisor has given it already

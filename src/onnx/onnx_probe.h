@@ -5,6 +5,9 @@
 
 #include "onnx_model.h"
 
+#include <common/peak.h>
+
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -53,6 +56,14 @@ struct OnnxProbeResult
 
 using OnnxProbeCache = std::unordered_map<std::string, OnnxProbeResult>;
 
+// The guard one variant's probe builds are taken under (Peak::riskyStep),
+// given the variant's label: a provider can end the process compiling a
+// 32^3 graph instead of declining it -- Windows ML's Compute Graph provider
+// on fp8_e4m3 on an NVIDIA GPU and an Adreno X1-45, where on a UHD 630 it
+// declines the same graph -- and a worker started after one did passes over
+// that variant, its rows refused.
+using OnnxProbeStep = std::function<Peak::RiskyStep(const char *label)>;
+
 // Probe every gemm variant once at 32^3 (tiny) and cache result.
 // The cache is keyed by variant label (e.g. "fp16", "int8_qdq").
 // Returned reference is cached per runtime and provider -- its name, its
@@ -60,14 +71,18 @@ using OnnxProbeCache = std::unordered_map<std::string, OnnxProbeResult>;
 // plugin, the library it was registered from, since a plugin can serve the
 // device a built-in provider of the same name does -- for the lifetime of
 // the process; subsequent calls for the same provider return the same map
-// without rebuilding.
+// without rebuilding.  `step`, when given, guards each variant's builds;
+// only the call that builds the cache -- runAll()'s, as each device opens --
+// passes one.
 const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
-                                         const onnx_ep_info_t &ep);
+                                         const onnx_ep_info_t &ep,
+                                         const OnnxProbeStep &step = {});
 
 // Build fresh cache (no memoization) - used by the global probe once
 // per EP before all tests.  Exposed for testing.
 OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt,
-                                     const onnx_ep_info_t &ep);
+                                     const onnx_ep_info_t &ep,
+                                     const OnnxProbeStep &step = {});
 
 // Can this EP run anything at all?  Tries, cheapest first: provider attach
 // with no model, one trivial-Mul session (the dispatch-latency graph), then

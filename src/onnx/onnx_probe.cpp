@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -142,7 +143,8 @@ Build probeBuild(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
 } // namespace
 
-OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                     const OnnxProbeStep &step)
 {
   OnnxProbeCache out;
 
@@ -203,6 +205,25 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
       r.reason = why;
       out[v.label] = r;
       return;
+    }
+    // Every build below is one step that may end the process; where a worker
+    // before this one ended there, none is made, and the variant reads as
+    // the fence above reads.  The guard lives until the variant is decided.
+    std::optional<Peak::RiskyStep> guard;
+    if (step)
+    {
+      guard.emplace(step(v.label));
+      if (!*guard)
+      {
+        r.reason = "not run: the provider ended the process while compiling this data "
+                   "type's " + std::to_string(kProbeDim) + "^3 probe (" + guard->ended() +
+                   ") instead of declining it, so XpuPeak sends it no graph of this type "
+                   "for the rest of the run";
+        XPUPEAK_VLOG("onnx-probe[%s/%s]: not built: %s\n", ep.providerKey.c_str(),
+                     v.label, r.reason.c_str());
+        out[v.label] = r;
+        return;
+      }
     }
 
     const bool needsFusion = v.qdq || v.blockSize > 0 || v.nvfp4;
@@ -363,7 +384,8 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
   return out;
 }
 
-const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                         const OnnxProbeStep &step)
 {
   static std::unordered_map<std::string, OnnxProbeCache> memo;
   static std::mutex mtx;
@@ -372,7 +394,7 @@ const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt, const onnx_ep_inf
   auto it = memo.find(memoKey);
   if (it != memo.end())
     return it->second;
-  auto cache = onnxProbeGemmVariants(rt, ep);
+  auto cache = onnxProbeGemmVariants(rt, ep, step);
   auto res = memo.emplace(memoKey, std::move(cache));
   return res.first->second;
 }

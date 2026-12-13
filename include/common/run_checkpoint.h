@@ -5,6 +5,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <common/benchmark_enums.h>
 #include <common/run_document.h>
@@ -107,12 +108,28 @@ public:
     // backend's document so far and the progress, which the worker was
     // seeded with and adds to -- and each Benchmark Peak::admit() lets run
     // to `admitted`, so that a supervisor whose worker dies knows where.
+    // And each step outside every Benchmark that may end the process
+    // (Peak::riskyStep) to `stepBegun` as it starts and `stepEnded` once it
+    // is over, so that one whose worker dies there knows that too.
     struct Relay {
         std::function<void(const RunDocument &live, const RunProgress &progress)> write;
         std::function<void(const std::string &backend, int deviceIndex, Benchmark b)> admitted;
+        std::function<void(const std::string &backend, int deviceIndex, const std::string &step,
+                           const std::string &skipped)> stepBegun;
+        std::function<void()> stepEnded;
     };
     void relayTo(Relay relay);
     void benchmarkAdmitted(const std::string &backend, int deviceIndex, Benchmark b);
+    void stepBegun(const std::string &backend, int deviceIndex, const std::string &step,
+                   const std::string &skipped);
+    void stepEnded();
+
+    // The steps the workers before this one died at, from its seed: each is
+    // passed over in its place (Peak::riskyStep).  The step armed for this
+    // place, or nullptr.
+    void armSteps(std::vector<ArmedStep> steps) { armedSteps = std::move(steps); }
+    const ArmedStep *armedStep(const std::string &backend, int deviceIndex,
+                               const std::string &step) const;
 
     // The supervisor's side: what the worker running `backend` relayed --
     // its progress, which replaces this run's for that backend, and its
@@ -147,6 +164,7 @@ private:
     bool         warned = false;       // a failed write said so once
 
     Relay        relay;
+    std::vector<ArmedStep> armedSteps;
 
     bool         armed = false;
     Crash        crashInfo;

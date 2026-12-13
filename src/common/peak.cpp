@@ -116,6 +116,39 @@ void Peak::recordCrashed(Benchmark b)
     checkpoint->noteCrashRecorded(where);
 }
 
+// ── RiskyStep ──────────────────────────────────────────────────────────────
+
+Peak::RiskyStep Peak::riskyStep(const std::string &step, const std::string &skipped)
+{
+    RiskyStep guard;
+    RunCheckpoint *checkpoint = RunCheckpoint::current();
+    if (!checkpoint || !log || log->openDeviceIndex() < 0) return guard;
+    const std::string name = backendInfo(backend()).name;
+    const int device = log->openDeviceIndex();
+    if (const ArmedStep *armed = checkpoint->armedStep(name, device, step))
+    {
+        // Never "": a guard that reads true would build it again.
+        guard.armedEnded = armed->ended.empty() ? std::string("ended") : armed->ended;
+        return guard;
+    }
+    checkpoint->stepBegun(name, device, step, skipped);
+    guard.open = true;
+    return guard;
+}
+
+Peak::RiskyStep::RiskyStep(RiskyStep &&other) noexcept
+    : open(other.open), armedEnded(std::move(other.armedEnded))
+{
+    other.open = false;
+}
+
+Peak::RiskyStep::~RiskyStep()
+{
+    if (!open) return;
+    if (RunCheckpoint *checkpoint = RunCheckpoint::current())
+        checkpoint->stepEnded();
+}
+
 // ── Admission ──────────────────────────────────────────────────────────────
 
 Peak::Admission::Admission(Peak *peak, Benchmark b, bool admitted)

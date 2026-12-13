@@ -1152,6 +1152,20 @@ std::string admissionPayload(const std::string &backend, int deviceIndex, Benchm
     return os.str();
 }
 
+std::string stepPayload(const std::string &backend, int deviceIndex, const std::string &step,
+                        const std::string &skipped)
+{
+    std::ostringstream os;
+    JsonWriter w(os, /*compact=*/true);
+    w.beginObject();
+    w.str("backend", backend);
+    w.integer("device_index", deviceIndex);
+    w.str("step", step);
+    w.str("skipped", skipped);
+    w.endObject();
+    return os.str();
+}
+
 // A `run` worker past its argv and its seed: the run's options as the
 // supervisor settled them, then this one backend run as runBenchmarks() runs
 // each in one process -- under a RunLog and a checkpoint of its own that
@@ -1159,7 +1173,7 @@ std::string admissionPayload(const std::string &backend, int deviceIndex, Benchm
 [[noreturn]] void runOne(const BackendEntry &entry, Channel &channel, CliOptions &opts, bool mirror,
                          const std::vector<DeviceSelector> &resolved, const WorkerHostFor &hostFor,
                          const RunDocument &seed, const RunProgress &progress,
-                         const CrashSite &armed)
+                         const CrashSite &armed, std::vector<ArmedStep> armedSteps)
 {
     // The file, its save, --resume and the reports are the run's.
     opts.enableOutput = false;
@@ -1206,6 +1220,11 @@ std::string admissionPayload(const std::string &backend, int deviceIndex, Benchm
     relay.admitted = [&channel](const std::string &backend, int device, Benchmark b) {
         channel.send('A', admissionPayload(backend, device, b));
     };
+    relay.stepBegun = [&channel](const std::string &backend, int device, const std::string &step,
+                                 const std::string &skipped) {
+        channel.send('B', stepPayload(backend, device, step, skipped));
+    };
+    relay.stepEnded = [&channel] { channel.send('C', "{}"); };
     checkpoint.relayTo(std::move(relay));
     checkpoint.seed(progress, 0.0);
     // The tests the run measured before are not this worker's to hold, as
@@ -1214,6 +1233,7 @@ std::string admissionPayload(const std::string &backend, int deviceIndex, Benchm
     // Every crash carries its row's reason.
     if (!armed.reason.empty())
         checkpoint.armCrashSkip(armed);
+    checkpoint.armSteps(std::move(armedSteps));
 
     std::thread(watchControl, /*listing=*/false).detach();
     const int status = runBackendHere(host, entry.id, opts, mirror, [&](const RunDocument &live) {
@@ -1407,12 +1427,13 @@ int runWorker(int argc, char **argv, const WorkerHostFor &hostFor)
     RunDocument seed;
     RunProgress progress;
     CrashSite   armed;
+    std::vector<ArmedStep> armedSteps;
     if (running)
     {
         std::string text, why;
         if (!readSeed(text))
             return workerUsage("no seed on stdin");
-        if (!parsePartialJson(text, "the seed", seed, progress, why, &armed))
+        if (!parsePartialJson(text, "the seed", seed, progress, why, &armed, &armedSteps))
             return workerUsage(why);
     }
 
@@ -1433,7 +1454,8 @@ int runWorker(int argc, char **argv, const WorkerHostFor &hostFor)
     // From here on this process ends by endWorker(), never by returning.
     g_channel = &channel;
     if (running)
-        runOne(*entry, channel, opts, mirror, resolved, hostFor, seed, progress, armed);
+        runOne(*entry, channel, opts, mirror, resolved, hostFor, seed, progress, armed,
+               std::move(armedSteps));
 
     std::thread(watchControl, /*listing=*/true).detach();
     ChannelLog log(channel);
@@ -1555,7 +1577,8 @@ struct Attempt
     bool        done = false;          // it sent `D`
     bool        finished = false;
     int         status = 0;
-    bool        userCrashTaken = false;   // it recorded the --skip-crashed row it was armed with
+    bool        crashTaken = false;       // it recorded the crashed row it was armed with
+    bool        userCrashTaken = false;   // ... and that was the --skip-crashed row
     std::string ended;                 // how its process ended: "crashed (signal 6, SIGABRT)"
     // The Benchmark it was last admitted to and had not finished, and the
     // last test its log scoped to there: where it died, if it did.
@@ -1563,15 +1586,23 @@ struct Attempt
     int         deviceIndex = -1;
     std::string benchmark;
     std::string test;
+    // The risky step it last began and had not ended (Peak::riskyStep), the
+    // backend's words for it and for passing over it: where it died, if it
+    // did outside a Benchmark.
+    bool        inStep = false;
+    int         stepDevice = -1;
+    std::string step;
+    std::string stepSkipped;
 };
 
 // Start a worker for backend `b` seeded with the run as `doc` and the
 // checkpoint have it and armed with `armed` -- `userArm` when that is the
-// crash --resume --skip-crashed armed -- and take its frames into the run
-// until it ends.  `part` is what its last `P` held.
+// crash --resume --skip-crashed armed -- and with `steps`, the risky steps
+// the workers before it died at, and take its frames into the run until it
+// ends.  `part` is what its last `P` held.
 Attempt runAttempt(const RunHost &host, Backend b, const std::vector<std::string> &args,
                    const CliOptions &opts, const RunDocument &doc, const CrashSite *armed,
-                   bool userArm, RunDocument &part)
+                   bool userArm, const std::vector<ArmedStep> &steps, RunDocument &part)
 {
     Attempt a;
     const std::string name = backendInfo(b).name;
@@ -1619,7 +1650,7 @@ Attempt runAttempt(const RunHost &host, Backend b, const std::vector<std::string
         return a;
     a.started = true;
     // A worker that dies first fails the write; its end says how.
-    worker.send(frameOf('S', partialRunToJson(seed, progress, armed)));
+    worker.send(frameOf('S', partialRunToJson(seed, progress, armed, &steps)));
 
     ControlForwarder forward(worker);
     worker.readFrames([&](char kind, std::string &payload) {
@@ -1650,8 +1681,24 @@ Attempt runAttempt(const RunHost &host, Backend b, const std::vector<std::string
             a.deviceIndex = static_cast<int>(v.num("device_index", -1));
             a.benchmark   = v.str("benchmark");
             a.test.clear();
+            // Past any step it was in: the Benchmark is where it is now.
+            a.inStep = false;
             break;
         }
+        case 'B':
+        {
+            const JsonValue v = jsonParse(payload);
+            if (!v.isObject())
+                break;
+            a.inStep      = true;
+            a.stepDevice  = static_cast<int>(v.num("device_index", -1));
+            a.step        = v.str("step");
+            a.stepSkipped = v.str("skipped");
+            break;
+        }
+        case 'C':
+            a.inStep = false;
+            break;
         case 'P':
         {
             RunDocument p;
@@ -1661,11 +1708,15 @@ Attempt runAttempt(const RunHost &host, Backend b, const std::vector<std::string
                 break;
             // Where --skip-crashed's row went, for this part's `resumed`
             // record; a respawned worker's crashed row is not that.
-            if (userArm && !p.meta.resumed.empty() && !p.meta.resumed.back().skipped.empty())
+            if (!p.meta.resumed.empty() && !p.meta.resumed.back().skipped.empty())
             {
-                a.userCrashTaken = true;
-                if (checkpoint)
-                    checkpoint->noteCrashRecorded(p.meta.resumed.back().skipped);
+                a.crashTaken = true;
+                if (userArm)
+                {
+                    a.userCrashTaken = true;
+                    if (checkpoint)
+                        checkpoint->noteCrashRecorded(p.meta.resumed.back().skipped);
+                }
             }
             if (a.inBenchmark && finishedIn(prog, name, a.deviceIndex, a.benchmark))
                 a.inBenchmark = false;
@@ -1707,8 +1758,21 @@ std::string endedHere(const std::string &ended)
     return ended.substr(0, detail) + " here" + ended.substr(detail);
 }
 
+// "crashed (signal 6, SIGABRT)" as the worker after it gives it in a reason
+// of its own: "signal 6, SIGABRT"; "exited with code 1" as "exit code 1".
+std::string endedBriefly(const std::string &ended)
+{
+    const std::string exited = "exited with code ";
+    if (ended.compare(0, exited.size(), exited) == 0)
+        return "exit code " + ended.substr(exited.size());
+    const size_t open = ended.find(" ("), close = ended.rfind(')');
+    if (open != std::string::npos && close != std::string::npos && close > open + 2)
+        return ended.substr(open + 2, close - open - 2);
+    return ended;
+}
+
 // How many times one backend's worker is started again after crashing in a
-// Benchmark.  Each crash costs a runtime brought up again, and on macOS the
+// Benchmark or a risky step.  Each crash costs a runtime brought up again, and on macOS the
 // crash reporter's second or two; a runtime that has crashed in this many
 // Benchmarks is broken through and through, and the rest of the run is
 // worth more than its remaining rows.  A few independent faults -- one bad
@@ -1731,13 +1795,17 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
     // its place (Peak::admit) and goes on past.
     std::optional<CrashSite> respawnArm;
     std::string armedAt;
+    // The risky steps outside every Benchmark its workers died at, every one
+    // passed over by each worker after (Peak::riskyStep): an fp8_e4m3 probe
+    // and then an fp8_e5m2 one may each end a worker.
+    std::vector<ArmedStep> armedSteps;
     int status = 0, respawns = 0;
     for (;;)
     {
         const bool       armIsUser = !respawnArm && userArm;
         const CrashSite *arm = respawnArm ? &*respawnArm : userArm ? &*userArm : nullptr;
         RunDocument part;
-        const Attempt a = runAttempt(host, b, args, opts, doc, arm, armIsUser, part);
+        const Attempt a = runAttempt(host, b, args, opts, doc, arm, armIsUser, armedSteps, part);
         if (a.userCrashTaken)
             userArm.reset();
         if (!a.started)
@@ -1770,16 +1838,21 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
         // under the process name, which a worker shares with this one.
         purgeCoreMLCompileCache();
         const char *kept = "its results up to the last finished test are kept";
-        // Outside a Benchmark -- bringing a runtime or a device up -- a
-        // worker started again would die there again, with nothing to skip.
-        if (!a.inBenchmark)
+        // Outside a Benchmark and every risky step -- bringing a runtime or a
+        // device up -- a worker started again would die there again, with
+        // nothing to skip.
+        if (!a.inBenchmark && !a.inStep)
         {
             XPUPEAK_LOG(Error, "the %s backend's process %s; %s", name.c_str(), a.ended.c_str(),
                         kept);
             break;
         }
+        // In a risky step and no Benchmark: a probe as a device opens, which
+        // the next worker passes over instead.
+        const bool atStep = !a.inBenchmark;
         const std::string where =
-            "in " + a.benchmark + " on device " + std::to_string(a.deviceIndex);
+            atStep ? a.step + " on device " + std::to_string(a.stepDevice)
+                   : "in " + a.benchmark + " on device " + std::to_string(a.deviceIndex);
         const std::string site = std::to_string(a.deviceIndex) + "/" + a.benchmark;
         if (cancelRequested())
         {
@@ -1787,11 +1860,24 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
                         name.c_str(), a.ended.c_str(), where.c_str(), kept);
             break;
         }
+        // A worker passes over every step it was armed with, so dying at one
+        // again is a worker that did not, and starting another would loop.
+        bool stepArmed = false;
+        if (atStep)
+            for (const ArmedStep &st : armedSteps)
+                stepArmed |= st.deviceIndex == a.stepDevice && st.step == a.step;
+        if (stepArmed)
+        {
+            XPUPEAK_LOG(Error, "the %s backend's process %s %s again, where the one before it "
+                        "ended, so the backend stops there; %s",
+                        name.c_str(), a.ended.c_str(), where.c_str(), kept);
+            break;
+        }
         // The next worker records the Benchmark it was armed with in place of
         // running it, so it is never admitted there again: dying there again
         // is a worker that did not take its arm, and starting a third would
         // only loop.
-        if (respawnArm && site == armedAt)
+        if (!atStep && respawnArm && site == armedAt)
         {
             XPUPEAK_LOG(Error, "the %s backend's process %s %s again, where the one before it "
                         "crashed, so the backend stops there; %s",
@@ -1805,6 +1891,26 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
                         name.c_str(), a.ended.c_str(), where.c_str(), respawns + 1,
                         respawns + 1 == 2 ? "nd" : respawns + 1 == 3 ? "rd" : "th", kept);
             break;
+        }
+        if (atStep)
+        {
+            XPUPEAK_LOG(Error, "the %s backend's process %s %s; the backend goes on in a new "
+                        "process, with %s",
+                        name.c_str(), a.ended.c_str(), where.c_str(),
+                        a.stepSkipped.empty() ? "that step passed over" : a.stepSkipped.c_str());
+            ArmedStep st;
+            st.backend     = name;
+            st.deviceIndex = a.stepDevice;
+            st.step        = a.step;
+            st.ended       = endedBriefly(a.ended);
+            armedSteps.push_back(std::move(st));
+            // A crashed row it was armed with and recorded is in the part it
+            // sent, finished there: armed again, the next worker would record
+            // it at the first Benchmark it is admitted to instead.
+            if (a.crashTaken)
+                respawnArm.reset();
+            respawns++;
+            continue;
         }
         XPUPEAK_LOG(Error, "the %s backend's process %s %s; the backend goes on in a new "
                     "process, with that test recorded as crashed",

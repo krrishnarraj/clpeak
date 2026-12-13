@@ -1088,7 +1088,8 @@ void writeGenerator(JsonWriter &w, const GeneratorInfo &g)
 // log, and the checkpoint is rewritten whole at every boundary that adds to
 // it, so it carries nothing it does not need to.
 void writeDocument(const RunDocument &doc, std::ostream &out,
-                   const RunProgress *progress = nullptr, const CrashSite *armed = nullptr)
+                   const RunProgress *progress = nullptr, const CrashSite *armed = nullptr,
+                   const std::vector<ArmedStep> *steps = nullptr)
 {
     JsonWriter w(out, /*compact=*/progress != nullptr);
     w.beginObject();
@@ -1126,6 +1127,22 @@ void writeDocument(const RunDocument &doc, std::ostream &out,
             w.strIf("variant", armed->variant);
             w.str("reason", armed->reason);
             w.endObject();
+        }
+        // And the steps outside every Benchmark that ended the workers
+        // before it, which it passes over instead of starting again.
+        if (steps && !steps->empty())
+        {
+            w.beginArray("armed_steps");
+            for (const ArmedStep &st : *steps)
+            {
+                w.beginObject();
+                w.str("backend", st.backend);
+                w.integer("device_index", st.deviceIndex);
+                w.str("step", st.step);
+                w.str("ended", st.ended);
+                w.endObject();
+            }
+            w.endArray();
         }
     }
 
@@ -1285,10 +1302,10 @@ std::string runDocumentToJson(const RunDocument &doc)
 }
 
 std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress,
-                             const CrashSite *armed)
+                             const CrashSite *armed, const std::vector<ArmedStep> *steps)
 {
     std::ostringstream ss;
-    writeDocument(doc, ss, &progress, armed);
+    writeDocument(doc, ss, &progress, armed, steps);
     return ss.str();
 }
 
@@ -1860,7 +1877,8 @@ bool loadPartialJson(const std::string &filename, RunDocument &out,
 }
 
 bool parsePartialJson(const std::string &text, const std::string &filename, RunDocument &out,
-                      RunProgress &progress, std::string &error, CrashSite *armed)
+                      RunProgress &progress, std::string &error, CrashSite *armed,
+                      std::vector<ArmedStep> *steps)
 {
     std::string why;
     JsonValue   root = jsonParse(text, &why);
@@ -1894,5 +1912,15 @@ bool parsePartialJson(const std::string &text, const std::string &filename, RunD
         armed->variant     = c->str("variant");
         armed->reason      = c->str("reason");
     }
+    if (const JsonValue *a = root.find("armed_steps"); steps && a)
+        for (const JsonValue &x : a->items())
+        {
+            ArmedStep st;
+            st.backend     = x.str("backend");
+            st.deviceIndex = static_cast<int>(x.num("device_index", -1));
+            st.step        = x.str("step");
+            st.ended       = x.str("ended");
+            steps->push_back(std::move(st));
+        }
     return true;
 }

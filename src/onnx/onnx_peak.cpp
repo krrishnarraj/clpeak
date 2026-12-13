@@ -646,13 +646,18 @@ int OnnxPeak::runAll()
     const OnnxCallerPin callerPin(*rt, ep);
 
     // Global tiny probe once per EP: learn which dtypes this EP can
-    // actually run at 64^3 before paying 1024^3 (QNN HTP: 0.5s vs 33s).
+    // actually run at 32^3 before paying 1024^3 (QNN HTP: 0.5s vs 33s).
     // Subsequent runGemm/runConv etc consult the cache instead of
-    // re-probing per variant.
+    // re-probing per variant.  It runs before any Benchmark is admitted, so
+    // each data type's builds are a risky step of their own: a provider that
+    // ends the process on one costs that type's rows, not the device's.
     if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::Conv) ||
         isAllowed(Benchmark::NumericError) || isAllowed(Benchmark::TransformerBlock))
     {
-      (void)onnxProbeGemmCache(*rt, ep);
+      (void)onnxProbeGemmCache(*rt, ep, [this](const char *label) {
+        return riskyStep(std::string("probing ") + label,
+                         "that data type recorded as unsupported");
+      });
     }
     // Fresh folding record for this EP even when gemm itself is filtered
     // out: otherwise a stale entry from an earlier run in the same process

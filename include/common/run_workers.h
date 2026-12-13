@@ -54,6 +54,10 @@
 //      scan, for a backend that loads a runtime of its own
 //   A  a Benchmark admitted, {"backend", "device_index", "benchmark"}: where
 //      the worker is, should it die before the next `P`
+//   B  a risky step begun outside every Benchmark (Peak::riskyStep),
+//      {"backend", "device_index", "step", "skipped"}: where the worker is,
+//      should it die before the step's `C` or the next `A`
+//   C  that step over, `{}`
 //   P  the backend's document so far and its progress, in checkpoint form
 //      (partialRunToJson), wherever its checkpoint would have written, and
 //      once more, whole, when the backend is done; the supervisor's
@@ -68,9 +72,11 @@
 // and reads its stdin: a `run` worker first its seed, `S <length>\n` and a
 // checkpoint document (partialRunToJson) -- the run's evidence key, so the
 // tokens of every worker's devices link as one run's; the backend's progress
-// and devices so far, which it skips and holds as a resumed run does; and an
-// armed crash, `armed_crash`, which it records instead of running -- then
-// control lines: `cancel`, `pause`, `resume`.  End of file is a cancel,
+// and devices so far, which it skips and holds as a resumed run does; an
+// armed crash, `armed_crash`, which it records instead of running; and the
+// risky steps the workers before it died at, `armed_steps` ({"backend",
+// "device_index", "step", "ended"}), which it passes over -- then control
+// lines: `cancel`, `pause`, `resume`.  End of file is a cancel,
 // which is how a supervisor that dies takes its workers with it.  A worker
 // that ends without `D` crashed, or was ended; how it ended only names it.
 
@@ -138,10 +144,15 @@ std::string workerRuntimeStatus(Backend b);
 // last `P` held, says on the log how it ended and where, and counts 1 in the
 // status.  If it died in a Benchmark (an `A` its progress does not show
 // finished), another is started with that crash armed: it records the
-// Benchmark as crashed in its place (Peak::admit) and goes on past it -- at
-// most a few times per backend, never once the run is cancelled, and not
-// when it dies where the one before died.  Dying outside one -- bringing a
-// runtime or a device up -- stops the backend.  Needs a launcher.
+// Benchmark as crashed in its place (Peak::admit) and goes on past it.  If
+// it died outside every Benchmark in a risky step (a `B` with no `C`) --
+// a probe as a device opens -- another is started with that step added to
+// the ones armed before: it passes over each (Peak::riskyStep), and the
+// backend records what the step would have told it as refused.  Either at
+// most a few times per backend all told, never once the run is cancelled,
+// and not when it dies where the one before died or at a step it was armed
+// to pass over.  Dying anywhere else -- bringing a runtime or a device up --
+// stops the backend.  Needs a launcher.
 int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &args,
                 const CliOptions &opts, RunDocument &doc);
 

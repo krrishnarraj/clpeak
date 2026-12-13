@@ -267,6 +267,13 @@ refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
   `block.cpp`).  The row's reason names the fault.  `NOTES.md` § ONNX Runtime
   backend lists each fence -- the TensorRT for RTX, TensorRT, DirectML and
   Windows ML Compute Graph ones, and the `nvfp4` accuracy row -- with what lifting it takes.
+- **A probe that ends the process costs its data type, not the device.**  The
+  32³ probe runs as each device opens, before any Benchmark, and each
+  variant's builds are one `Peak::riskyStep()` ("probing fp8_e4m3"): on
+  desktop a worker that dies there is started again with the step armed, and
+  the variant reads as a fenced one does, its reason saying how the process
+  ended.  An unfenced fault therefore costs a worker, not the run; a fence is
+  still what keeps the graph from being sent at all.
 
 ## Models
 

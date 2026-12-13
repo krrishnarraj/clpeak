@@ -110,6 +110,49 @@ public:
         return log ? benchmarkFlag(log->openBenchmark()) : "";
     }
 
+    // ---- A step that may end the process -------------------------------
+    //
+    // Work outside every Benchmark that a runtime may answer by ending the
+    // process rather than declining -- a probe compiled as a device opens --
+    // taken under a guard:
+    //
+    //   if (auto step = riskyStep("probing fp8_e4m3", "that data type recorded as unsupported"))
+    //     build();
+    //   else
+    //     refuse("... (" + step.ended() + ")");
+    //
+    // In a worker (include/common/run_workers.h) the supervisor is told
+    // where the worker is while the guard lives, `step` naming it on the
+    // open device and `skipped` what passing over it means, both in the
+    // supervisor's message should the worker die there.  The worker it then
+    // starts is armed with the step, and its guard there is false, with
+    // ended() how the worker before it ended ("exit code 1"): the backend
+    // records what that step would have told it as refused, and goes on.
+    // `step` must name the same work in every process of the run.  In one
+    // process -- --in-process, Android, iOS -- it is always true and does
+    // nothing.
+    class RiskyStep {
+    public:
+        RiskyStep() = default;
+        ~RiskyStep();
+        RiskyStep(const RiskyStep &) = delete;
+        RiskyStep &operator=(const RiskyStep &) = delete;
+        RiskyStep(RiskyStep &&other) noexcept;
+        RiskyStep &operator=(RiskyStep &&) = delete;
+
+        // False where a worker before this one died at the step.
+        explicit operator bool() const { return armedEnded.empty(); }
+        // How it ended there: "exit code 1", "signal 6, SIGABRT".
+        const std::string &ended() const { return armedEnded; }
+
+    private:
+        friend class Peak;
+        bool        open = false;   // the supervisor was told it began
+        std::string armedEnded;
+    };
+
+    RiskyStep riskyStep(const std::string &step, const std::string &skipped);
+
     // ---- Device selection ------------------------------------------------
     // The --devices items that name this backend, resolved by applyOptions.
     // Empty = every device.  `index` is the backend's own numbering, the one
