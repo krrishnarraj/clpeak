@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Regenerate every platform app icon from the XpuPeak wordmark art.
+"""Regenerate every platform app icon from the XpuPeak mark.
 
-The source (``xpupeak_master_1024.png``) keeps the look of the pre-Flutter
-native app's icon: a white wordmark, "XpuPeak" in Segoe UI Semibold, on a navy
-rounded rectangle with a drop shadow.  The word spans the same 779px as the
-mark it replaced (x 121-899), centred on the tile; that is how to redraw it.
-That rounded rectangle is a relic of pre-adaptive Android launchers -- modern
-platforms supply the container shape themselves -- so this script recovers just
-the wordmark as an alpha mask and re-composes it per platform:
+The source (``xpupeak_master_1024.png``) is the mark alone on a transparent
+1024px square: a chip outline with a peak rising through it, a teal gradient,
+with the artwork inset about 6% from each edge.  Nothing else is baked into
+it -- no tile, no shadow, no background.  This script composes it per
+platform, because each platform supplies (or forbids) its own container:
 
   iOS      full-bleed opaque square (+ dark and tinted iOS 18 variants)
   macOS    Big Sur squircle inset in the canvas, with a soft shadow
   Android  adaptive foreground/monochrome inside the 66/108dp safe circle,
            plus legacy mipmap PNGs, a 512px Play Store icon and the
            notification's status-bar icon
-  Windows  multi-resolution .ico
-  Linux    single 256px PNG, loaded as the GTK window icon at runtime
+  Windows  multi-resolution .ico, the mark on transparency
+  Linux    single 256px PNG on transparency, loaded as the GTK window icon at
+           runtime (the docs site and the snap carry copies of it)
 
 Usage:  python3 tools/icons/generate_icons.py      (needs Pillow)
 """
@@ -23,17 +22,21 @@ Usage:  python3 tools/icons/generate_icons.py      (needs Pillow)
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
 HERE = Path(__file__).resolve().parent
-APP = HERE.parent.parent / "app"
+ROOT = HERE.parent.parent
+APP = ROOT / "app"
 SOURCE = HERE / "xpupeak_master_1024.png"
 
-# Brand colours, sampled from the original art.
-NAVY = (58, 79, 122)
-NAVY_DARK = (32, 43, 67)  # iOS 18 dark-appearance backdrop
+# Backdrops the platform containers sit the mark on.  The mark's gradient runs
+# from cyan to deep blue, so it reads on white; the dark iOS appearance flips
+# to a near-black blue.
+LIGHT = (255, 255, 255)
+DARK = (17, 24, 33)  # iOS 18 dark-appearance backdrop
 WHITE = (255, 255, 255)
 
 # Apple's Big Sur icon grid: an 824x824 squircle with a 185.4pt corner radius,
@@ -41,54 +44,39 @@ WHITE = (255, 255, 255)
 MAC_TILE = 824 / 1024
 MAC_RADIUS = 185.4 / 1024
 
-# Wordmark width as a fraction of the tile it sits on. 0.78 keeps the mark clear
-# of iOS's superellipse mask and of Android's legacy corner rounding.
-TEXT_ON_TILE = 0.78
+# Mark width (the master's whole square) as a fraction of the tile it sits on.
+# The master already carries ~6% margin per side, so 0.86 leaves the artwork
+# ~77% of the tile: clear of iOS's superellipse mask and Android's legacy
+# corner rounding.
+ART_ON_TILE = 0.86
 
 # Android adaptive icons must keep content inside a 66dp circle on a 108dp
-# canvas. The widest 4.08:1 rectangle that fits is 64.1dp; 0.52 backs off from
-# that so the mark does not graze the mask on circular launchers.
-TEXT_ON_ADAPTIVE = 0.52
+# canvas.  The artwork's half-diagonal is 0.554 of the master, so 0.55 of the
+# canvas keeps its corners inside the circle with a hair to spare.
+ART_ON_ADAPTIVE = 0.55
 
 SUPERSAMPLE = 4
 
-
-def wordmark_mask() -> Image.Image:
-    """Recover the wordmark as an 'L' alpha mask, tightly cropped.
-
-    The source has white text composited over navy, so the coverage of each
-    pixel is how far it travelled from navy towards white.
-    """
-    src = Image.open(SOURCE).convert("RGB")
-    # Comfortably inside the navy rectangle (which spans 42,170 - 981,851).
-    text = src.crop((100, 350, 920, 670))
-    span = [w - n for w, n in zip((253, 253, 253), NAVY)]
-
-    mask = Image.new("L", text.size)
-    src_px, dst_px = text.load(), mask.load()
-    for y in range(text.height):
-        for x in range(text.width):
-            r, g, b = src_px[x, y]
-            cover = sum(
-                (c - n) / s for c, n, s in zip((r, g, b), NAVY, span)
-            ) / 3.0
-            dst_px[x, y] = max(0, min(255, round(cover * 255)))
-
-    return mask.crop(mask.getbbox())
+ART = None  # populated in main()
 
 
-WORDMARK = None  # populated in main()
+def scaled_art(width: int) -> Image.Image:
+    """The mark resampled to a ``width`` square (Pillow premultiplies RGBA)."""
+    return ART.resize((max(1, width), max(1, width)), Image.LANCZOS)
 
 
-def scaled_wordmark(width: int) -> Image.Image:
-    """Wordmark mask resampled to ``width``, preserving aspect ratio."""
-    height = max(1, round(WORDMARK.height * width / WORDMARK.width))
-    mark = WORDMARK.resize((width, height), Image.LANCZOS)
-    if width < 60:
-        # Below ~60px the letter stems fall under a pixel and fade to a smear.
-        # A gamma boost keeps them present rather than washing out entirely.
-        mark = mark.point(lambda a: round(255 * (a / 255) ** 0.7))
-    return mark
+def silhouette(art: Image.Image, colour) -> Image.Image:
+    """The mark's alpha painted one colour -- for the icons Android tints."""
+    flat = Image.new("RGBA", art.size, colour + (255,))
+    flat.putalpha(art.getchannel("A"))
+    return flat
+
+
+def greyscale(art: Image.Image) -> Image.Image:
+    """The mark in luminance, alpha kept -- what iOS maps onto the tint."""
+    lum = art.convert("RGB").convert("L")
+    out = Image.merge("RGBA", (lum, lum, lum, art.getchannel("A")))
+    return out
 
 
 def tile_mask(size: int, side: float, radius: float) -> Image.Image:
@@ -108,19 +96,21 @@ def tile_mask(size: int, side: float, radius: float) -> Image.Image:
 def render(
     size: int,
     *,
-    background=NAVY,
-    foreground=WHITE,
+    background=LIGHT,
     tile: float = 1.0,
     radius: float = 0.0,
-    text_frac: float = TEXT_ON_TILE,
+    art_frac: float = ART_ON_TILE,
     shadow: bool = False,
     opaque: bool = False,
+    mode: str = "colour",
 ) -> Image.Image:
     """Compose one icon.
 
-    ``tile`` and ``radius`` are fractions of ``size``; ``text_frac`` is a
+    ``tile`` and ``radius`` are fractions of ``size``; ``art_frac`` is a
     fraction of the tile. ``background=None`` leaves the tile transparent,
-    which is what the Android foreground and iOS tinted variants want.
+    which is what the Android foreground, the Windows/Linux icons and the iOS
+    tinted variant want.  ``mode`` is "colour", "mono" (white silhouette) or
+    "grey" (luminance).
     """
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     side = size * tile
@@ -138,16 +128,15 @@ def render(
         fill = Image.new("RGBA", (size, size), background + (255,))
         canvas.paste(fill, (0, 0), shape) if shape else canvas.alpha_composite(fill)
 
-    mark = scaled_wordmark(max(1, round(side * text_frac)))
-    tinted = Image.new("RGBA", mark.size, foreground + (255,))
-    canvas.paste(
-        tinted,
-        ((size - mark.width) // 2, (size - mark.height) // 2),
-        mark,
-    )
+    art = scaled_art(round(side * art_frac))
+    if mode == "mono":
+        art = silhouette(art, WHITE)
+    elif mode == "grey":
+        art = greyscale(art)
+    canvas.alpha_composite(art, ((size - art.width) // 2, (size - art.height) // 2))
 
     if opaque:
-        flat = Image.new("RGB", (size, size), background or NAVY)
+        flat = Image.new("RGB", (size, size), background or LIGHT)
         flat.paste(canvas.convert("RGB"), (0, 0), canvas.split()[3])
         return flat
     return canvas
@@ -174,12 +163,15 @@ def build_ios() -> None:
 
     write(render(1024, opaque=True), out / "Icon-App-1024x1024@1x.png")
     write(
-        render(1024, background=NAVY_DARK, opaque=True),
+        render(1024, background=DARK, opaque=True),
         out / "Icon-App-1024x1024@1x-dark.png",
     )
-    # Tinted: greyscale art on a transparent field; iOS supplies the backdrop
+    # Tinted: luminance art on a transparent field; iOS supplies the backdrop
     # and maps luminance onto the user's chosen tint.
-    write(render(1024, background=None), out / "Icon-App-1024x1024@1x-tinted.png")
+    write(
+        render(1024, background=None, mode="grey"),
+        out / "Icon-App-1024x1024@1x-tinted.png",
+    )
 
     contents = {
         "images": [
@@ -247,7 +239,7 @@ ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
 
 BACKGROUND_XML = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#3A4F7A</color>
+    <color name="ic_launcher_background">#FFFFFF</color>
 </resources>
 """
 
@@ -261,12 +253,12 @@ def build_android() -> None:
         # Adaptive layers: 108dp canvas, content inside the 66dp safe circle.
         adaptive = round(108 * scale)
         write(
-            render(adaptive, background=None, text_frac=TEXT_ON_ADAPTIVE),
+            render(adaptive, background=None, art_frac=ART_ON_ADAPTIVE),
             mipmap / "ic_launcher_foreground.png",
         )
         # Themed icons are tinted by the launcher; only the alpha matters.
         write(
-            render(adaptive, background=None, text_frac=TEXT_ON_ADAPTIVE),
+            render(adaptive, background=None, art_frac=ART_ON_ADAPTIVE, mode="mono"),
             mipmap / "ic_launcher_monochrome.png",
         )
 
@@ -279,10 +271,10 @@ def build_android() -> None:
 
         # Status-bar icon of the run's notification (lib/src/services/
         # run_notice.dart): Android draws only its alpha, in the bar's own
-        # colour.  24dp, the wordmark across its 22dp live area.
+        # colour.  24dp, the mark across its 22dp live area.
         status = round(24 * scale)
         write(
-            render(status, background=None, text_frac=22 / 24),
+            render(status, background=None, art_frac=22 / 24, mode="mono"),
             res / f"drawable-{density}" / "ic_stat_xpupeak.png",
         )
 
@@ -301,7 +293,7 @@ def build_android() -> None:
 
 def build_windows() -> None:
     sizes = (16, 24, 32, 48, 64, 96, 128, 256)
-    frames = [render(s, tile=0.94, radius=0.94 * 0.18) for s in sizes]
+    frames = [render(s, background=None, art_frac=1.0) for s in sizes]
     out = APP / "windows/runner/resources/app_icon.ico"
     frames[-1].save(out, format="ICO", sizes=[(s, s) for s in sizes],
                     append_images=frames[:-1])
@@ -317,14 +309,17 @@ def build_linux() -> None:
     # 256px master is enough -- GTK downscales for the titlebar and taskbar.
     out = APP / "linux/runner/resources/xpupeak_icon.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    write(render(256, tile=0.94, radius=0.94 * 0.18), out)
+    write(render(256, background=None, art_frac=1.0), out)
+    # Copies of this icon: the docs site's and the snap's.
+    for copy in (ROOT / "docs/assets/img/icon.png", ROOT / "snap/gui/xpupeak-gui.png"):
+        shutil.copyfile(out, copy)
+        print(f"  {copy.relative_to(ROOT)}  copy")
 
 
 def main() -> None:
-    global WORDMARK
-    print("extracting wordmark from", SOURCE.name)
-    WORDMARK = wordmark_mask()
-    print(f"  mask {WORDMARK.width}x{WORDMARK.height}")
+    global ART
+    ART = Image.open(SOURCE).convert("RGBA")
+    print("mark from", SOURCE.name, f"{ART.width}x{ART.height}")
 
     for name, build in (
         ("iOS", build_ios),
