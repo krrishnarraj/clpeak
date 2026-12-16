@@ -68,8 +68,8 @@ Each provider's device is described once, by `onnxDescribe()` in
 **Who it is** (read by `include/common/hardware_link.h`): a CPU-class
 provider is the host, an NPU-class one -- QNN's HTP, Vitis AI, CoreML,
 OpenVINO's NPU, a plugin's NPU, all typed `npu` (`classRank()` ranks them
-with the accelerators) -- the SoC's NPU, and NNAPI the SoC, on no one unit it
-names.  A GPU is linked by the hardware device the runtime pairs with it: a
+with the accelerators) -- the SoC's NPU, QNN's GPU the SoC's GPU
+(`identity.socGpu`), and NNAPI the SoC, on no one unit it names.  A GPU is linked by the hardware device the runtime pairs with it: a
 plugin device's own, and a built-in provider's where the environment pairs
 exactly one (`onnxAttachBuiltinHardware()`) -- its PCI ids and vendor
 (`facts.vendor_name`), and from its metadata the CUDA plugin's

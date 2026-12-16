@@ -493,8 +493,9 @@ static std::string onnxHardwareName(const onnx_ep_info_t &ep, const HardwareFact
 // Who it is (include/common/hardware_link.h): what the runtime pairs with it
 // -- a PCI address, a Windows LUID, OpenVINO's UUID -- and what it says of
 // the hardware.  A CPU-class provider is the host, an NPU-class one the
-// SoC's NPU (the Neural Engine, Hexagon, XDNA, Intel's NPU), and NNAPI the
-// SoC, on no one unit it names.
+// SoC's NPU (the Neural Engine, Hexagon, XDNA, Intel's NPU), QNN's GPU the
+// SoC's GPU, since QNN drives nothing but a Snapdragon's, and NNAPI the SoC,
+// on no one unit it names.
 //
 // How it is reached (`software`): the provider and ONNX Runtime's version,
 // OpenVINO's device_type as its accelerator, and a plugin provider's own
@@ -524,6 +525,7 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
   logger::Identity &ident = d.identity;
   ident.host           = ep.deviceType == DeviceType::Cpu;
   ident.socNpu         = ep.deviceType == DeviceType::Npu;
+  ident.socGpu         = ep.deviceType == DeviceType::Gpu && ep.providerKey == "QNNExecutionProvider";
   ident.socAccelerator = ep.providerKey == "NnapiExecutionProvider";
 
   HardwareFacts &facts = d.facts;

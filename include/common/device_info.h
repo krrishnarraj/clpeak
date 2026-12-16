@@ -80,7 +80,7 @@ struct DeviceIdentity {
     std::string registryId;       // Metal's registryID: registryText()
     bool host       = false;      // executes on the host CPU: a CPU driver, an ML runtime's CPU path
     bool socNpu     = false;      // is the SoC's NPU
-    bool socGpu     = false;      // is the SoC's GPU (an Android GPU delegate)
+    bool socGpu     = false;      // is the SoC's GPU (an Android GPU delegate, QNN's)
     bool defaultGpu = false;      // is the platform's default GPU (LiteRT WebGPU, Core ML on Metal)
     bool socAccelerator = false;  // runs on the SoC, on no one unit it names (Android NNAPI)
 };

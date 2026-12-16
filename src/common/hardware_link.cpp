@@ -961,8 +961,9 @@ void Linker::ruleSole()
     }
 }
 
-// SoC: an Android GPU delegate is the SoC's GPU -- the one integrated GPU
-// another backend sees, or else a processor of its own on the SoC.
+// SoC: an Android GPU delegate, or the GPU Qualcomm's QNN runs on, is the
+// SoC's GPU -- the one integrated GPU another backend sees, or else a
+// processor of its own on the SoC.
 void Linker::ruleSocGpu()
 {
     std::vector<size_t> seekers;
@@ -989,7 +990,21 @@ void Linker::ruleSocGpu()
             notes.push_back(tokenOf(*nodes[i].d) + " is the SoC's GPU, which is one of " +
                             std::to_string(candidates.size()) + " integrated GPUs (" + all + ")");
     }
-    for (size_t i : seekers) unite(into, i);
+    for (size_t i : seekers)
+    {
+        // Its vendor or its ids can say otherwise; a backend listing both
+        // cannot, since two of its providers often reach one GPU.
+        std::map<size_t, Group> now = groups();
+        std::string why;
+        if (find(i) != find(into) && distinct(now[find(into)], now[find(i)], why) &&
+            why.find("lists both") == std::string::npos)
+        {
+            notes.push_back(tokenOf(*nodes[i].d) + " is a GPU on the SoC, and not " +
+                            tokens(now[find(into)]) + "'s: " + why);
+            continue;
+        }
+        unite(into, i);
+    }
 }
 
 // Sole, for a GPU nothing identifies and whose vendor is unknown -- the

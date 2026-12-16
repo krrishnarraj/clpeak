@@ -466,10 +466,11 @@ rules and no others:
   same `MTLDevice`).
 - **SoC.** An ML runtime's NPU (the Neural Engine, Hexagon, XDNA, Intel's
   NPU, LiteRT's vendor dispatch libraries) is the SoC's NPU: all of them are
-  one processor, unless their vendors say otherwise. An Android GPU delegate
-  is the SoC's GPU: it joins the one integrated GPU another backend sees, or
-  is a processor of its own on the SoC. Android's NNAPI runs somewhere on the
-  SoC and names no one unit: an `accelerator` of its own, on the SoC.
+  one processor, unless their vendors say otherwise. An Android GPU delegate,
+  and the GPU Qualcomm's QNN provider runs on, is the SoC's GPU: it joins the
+  one integrated GPU another backend sees, or is a processor of its own on the
+  SoC. Android's NNAPI runs somewhere on the SoC and names no one unit: an
+  `accelerator` of its own, on the SoC.
 - **Sole.** The views of one vendor's GPU (NPU, accelerator) that nothing
   else links merge when the run shows only one: no backend lists two of that
   kind and vendor (two of its devices the rules above joined are one), and nothing says two of them are different devices — two
