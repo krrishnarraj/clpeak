@@ -24,21 +24,8 @@
 // Fields the platform cannot answer are left empty / zero; the writer omits
 // them rather than emitting a placeholder.
 
-// What the probe reads, raw.  The document's `system` is built from it
-// (probeSystem); the host CPU's brand and thread count are what the host CPU
-// processor starts from when no CPU backend ran.
-struct HostInfo {
-    std::string os;             // "macOS" | "iOS" | "Android" | "Linux" | "Windows"
-    std::string osVersion;      // "27.2", "16", "24.04", "11 24H2"
-    std::string arch;           // "arm64" | "x86_64" | "x86" | "arm"
-    std::string cpu;            // marketing name of the host CPU
-    unsigned    logicalCores = 0;
-    std::uint64_t memoryBytes = 0;
-};
-
-// Probe the host.  Cheap, but not free (a few sysctls / one /proc read), so
-// call it once per run rather than per device.
-HostInfo probeHost();
+// The binary's architecture: "arm64", "x86_64", "x86", "arm", "riscv64".
+const char *hostArch();
 
 // ── `system` ───────────────────────────────────────────────────────────────
 //
@@ -81,6 +68,14 @@ struct SystemInfo {
 // The system as the OS describes it, per docs/format-v4.md's System section:
 // its identity, form factor, OS, and whether it is virtual or translated.
 SystemInfo probeSystem();
+
+// Whether the machine is built on an SoC, as the system itself says: Apple
+// silicon, iOS, Android and Windows on Arm, by what a file holds of it.
+bool systemIsSoc(const SystemInfo &s);
+// The same for a Linux machine, which a file's `system` does not tell: one
+// its device tree describes (a Raspberry Pi, a Jetson, an ARM laptop), where
+// an ARM server has ACPI and a VM's board is virtual.
+bool deviceTreeSoc();
 
 // ── `conditions` ───────────────────────────────────────────────────────────
 //

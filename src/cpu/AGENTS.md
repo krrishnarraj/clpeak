@@ -15,8 +15,9 @@ local memory, DRAM ↔ global memory.
 ## Quick Lookups
 
 - Main class / orchestrator / `runAll()` / `runWorkload()`? → `cpu_peak.cpp`
-- CPU detection (name, cores, cache sizes, ISA flags), which core is fastest? → `cpu_device.cpp`
-- The processor's facts in the file (clusters, caches, CPUID / MIDR, features, engines)? → `cpu_device.cpp` (`info.facts`), see *Dims and facts* below
+- Which CPUs the pool may use, which is fastest, and the cache sizes the rows size by? → `cpu_device.cpp`
+- The CPU's name, topology and facts in the file (clusters, caches, CPUID / MIDR, features, engines)? → the host's, `src/common/host_cpu.cpp` (`probeHostCpu()`), see *Dims and facts* below
+- Feature detection (CPUID / HWCAP)? → `src/common/cpu_features.cpp`
 - A cache size the OS lists a level without? → measured by `cache_probe.cpp` (`probeCacheSizes`, run by `runAll()` once the pool is pinned)
 - Pinned barrier thread pool? → `thread_pool.cpp`
 - SIMD abstraction (per-ISA vector wrappers, `NACC`, unroll macros)? → `cpu_simd.h`
@@ -39,11 +40,11 @@ local memory, DRAM ↔ global memory.
 |------|---------|
 | `cpu_peak.h` | The backend's declarations: `CpuPeak`, `CpuThreadPool`, `cpu_device_info_t` with its cores and cache instances, `detectCpuInfo()`, `probeCacheSizes()`, `cacheSizeGap()`. The public entry header, `include/cpu/cpu_backend.h`, declares only `cpuBackend()` |
 | `cpu_peak.cpp` | `CpuPeak`: ctor, `applyOptions`, `runAll` (category-ordered dispatch), `cpuDescribe()` (the device, for the listing and the run), `runWorkload` (ST: warmup → probe → `pickIters` timed batch; MT: warmup → deadline settle that doubles as the probe → work claimed from a shared counter, timed until it runs dry; returns a rate), `enumerate`; `cpuBackend()`, the registry's entry |
-| `cpu_device.cpp` | `detectCpuInfo()` — brand/vendor (CPUID / sysctl / `/proc/cpuinfo`, MIDR_EL1 decode on brand-string-less ARM hosts), core counts incl. P/E split, ISA flags from the `cpu_dispatch.cpp` probe, and the per-CPU topology: `info.cores` ranked fastest first (Linux `cpu_capacity` then `cpuinfo_max_freq`, Windows `EfficiencyClass`), each CPU's own cache instances (sysfs per CPU, the device tree where sysfs has no size, Windows GLPI masks, Apple perf levels), the ST core's per-instance sizes and clock, and every instance for the aggregates. Also the processor's facts (`info.facts`, *Dims and facts*), the `--verbose` topology lines they were drawn from (`info.topologyLines`), and `cacheSizeGap()` |
+| `cpu_device.cpp` | `detectCpuInfo()` — the host's CPU (`probeHostCpu()`, `include/common/host_cpu.h`: name, core counts, topology, facts) and what the rows need beyond it: ISA flags, `info.cores`, the CPUs this process may use ranked fastest first, the ST core with its per-instance cache sizes and clock, and every cache instance for the aggregates. Also `cacheSizeGap()` |
 | `cache_probe.cpp` | `probeCacheSizes()` — the sizes of cache levels the OS lists without one, from where a dependent-load walk slows down (two walks, the faster kept; timed against a 4 KB walk for the clock), one core of each rank, matched in order to the listed levels, a private L2 checked against a neighbour streaming beside it; `cache_probe.h` has the walker and the step finder on their own |
 | `thread_pool.cpp` | `CpuThreadPool`: persistent workers parked on a CV, `run(n, body)` barrier dispatch, pinning worker i to the i-th id it is given (the main pool: `info.cores`, fastest first), re-applied at every job |
 | `cpu_simd.h` | Per-ISA `f32v`/`f64v`/`i32v` wrappers (AVX-512 / AVX2+FMA / AVX / SSE2 / NEON / scalar), selected by the *build flags of the TU they compile in*, plus the per-ISA accumulator counts (`*_NACC`), `CPU_UNROLL_*`, and the `float_control(precise)` divide/sqrt ops |
-| `cpu_kernels.h` | Dispatch API: `CpuFeatures`, `CpuKernelTable`, `cpuFeatures()`, `isaName()`, `kernels()` (widest variant per kernel — bandwidth only) and `kernelMenu()` (**every** supported ISA variant + its canonical label — the compute tests — one `MenuSlot` per kernel, which also lists the `MissingKernel`s whose feature the CPU has but this binary cannot run). A `ChainVariant` can carry other spellings of its work (`alts`), which `emitCompute()` races. An `IsaVariant` carries its label's dims beside it (`isaDim`, `simdBits`) |
+| `cpu_kernels.h` | Dispatch API: `CpuKernelTable`, `isaName()`, `kernels()` (widest variant per kernel — bandwidth only) and `kernelMenu()` (**every** supported ISA variant + its canonical label — the compute tests — one `MenuSlot` per kernel, which also lists the `MissingKernel`s whose feature the CPU has but this binary cannot run). A `ChainVariant` can carry other spellings of its work (`alts`), which `emitCompute()` races. An `IsaVariant` carries its label's dims beside it (`isaDim`, `simdBits`) |
 | `cpu_kernels_impl.h` | Per-TU aggregator: includes the `kernels/` sub-headers and emits this TU's `tuTable()` from whatever its build flags enabled |
 | `kernels/base_compute.h` | fp32 / fp64 / int32 FMA chains (plus `fp32lat`, the one-accumulator fp32 chain only the SMT test runs), the int16/int8 lane multiply-adds (x86 PMULLW+PADDW for int16 only; NEON MLA for both, in a neighbour-squaring chain clang cannot factor), fp divide/sqrt, the scalar u64 integer divide, and the streaming read + vector write/copy kernels. Present in every TU |
 | `kernels/crypto_compute.h` | AES-128, SHA-256, SHA-512, CRC32-C. `opsPerIter` counts BYTES so `emitCompute()` lands in GB/s. SHA-512 is ARM-only: x86 SHA512 is *detected* (for the processor's features) but has no kernel, so x86 runs no `sha512` test |
@@ -53,7 +54,7 @@ local memory, DRAM ↔ global memory.
 | `kernels/sme_compute.h` | SME ZA outer products (fp32/fp64/bf16/fp16/int8, and int16 two ways: FEAT_SME_I16I64's into int64 tiles, SME2's 2-way into int32 tiles) + streaming-SVE vector chains (fp32/fp64/int16/int8 MAD, int8/int16 SDOT). Gated on `__ARM_FEATURE_SME`; owns the one `#include <arm_sme.h>`; the optional-feature kernels build in their own TUs (`smef64`, `smei16`, `sme2`) |
 | `cpu_tu_registry.h` | `XPUPEAK_TU_REGISTRY(X)` X-macro: the single list of feature-TU tags, driving the accessor declarations in `cpu_dispatch.cpp` |
 | `cpu_kernels_tu.cpp` | Thin TU (`#include cpu_kernels_impl.h` + export `xpupeak_table_<tag>()`), compiled once per ISA by `CMakeLists.txt` |
-| `cpu_dispatch.cpp` | Runtime feature probe (x86 CPUID+XGETBV / ARM HWCAP / Apple sysctl / Windows-ARM64 registry), the `kernels()` merge, and `kernelMenu()` with its canonical per-slot ISA labels -- each push names its ISA as an `IsaTag`, label plus `isa` and `simd_bits` -- reaching each TU through `TU(tag)` (an empty table when CMake didn't build it) |
+| `cpu_dispatch.cpp` | Runtime dispatch by `cpuFeatures()` (`include/common/cpu_features.h`): the `kernels()` merge, and `kernelMenu()` with its canonical per-slot ISA labels -- each push names its ISA as an `IsaTag`, label plus `isa` and `simd_bits` -- reaching each TU through `TU(tag)` (an empty table when CMake didn't build it) |
 | `compute_common.h` | `cpuReadingId()` — a reading's id, spelled by `readingId()` (see *Metrics*); `emitCompute()` — runs a chain `ST` and `MT`, emits both, racing a variant's spellings in each reading when it has several and naming the winner in the note; `emitVariants()` — every ISA variant of one `kernelMenu()` slot as its own test, told apart by `variant`; `emitFamily()` — several slots as one test per ISA; `unsupportedReason()` — a skip blames the CPU only when the CPU lacks the feature, else names the build, OS or XpuPeak gap. The `ST`/`MT` reading notes are authored ONCE here — never repeat them at a call site. `emitVariants` also sets the shape (homogeneous: the MT reading is the chip's real peak for that kernel), so call sites do not. The runners author the dims every compute test shares: the ISA's on each test (`setIsaDims`), `scope: core` on each ST reading, `form` on a race's winner; a family row adds its own (`FamilyRow::dims`), and `withDims()` puts a test's on its spec |
 | `compute_float.cpp` | `runComputeSP/DP/HP/BF16/MP/FP8DP/DivSqrt` (fp8 dot is arm64-only) |
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt16`/`Int8` (the same multiply-add on 16- and 8-bit lanes, under the GPUs' `integer-compute-short` / `-char` families so their readings meet; no int8 test on x86, which has no byte multiply, so `runAll()` does not open one there), `runComputeInt8DP`/`Int16DP` (int16 on x86 and Arm; Arm's is SVE SDOT into int64, so a NEON-only core holds a skip) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
@@ -83,7 +84,7 @@ One **portable** build mode, no `-march=native`: every ISA is covered by a
 feature TU plus runtime dispatch, so one binary is safe on any CPU and still
 uses the best ISA the *running* CPU has. `cpu_kernels_tu.cpp` is compiled once
 per feature TU with that TU's flags; the non-kernel code stays at the safe
-baseline. `cpu_dispatch.cpp` probes the CPU and enters a TU only when *every*
+baseline. `cpu_dispatch.cpp` reads the CPU's features and enters a TU only when *every*
 feature it was compiled with is present. The tags are in `cpu_tu_registry.h`;
 each TU's flags and platform gating, with the reasons, are in `CMakeLists.txt`.
 In short:
@@ -168,9 +169,10 @@ this process may run on, where fewer than all), `ST core` (where the cores
 differ) and `Measured L1d` / `L2` / `L3` (a size the OS withheld that
 `probeCacheSizes()` measured -- a run's only, since a listing does not probe).
 
-**The facts** (`cpu_device_info_t::facts`, the device's `facts.cpu`): the
-OS's and CPUID's word only, built in `detectCpuInfo()` before
-`probeCacheSizes()` runs, so a measured size never reaches them.
+**The facts** (`cpu_device_info_t::facts`, the device's `facts.cpu`) are the
+host's, built in `src/common/host_cpu.cpp`, and the ones the linker writes on
+`cpu0` in every run, this backend's or not: the OS's and CPUID's word only, so
+a size `probeCacheSizes()` measured never reaches them.
 
 - A cluster is one kind of core (`buildClusters()` on Linux and Windows, from
   every online CPU; Apple's performance levels as the OS groups them). Kinds go
@@ -178,7 +180,7 @@ OS's and CPUID's word only, built in `detectCpuInfo()` before
   `low_power` below on x86.
 - A cache instance is its cluster's own unless more than one kind of core, or
   every CPU, reads it; then it is the processor's.
-- `features` come from the dispatch probe, in the vocabulary's order
+- `features` come from `cpuFeatures()`, in the vocabulary's order
   (`xpupeak::CpuFeature`); engines are Intel's AMX (per core, instructions),
   SME (per cluster, instructions) and Apple's AMX (per cluster, library). x86
   gets no `microarch`: its CPUID family, model and stepping are stored as they
@@ -279,4 +281,5 @@ portable C++ only measures loop overhead) and a **carry-less multiply**
   and spell its id from them (`cpuReadingId()`).
 - If the probe gains a feature bit → append its word to `xpupeak::CpuFeature`
   (`include/common/vocabulary.h`, `src/common/vocabulary.cpp` and the spec's
-  table, in a commit of its own) and to `commonFacts()`'s list.
+  table, in a commit of its own) and to `commonFacts()`'s list
+  (`src/common/host_cpu.cpp`).

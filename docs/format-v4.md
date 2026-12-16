@@ -324,7 +324,7 @@ that nothing links to another gets a processor of its own.
 | key | meaning |
 |---|---|
 | `id` | `pkg0`, `pkg1`, … |
-| `kind` | `soc` (the host CPU and whatever shares its package: an integrated GPU, an on-die NPU), `cpu` (a host CPU with nothing joined), `discrete` (a card). Absent for a package of its own whose processor no API says is integrated or not |
+| `kind` | `soc` (the host CPU and whatever shares its package: an integrated GPU, an on-die NPU), `cpu` (a host CPU with nothing known to share its package), `discrete` (a card). The host's is the machine's, not the run's, wherever the system itself says it is an SoC (below). Absent for a package of its own whose processor no API says is integrated or not |
 | `vendor` | a vendor (*Vocabulary*), when known: the host package's from `system.soc`'s first word where that is a vendor or one of its brands, else its CPU's |
 | `name` | "Apple M1 Pro", "NVIDIA GeForce RTX 5060": the host package's is `system.soc` where there is one, else its CPU's; another's, its processor's |
 | `ext` | experimental fields |
@@ -333,10 +333,10 @@ that nothing links to another gets a processor of its own.
 from the most native backend that ran, in registry order: each field from the
 first device that gives it, `vendor_id` and `device_id` together from the
 first whose vendor id is a known PCI one, a count together with what it
-counts. The host CPU's come from the CPU backend's device alone — another
-backend's CPU driver reports its own vendor (Intel's OpenCL runtime on an AMD
-CPU) — or, when the CPU backend did not run, are the host's brand, thread
-count and ISA. Each device keeps its own API's (`devices[].facts`), so a
+counts. The host CPU's name and facts are the host's own, read from the OS,
+CPUID and MIDR in every run, so they are the same whichever backends ran, and
+never a device's: a CPU driver reports its own vendor (Intel's OpenCL runtime
+on an AMD CPU). Each device keeps its own API's (`devices[].facts`), so a
 consumer can merge them differently.
 
 | key | meaning |
@@ -345,10 +345,19 @@ consumer can merge them differently.
 | `kind` | `cpu`, `gpu`, `npu` or `accelerator` |
 | `package` | its package's `id` |
 | `vendor`, `vendor_name` | the vendor (*Vocabulary*), and the vendor's own string |
-| `name` | what its devices call it: the first name, in run order, that one's API gave; else an NPU's unit name; else the plain word for its kind (*Device*). The host CPU's is the CPU backend's, or the host's brand |
+| `name` | what its devices call it (below). The host CPU's is the OS's brand string for it, else CPUID's, else the cores its MIDRs name (`4x Cortex-A55 + 4x Cortex-A78`) |
 | GPU and NPU facts | `vendor_id` and `device_id` (the PCI ids, lower-case hex — a model's ids, not a unit's), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `memory_bytes` |
 | CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
 | `ext` | experimental fields |
+
+**The host package's kind** is `soc` on a machine that is built on one by the
+system's own account — Apple silicon, iOS, Android, Windows on Arm (not
+Windows Server), and an ARM or RISC-V Linux machine its device tree describes
+(a Raspberry Pi, a Jetson, an ARM laptop; not a VM's virtual board) — and on
+any other where a device put an integrated processor in the package. It is
+`cpu` otherwise. So an x86 CPU whose integrated GPU or NPU no backend in the
+run reached reads `cpu`: there, `cpu` means that no integrated processor is
+known, not that there is none.
 
 **A processor's name** is chosen among its devices': the names an API gave,
 else an NPU's unit name, else the plain word for its kind (*Device*). Of
@@ -1228,8 +1237,8 @@ it, so better rules reach old files for free (*Compatibility*).
   the backend, device and test it came from.
 - **A device with no `processor`**, or one naming a processor the file does
   not list, is a processor of its own. **A processor no device names** was
-  not measured but is part of the machine: the host CPU, when the CPU backend
-  did not run.
+  not measured but is part of the machine: the host CPU, when no device ran on
+  it.
 - **Ids are the run's.** `gpu0` in two runs of one machine is one GPU when
   both runs saw the same devices (*Hardware*). Across machines an id is only
   a label, and processors pair by kind and model (below).

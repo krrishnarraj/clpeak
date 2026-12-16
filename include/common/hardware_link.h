@@ -138,12 +138,13 @@ struct LinkDevice {
     HardwareFacts  facts;
 };
 
-// What the host CPU processor starts from when no CPU backend device is
-// there to give its facts: the brand, the thread count and the ISA.
-struct HostCpu {
+// The host CPU, which every run has whether or not a device ran on it, and
+// whether the machine is an SoC by its own account.
+struct LinkHost {
     std::string name;
-    unsigned    threads = 0;
-    std::string isa;                  // "arm64", "x86_64"
+    std::string vendorName;           // the vendor's own string: "GenuineIntel"
+    CpuFacts    cpu;
+    bool        soc = false;          // systemIsSoc() or deviceTreeSoc()
 };
 
 // The run's hardware: its packages and processors, ids assigned, and for
@@ -163,13 +164,13 @@ struct HardwareLink {
 // and the device index).  `socName` names the host package where the system
 // gives one (SystemInfo::soc).  Every decision, and every plausible pair
 // left apart, is a --verbose line; none holds an identifier.
-HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const HostCpu &host,
+HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,
                          const std::string &socName);
 
-// Where the host CPU processor's start comes from when no CPU backend ran.
-enum class LinkHost {
-    Probe,      // this process's machine: a run's own document, before it is saved
-    FromFile,   // the document alone: re-linking a saved file, wherever it came from
+// Where the host CPU comes from.
+enum class HostFrom {
+    Probe,      // this machine (probeHostCpu()): a run's own document, before it is saved
+    File,       // the document alone: re-linking a saved file, wherever it came from
 };
 
 // Link a run's document: replaces `packages` and `processors`, and sets
@@ -177,7 +178,7 @@ enum class LinkHost {
 // (runBenchmarks(), run_host.h), after the last backend and before the
 // document is saved; a resumed run's devices
 // are linked with the ones the parts before measured, from their tokens.
-void linkHardware(RunDocument &doc, LinkHost host = LinkHost::Probe);
+void linkHardware(RunDocument &doc, HostFrom host = HostFrom::Probe);
 
 // ---- Reading a linked document -----------------------------------------------
 

@@ -204,7 +204,7 @@ InventoryHardware linkInventory(std::vector<BackendInventory> &inv)
       dev.evidence     = xpupeak::listingEvidence(d.identity);
       doc.devices.push_back(std::move(dev));
     }
-  xpupeak::linkHardware(doc, xpupeak::LinkHost::Probe);
+  xpupeak::linkHardware(doc);
 
   size_t i = 0;
   for (BackendInventory &b : inv)

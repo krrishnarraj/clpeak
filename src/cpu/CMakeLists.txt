@@ -339,7 +339,7 @@ endfunction()
 # -------- Portable build: baseline + runtime-dispatched feature TUs -----------
 # One binary that is safe on any CPU and still uses the best ISA the *running*
 # CPU has: the compute/read kernels are compiled once per feature TU (each with
-# its own flags), and cpu_dispatch.cpp probes CPUID/HWCAP at runtime to pick the
+# its own flags), and cpu_dispatch.cpp picks at runtime, by cpuFeatures(), the
 # widest variant whose full feature set is present.  The non-kernel code is at
 # the safe baseline, so the binary never SIGILLs on an older CPU.
 #
@@ -371,7 +371,7 @@ endif()
 # type yet") -- it's the overloaded intrinsic declarations in the header, not our
 # kernels.  (For SME, Windows' streaming/ZA thread-state support is also still
 # unproven.)  When that ABI gap closes, also add the Windows-ARM64 runtime probe
-# in cpu_dispatch.cpp (registry ID_AA64ZFR0/SMFR0 reads) so detection matches
+# in src/common/cpu_features.cpp (registry ID_AA64ZFR0/SMFR0 reads) so detection matches
 # the build.
 # ---------------------------------------------------------------------------
 option(XPUPEAK_CPU_ENABLE_WIN_SVE

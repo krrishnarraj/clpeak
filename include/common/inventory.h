@@ -58,7 +58,7 @@ struct InventoryHardware
 };
 
 // Link a listing: every device's `processor`, and the hardware, from
-// probeSystem() and probeHost() as a run's linker has them.
+// probeSystem() and probeHostCpu() as a run's linker has them.
 InventoryHardware linkInventory(std::vector<BackendInventory> &inv);
 
 // A listed device as the run document holds a device (deviceFromDescription),

@@ -1,7 +1,8 @@
 #include <common/hardware_link.h>
 #include <common/diagnostics.h> // XPUPEAK_VLOG
-#include <common/hardware_names.h>  // nameWorth
-#include <common/host_info.h>   // probeHost
+#include <common/hardware_names.h>  // nameWorth, hardwareName
+#include <common/host_cpu.h>    // probeHostCpu
+#include <common/host_info.h>   // systemIsSoc, deviceTreeSoc
 #include <common/options.h>     // backendFromName, backendInfo
 #include <common/run_checkpoint.h>  // the run's evidence key
 
@@ -665,7 +666,7 @@ struct Group
 class Linker
 {
 public:
-    Linker(const std::vector<LinkDevice> &devices, const HostCpu &host, const std::string &socName)
+    Linker(const std::vector<LinkDevice> &devices, const LinkHost &host, const std::string &socName)
         : in(devices), hostCpu(host), soc(socName)
     {
         std::vector<size_t> order(devices.size());
@@ -694,7 +695,7 @@ public:
 
 private:
     const std::vector<LinkDevice> &in;
-    HostCpu      hostCpu;
+    LinkHost     hostCpu;
     std::string  soc;
     std::vector<Node>   nodes;      // run order
     std::vector<size_t> parent;
@@ -1212,7 +1213,7 @@ HardwareLink Linker::run()
 
     PackageInfo hostPkg;
     hostPkg.id   = "pkg0";
-    hostPkg.kind = toString(PackageKind::Cpu);
+    hostPkg.kind = toString(hostCpu.soc ? PackageKind::Soc : PackageKind::Cpu);
     out.packages.push_back(hostPkg);
 
     std::map<ProcessorKind, unsigned> counts;
@@ -1226,27 +1227,12 @@ HardwareLink Linker::run()
 
         if (p.group.host)
         {
-            // The CPU backend's facts, or the host's own start: never another
-            // backend's, whose CPU driver reports its own vendor (Intel's
-            // OpenCL runtime on an AMD CPU) and its own idea of a count.
-            const LinkDevice *cpu = nullptr;
-            for (const LinkDevice *d : views)
-                if (backendOrder(d->backend) == static_cast<int>(Backend::Cpu))
-                {
-                    cpu = d;
-                    break;
-                }
-            if (cpu)
-            {
-                info.facts = cpu->facts;
-                info.name  = cpu->name;
-            }
-            else
-            {
-                info.name            = hostCpu.name.empty() ? soc : hostCpu.name;
-                info.facts.cpu.threads = hostCpu.threads;
-                info.facts.cpu.isa     = hostCpu.isa;
-            }
+            // The host's own, whatever ran on it: never a device's, whose
+            // CPU driver reports its own vendor (Intel's OpenCL runtime on
+            // an AMD CPU) and its own idea of a count.
+            info.name             = hostCpu.name;
+            info.facts.cpu        = hostCpu.cpu;
+            info.facts.vendorName = hostCpu.vendorName;
             Vendor v;
             if (cpuVendor(info.facts, info.name, v)) info.vendor = toString(v);
             info.vendorName = !info.facts.vendorName.empty() ? info.facts.vendorName
@@ -1326,42 +1312,63 @@ std::vector<size_t> HardwareLink::devicesOf(const std::string &processorId) cons
     return out;
 }
 
-HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const HostCpu &host,
+HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,
                          const std::string &socName)
 {
     return Linker(devices, host, socName).run();
 }
 
-void linkHardware(RunDocument &doc, LinkHost how)
+void linkHardware(RunDocument &doc, HostFrom from)
 {
     std::vector<LinkDevice> devices;
     devices.reserve(doc.devices.size());
+    bool cpuBackend = false;
     for (const DeviceResult &d : doc.devices)
-        devices.push_back({d.backend, d.software, d.deviceIndex, d.name, d.type,
-                           d.evidence, d.facts});
-
-    HostCpu host;
-    if (how == LinkHost::Probe)
     {
-        const HostInfo h = probeHost();
-        host.name    = h.cpu;
-        host.threads = h.logicalCores;
-        host.isa     = h.arch;
+        devices.push_back({d.backend, d.software, d.deviceIndex, d.name, d.type, d.evidence,
+                           d.facts});
+        cpuBackend = cpuBackend || backendOrder(d.backend) == static_cast<int>(Backend::Cpu);
+    }
+
+    LinkHost host;
+    host.soc = systemIsSoc(doc.meta.system);
+    if (from == HostFrom::Probe)
+    {
+        HostCpu h       = probeHostCpu();
+        host.name       = std::move(h.name);
+        host.vendorName = std::move(h.vendor);
+        host.cpu        = std::move(h.facts);
+        host.soc        = host.soc || deviceTreeSoc();
+        // What its facts were drawn from, which the CPU backend logs where it
+        // ran.
+        if (!cpuBackend)
+            for (const std::string &line : h.topologyLines)
+                XPUPEAK_VLOG("hardware: host %s\n", line.c_str());
     }
     else
     {
-        // The file's own host CPU, as it was linked when it was written.
+        // The file's own host CPU and package, as they were linked when it
+        // was written; a file nothing linked has the CPU backend's device.
+        for (const DeviceResult &d : doc.devices)
+            if (backendOrder(d.backend) == static_cast<int>(Backend::Cpu))
+            {
+                host.name       = d.name;
+                host.vendorName = d.facts.vendorName;
+                host.cpu        = d.facts.cpu;
+            }
         for (const ProcessorInfo &p : doc.processors)
             if (p.kind == toString(ProcessorKind::Cpu) && p.package == "pkg0")
             {
-                host.name    = p.name;
-                host.threads = p.facts.cpu.threads;
-                host.isa     = p.facts.cpu.isa;
+                host.name       = p.name;
+                host.vendorName = p.vendorName;
+                host.cpu        = p.facts.cpu;
                 break;
             }
+        for (const PackageInfo &p : doc.packages)
+            host.soc = host.soc || (p.id == "pkg0" && p.kind == toString(PackageKind::Soc));
+        if (host.name.empty()) host.name = doc.meta.system.soc;
+        if (host.cpu.isa.empty()) host.cpu.isa = doc.meta.system.arch;
     }
-    if (host.name.empty()) host.name = doc.meta.system.soc;
-    if (host.isa.empty()) host.isa = doc.meta.system.arch;
 
     HardwareLink link = linkDevices(devices, host, doc.meta.system.soc);
     doc.packages   = std::move(link.packages);

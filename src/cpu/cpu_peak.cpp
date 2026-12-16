@@ -299,9 +299,9 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
 
 // The CPU as a device, for the listing and the run alike
 // (include/common/AGENTS.md § What a backend describes at beginDevice()).
-// The host CPU, and its facts: the CPU processor takes its facts from this
-// device alone (docs/format-v4.md, Hardware) -- its clusters, caches, clock,
-// ISA, engines and features, the OS's and CPUID's word.  Its vendor's own
+// The host CPU, and its facts: the ones the CPU processor has in every run
+// (probeHostCpu(), docs/format-v4.md, Hardware) -- its clusters, caches,
+// clock, ISA, engines and features, the OS's and CPUID's word.  Its vendor's own
 // string -- CPUID's, the MIDR implementer's name, Apple's -- is the one an
 // Apple CPU, with neither CPUID nor a MIDR to read, is known by.  The memory
 // and an x86 binary's translation on ARM64 are the system's

@@ -2,11 +2,13 @@ add_library(peak_common STATIC
     peak.cpp
     calibration.cpp
     console_mute.cpp
+    cpu_features.cpp
     device_text.cpp
     diagnostics.cpp
     dynlib.cpp
     hardware_link.cpp
     hardware_names.cpp
+    host_cpu.cpp
     host_resources.cpp
     kernel_constants.cpp
     path_scrub.cpp

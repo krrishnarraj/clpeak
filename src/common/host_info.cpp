@@ -1,4 +1,5 @@
 #include <common/host_info.h>
+#include <common/host_cpu.h>
 #include <common/host_resources.h>
 #include <common/json.h>
 #include <common/vocabulary.h>
@@ -12,7 +13,6 @@
 #include <map>
 #include <mutex>
 #include <sstream>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -52,13 +52,6 @@ std::string thermalState();                     // "nominal" … "critical", or 
 } // namespace xpupeak
 #endif
 
-namespace {
-
-using xpupeak::FormFactor;
-using xpupeak::FormFactorDetail;
-using xpupeak::FormFactorEvidence;
-using xpupeak::toString;
-
 // The machine's instruction set, from the compiler rather than from a runtime
 // query: this is the binary's own architecture, which is what a reader wants
 // when comparing two runs (an x86_64 build under Rosetta is a different beast
@@ -79,6 +72,13 @@ const char *hostArch()
     return "";
 #endif
 }
+
+namespace {
+
+using xpupeak::FormFactor;
+using xpupeak::FormFactorDetail;
+using xpupeak::FormFactorEvidence;
+using xpupeak::toString;
 
 [[maybe_unused]] bool binaryIsX86()
 {
@@ -675,31 +675,6 @@ bool formFromChassis(int type, SystemInfo &s)
 
 #endif  // platform
 
-// The host CPU's marketing name.
-std::string cpuBrand()
-{
-#if defined(__APPLE__)
-    return sysctlStr("machdep.cpu.brand_string");
-#elif defined(_WIN32)
-    return regString("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString");
-#else
-    // First "key<sep>value" line of /proc/cpuinfo, value trimmed.  ARM
-    // kernels usually have no "model name" at all; Android's often say
-    // "Hardware".
-    std::istringstream in(readFile("/proc/cpuinfo"));
-    std::string line, hardware;
-    while (std::getline(in, line))
-    {
-        const size_t colon = line.find(':');
-        if (colon == std::string::npos) continue;
-        const std::string key = trim(line.substr(0, colon));
-        if (key == "model name") return trim(line.substr(colon + 1));
-        if (key == "Hardware" && hardware.empty()) hardware = trim(line.substr(colon + 1));
-    }
-    return hardware;
-#endif
-}
-
 OsInfo probeOs()
 {
     OsInfo os;
@@ -796,20 +771,6 @@ std::string g_appPowerSource;   // a PowerSource word, or empty
 int         g_appLowPowerMode = -1;
 
 } // namespace
-
-HostInfo probeHost()
-{
-    HostInfo h;
-    const OsInfo os = probeOs();
-    h.os        = os.name;
-    h.osVersion = os.version;
-    h.arch      = hostArch();
-    h.cpu       = cpuBrand();
-
-    h.logicalCores = std::thread::hardware_concurrency();
-    h.memoryBytes  = xpupeak::systemMemoryBytes();
-    return h;
-}
 
 SystemInfo probeSystem()
 {
@@ -940,9 +901,32 @@ SystemInfo probeSystem()
 
     // The SoC's name where the OS gives one, else the CPU's brand: Apple's
     // brand string is the SoC's ("Apple M1 Pro"), and a PC's SoC is its CPU.
-    if (s.soc.empty()) s.soc = cpuBrand();
+    if (s.soc.empty()) s.soc = xpupeak::hostCpuBrand();
     if (s.formFactor.empty()) setForm(s, FormFactor::Desktop, FormFactorEvidence::Default);
     return s;
+}
+
+bool systemIsSoc(const SystemInfo &s)
+{
+    const bool arm = startsWith(s.arch, "arm");
+    if (s.os.name == "iOS" || s.os.name == "Android") return true;
+    // Apple silicon and Windows on Arm, whose x86 binaries are translated.  A
+    // Windows Server on Arm is a server CPU's.
+    if (s.os.name == "macOS" || s.os.name == "Windows") return arm || s.translated;
+    return false;
+}
+
+bool deviceTreeSoc()
+{
+#if defined(__linux__) && !defined(__ANDROID__) && \
+    (defined(__aarch64__) || defined(__arm__) || defined(__riscv))
+    if (readDtStrings("/proc/device-tree/model").empty()) return false;
+    for (const std::string &c : readDtStrings("/proc/device-tree/compatible"))
+        if (c == "linux,dummy-virt") return false;
+    return true;
+#else
+    return false;
+#endif
 }
 
 RunConditions probeConditions()
