@@ -397,22 +397,22 @@ void main() {
       expect(zero.factor, isNull);
     });
 
-    test('within 0.05% reads the same, as --compare words it', () {
+    test('within 0.5% reads the same, as --compare words it', () {
       Verdict v(double a, double b, [Direction d = Direction.higherIsBetter]) =>
           Verdict.of(a, b, d);
-      // A factor under 1.0005 would print as 1.000x: --compare says "within
-      // 0.05%", and a screen marks neither side better, though one is.
-      final near = v(1.0004, 1);
+      // A factor under 1.005: --compare says "within 0.5%", and a screen
+      // marks neither side better, though one is.
+      final near = v(1.004, 1);
       expect(near.winner, CompareSide.a);
       expect(near.isTie, isFalse);
       expect(near.readsSame, isTrue);
-      expect(v(1, 1.0004).readsSame, isTrue);
-      final faster = v(1, 1.0004, Direction.lowerIsBetter);
+      expect(v(1, 1.004).readsSame, isTrue);
+      final faster = v(1, 1.004, Direction.lowerIsBetter);
       expect(faster.winner, CompareSide.a);
       expect(faster.readsSame, isTrue);
-      // 1.0005 itself, and anything wider, names its winner.
-      expect(v(1.0005, 1).readsSame, isFalse);
-      expect(v(1.0006, 1).readsSame, isFalse);
+      // 1.005 itself, and anything wider, names its winner.
+      expect(v(1.005, 1).readsSame, isFalse);
+      expect(v(1.006, 1).readsSame, isFalse);
       // A tie reads the same; a changed method, and a value not above zero,
       // do not.
       expect(v(2, 2).readsSame, isTrue);
@@ -421,9 +421,9 @@ void main() {
               .readsSame,
           isFalse);
       expect(v(0, 1e-9).readsSame, isFalse);
-      // On the verdicts a screen reads: one launch 0.04% slower, by
+      // On the verdicts a screen reads: one launch 0.4% slower, by
       // processor, through its backend and reading by reading.
-      final p = _compare(_oneLatency(1e-6), _oneLatency(1.0004e-6)).pairs.single;
+      final p = _compare(_oneLatency(1e-6), _oneLatency(1.004e-6)).pairs.single;
       for (final verdict in [
         p.both.single.verdict,
         p.backends.single.both.single.verdict,
@@ -1460,7 +1460,7 @@ void main() {
       final s = many([
         _oneLatency(2e-6),
         _oneLatency(1e-6),
-        _oneLatency(1.0004e-6),
+        _oneLatency(1.004e-6),
       ]).lanes.single.keys.shared.single.standing;
       expect(s.winner, isNull);
       expect(s.lead, isNull);

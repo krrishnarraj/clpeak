@@ -586,13 +586,13 @@ std::string factorText(double factor)
 
 // A verdict from this run's side: "1.19x better", "2.14x worse", "the same",
 // "method changed"; "better" alone where a value is not above zero.  A
-// factor that would print as 1.000x reads "within 0.05%", the band the
-// reading-by-reading count uses, rather than a winner its digits cannot show.
+// factor under 1.005 reads "within 0.5%", the band the reading-by-reading
+// count uses, rather than a winner: run-to-run noise is of that size.
 std::string verdictText(const xpupeak::Verdict &v)
 {
     if (v.methodChanged) return "method changed";
     if (v.isTie()) return "the same";
-    if (v.hasFactor && v.factor < 1.0005) return "within 0.05%";
+    if (v.hasFactor && v.factor < 1.005) return "within 0.5%";
     const std::string word = v.winner == xpupeak::CompareSide::A ? "better" : "worse";
     return v.hasFactor ? factorText(v.factor) + " " + word : word;
 }
@@ -836,7 +836,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
                         changed++;
                     else if (r.verdict.isTie() ||
                              (r.verdict.hasRatio && base != 0.0 &&
-                              std::fabs(r.a.value() - base) / std::fabs(base) < 0.0005))
+                              std::fabs(r.a.value() - base) / std::fabs(base) < 0.005))
                         same++;
                     else if (r.verdict.winner == xpupeak::CompareSide::A)
                         better++;
@@ -849,7 +849,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
             out << "   One model: " << n << " readings on " << p.devices.size()
                 << (p.devices.size() == 1 ? " device" : " devices")
                 << " compared reading by reading, beside the rows above:\n   " << better
-                << " better, " << worse << " worse, " << same << " within 0.05%";
+                << " better, " << worse << " worse, " << same << " within 0.5%";
             if (changed) out << ", " << changed << " method changed";
             out << ".\n";
             if (onlyA || onlyB)

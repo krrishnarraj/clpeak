@@ -162,10 +162,10 @@ class CompareValue {
 
 // ── What two values say ────────────────────────────────────────────────────
 
-/// The factor under which --compare words two values "within 0.05%" rather
-/// than naming a winner: one that would print as 1.000x (`verdictText`,
+/// The factor under which --compare words two values "within 0.5%" rather
+/// than naming a winner, the size of run-to-run noise (`verdictText`,
 /// src/common/logger_text.cpp).
-const _sameBelow = 1.0005;
+const _sameBelow = 1.005;
 
 /// Two values of one measure, side by side.
 class Verdict {
@@ -209,8 +209,8 @@ class Verdict {
   bool get isTie => !methodChanged && winner == null;
 
   /// The two read the same, as --compare words them: a tie ("the same"),
-  /// or a factor under 1.0005, which the CLI words "within 0.05%" rather
-  /// than a winner its digits cannot show.  A screen marks neither side
+  /// or a factor under 1.005, which the CLI words "within 0.5%" rather
+  /// than a winner.  A screen marks neither side
   /// better then.  False where the method changed, and where a value is
   /// not above zero: a winner, and no factor.
   bool get readsSame {

@@ -986,9 +986,9 @@ class _Banner extends StatelessWidget {
 
   String get _legend => runs == 2
       ? 'The better value is bold, on its run’s colour, with how far it leads '
-          'the other. Within 0.05% counts as the same, and so is neither.'
+          'the other. Within 0.5% counts as the same, and so is neither.'
       : 'The best value is bold, on its run’s colour, with how far it leads '
-          'the next best. Within 0.05% of each other, the best two count as '
+          'the next best. Within 0.5% of each other, the best two count as '
           'the same, and neither is marked.';
 
   @override
