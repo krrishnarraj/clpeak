@@ -3,7 +3,7 @@ description: "XpuPeak (CPU, GPU and NPU peaks): peak compute, memory bandwidth a
 publish_to: 'none'
 
 # versionName / versionCode
-version: 3.0.5+49
+version: 4.0.0+50
 
 environment:
   sdk: ^3.12.2
