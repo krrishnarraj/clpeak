@@ -16,14 +16,6 @@
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
-    <!-- LiteRT's AiPack model downloader, which XpuPeak never uses (its
-         litert-api AAR asks for these, should it come back in). -->
-    <uses-permission
-        android:name="android.permission.FOREGROUND_SERVICE"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
-        tools:node="remove" />
     <!-- The "run paused" notification a run posts when the app leaves the
          screen mid-run (lib/src/services/run_notice.dart): a runtime
          permission from Android 13, asked once, at the first run. -->
