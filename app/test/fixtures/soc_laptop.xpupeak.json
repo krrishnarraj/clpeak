@@ -43,7 +43,7 @@
         "portable": true
       }
     ],
-    "config": "Release"
+    "config": "release"
   },
   "invocation": {
     "argv": [

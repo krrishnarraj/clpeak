@@ -282,7 +282,10 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
     else if (ai.backendType == WGPUBackendType_Metal)
       facts.vendorId = xpupeak::pciIdText(0x106b);
 #endif
+    // wgpu-native on a Mali answers the adapter's name for its vendor too.
     facts.vendorName = trimmed(wgpuToStdString(ai.vendor));
+    if (facts.vendorName == trimmed(desc.name))
+      facts.vendorName.clear();
     switch (ai.adapterType)
     {
     case WGPUAdapterType_IntegratedGPU: facts.integrated = 1; break;

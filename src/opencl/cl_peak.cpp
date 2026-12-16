@@ -170,7 +170,9 @@ void openclIdentify(const cl::Device &device, const device_info_t &info, logger:
     facts.computeUnits = info.numCUs;
     facts.computeUnit  = xpupeak::computeUnitName(facts, info.deviceType);
   }
-  facts.clockMhz = info.maxClockFreq;
+  // Qualcomm's OpenCL on Windows answers 1 MHz for an Adreno: below any
+  // clock a device runs at, it is no clock.
+  facts.clockMhz = info.maxClockFreq < 100 ? 0 : info.maxClockFreq;
 #if defined(__APPLE__)
   // Apple's OpenCL answers 1000 MHz for its own GPU, a placeholder: the M1
   // Pro's runs at about 1.3 GHz.  No clock rather than a wrong one, which

@@ -57,7 +57,8 @@ device alike (`include/common/AGENTS.md` § What a backend describes at
   NVIDIA's `sm_` arch, compute units named for the vendor
   (`computeUnitName()`), the clock, and a discrete part's memory.  Apple's
   OpenCL answers 1000 MHz for its own GPU, a placeholder, so that device has
-  no clock.
+  no clock, nor has one whose clock is under 100 MHz (an Adreno on Windows
+  answers 1).
 - **Software**: `api_version` is the number in `CL_DEVICE_VERSION`
   (`openclApiVersion()`: `3.0` of `OpenCL 3.0 CUDA`), `driver` is
   `CL_DRIVER_VERSION`.  No `implementation`: the platform names it.

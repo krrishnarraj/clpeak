@@ -135,7 +135,7 @@
             }
           }
         },
-        "config": {"description": "C. The CMake configuration it was built in: Release, Debug, ...", "type": "string"}
+        "config": {"description": "C. The CMake configuration it was built in, in lower case: release, relwithdebinfo, minsizerel, debug.", "type": "string"}
       }
     },
 

@@ -39,7 +39,8 @@ limits.
   joins the other backends' views of it by the sole rule, by its vendor.  A
   CPU adapter (lavapipe, SwiftShader, WARP) is the host CPU.
 - **Facts**: vendor and device ids (the API under it's: PCI ids on Vulkan and
-  D3D12), the implementation's `vendor` string, and integrated or discrete
+  D3D12), the implementation's `vendor` string unless it is the adapter's
+  name again (a Mali's), and integrated or discrete
   from the adapter type.  wgpu-native over Metal gives no ids and no vendor;
   on Apple silicon the description says Apple's PCI vendor id, as
   `metalIdentify()` does, and the integrated adapter type puts the GPU in the

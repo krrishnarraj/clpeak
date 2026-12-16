@@ -48,7 +48,7 @@ void main() {
       expect(meta.formatMinor, 0);
       expect(meta.runId, '6f1c2e8a-0d4b-4a59-9a77-3b1f0c2d9e10');
       expect(meta.standard, isTrue);
-      expect(meta.buildConfig, 'Release');
+      expect(meta.buildConfig, 'release');
       expect(meta.buildBackends.map((b) => '${b.name}:${b.kind}'), [
         'Metal:gpu', 'Vulkan:gpu', 'OpenCL:gpu', 'CPU:cpu', //
         'CoreML:ai', 'LiteRT:ai', 'ONNX:ai',

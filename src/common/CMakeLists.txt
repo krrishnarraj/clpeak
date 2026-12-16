@@ -103,4 +103,6 @@ xpupeak_setup_version(peak_common)
 # The configuration goes into every run document's `build` block
 # (run_host.cpp): a debug build's host-side work (model generation,
 # reference arithmetic) runs unoptimised, and a report from one should say so.
-target_compile_definitions(peak_common PRIVATE XPUPEAK_BUILD_CONFIG="$<CONFIG>")
+# In lower case: CMake takes a configuration in any, and Flutter's Gradle
+# plugin can pass Gradle's own spelling ("debug").
+target_compile_definitions(peak_common PRIVATE XPUPEAK_BUILD_CONFIG="$<LOWER_CASE:$<CONFIG>>")

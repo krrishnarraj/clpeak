@@ -62,7 +62,7 @@ Abbreviated; the values are illustrative.
       {"name": "CPU", "kind": "cpu"},
       {"name": "ONNX", "kind": "ai", "portable": true}
     ],
-    "config": "Release"
+    "config": "release"
   },
 
   "invocation": {
@@ -199,9 +199,11 @@ the SDK the backend was built with *(D2)*, its name and version (`CUDA 13.0`,
 alone: what a binary was compiled with is a fact of the build, not of any
 device. The first question on a "backend X is missing" report is whether it
 was ever there.
-`config` is the CMake configuration it was built in (`Release`, `Debug`, …)
-when the build stamped it: a debug build's host-side work runs unoptimised,
-and a slow run from one is not the device's fault.
+`config` is the CMake configuration it was built in, in lower case
+(`release`, `relwithdebinfo`, `minsizerel`, `debug`), when the build stamped
+it: a debug build's host-side work runs unoptimised, and a slow run from one
+is not the device's fault. The Android app's release build is a
+`relwithdebinfo` one.
 
 **`invocation`**: `argv` (I) is the command line, the program by its file name
 and every path as *Never recorded* writes it. `target_time_us`,
@@ -1407,7 +1409,7 @@ takes only runs made the same way:
 |---|---|---|
 | `invocation.standard` absent | the budgets, warm-up or iterations were changed (`iters` is set), or the tests narrowed (`tests`) | out |
 | `cancelled: true` | stopped part-way: a test it never reached is not missing from the hardware | out |
-| `build.config` other than `Release` | a `Debug` build's host-side work runs unoptimised; absent, the build did not say | out |
+| `build.config` not an optimised build's: `release`, `relwithdebinfo` or `minsizerel` | a `debug` build's host-side work runs unoptimised; absent, the build did not say | out |
 | `system.translated: true` | an x86 binary under Rosetta or Prism, an ARM one under Android's native bridge | out, at least for its CPU's readings |
 | `system.virtual: true` | the processors are what a VM, an emulator or a simulator showed: features may be masked, a topology made up | apart |
 | `resumed` | complete, but measured in parts, at other times and maybe other temperatures; a part with `skipped` recorded a crash instead of a reading | in, marked |
