@@ -61,7 +61,8 @@ once, from its `hipDeviceProp_t`, for `enumerate()` and the run's
   which is what links an AMD GPU to its Vulkan and OpenCL views, and its HIP
   UUID (a scheme of HIP's own; the runtime's `GPU-XX` placeholder for a card
   with no unique id is refused, since every such card would share it).
-- **Facts**: vendor (AMD), `gfx` arch, CU count, clock, whether it is an APU
+- **Facts**: vendor (AMD), on Linux the PCI device id (sysfs's, by the PCI
+  address: HIP gives none), `gfx` arch, CU count, clock, whether it is an APU
   and, if not, its memory.
 - **Software**: `api_version` is the HIP runtime's major.minor
   (`hipRuntimeGetVersion`, "7.2"); `driver` is `hipDriverGetVersion` in full,

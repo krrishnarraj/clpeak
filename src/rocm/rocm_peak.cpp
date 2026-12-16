@@ -55,6 +55,7 @@ static DeviceDescription rocmDescribe(int index, const hipDeviceProp_t &props)
   // What it says of the hardware.
   HardwareFacts &facts = desc.facts;
   facts.vendorId = xpupeak::pciIdText(0x1002);   // HIP's devices here are AMD's
+  facts.deviceId = xpupeak::pciDeviceIdAt(desc.identity.pciBus);   // HIP gives none
   facts.arch = props.gcnArchName[0] ? std::string(props.gcnArchName) : std::string();
   facts.arch = facts.arch.substr(0, facts.arch.find(':'));   // "gfx942:sramecc+:xnack-"
   if (props.multiProcessorCount > 0)

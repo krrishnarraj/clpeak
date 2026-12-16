@@ -8,6 +8,7 @@
 #include <common/dynlib.h>
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -22,46 +23,84 @@ static const char *cuErrStr(CUresult r)
   return s ? s : "unknown CUDA error";
 }
 
-// NVIDIA's driver version, in its own spelling ("615.71.09"): what NVML
-// reads, since the CUDA driver API gives only the CUDA version the driver
-// supports (cuDriverGetVersion, the device's api_version).  NVML comes with
+// What only NVML says, the CUDA driver API having no word for it: the
+// driver's version, in NVIDIA's spelling ("615.71.09"; cuDriverGetVersion
+// gives only the CUDA version it supports, the device's api_version), and
+// each GPU's PCI device id, the model's, by its bus address.  NVML comes with
 // the driver and is opened on demand, never linked, so the binary still runs
-// where it is missing; then the version is "".  Asked once per process.
-static std::string nvidiaDriverVersion()
+// where it is missing; then there is neither.  Asked once per process.
+struct NvmlFacts
 {
-  static const std::string version = [] {
-    using InitFn     = int (*)();
-    using VersionFn  = int (*)(char *, unsigned int);
-    using ShutdownFn = int (*)();
-    void *nvml = xpupeak::dynOpen({
+  std::string driverVersion;
+  std::map<std::string, std::string> deviceIds;   // pciBusText() -> pciIdText()
+};
+
+static NvmlFacts readNvml()
+{
+  // nvmlPciInfo_t, as nvmlDeviceGetPciInfo_v3 fills it (nvml.h).
+  struct PciInfo
+  {
+    char busIdLegacy[16];
+    unsigned int domain, bus, device;
+    unsigned int pciDeviceId;      // the device id above the vendor's
+    unsigned int pciSubSystemId;
+    char busId[32];
+  };
+  using InitFn     = int (*)();
+  using VersionFn  = int (*)(char *, unsigned int);
+  using CountFn    = int (*)(unsigned int *);
+  using HandleFn   = int (*)(unsigned int, void **);
+  using PciFn      = int (*)(void *, PciInfo *);
+  using ShutdownFn = int (*)();
+  NvmlFacts facts;
+  void *nvml = xpupeak::dynOpen({
 #if defined(_WIN32)
-        "nvml.dll",
+      "nvml.dll",
 #else
-        "libnvidia-ml.so.1",
+      "libnvidia-ml.so.1",
 #endif
-    });
-    const auto init     = reinterpret_cast<InitFn>(xpupeak::dynSym(nvml, "nvmlInit_v2"));
-    const auto get      = reinterpret_cast<VersionFn>(xpupeak::dynSym(nvml, "nvmlSystemGetDriverVersion"));
-    const auto shutdown = reinterpret_cast<ShutdownFn>(xpupeak::dynSym(nvml, "nvmlShutdown"));
-    if (!init || !get || !shutdown)
+  });
+  const auto init     = reinterpret_cast<InitFn>(xpupeak::dynSym(nvml, "nvmlInit_v2"));
+  const auto version  = reinterpret_cast<VersionFn>(xpupeak::dynSym(nvml, "nvmlSystemGetDriverVersion"));
+  const auto count    = reinterpret_cast<CountFn>(xpupeak::dynSym(nvml, "nvmlDeviceGetCount_v2"));
+  const auto handle   = reinterpret_cast<HandleFn>(xpupeak::dynSym(nvml, "nvmlDeviceGetHandleByIndex_v2"));
+  const auto pciInfo  = reinterpret_cast<PciFn>(xpupeak::dynSym(nvml, "nvmlDeviceGetPciInfo_v3"));
+  const auto shutdown = reinterpret_cast<ShutdownFn>(xpupeak::dynSym(nvml, "nvmlShutdown"));
+  if (!init || !version || !shutdown)
+  {
+    XPUPEAK_VLOG("CUDA: NVML did not load, so no driver version\n");
+    return facts;
+  }
+  const int ir = init();   // NVML_SUCCESS is 0
+  if (ir != 0)
+  {
+    XPUPEAK_VLOG("CUDA: nvmlInit_v2 failed (%d), so no driver version\n", ir);
+    return facts;
+  }
+  char buf[96] = {0};      // NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE is 80
+  const int vr = version(buf, sizeof(buf));
+  if (vr == 0)
+    facts.driverVersion = buf;
+  else
+    XPUPEAK_VLOG("CUDA: nvmlSystemGetDriverVersion failed (%d)\n", vr);
+  unsigned int n = 0;
+  if (count && handle && pciInfo && count(&n) == 0)
+    for (unsigned int i = 0; i < n; i++)
     {
-      XPUPEAK_VLOG("CUDA: NVML did not load, so no driver version\n");
-      return std::string();
+      void *dev = nullptr;
+      PciInfo pci = {};
+      if (handle(i, &dev) == 0 && pciInfo(dev, &pci) == 0)
+        facts.deviceIds[xpupeak::pciBusText(pci.domain, pci.bus, pci.device, 0)] =
+            xpupeak::pciIdText(pci.pciDeviceId >> 16);
     }
-    const int ir = init();   // NVML_SUCCESS is 0
-    if (ir != 0)
-    {
-      XPUPEAK_VLOG("CUDA: nvmlInit_v2 failed (%d), so no driver version\n", ir);
-      return std::string();
-    }
-    char buf[96] = {0};      // NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE is 80
-    const int gr = get(buf, sizeof(buf));
-    shutdown();
-    if (gr != 0)
-      XPUPEAK_VLOG("CUDA: nvmlSystemGetDriverVersion failed (%d)\n", gr);
-    return gr == 0 ? std::string(buf) : std::string();
-  }();
-  return version;
+  shutdown();
+  return facts;
+}
+
+static const NvmlFacts &nvmlFacts()
+{
+  static const NvmlFacts facts = readNvml();
+  return facts;
 }
 
 // A CUDA version number (13000, 12060) as written: "13.0", "12.6".
@@ -105,6 +144,10 @@ static DeviceDescription cudaDescribe(int index, CUdevice d)
   // What it says of the hardware.
   HardwareFacts &facts = desc.facts;
   facts.vendorId = xpupeak::pciIdText(0x10de);   // CUDA's devices are NVIDIA's
+  const NvmlFacts &nvml = nvmlFacts();
+  const auto model = nvml.deviceIds.find(id.pciBus);
+  if (model != nvml.deviceIds.end())
+    facts.deviceId = model->second;
   int major = 0, minor = 0, sms = 0, clockKHz = 0, integrated = 0;
   if (cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d) == CUDA_SUCCESS &&
       cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d) == CUDA_SUCCESS)
@@ -130,7 +173,7 @@ static DeviceDescription cudaDescribe(int index, CUdevice d)
   int apiVersion = 0;
   if (cuDriverGetVersion(&apiVersion) == CUDA_SUCCESS && apiVersion > 0)
     desc.software.apiVersion = cudaVersionText(apiVersion);
-  desc.software.driver = nvidiaDriverVersion();
+  desc.software.driver = nvml.driverVersion;
   return desc;
 }
 

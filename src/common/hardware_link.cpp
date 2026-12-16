@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <set>
 
@@ -184,6 +185,20 @@ std::string pciIdText(std::uint32_t id)
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%x", id);
     return buf;
+}
+
+std::string pciDeviceIdAt(const std::string &pciBus)
+{
+#if defined(__linux__)
+    if (pciBus.empty()) return "";
+    std::ifstream f("/sys/bus/pci/devices/" + pciBus + "/device");
+    std::string id;
+    if (!(f >> id)) return "";
+    return pciIdText(static_cast<std::uint32_t>(std::strtoul(id.c_str(), nullptr, 16)));
+#else
+    (void)pciBus;
+    return "";
+#endif
 }
 
 // ── Tokens: HMAC-SHA256 ────────────────────────────────────────────────────

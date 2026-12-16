@@ -57,13 +57,14 @@ describes at `beginDevice()`).  It needs only `cuInit`, no context.
   attributes), on Windows its adapter LUID.  NVIDIA's Vulkan and OpenCL
   drivers report the same UUID, which is what links the three; ONNX
   Runtime's CUDA plugin links by the PCI address.
-- **Facts**: vendor (NVIDIA), `sm_` arch, SM count, clock, whether it is
+- **Facts**: vendor (NVIDIA), the PCI device id (NVML's, by the PCI
+  address), `sm_` arch, SM count, clock, whether it is
   integrated and, if not, its memory.
 - **Software**: `api_version` is the CUDA version the driver API speaks
   (`cuDriverGetVersion`, "13.0"); `driver` is NVIDIA's driver version
-  ("615.71.09") from NVML, which `nvidiaDriverVersion()` opens on demand
-  (`libnvidia-ml.so.1`, `nvml.dll`) once per process, and is absent where
-  NVML does not load.
+  ("615.71.09") from NVML, which `readNvml()` opens on demand
+  (`libnvidia-ml.so.1`, `nvml.dll`) once per process; it and the
+  device id are absent where NVML does not load.
 - **Properties**: none.  The toolkit the kernels were built with is a fact
   of the build, `CudaPeak::buildSdk()` ("CUDA 13.4"), which the registry
   writes as `build.backends[].sdk`.

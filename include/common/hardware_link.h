@@ -65,6 +65,9 @@ std::string registryText(std::uint64_t id);
 
 // A PCI vendor or device id as the facts write it: "10de", "10005".
 std::string pciIdText(std::uint32_t id);
+// The PCI device id of what sits at a bus address in pciBusText()'s form, in
+// pciIdText()'s: Linux's sysfs; "" elsewhere, and for an address not there.
+std::string pciDeviceIdAt(const std::string &pciBus);
 
 // ---- Facts -------------------------------------------------------------------
 
