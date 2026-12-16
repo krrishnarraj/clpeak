@@ -316,6 +316,13 @@ def build_linux() -> None:
         print(f"  {copy.relative_to(ROOT)}  copy")
 
 
+def build_app_mark() -> None:
+    """The mark the app draws itself (CAppMark): cropped to the artwork, no margin."""
+    art = ART.crop(ART.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox())
+    height = round(384 * art.height / art.width)
+    write(art.resize((384, height), Image.LANCZOS), APP / "assets/icon/xpupeak_mark.png")
+
+
 def main() -> None:
     global ART
     ART = Image.open(SOURCE).convert("RGBA")
@@ -327,6 +334,7 @@ def main() -> None:
         ("Android", build_android),
         ("Windows", build_windows),
         ("Linux", build_linux),
+        ("In-app mark", build_app_mark),
     ):
         print(name)
         build()

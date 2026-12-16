@@ -657,7 +657,8 @@ class _BottomBar extends StatelessWidget {
   }
 }
 
-/// The app mark: an ink tile with the peak line knocked out of it.
+/// The app mark: the chip-and-peak icon itself, on no tile
+/// (`assets/icon/xpupeak_mark.png`, from `tools/icons/generate_icons.py`).
 class CAppMark extends StatelessWidget {
   const CAppMark({super.key, this.size = 38});
 
@@ -665,17 +666,11 @@ class CAppMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: t.ink,
-        borderRadius: BorderRadius.circular(size * 13 / 38),
-      ),
-      child: CGlyph(CGlyphs.peak,
-          size: size * 22 / 38, color: t.inkOn, stroke: 2.3),
+    return Image.asset(
+      'assets/icon/xpupeak_mark.png',
+      height: size * 0.9,
+      filterQuality: FilterQuality.medium,
+      semanticLabel: 'XpuPeak',
     );
   }
 }
