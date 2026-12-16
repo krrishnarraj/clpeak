@@ -891,7 +891,12 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       test.skip(id, c.status, c.error, o);
       continue;
     }
-    test.emit(id, (float)c.ppm, o);
+    // fp32 the provider multiplied in something narrower takes the dim its
+    // rate rows do, so the pair still meets.
+    if (xpupeak::markFp32Reduced(o.dims, o.description, v.note, c, kWords.who))
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}), (float)c.ppm, o);
+    else
+      test.emit(id, (float)c.ppm, o);
   }
 
   test.end();

@@ -86,6 +86,7 @@ enum class Dim : unsigned char {
     Width, Chains, Isa, SimdBits, Impl, Form, Tile, ProblemSize,
     // Appended after the seed list
     Bound,              // what limits a compute kernel (SMT scaling's one-chain rows)
+    Precision,          // whether the arithmetic was as wide as `dtype` says (an ML runtime's fp32)
     COUNT
 };
 
@@ -161,6 +162,10 @@ enum class Impl : unsigned char {
 // Throughput: enough independent chains to fill every pipe, as every compute
 // peak is.  Latency: one chain, each operation waiting on the one before.
 enum class Bound : unsigned char { Throughput, Latency, COUNT };
+// Full: multiplied at the width of the data type.  Reduced: an fp32 graph the
+// device multiplied in something narrower, by its answer (markFp32Reduced(),
+// answer_check.h).
+enum class Precision : unsigned char { Full, Reduced, COUNT };
 
 // Which key each value enum belongs to.
 template <class E> struct WordOf {};
@@ -178,6 +183,7 @@ template <> struct WordOf<Contention>  { static constexpr Dim key = Dim::Content
 template <> struct WordOf<Isa>         { static constexpr Dim key = Dim::Isa; };
 template <> struct WordOf<Impl>        { static constexpr Dim key = Dim::Impl; };
 template <> struct WordOf<Bound>       { static constexpr Dim key = Dim::Bound; };
+template <> struct WordOf<Precision>   { static constexpr Dim key = Dim::Precision; };
 
 template <class E, class = void> struct IsWord : std::false_type {};
 template <class E> struct IsWord<E, decltype(void(WordOf<E>::key))> : std::true_type {};

@@ -215,7 +215,7 @@ namespace
   // way, so neither the context nor the form tells two rows apart.
   std::string pointId(const Dims &d)
   {
-    return xpupeak::readingId(d, {Dim::Dtype, Dim::Acc});
+    return xpupeak::readingId(d, {Dim::Dtype, Dim::Precision, Dim::Acc});
   }
 
   // Why a variant cannot be sent to this provider at all, or empty.
@@ -939,8 +939,11 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       }
     }
     if (vr.prefill.us > 0.0)
-      test.emit(metric,
+    {
+      xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's");
+      test.emit(pointId(o.dims),
                 (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / vr.prefill.us), o);
+    }
     else
       test.skip(metric, vr.prefill.status, vr.prefill.error, o);
   };
@@ -1405,7 +1408,8 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         refDecodeUs = pt.us;
         refDecodeBytes = bytes;
       }
-      test.emit(metric, (float)bps, o);
+      xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's");
+      test.emit(pointId(o.dims), (float)bps, o);
     }
     test.end();
   }

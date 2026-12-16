@@ -553,7 +553,10 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                                  !wrongWhy[!bestTransposed].empty()) +
                       ln.offDeviceNote + ln.glueNote + ".";
       o.dims.set({xpupeak::Dim::ProblemSize, bestDim});
-      test.emit(id, (float)best, o);
+      xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(dev, v.w).layout[bestTransposed ? 1 : 0],
+                               "this compute unit's");
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+                (float)best, o);
     }
     else
       test.skip(id, errStatus, firstErr.empty() ? "no size could be measured" : firstErr, o);

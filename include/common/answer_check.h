@@ -21,6 +21,7 @@
 // ladder reads back the row its timed runs reduced to (nonFiniteReason).
 
 #include <common/run_document.h>
+#include <common/vocabulary.h>
 
 #include <cmath>
 #include <cstddef>
@@ -202,6 +203,19 @@ enum class Multiply
 // factor of four from each.
 constexpr double kActivationRoundingPpm = 1000.0;
 
+// The fp16 graph can also be the less exact of the two.  Where its kernel
+// keeps the running total in 16 bits it costs some 4700 ppm by itself, and an
+// integer kernel, whose total is an int32, lands under it: ONNX Runtime's CPU
+// provider on a Cortex-A78 read 4679 ppm for fp16 and 3759 for int8_weight,
+// the very figure it reads where fp16 is 207, and LiteRT's 8-bit kernels on a
+// Mali-G615 3926 against 4692.  An answer this far under fp16's,
+// root-sum-square, did not keep that total, and a float kernel that did not
+// would read a few hundred ppm: what it still has past kActivationRoundingPpm
+// is the activations' rounding.  Those two sit 2570 and 2790 under; float
+// kernels that share the 16-bit total scatter up to 1180 (LiteRT's Metal int4
+// 4539 against 4690, Core ML's CPU int4 3218 against 3320).
+constexpr double kWiderTotalPpm = 1750.0;
+
 // What a weight-only format's kernel multiplied in, by its answer: `answer`
 // is the format's, `widened` the same product in the 16-bit arithmetic a
 // kernel that widens the weights computes in -- the 16-bit format's answer,
@@ -212,7 +226,11 @@ inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck 
   if (answer.ppm < 0.0 || widened.ppm < 0.0 || answer.wrong() || widened.wrong())
     return Multiply::Unknown;
   const double excess2 = answer.ppm * answer.ppm - widened.ppm * widened.ppm;
-  return excess2 >= kActivationRoundingPpm * kActivationRoundingPpm ? Multiply::Integer : Multiply::Float;
+  if (excess2 >= kActivationRoundingPpm * kActivationRoundingPpm)
+    return Multiply::Integer;
+  if (answer.ppm >= kActivationRoundingPpm && -excess2 >= kWiderTotalPpm * kWiderTotalPpm)
+    return Multiply::Integer;
+  return Multiply::Float;
 }
 
 // The clause an integer weight-only row adds to its description, after "which
@@ -222,7 +240,8 @@ inline std::string integerMultiplyEvidence(const AnswerCheck &answer, const Answ
                                            const std::string &what)
 {
   return ": its answer carries the activations' int8 rounding (" + std::to_string((long long)answer.ppm) +
-         " ppm against " + std::to_string((long long)widened.ppm) + " ppm " + what + ")";
+         " ppm against " + std::to_string((long long)widened.ppm) + " ppm " + what +
+         (answer.ppm < widened.ppm ? ", whose running total is kept in 16 bits" : "") + ")";
 }
 
 // Whether a device holds an fp32 graph at half width.  Several accelerators
@@ -292,6 +311,35 @@ inline bool fp32SameTime(const Fp32Width &w)
 inline bool fp32HeldNarrow(const Fp32Width &w)
 {
   return fp32Rounded(w) && (w.rateRatio > kNarrowedRateRatio || fp32SameTime(w));
+}
+
+// An fp32 row whose device multiplied it in something narrower: NVIDIA's TF32
+// through ONNX Runtime's CUDA provider (261 ppm, at a rate above cuBLAS's true
+// fp32), or an accelerator that runs fp32 in 16 bits (333 ppm on MediaTek's
+// APU).  Its rate is not fp32's, so it must not share fp32's measure key: the
+// row takes `precision: reduced`, and its description says so in place of
+// `note`, the sentence that calls it full width.  `c` is the fp32 answer of
+// the form the row ran, `who` the unit, possessive ("this provider's").  Rows
+// of any other format, and answers that could not be measured, are left
+// alone.  Unlike fp32HeldNarrow() this is about the arithmetic alone: the
+// answer settles it, however the operands are stored.  Before the row's id is
+// spelled, which names the dim.
+inline bool markFp32Reduced(Dims &dims, std::string &description, const std::string &note, const AnswerCheck &c,
+                            const std::string &who)
+{
+  const DimValue *dtype = dims.find(toString(Dim::Dtype));
+  if (!dtype || dtype->str() != toString(DType::Fp32) || dims.find(toString(Dim::Weights)) || c.wrong() ||
+      c.ppm <= kFp32ExactPpm)
+    return false;
+  dims.set({Dim::Precision, dim::Precision::Reduced});
+  const std::string said = "fp32 operands multiplied in a narrower type: " + who + " fp32 answer is " +
+                           std::to_string((long long)std::lround(c.ppm)) +
+                           " ppm off, where full 32-bit precision lands within 1.";
+  if (!note.empty() && description.compare(0, note.size(), note) == 0)
+    description.replace(0, note.size(), said);
+  else
+    description += "  " + said;
+  return true;
 }
 
 // The clause a row credited at half width adds to its description, after

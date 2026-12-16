@@ -484,6 +484,19 @@ void main() {
       }
     });
 
+    // fp32 a device multiplied in something narrower (NVIDIA's TF32 through
+    // ONNX Runtime) is a measure of its own, never fp32's.
+    test('tell reduced fp32 from fp32', () {
+      const h = Headline(id: 'h', title: 'h', quantity: 'flops', dims: [
+        {'dtype': 'fp32'}
+      ]);
+      expect(h.selects(MeasureKey('gemm', 'flops', {'dtype': 'fp32'})), isTrue);
+      expect(
+          h.selects(MeasureKey(
+              'gemm', 'flops', {'dtype': 'fp32', 'precision': 'reduced'})),
+          isFalse);
+    });
+
     test('absent, select a key of any dims in their families', () {
       const h = Headline(
           id: 'h', title: 'h', quantity: 'flops', families: {'gemm'});

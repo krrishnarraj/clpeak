@@ -67,6 +67,7 @@ const char *const kIsa[]         = {"scalar", "sse2", "ssse3", "sse4_2", "avx", 
 const char *const kImpl[]        = {"cublaslt", "hipblaslt", "rocblas", "rocwmma", "onemkl", "mps",
                                     "mpsgraph", "accelerate", "bnns"};
 const char *const kBound[]       = {"throughput", "latency"};
+const char *const kPrecision[]   = {"full", "reduced"};
 XPUPEAK_VOCAB_LIST(dim::Quant, kQuant);
 XPUPEAK_VOCAB_LIST(dim::Sparsity, kSparsity);
 XPUPEAK_VOCAB_LIST(dim::Scope, kScope);
@@ -81,6 +82,7 @@ XPUPEAK_VOCAB_LIST(dim::Contention, kContention);
 XPUPEAK_VOCAB_LIST(dim::Isa, kIsa);
 XPUPEAK_VOCAB_LIST(dim::Impl, kImpl);
 XPUPEAK_VOCAB_LIST(dim::Bound, kBound);
+XPUPEAK_VOCAB_LIST(dim::Precision, kPrecision);
 
 using DC = DimClass;
 using DK = DimKind;
@@ -144,6 +146,9 @@ const DimKeyInfo kDims[] = {
     {"bound", DC::Identity, DK::Word, DD::Value, "throughput",
      "what limits a compute kernel: enough independent chains to fill every pipe, or "
      "one chain whose every operation waits on the one before"},
+    {"precision", DC::Identity, DK::Word, DD::Value, "full",
+     "whether the arithmetic was as wide as the data type: reduced is an fp32 graph "
+     "the device multiplied in a narrower type, by the error of its answer"},
 };
 XPUPEAK_VOCAB_LIST(Dim, kDims);
 
@@ -176,6 +181,7 @@ WordList wordsOf(Dim d)
     case Dim::Isa:         return words(kIsa);
     case Dim::Impl:        return words(kImpl);
     case Dim::Bound:       return words(kBound);
+    case Dim::Precision:   return words(kPrecision);
     default:               return {nullptr, 0};
     }
 }

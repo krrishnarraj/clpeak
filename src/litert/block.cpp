@@ -695,7 +695,18 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   // One reading's id (reading_id.h): its format's word, with the GPU's
   // accumulator where its policy sets one.  Each test holds one point, which
   // its title names, and the form is a race's winner, which names nothing.
-  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc}); };
+  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}); };
+
+  // An fp32 row the accelerator multiplied in something narrower says so, by
+  // the answer of the form that ran (xpupeak::markFp32Reduced).
+  auto markReduced = [&](logger::EmitOptions &o, size_t vi, const Point &pt) {
+    if (kVariants[vi].f != LitertFormat::Fp32)
+      return;
+    const VariantResult &vr = results[vi];
+    const LitertForm form = pt.form < vr.forms.size() ? vr.forms[pt.form].gpu : LitertForm();
+    xpupeak::markFp32Reduced(o.dims, o.description, kVariants[vi].note, answerCheck(rt, dev, LitertFormat::Fp32, form),
+                             "this accelerator's");
+  };
 
   auto emitPrefillTo = [&](logger::TestScope &test, size_t vi)
   {
@@ -733,7 +744,10 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     if (!pt)
       return; // cancelled before it was reached
     if (pt->us > 0.0)
-      test.emit(metric, (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
+    {
+      markReduced(o, vi, *pt);
+      test.emit(pointId(o.dims), (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
+    }
     else
       test.skip(metric, pt->status, pt->error, o);
   };
@@ -855,7 +869,10 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         continue; // cancelled before it was reached
       o.description = head + formClause(vi, *pt, vr.decodeWithheld) + narrowed + ".";
       if (pt->us > 0.0)
-        test.emit(metric, (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
+      {
+        markReduced(o, vi, *pt);
+        test.emit(pointId(o.dims), (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
+      }
       else
         test.skip(metric, pt->status, pt->error, o);
       if (v.f == LitertFormat::Fp16)

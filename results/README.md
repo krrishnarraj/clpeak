@@ -11,7 +11,5 @@ Produced by:
 xpupeak -o results/<vendor>/<Device_Name>.json
 ```
 
-Format: `docs/format-v4.md`. The runs saved here are still format 3, written
-by clpeak 3.x, until they are run again: `--compare` and the app's Import
-(History) refuse them until then. A run from hardware not listed here is
-welcome as a pull request.
+Format: `docs/format-v4.md`. `--compare` and the app's Import (History) read
+them. A run from hardware not listed here is welcome as a pull request.

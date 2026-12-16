@@ -663,7 +663,9 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       else if (win.offDeviceAbove > 0)
         o.description += "; from " + std::to_string(win.offDeviceAbove) + " square it ran on another unit";
       o.description += ".";
-      test.emit(row, (float)win.best, o);
+      xpupeak::markFp32Reduced(o.dims, o.description, desc, answerCheck(rt, ep, std::string(dt.label) + "_conv1x1"),
+                               "this provider's");
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}), (float)win.best, o);
     }
     else
     {

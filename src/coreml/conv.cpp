@@ -377,7 +377,12 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
       o.dims.set({xpupeak::Dim::Form, kShapes[w].form});
       o.description += "  Fastest as " + std::string(kShapes[w].note) + ", at a " + std::to_string(win.bestSp) +
                        "x" + std::to_string(win.bestSp) + " feature map" + win.offDeviceNote + win.glueNote + ".";
-      test.emit(row, (float)win.best, o);
+      xpupeak::markFp32Reduced(
+          o.dims, o.description, dt.note,
+          answerCheck(dev, dt.dtype == CML_FP32 ? CoremlWeight::Fp32 : CoremlWeight::Fp16, /*conv1x1=*/true).layout[0],
+          "this compute unit's");
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+                (float)win.best, o);
     }
     else
     {

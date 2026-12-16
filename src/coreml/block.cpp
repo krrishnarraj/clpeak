@@ -719,7 +719,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
   // One reading's id (reading_id.h): its format's word.  Each test holds one
   // point, which its title names, and the spelling is a race's winner, which
   // names nothing.
-  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc}); };
+  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}); };
 
   // The spelling a point is, for a row's description: the one the variant
   // reports where it races more than one.
@@ -761,6 +761,15 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     if (ss)
       return pointDims(ss->sp, phase, context);
     return pointDims(spellingsOf(v, spec).front(), phase, context);
+  };
+
+  // An fp32 row the unit multiplied in something narrower says so, by the
+  // answer in the layout that ran (xpupeak::markFp32Reduced).
+  auto markReduced = [&](logger::EmitOptions &o, const Variant &v, const Point &pt) {
+    if (v.w == CoremlWeight::Fp32)
+      xpupeak::markFp32Reduced(o.dims, o.description, v.note,
+                               answerCheck(dev, CoremlWeight::Fp32).layout[pt.transposed ? 1 : 0],
+                               "this compute unit's");
   };
 
   auto emitPrefillTo = [&](logger::TestScope &test, const Variant &v, const VariantResult &vr)
@@ -809,7 +818,8 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
                           xpupeak::integerMultiplyEvidence(a, f, "for fp16") + ".";
         }
       }
-      test.emit(metric, (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
+      markReduced(o, v, *pt);
+      test.emit(pointId(o.dims), (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
     }
     else
       test.skip(metric, pt->status, pt->error, o);
@@ -928,7 +938,8 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       if (pt->us > 0.0)
       {
         o.description = token + formNote(vr, *pt) + pt->glue + narrowed + ".";
-        test.emit(metric, (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
+        markReduced(o, v, *pt);
+        test.emit(pointId(o.dims), (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
       }
       else
         test.skip(metric, pt->status, pt->error, o);

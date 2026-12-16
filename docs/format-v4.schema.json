@@ -481,6 +481,7 @@
         "phase": {"description": "identity.", "$ref": "#/$defs/word"},
         "contention": {"description": "identity; default none.", "$ref": "#/$defs/word"},
         "bound": {"description": "identity; default throughput.", "$ref": "#/$defs/word"},
+        "precision": {"description": "identity; default full.", "$ref": "#/$defs/word"},
         "threads_per_core": {"description": "identity.", "$ref": "#/$defs/count"},
         "in_flight": {"description": "identity; default 1.", "$ref": "#/$defs/count"},
         "context": {"description": "identity; tokens.", "$ref": "#/$defs/count"},

@@ -670,7 +670,13 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
       test.skip(id, ResultStatus::Error, wrongRowReason(c), note, dims);
       continue;
     }
-    test.emit(id, (float)c.ppm, note.c_str(), dims);
+    // fp32 the accelerator multiplied in something narrower takes the dim its
+    // rate rows do, so the pair still meets.
+    if (xpupeak::markFp32Reduced(dims, note, v.note, c, "this accelerator's"))
+      test.emit(xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+                (float)c.ppm, note.c_str(), dims);
+    else
+      test.emit(id, (float)c.ppm, note.c_str(), dims);
   }
 
   test.end();

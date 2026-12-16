@@ -693,7 +693,10 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       // The format's accuracy row reads the form that won (numeric_error.cpp).
       if (raced)
         litertNoteRaceWinner(this, dev, v.f, forms[w]);
-      test.emit(id, (float)win.best, o);
+      xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, dev, v.f, forms[w]),
+                               "this accelerator's");
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+                (float)win.best, o);
     }
     else
     {

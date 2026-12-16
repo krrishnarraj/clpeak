@@ -171,6 +171,7 @@ std::string dimWords(const std::string &key, const std::string &v)
     if (key == "weights") return dataTypeLabel(v) + " weights";
     if (key == "acc") return dataTypeLabel(v) + " accumulate";
     if (key == "sparsity") return v == "2:4" ? "2:4 structured sparsity" : v + " sparsity";
+    if (key == "precision") return v + " precision";
     if (key == "scope") return v == "core" ? "one core" : v;
     if (key == "level")
     {
@@ -657,7 +658,7 @@ std::vector<std::string> describeReading(const MeasuredReading &r)
 {
     std::vector<std::string> parts;
     if (!r.dtype.empty()) parts.push_back(dataTypeLabel(r.dtype));
-    static const char *const lead[] = {"weights", "acc", "sparsity", "scope"};
+    static const char *const lead[] = {"precision", "weights", "acc", "sparsity", "scope"};
     std::vector<std::string> keys;
     for (const char *k : lead)
         if (r.key.find(k)) keys.push_back(k);

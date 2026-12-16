@@ -408,7 +408,7 @@ String dataTypeLabel(String t) => t.toUpperCase().replaceAll('_', ' ');
 List<String> describeReading(MeasuredReading r) {
   final parts = <String>[if (r.dtype.isNotEmpty) dataTypeLabel(r.dtype)];
   final identity = r.key.identity;
-  const lead = ['weights', 'acc', 'sparsity', 'scope'];
+  const lead = ['precision', 'weights', 'acc', 'sparsity', 'scope'];
   for (final key in [
     ...lead.where(identity.containsKey),
     ...identity.keys.where((k) => !lead.contains(k)),
@@ -427,6 +427,7 @@ String _dimWords(String key, String v) => switch (key) {
       'weights' => '${dataTypeLabel(v)} weights',
       'acc' => '${dataTypeLabel(v)} accumulate',
       'sparsity' => v == '2:4' ? '2:4 structured sparsity' : '$v sparsity',
+      'precision' => '$v precision',
       'scope' => v == 'core' ? 'one core' : v,
       'level' => v.toUpperCase(),
       'direction' => switch (v) {

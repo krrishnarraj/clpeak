@@ -1217,6 +1217,8 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       o.description += "; from " + std::to_string(L.offDeviceAbove) +
                        " it ran on another unit";
     o.description += ".";
+    if (xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's"))
+      row.id = xpupeak::readingId(o.dims, {Dim::Dtype, Dim::Precision, Dim::Acc});
     o.dims.set({Dim::ProblemSize, L.bestDim});
     row.value = L.best;
     return row;

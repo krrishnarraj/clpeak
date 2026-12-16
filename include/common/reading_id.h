@@ -82,7 +82,7 @@ inline std::string formatWord(const Dims &d)
 
 // The id of a reading whose dims are `d`: each key of `named` that `d`
 // carries, joined by one space in one order whatever the call site's --
-// format, accumulator, sparsity, operation, where the data was, phase and
+// format, precision, accumulator, sparsity, operation, where the data was, phase and
 // context, pattern and contention, width, chains and in flight, form, tile
 // and problem size, scope (kOrder).  `Dim::Dtype` stands for the format
 // (formatWord).  How each key is written:
@@ -90,6 +90,7 @@ inline std::string formatWord(const Dims &d)
 //   acc                    acc_<type>, and nothing at the default of the
 //                          reading's `family` (a Benchmark's flag; with
 //                          none, the usual accumulator of its data type)
+//   precision              reduced, and nothing at full
 //   level                  in capitals: L1, SLC, DRAM
 //   context                s<n> in prefill, kv<n> in decode, by `phase`
 //   width, chains,
@@ -101,7 +102,7 @@ inline std::string readingId(const Dims &d, const std::vector<Dim> &named,
                              const std::string &family = std::string())
 {
     static const Dim kOrder[] = {
-        Dim::Dtype, Dim::Acc, Dim::Sparsity,
+        Dim::Dtype, Dim::Precision, Dim::Acc, Dim::Sparsity,
         Dim::Op,
         Dim::PixelFormat, Dim::Level, Dim::Direction, Dim::Memory,
         Dim::Phase, Dim::Context,
@@ -136,6 +137,10 @@ inline std::string readingId(const Dims &d, const std::vector<Dim> &named,
                     word = "acc_" + v->str();
                 break;
             }
+            case Dim::Precision:
+                if (v->str() != dim::toString(dim::Precision::Full))
+                    word = v->str();
+                break;
             case Dim::Level:
                 word = v->str();
                 for (char &c : word)

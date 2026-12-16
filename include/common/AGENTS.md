@@ -454,7 +454,9 @@ sit beside the code named here.
   (LiteRT's `litertKernelArithmetic()`); elsewhere the answer does
   (`weightOnlyMultiply()`, `answer_check.h`): the format's error against the
   same product in the 16-bit arithmetic a widening kernel computes in, and an
-  excess past `kActivationRoundingPpm` is the activations' int8 rounding.
+  excess past `kActivationRoundingPpm` is the activations' int8 rounding --
+  as is an answer well under an fp16 one that keeps its running total in 16
+  bits (`kWiderTotalPpm`).
   The row then names the figures.  Its id and dims stay the format's, so it
   still divides by the same format elsewhere.
 - **The decode row counts the bytes the model stores**: the projection
@@ -473,8 +475,15 @@ sit beside the code named here.
   graphs: ONNX Runtime's streaming probe (`onnxFp32Narrowed()`), and in
   Core ML's and LiteRT's blocks the fp32 decode time against fp16's over
   as many elements, with the accuracy matmul's fp32 answer.  The row keeps
-  its fp32 dims and names the figures (`fp32HeldNarrowEvidence()`); a
+  `dtype: fp32` and names the figures (`fp32HeldNarrowEvidence()`); a
   bandwidth race drops fp32 there instead.
+- **fp32 multiplied in something narrower is not an fp32 reading.**  Every
+  fp32 row -- gemm, convolution, both block tests and the accuracy row --
+  asks the fp32 answer of the form it ran, and past `kFp32ExactPpm` takes
+  `precision: reduced` (`markFp32Reduced()`, `answer_check.h`): a measure key
+  of its own, an id that says so (`fp32 reduced`), and a description with
+  the figure.  The rounding alone decides it, where the byte count above
+  needs both findings: NVIDIA's TF32 is marked and still credited four bytes.
 - **Race the spellings and name the winner; key nothing on a name.**  Where
   a runtime takes two ways of writing the same work and which runs faster
   depends on the unit, the test times both point by point and reports the
@@ -540,7 +549,7 @@ sit beside the code named here.
 | `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream`, each device's header its card's rows (`deviceRows()`), + the `--compare` note beside each row (CLI); `printRunSummary()` (`--summary`) and `printRunCompare()` (`--compare`'s report), the run's text reports once it is saved |
 | `inventory.h` | `InventoryDevice` (a `DeviceDescription`, and once linked its `processor` and `link`), `BackendInventory` (its devices flat, `warnings`, `notes`, and `unavailable()`, why it has none), `inventoryDeviceResult()` (a listed device as a run's), `InventoryHardware` and `linkInventory()` (a listing linked as a run links), `resolveProcessorSelectors()` (`--devices gpu0`), `inventoryToJson()` (the GUI catalog, its hardware beside it), `writeInventoryBackends()` (the same array inside a verbose run document) and `printInventory()` (`--list-devices`, by processor, in the presenter's words) |
 | `form_race.h` | `xpupeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `xpupeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
-| `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. What a weight-only kernel multiplied in, by its answer (`weightOnlyMultiply()`, `kActivationRoundingPpm`, `integerMultiplyEvidence()`). Whether a device holds fp32 at half width, from its fp32 answer and its timings (`Fp32Width`, `fp32HeldNarrow()`, `fp32HeldNarrowEvidence()`). Each backend measures and memoises its own checks in its `numeric_error.cpp`. Also the read-back of a rate row's own reduced row: `nonFiniteReason()`, the bit test for NaN and infinity and the reason it withholds a timing with, each backend naming its unit |
+| `answer_check.h` | `xpupeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. What a weight-only kernel multiplied in, by its answer (`weightOnlyMultiply()`, `kActivationRoundingPpm`, `integerMultiplyEvidence()`). Whether a device holds fp32 at half width, from its fp32 answer and its timings (`Fp32Width`, `fp32HeldNarrow()`, `fp32HeldNarrowEvidence()`), and whether an fp32 row was multiplied in a narrower type, which marks it `precision: reduced` (`markFp32Reduced()`). Each backend measures and memoises its own checks in its `numeric_error.cpp`. Also the read-back of a rate row's own reduced row: `nonFiniteReason()`, the bit test for NaN and infinity and the reason it withholds a timing with, each backend naming its unit |
 | `float_formats.h` | The narrow formats the ONNX Runtime, Core ML and LiteRT models store, to and from fp32 bit for bit: fp16 (`floatToHalf()` / `halfToFloat()`, the hardware's on AArch64, with `floatToHalfBits()` / `halfBitsToFloat()` the definition and `halfConversionsAgree()` the check), bfloat16, float8 E4M3FN and E5M2. One rounding everywhere: nearest-even, subnormals kept, float8 saturating at its largest finite value. Also `hash32()`, the integer mix the operand values come from |
 | `ml_ladder.h` | The bounds the ONNX Runtime, Core ML and LiteRT ladders share, with the evidence for each: `kMlMaxIters` (a timed batch's iteration cap), `kMlMaxChainCreateUs` (gemm's compile cap, and ONNX's for every graph), Core ML's and LiteRT's `kMlMaxCreateUs` / `kMlMaxBlockCreateUs` / `kMlCreateGrowthFactor`, and `mlPredictCreateUs()` with `kMlCreateGrowthFloor` (the next size's compile, predicted from the last two), `mlPredictRowsCreateUs()` (a graph that grows only in its rows); `warmAndProbe()` (a rung's warm-up and probe), `ladderDropEnds()`, `gpuRunCapUs()` and `mlLadderScouts()` |
 | `ml_stream.h` | `mlStreamPlateau()` -- the ML runtimes' main-memory rule: the 64 MB-doubling rungs and their one depth (`mlStreamRungShape()`), the marginal rate, the plateau test (`kMlStreamPlateauTie`), the compile cliff that ends a form's ladder (`kMlStreamCreateGrowthMax`), the race over a backend's probe spellings, the skip when no plateau is found; `mlStreamNote()`, the row's description. A backend passes "build and time one run of S weight bytes in form f under this build plan" and "does S fit" |

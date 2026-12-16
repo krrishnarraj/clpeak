@@ -504,7 +504,14 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
       test.skip(id, r.status, r.error, note, dims);
       continue;
     }
-    test.emit(id, (float)r.ppm, note.c_str(), dims);
+    // fp32 the unit multiplied in something narrower takes the dim its rate
+    // rows do, so the pair still meets.
+    Dims marked = dims;
+    if (xpupeak::markFp32Reduced(marked, note, formNote, r, "this compute unit's"))
+      test.emit(xpupeak::readingId(marked, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+                (float)r.ppm, note.c_str(), marked);
+    else
+      test.emit(id, (float)r.ppm, note.c_str(), dims);
   }
 
   test.end();

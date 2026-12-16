@@ -172,6 +172,9 @@ const dimKeys = <String, DimKeyInfo>{
   'bound': DimKeyInfo('bound', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'throughput', words: ['throughput', 'latency']),
+  'precision': DimKeyInfo('precision', DimClass.identity, DimKind.word,
+      DimDefault.value,
+      defaultValue: 'full', words: ['full', 'reduced']),
 };
 
 /// Whether two readings must agree on [key] to be comparable.  A key this

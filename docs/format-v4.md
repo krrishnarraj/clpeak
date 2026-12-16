@@ -836,6 +836,7 @@ a 64-bit integer divide.
 | `context` | identity | tokens | — | a prefill's sequence length, a decode's KV-cache length |
 | `contention` | identity | `none`, `all` | `none` | whether every other thread competed for the same data |
 | `bound` | identity | `throughput`, `latency` | `throughput` | what limits a compute kernel: enough independent chains to fill every pipe, as in every compute peak, or one chain whose every operation waits on the one before |
+| `precision` | identity | `full`, `reduced` | `full` | whether the arithmetic was as wide as `dtype` says. `reduced`: an ML runtime was given fp32 and multiplied it in a narrower type, which its answer shows (NVIDIA's TF32 through ONNX Runtime, an NPU that runs fp32 in 16 bits). It is no fp32 reading, so it has a key of its own |
 | `quant` | variant | `none`, `qdq`, `lut`, `block`, `channel` | — | how quantized weights are scaled: quantize-dequantize pairs, a lookup table, a scale per block, a scale per output channel. Variant, so a format's readings compare across runtimes that scale it differently, and the best is taken over them |
 | `width` | variant | a number | — | vector width, in elements |
 | `chains` | variant | a number | — | independent dependency chains in flight |
@@ -860,7 +861,8 @@ lookup-table weights → `int4_weight` `{dtype: fp16, weights: int4, quant:
 lut}`, the same key as its blocked int4; `int8_qdq` → `{dtype: int8,
 quant: qdq}`; `int16x8` → `{dtype: int16, weights: int8, quant: qdq}`;
 the LiteRT GPU's `fp16 acc_fp16` → `{dtype: fp16, acc: fp16}`, against its
-`fp16` with the usual fp32 accumulator; an ML convolution's `fp16`, won by
+`fp16` with the usual fp32 accumulator; an ONNX `fp32` a CUDA provider multiplied in TF32 → `fp32 reduced`
+`{dtype: fp32, precision: reduced}`; an ML convolution's `fp16`, won by
 the 1×1 shape → `{dtype: fp16, form: conv1x1}`; `ST` → `{scope: core}`;
 `fp64 fdiv MT` → `{dtype: fp64, op: fdiv}`; `DRAM x8` → `{level: dram,
 in_flight: 8}`; the decode test's `fp16` → `{dtype: fp16, phase: decode,
@@ -1508,7 +1510,8 @@ shares. For each reading that has a `value`:
 Each key's default is in the *Dim keys* table: `dtype` is the family's own
 data type, for a family of one; `acc` follows the family's rule; `weights`
 is the reading's data type; the others that have one are a fixed
-word or number (`sparsity: dense`, `scope: device`, `in_flight: 1`). A key
+word or number (`sparsity: dense`, `scope: device`, `in_flight: 1`,
+`precision: full`). A key
 with no default — `level`, `op`, `direction`, `context`, … — counts
 wherever it is present. A family or a
 data type the reader does not know gives what it can: no `dtype` default; for

@@ -471,7 +471,10 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
       if (gpuForms[w % ng].floatIo)
         o.description += ", with float inputs and outputs";
       o.description += ".";
-      test.emit(row, (float)win.best, o);
+      xpupeak::markFp32Reduced(o.dims, o.description, fmt.note, answerCheck(rt, dev, fmt.f, gpuForms[w % ng]),
+                               "this accelerator's");
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+                (float)win.best, o);
     }
     else
     {
