@@ -216,6 +216,31 @@ namespace
   }
 #endif
 
+#ifdef VK_HAS_COOPMAT_INT8
+  // Why the int8 x int8 + int32 row cannot be sent to this driver, or nullptr.
+  // A crash gate, like f16AccumulatorFence(): NOTES.md has the entry.
+  //
+  // Arm's Mali driver aborts inside vkCreateComputePipelines on this module --
+  // "LLVM ERROR: Do not know how to split this operator's operand!" and a
+  // SIGABRT from its shader compiler -- at the sint8 4x16x16 tile a
+  // Mali-G720 advertises, subgroup 16, driver r54p1.  The same driver builds
+  // and runs the fp32 and fp16 rows.
+  //
+  // Keyed on the driver, not the vendor -- Mesa's PanVK drives the same GPUs
+  // with a compiler of its own -- and on every release of it, since one has
+  // been seen to crash and none is known to be fixed.  And on the row, not
+  // the tile: a crash is not a refusal the tile fallback could move on from.
+  const char *int8Fence(const vk_device_info_t &info)
+  {
+    if (info.driverID == VK_DRIVER_ID_ARM_PROPRIETARY)
+      return "Arm's Mali Vulkan driver aborts the process building this "
+             "pipeline -- an LLVM error in its shader compiler (Mali-G720, "
+             "driver r54p1) where it should decline -- so this row is not sent "
+             "to that driver; the other data types still are";
+    return nullptr;
+  }
+#endif
+
 } // namespace
 
 int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
@@ -541,16 +566,21 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
     d.elemSize = sizeof(int32_t);
     // Two gates, like fp8: the shader's Int8 capability needs shaderInt8
     // enabled at device creation, and a matching tile must be advertised.
-    if (dev.info.int8Supported && !dev.info.coopmatINT8.empty())
+    if (!dev.info.int8Supported || dev.info.coopmatINT8.empty())
+    {
+      d.skip = true;
+      d.skipMsg = "No int8xint8+int32 coopmat support (shaderInt8 or property)! Skipped";
+    }
+    else if (const char *fence = int8Fence(dev.info))
+    {
+      d.skip = true;
+      d.skipMsg = fence;
+    }
+    else
     {
       d.spirv = vk_shaders::coopmat_int8;
       d.spirvSize = vk_shaders::coopmat_int8_size;
       setAlt(d, VK_ALT_SHADER(coopmat_int8));
-    }
-    else
-    {
-      d.skip = true;
-      d.skipMsg = "No int8xint8+int32 coopmat support (shaderInt8 or property)! Skipped";
     }
     runTiles(d, dev.info.coopmatINT8, fill);
 #endif
