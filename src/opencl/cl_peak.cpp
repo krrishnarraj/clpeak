@@ -241,6 +241,11 @@ DeviceDescription openclDescribe(const cl::Device &device, const device_info_t &
   return desc;
 }
 
+// Apple's OpenCL headers do not declare the cl_khr_icd error codes.
+#ifndef CL_PLATFORM_NOT_FOUND_KHR
+#define CL_PLATFORM_NOT_FOUND_KHR -1001
+#endif
+
 // The platforms, each of them a driver.  The loader answers
 // PLATFORM_NOT_FOUND where none is installed, and the stub the Android build
 // links INVALID_OPERATION where the phone has no OpenCL library: both no
