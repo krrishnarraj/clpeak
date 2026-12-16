@@ -4,7 +4,9 @@
 /// `backendTitle` (`model/device_text.dart`), which the CLI shares.
 library;
 
+import '../../model/device_text.dart';
 import '../../model/headlines.dart';
+import '../../model/run_document.dart';
 
 /// A card's capitals line from the presenter's words: `CPU · 10 cores` is
 /// `CPU · 10 CORES`.  An abbreviation's plural keeps its small `s` --
@@ -30,6 +32,13 @@ String headlineLabel(Headline h, {bool short = false}) => switch (h.id) {
       'peak-memory-bandwidth' => short ? 'Memory' : 'Memory bandwidth',
       _ => h.title,
     };
+
+/// What a device was reached through, beside its name: its backend, and for
+/// ONNX Runtime, which can have several providers on one processor, its line
+/// (`ONNX Runtime 1.31.0 · CUDA provider`).
+String throughText(DeviceRun d) => d.software.provider.isEmpty
+    ? backendTitle(d.backend)
+    : deviceLine(d.description);
 
 String formatBytes(int bytes) {
   const gb = 1024 * 1024 * 1024;

@@ -249,7 +249,7 @@ String wordsOf(CompareValue v) => v.label.join(' · ');
 /// Where a value came from: `CUDA · NVIDIA GeForce RTX 5060 · Tensor
 /// cores (WMMA / mma.sync) · nvfp4 2:4`.
 String sourceOf(CompareValue v) => [
-      backendTitle(v.backend),
+      throughText(v.device),
       v.device.device,
       v.test.header.title.isNotEmpty ? v.test.header.title : v.test.key,
       v.metric.id,

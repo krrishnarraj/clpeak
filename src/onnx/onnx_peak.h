@@ -89,7 +89,8 @@ constexpr int kOnnxOffDevicePatience = 4;
 struct onnx_ep_info_t
 {
   std::string providerKey; // ORT registration name, e.g. "CoreMLExecutionProvider"
-  std::string displayName; // e.g. "CoreML (Apple Neural Engine)"
+  std::string displayName; // what notes and log lines call it: the provider, "NVIDIA
+                           // TensorRT".  Never the device's name (onnxHardwareName)
   std::string typeStr;     // "NPU" / "GPU" / "CPU"
   DeviceType deviceType = DeviceType::Unknown;
   std::string epDevice; // OpenVINO `device_type` ("NPU"/"GPU"/"CPU"), a

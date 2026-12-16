@@ -35,12 +35,13 @@ enum class CoremlDeviceKind { NeuralEngine, Gpu, Cpu };
 struct coreml_device_info_t
 {
   CoremlDeviceKind kind = CoremlDeviceKind::Cpu;
-  std::string displayName;   // "Apple Neural Engine", "GPU via Core ML (Apple M1 Pro)"
+  // What the hardware is called (include/common/hardware_names.h): "Apple
+  // Neural Engine", the GPU's Metal name ("Apple M1 Pro"), "CPU".
+  std::string displayName;
   std::string typeStr;       // "NPU" / "GPU" / "CPU"
   DeviceType deviceType = DeviceType::Unknown;
   int coreCount = 0;         // ANE only
   int gpuIndex = -1;         // index into MTLCopyAllDevices order, GPU only
-  std::string gpuName;       // Metal device name, GPU only
   // The Metal device's registry ID, which links this device to the Metal
   // backend's view of the same GPU, and whether its memory is unified.
   // GPU only.

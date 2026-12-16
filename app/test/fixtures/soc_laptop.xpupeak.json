@@ -950,7 +950,7 @@
     },
     {
       "backend": "LiteRT",
-      "name": "GPU (Metal)",
+      "name": "GPU",
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",
@@ -981,7 +981,7 @@
     },
     {
       "backend": "ONNX",
-      "name": "Apple CoreML (Neural Engine)",
+      "name": "Apple Neural Engine",
       "type": "npu",
       "device_index": 0,
       "processor": "npu0",

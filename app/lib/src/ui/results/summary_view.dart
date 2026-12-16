@@ -865,7 +865,7 @@ class _HeadlineDialog extends StatelessWidget {
               Text(_words(best), style: t.body.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 10),
               Text(
-                'Measured through ${backendTitle(best.backend)} on '
+                'Measured through ${throughText(best.device)} on '
                 '${best.device.device}: '
                 '${best.test.displayTitle}, reading '
                 '"${best.metric.displayLabel}"'

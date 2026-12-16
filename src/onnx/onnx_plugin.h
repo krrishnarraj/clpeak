@@ -54,7 +54,7 @@ void onnxSyncEpLibraries(const OrtRuntime &rt, OrtEnv *env);
 
 // One entry per (plugin provider, hardware device) a registered library
 // added to the environment, with `library` the registration it came from;
-// accelerators first, CPU-class devices last, named from what the runtime
+// accelerators first, CPU-class devices last, labelled from what the runtime
 // reports.  Empty when no plugin registered, or the runtime predates the
 // API.
 std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt);
@@ -90,7 +90,7 @@ std::string onnxAppendPluginDevice(
 // the plugin to search for it.
 std::string onnxEpLibraryPath(const std::string &registrationName);
 
-// kEpTable lookup (onnx_peak.cpp): the display name, type label and device
+// kEpTable lookup (onnx_peak.cpp): the log label, type label and device
 // class XpuPeak gives a provider it knows.  False for a provider it does not.
 bool onnxEpTableEntry(const std::string &providerKey, std::string &display,
                       std::string &typeStr, DeviceType &deviceType);

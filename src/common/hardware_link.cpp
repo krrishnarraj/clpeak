@@ -1,5 +1,6 @@
 #include <common/hardware_link.h>
 #include <common/diagnostics.h> // XPUPEAK_VLOG
+#include <common/hardware_names.h>  // nameWorth
 #include <common/host_info.h>   // probeHost
 #include <common/options.h>     // backendFromName, backendInfo
 #include <common/run_checkpoint.h>  // the run's evidence key
@@ -552,21 +553,6 @@ std::string lower(std::string s)
     return s;
 }
 
-// The vendor a vendor string names by its first word, in the vocabulary's
-// own words: "NVIDIA Corporation", "Intel(R) Corporation", "Apple", "QUALCOMM".
-bool vendorOfWord(const std::string &text, Vendor &out)
-{
-    std::string w;
-    for (char c : text)
-    {
-        if (std::isalpha(static_cast<unsigned char>(c)))
-            w += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        else if (!w.empty())
-            break;
-    }
-    return !w.empty() && fromString(w, out);
-}
-
 bool pciIdOf(const std::string &hex, std::uint32_t &out)
 {
     if (hex.empty() || hex.size() > 8) return false;
@@ -582,7 +568,7 @@ bool vendorOf(const HardwareFacts &f, Vendor &out)
 {
     std::uint32_t id = 0;
     if (pciIdOf(f.vendorId, id) && vendorFromPciId(id, out)) return true;
-    return vendorOfWord(f.vendorName, out);
+    return vendorFromName(f.vendorName, out);
 }
 
 std::string computeUnitName(const HardwareFacts &facts, DeviceType type)
@@ -1088,6 +1074,17 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
     return m;
 }
 
+// What one processor's views call it: the first, in run order, that an API
+// named, else an NPU's unit name, and a kind's plain word only where no view
+// has more.
+std::string viewsName(const std::vector<const LinkDevice *> &views)
+{
+    const LinkDevice *best = nullptr;
+    for (const LinkDevice *d : views)
+        if (!best || nameWorth(d->name) > nameWorth(best->name)) best = d;
+    return best ? best->name : std::string();
+}
+
 // A CPU's vendor: CPUID's vendor string, an ARM MIDR's implementer, else the
 // first word of what it is called.
 bool cpuVendor(const HardwareFacts &f, const std::string &name, Vendor &out)
@@ -1101,7 +1098,7 @@ bool cpuVendor(const HardwareFacts &f, const std::string &name, Vendor &out)
         std::uint32_t midr = 0;
         if (pciIdOf(hex, midr) && vendorFromMidrImplementer((midr >> 24) & 0xffu, out)) return true;
     }
-    return vendorOfWord(f.vendorName, out) || vendorOfWord(name, out);
+    return vendorFromName(f.vendorName, out) || vendorFromName(name, out);
 }
 
 HardwareLink Linker::run()
@@ -1203,7 +1200,7 @@ HardwareLink Linker::run()
         else
         {
             info.facts = mergedFacts(views);
-            info.name  = views.empty() ? std::string() : views.front()->name;
+            info.name  = viewsName(views);
             Vendor v;
             if (vendorOf(info.facts, v)) info.vendor = toString(v);
             info.vendorName = info.facts.vendorName;
@@ -1241,7 +1238,7 @@ HardwareLink Linker::run()
         {
             Vendor v;
             host.name   = soc.empty() ? p.name : soc;
-            host.vendor = vendorOfWord(soc, v) ? toString(v) : p.vendor;
+            host.vendor = vendorFromName(soc, v) ? toString(v) : p.vendor;
             break;
         }
 

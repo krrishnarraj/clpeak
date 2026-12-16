@@ -1,5 +1,6 @@
 #include <common/vocabulary.h>
 
+#include <cctype>
 #include <cstddef>
 
 // Every list below is append-only (include/common/vocabulary.h): a new value
@@ -434,6 +435,23 @@ const MidrVendor kMidrVendors[] = {
     {0xc0, Vendor::Ampere},
 };
 
+// The brands a SoC or a CPU is called by in place of its vendor, and the
+// initials Android gives for Qualcomm (ro.soc.manufacturer, "QTI").
+struct BrandVendor {
+    const char *word;
+    Vendor      vendor;
+};
+const BrandVendor kBrandVendors[] = {
+    {"dimensity", Vendor::Mediatek},
+    {"exynos", Vendor::Samsung},
+    {"helio", Vendor::Mediatek},
+    {"hisilicon", Vendor::Huawei},
+    {"kirin", Vendor::Huawei},
+    {"qti", Vendor::Qualcomm},
+    {"snapdragon", Vendor::Qualcomm},
+    {"tensor", Vendor::Google},
+};
+
 } // namespace
 
 // ── Data types ─────────────────────────────────────────────────────────────
@@ -623,6 +641,28 @@ bool vendorFromMidrImplementer(unsigned implementer, Vendor &out)
         if (v.implementer == implementer)
         {
             out = v.vendor;
+            return true;
+        }
+    return false;
+}
+
+bool vendorFromName(const std::string &name, Vendor &out)
+{
+    // Letters only, so "Snapdragon(R)" and "Intel(R)" are their own word.
+    std::string w;
+    for (char c : name)
+    {
+        if (std::isalpha(static_cast<unsigned char>(c)))
+            w += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else if (!w.empty())
+            break;
+    }
+    if (w.empty()) return false;
+    if (fromString(w, out)) return true;
+    for (const BrandVendor &b : kBrandVendors)
+        if (w == b.word)
+        {
+            out = b.vendor;
             return true;
         }
     return false;

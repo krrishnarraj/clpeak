@@ -60,9 +60,9 @@ final Map<String, dynamic> _catalogJson = {
     _backend('CoreML', 'coreml', [
       _device(0, 'Apple Neural Engine', 'npu', 'npu0',
           sw: {'accelerator': 'neural_engine'}),
-      _device(1, 'GPU via Core ML (Apple M1 Pro)', 'gpu', 'gpu0',
+      _device(1, 'Apple M1 Pro', 'gpu', 'gpu0',
           sw: {'accelerator': 'gpu'}),
-      _device(2, 'CPU via Core ML', 'cpu', 'cpu0', sw: {'accelerator': 'cpu'}),
+      _device(2, 'CPU', 'cpu', 'cpu0', sw: {'accelerator': 'cpu'}),
     ]),
     {
       'name': 'LiteRT',
@@ -72,9 +72,9 @@ final Map<String, dynamic> _catalogJson = {
       'devices': [],
     },
     _backend('ONNX', 'onnx', [
-      _device(0, 'Apple CoreML (Neural Engine)', 'npu', 'npu0',
+      _device(0, 'Apple Neural Engine', 'npu', 'npu0',
           sw: {'provider': 'CoreMLExecutionProvider', 'version': '1.31.0'}),
-      _device(1, 'ONNX Runtime CPU', 'cpu', 'cpu0',
+      _device(1, 'CPU', 'cpu', 'cpu0',
           sw: {'provider': 'CPUExecutionProvider', 'version': '1.31.0'}),
     ]),
   ],

@@ -339,7 +339,8 @@ overrun, whose gate stands likewise for an older ABI.
   when it compiles its first model, instead of declining.
 - **Seen**: 2.2.0.  2.3.0's falls back to OpenGL ES ("OpenCL not supported
   on this platform. Using OpenGL instead.") and answers right (arm64
-  emulator, 2026-10-11); the device is then named "(OpenGL)".
+  emulator, 2026-10-11); the device's `software.native_api` is then
+  `opengles`.
 - **To lift**: delete the check once pre-2.3.0 runtimes are not run.
 
 ### A pre-2.3.0 Metal GPU environment is rebuilt every 24 models

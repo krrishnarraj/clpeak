@@ -255,7 +255,7 @@ void main() {
 
     test('other devices or runtimes', () async {
       final offer = decide(await leave(lines: _run()),
-          catalog: '$_catalog\nONNX|0:Qualcomm QNN (HTP) (1.24.4)');
+          catalog: '$_catalog\nONNX|0:Qualcomm Hexagon NPU (1.24.4,QNNExecutionProvider)');
       expect(offer.whyNot,
           'the devices or runtimes XpuPeak finds have changed since');
     });

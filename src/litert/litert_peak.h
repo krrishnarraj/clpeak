@@ -59,14 +59,16 @@ struct LitertForm
 struct litert_device_info_t
 {
   LitertAccel accel = LitertAccel::Cpu;
-  std::string displayName;   // "Qualcomm Hexagon NPU via LiteRT", "GPU via LiteRT (Apple M1 Pro)"
+  // What the hardware is called (include/common/hardware_names.h): the NPU's
+  // unit name, the adapter the WebGPU accelerator selected, else "GPU", "CPU".
+  std::string displayName;
   std::string typeStr;       // "NPU" / "GPU" / "CPU"
   DeviceType deviceType = DeviceType::Unknown;
   std::string vendor;        // NPU: which dispatch library ("Qualcomm", "MediaTek", ...); GPU: the backend name
-  std::string detail;        // GPU device name / NPU SoC, when known
+  std::string socModel;      // NPU: the SoC's model, where Android gives one ("SM8650")
   // GPU: the adapter the accelerator selected, as its WebGPU environment
   // logs it (litertSelectedAdapter): its vendor in Dawn's word ("nvidia")
-  // and whether it is integrated (-1 when not said).  Its name is `detail`.
+  // and whether it is integrated (-1 when not said).  Its name is `displayName`.
   std::string adapterVendor;
   int adapterIntegrated = -1;
 };

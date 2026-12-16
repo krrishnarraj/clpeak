@@ -9,6 +9,7 @@
 #include <common/console_mute.h>
 #include <common/dynlib.h>
 #include <common/hardware_link.h>
+#include <common/hardware_names.h>
 #include <common/json_writer.h>
 #include <common/options.h>
 #include <common/vocabulary.h>
@@ -31,10 +32,13 @@
 // LiteRT does not enumerate hardware.  It has three accelerator slots -- CPU,
 // GPU, NPU -- and each is present when its library loads and its first model
 // compiles with nothing handed back to the CPU.  So a device here is an
-// accelerator that has proved itself on one tiny graph, named as precisely
-// as the runtime lets us: the GPU by the backend reported in its compiled
-// model's tensor buffer requirements (Metal, WebGPU, Vulkan, OpenCL, OpenGL),
-// the NPU by the vendor dispatch library beside the runtime.  Accelerators
+// accelerator that has proved itself on one tiny graph, named for the
+// hardware as far as the runtime says what it is: the NPU by whose dispatch
+// library is beside the runtime, the GPU by the adapter the WebGPU
+// accelerator logs, and otherwise by the plain word for its kind
+// (include/common/hardware_names.h).  The GPU's API is the backend reported
+// in its compiled model's tensor buffer requirements (Metal, WebGPU, Vulkan,
+// OpenCL, OpenGL).  Accelerators
 // first, CPU last, like every other backend.
 
 namespace
@@ -45,16 +49,17 @@ namespace
 // identity is written down before a model compiles.
 struct NpuVendor
 {
-  const char *fileTag;   // in libLiteRtDispatch_<fileTag>
-  const char *vendor;
-  const char *display;
+  const char     *fileTag;   // in libLiteRtDispatch_<fileTag>
+  xpupeak::Vendor vendor;
+
+  const xpupeak::NpuUnit &unit() const { return *xpupeak::npuUnitOf(vendor); }
 };
 const NpuVendor kNpuVendors[] = {
-    {"Qualcomm", "Qualcomm", "Qualcomm Hexagon NPU via LiteRT"},
-    {"MediaTek", "MediaTek", "MediaTek NeuroPilot APU via LiteRT"},
-    {"GoogleTensor", "Google", "Google Tensor TPU via LiteRT"},
-    {"Samsung", "Samsung", "Samsung Exynos AI LiteCore NPU via LiteRT"},
-    {"IntelOpenvino", "Intel", "Intel NPU via LiteRT (OpenVINO)"},
+    {"Qualcomm", xpupeak::Vendor::Qualcomm},
+    {"MediaTek", xpupeak::Vendor::Mediatek},
+    {"GoogleTensor", xpupeak::Vendor::Google},
+    {"Samsung", xpupeak::Vendor::Samsung},
+    {"IntelOpenvino", xpupeak::Vendor::Intel},
 };
 
 // Which vendors' dispatch libraries sit in `dir`, in the table's order.  A
@@ -174,14 +179,15 @@ const NpuVendor *vendorOfThisSoc(std::string *socModel)
   std::string maker;
   for (const char *c = buf; *c; c++)
     maker += (char)std::tolower((unsigned char)*c);
-  struct { const char *needle; const char *vendor; } const kMakers[] = {
-      {"google", "Google"},   {"qti", "Qualcomm"},     {"qualcomm", "Qualcomm"},
-      {"mediatek", "MediaTek"}, {"samsung", "Samsung"}, {"intel", "Intel"},
+  using xpupeak::Vendor;
+  struct { const char *needle; Vendor vendor; } const kMakers[] = {
+      {"google", Vendor::Google},     {"qti", Vendor::Qualcomm},    {"qualcomm", Vendor::Qualcomm},
+      {"mediatek", Vendor::Mediatek}, {"samsung", Vendor::Samsung}, {"intel", Vendor::Intel},
   };
   for (const auto &m : kMakers)
     if (maker.find(m.needle) != std::string::npos)
       for (const auto &v : kNpuVendors)
-        if (std::string(v.vendor) == m.vendor)
+        if (v.vendor == m.vendor)
           return &v;
   return nullptr;
 #else
@@ -227,7 +233,7 @@ void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
   if (std::find(present.begin(), present.end(), pick) == present.end())
   {
     XPUPEAK_VLOG("litert: this SoC is %s's and no %s shim is beside the runtime\n",
-                 pick->vendor, pick->vendor);
+                 pick->unit().maker, pick->unit().maker);
     return;
   }
 
@@ -237,7 +243,7 @@ void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
   std::filesystem::create_directories(dir, ec);
   if (ec)
   {
-    XPUPEAK_VLOG("litert: cannot stage %s's shims in %s: %s\n", pick->vendor,
+    XPUPEAK_VLOG("litert: cannot stage %s's shims in %s: %s\n", pick->unit().maker,
                  dir.string().c_str(), ec.message().c_str());
     return;
   }
@@ -261,11 +267,11 @@ void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
   if (!linked)
     return;
 #if !defined(_WIN32)
-  if (std::string(pick->vendor) == "Qualcomm")
+  if (pick->vendor == xpupeak::Vendor::Qualcomm)
     setenv("ADSP_LIBRARY_PATH", rt.libraryDir.c_str(), /*overwrite=*/0);
 #endif
   XPUPEAK_VLOG("litert: staged %d of %s's shims in %s for this SoC\n", linked,
-               pick->vendor, dir.string().c_str());
+               pick->unit().maker, dir.string().c_str());
   litertSetNpuResolvedDir(dir.string());
 }
 
@@ -360,7 +366,7 @@ bool litertSelectedAdapter(const std::string &log, litert_device_info_t &dev)
     name.pop_back();
   if (name.empty())
     return false;
-  dev.detail = name;
+  dev.displayName = name;
   dev.adapterVendor = field("vendor");
   const std::string type = field("adapterType");
   if (type == "Discrete GPU")
@@ -473,11 +479,11 @@ std::vector<litert_device_info_t> litertUsableDevices(
       std::string socModel;
       litertStageNpuVendor(rt, &socModel);
       g_devNpuDir = litertNpuDir();
-      dev.detail = socModel;
+      dev.socModel = socModel;
       const std::vector<const NpuVendor *> vendors = findNpuVendors(litertNpuDir());
       if (vendors.empty())
       {
-        dev.displayName = "NPU via LiteRT";
+        dev.displayName = xpupeak::kindName(dev.deviceType);
         g_skipped.emplace_back(dev, "no libLiteRtDispatch_<vendor> library in " +
                                         (litertNpuDir().empty() ? std::string("the runtime's directory")
                                                                 : litertNpuDir()) +
@@ -485,8 +491,8 @@ std::vector<litert_device_info_t> litertUsableDevices(
       }
       else
       {
-        dev.vendor = vendors.front()->vendor;
-        dev.displayName = vendors.front()->display;
+        dev.vendor = vendors.front()->unit().maker;
+        dev.displayName = vendors.front()->unit().name;
         std::string reason;
 #if defined(__ANDROID__)
         // With one vendor's shims they are the ones LiteRT will open.
@@ -502,8 +508,8 @@ std::vector<litert_device_info_t> litertUsableDevices(
           if (envLog.find(std::string("libLiteRtDispatch_") + v.fileTag) != std::string::npos ||
               envLog.find(std::string("LiteRtDispatch_") + v.fileTag) != std::string::npos)
           {
-            dev.vendor = v.vendor;
-            dev.displayName = v.display;
+            dev.vendor = v.unit().maker;
+            dev.displayName = v.unit().name;
             break;
           }
         if (ok)
@@ -531,7 +537,7 @@ std::vector<litert_device_info_t> litertUsableDevices(
       dev.accel = LitertAccel::Gpu;
       dev.typeStr = "GPU";
       dev.deviceType = DeviceType::Gpu;
-      dev.displayName = "GPU via LiteRT";
+      dev.displayName = xpupeak::kindName(dev.deviceType);
       std::string reason;
       bool ok = litertPrepareEnvironment(rt, dev.accel, reason);
       if (ok && !rt.abi11 && openClGpuAcceleratorLoaded(rt))
@@ -555,11 +561,7 @@ std::vector<litert_device_info_t> litertUsableDevices(
         // The handle is kept: the accelerator dlopens the same library.
       }
       if (ok && probeAccel(rt, dev, reason))
-      {
-        if (!dev.vendor.empty())
-          dev.displayName += " (" + dev.vendor + ")";
         g_devs.push_back(dev);
-      }
       else
         g_skipped.emplace_back(dev, reason);
     }
@@ -570,7 +572,7 @@ std::vector<litert_device_info_t> litertUsableDevices(
       dev.accel = LitertAccel::Cpu;
       dev.typeStr = "CPU";
       dev.deviceType = DeviceType::Cpu;
-      dev.displayName = "CPU via LiteRT (XNNPACK)";
+      dev.displayName = xpupeak::kindName(dev.deviceType);
       std::string reason;
       if (probeAccel(rt, dev, reason))
         g_devs.push_back(dev);
@@ -703,8 +705,8 @@ static DeviceDescription litertDescribe(const LitertRuntime &rt, const litert_de
     break;
   }
   d.properties.push_back({"C API version", rt.abiVersion});
-  if (!dev.detail.empty())
-    d.properties.push_back({dev.accel == LitertAccel::Npu ? "SoC model" : "Device", dev.detail});
+  if (!dev.socModel.empty())
+    d.properties.push_back({"SoC model", dev.socModel});
   return d;
 }
 

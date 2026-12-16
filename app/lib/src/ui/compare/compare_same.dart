@@ -119,14 +119,14 @@ extension _Same on _CompareScreenState {
         ...c.backendsOnlyBase.map(backendTitle),
         for (final l in c.lanes)
           for (final d in l.devicesOnlyBase)
-            if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
+            if (shown(d)) '${d.device} (${throughText(d)})',
       ],
       for (var i = 1; i < _n; i++)
         [
           ...c.backendsOnlyOf(i).map(backendTitle),
           for (final l in c.lanes)
             for (final d in l.devicesOnlyOf(i))
-              if (shown(d)) '${d.device} (${backendTitle(d.backend)})',
+              if (shown(d)) '${d.device} (${throughText(d)})',
         ],
     ];
     if (only.any((l) => l.isNotEmpty)) {
@@ -140,8 +140,8 @@ extension _Same on _CompareScreenState {
     }
 
     final si = (_sub[be] ?? 0).clamp(0, devices.length - 1);
-    String chipName(ManyDevice d) =>
-        d.occurrence == 0 ? d.name : '${d.name} (${d.occurrence + 1})';
+    final titles =
+        deviceTitles([for (final d in devices) d.device.base.description]);
     if (devices.length > 1) {
       items.add(_Item(
           (ctx) => _ChipRow(
@@ -150,7 +150,7 @@ extension _Same on _CompareScreenState {
                   for (final (i, d) in devices.indexed)
                     CDeviceChip(
                       key: ValueKey('compare-device:$be:$i'),
-                      label: chipName(d.device),
+                      label: titles[i],
                       kind: d.lane.base.kind,
                       count: '${d.device.readings.length}',
                       selected: i == si,
@@ -166,7 +166,7 @@ extension _Same on _CompareScreenState {
     final platform = device.base.platform;
     items.add(_Item(
         (ctx) => CSectionHeader(
-              title: chipName(device),
+              title: titles[si],
               note: [
                 kindLabel(lane.base.kind),
                 if (platform.isNotEmpty && platform != be) platform,
@@ -180,7 +180,7 @@ extension _Same on _CompareScreenState {
             ),
         top: 18));
 
-    final scope = 'S:$be:${device.name}:${device.occurrence}';
+    final scope = 'S:${device.base.key}';
     if (device.readings.isNotEmpty) {
       items.add(_columns('READING', whens, rowsWide: rowsWide, chevron: false));
       // The readings, test by test, in one card: a head per test, then its

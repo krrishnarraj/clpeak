@@ -61,6 +61,12 @@ bool driverInLine(const DeviceResult &d);
 // one GPU).
 std::vector<std::string> deviceLines(const std::vector<const DeviceResult *> &devices);
 
+// What each device of a list is called: its name, followed by its line where
+// another there has the same name -- two providers on one GPU, or on the host
+// CPU, "CPU · ONNX Runtime 1.31.0 · OpenVINO provider" -- and by its index
+// where the lines read alike too.  For a list of one backend's devices.
+std::vector<std::string> deviceTitles(const std::vector<const DeviceResult *> &devices);
+
 // One row of a device in focus: the app's device card, the CLI's run header.
 struct DeviceRow {
     std::string label;        // "Hardware", "API", "Driver"; a property's key
@@ -76,7 +82,8 @@ struct DeviceRow {
 // the processor's units count and facts line where `processor` is given,
 // else the device's own facts (the CLI's run header, before anything is
 // linked).  Name is the device's name where it is not the title above the
-// rows: the processor's name, or with no processor the device's own.
+// rows -- the processor's name, or with no processor the device's own -- and
+// says more than its kind ("CPU").
 std::vector<DeviceRow> deviceRows(const DeviceResult &d, const ProcessorInfo *processor = nullptr,
                                   const PackageInfo *package = nullptr,
                                   std::uint64_t systemMemoryBytes = 0);

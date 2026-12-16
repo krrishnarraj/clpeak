@@ -30,7 +30,7 @@ String _laneHow(Lane l) => l.pairedBy.map(pairedByText).toSet().join(', ');
 
 /// A backend's devices on one run, as a line names them.
 String _devicesText(List<DeviceRun> devices) =>
-    devices.map((d) => d.device).join(' + ');
+    deviceTitles([for (final d in devices) d.description]).join(' + ');
 
 /// What an unpaired processor of [run] has nothing to pair with.
 String _nothingIn(int run, int runs) => run == 0
@@ -430,9 +430,17 @@ extension _Cross on _CompareScreenState {
         }
       }
       // A shared backend's devices no lane sets side by side through it.
-      String alone(String name, CompareRun run, List<DeviceRun> devices) =>
-          '$name alone, through ${backendTitle(be)}: '
-          '${devices.map((d) => '${d.device} (${kindLabel(deviceKind(run, d))})').join(', ')}';
+      String alone(String name, CompareRun run, List<DeviceRun> devices) {
+        final titles = deviceTitles([for (final d in devices) d.description]);
+        // A device named by its kind alone says it already.
+        String kinded(String title, String kind) =>
+            title.toUpperCase() == kind ? title : '$title ($kind)';
+        return '$name alone, through ${backendTitle(be)}: ${[
+          for (final (i, d) in devices.indexed)
+            kinded(titles[i], kindLabel(deviceKind(run, d))),
+        ].join(', ')}';
+      }
+
       final lonely = [
         [for (final d in c.unpairedDevicesBase) if (d.backend == be) d],
         for (var i = 1; i < _n; i++)

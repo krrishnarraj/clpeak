@@ -6,6 +6,7 @@
 
 #include <common/coreml_cache.h>
 #include <common/hardware_link.h>
+#include <common/hardware_names.h>
 #include <common/options.h>
 
 #import <CoreML/CoreML.h>
@@ -62,7 +63,7 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why)
       {
       case CoremlDeviceKind::NeuralEngine:
         dev.coreCount = (int)[(MLNeuralEngineComputeDevice *)d totalCoreCount];
-        dev.displayName = "Apple Neural Engine";
+        dev.displayName = xpupeak::npuUnitOf(xpupeak::Vendor::Apple)->name;
         dev.typeStr = "NPU";
         dev.deviceType = DeviceType::Npu;
         out.push_back(dev);   // accelerators first
@@ -71,17 +72,16 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why)
       {
         id<MTLDevice> mtl = [(MLGPUComputeDevice *)d metalDevice];
         dev.gpuIndex = gpuIndex++;
-        dev.gpuName = mtl && mtl.name ? mtl.name.UTF8String : "GPU";
+        dev.displayName = mtl && mtl.name ? mtl.name.UTF8String : xpupeak::kindName(DeviceType::Gpu);
         dev.gpuRegistryId = mtl ? (uint64_t)mtl.registryID : 0;
         dev.gpuUnifiedMemory = mtl && mtl.hasUnifiedMemory;
-        dev.displayName = "GPU via Core ML (" + dev.gpuName + ")";
         dev.typeStr = "GPU";
         dev.deviceType = DeviceType::Gpu;
         gpus.push_back(dev);
         break;
       }
       case CoremlDeviceKind::Cpu:
-        dev.displayName = "CPU via Core ML";
+        dev.displayName = xpupeak::kindName(DeviceType::Cpu);
         dev.typeStr = "CPU";
         dev.deviceType = DeviceType::Cpu;
         cpus.push_back(dev);

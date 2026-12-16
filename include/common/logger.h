@@ -315,8 +315,9 @@ public:
   /// where the baseline has no such reading.
   std::string baselineNote(const LogEvent &e) const;
 
-  /// The open device's place among this logger's devices of its backend and
-  /// name, from 0: what names it in a baseline beside its name.
+  /// The open device's place among this logger's devices described alike
+  /// (xpupeak::describedAs()), from 0: what names it in a baseline beside
+  /// its description.
   int openDeviceOccurrence() const;
 
   // ── Accumulated results ─────────────────────────────────────────────────

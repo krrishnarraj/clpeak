@@ -917,7 +917,7 @@
     },
     {
       "backend": "LiteRT",
-      "name": "WebGPU (NVIDIA GeForce RTX 5060)",
+      "name": "NVIDIA GeForce RTX 5060",
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",
@@ -953,7 +953,7 @@
     },
     {
       "backend": "ONNX",
-      "name": "NVIDIA CUDA (NVIDIA GeForce RTX 5060)",
+      "name": "GPU",
       "type": "gpu",
       "device_index": 0,
       "processor": "gpu0",

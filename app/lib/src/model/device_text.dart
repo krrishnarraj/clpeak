@@ -276,6 +276,30 @@ List<String> deviceLines(List<DeviceDescription> devices) {
   ];
 }
 
+/// What each device of a list is called: its name, followed by its line
+/// where another there has the same name -- two providers on one GPU, or on
+/// the host CPU, `CPU · ONNX Runtime 1.31.0 · OpenVINO provider` -- and by
+/// its index where the lines read alike too.  For a list of one backend's
+/// devices.
+List<String> deviceTitles(List<DeviceDescription> devices) {
+  var out = [for (final d in devices) d.name];
+  // The name, then with its line, then with its index: each only for the
+  // ones that still read alike.
+  for (final withIndex in const [false, true]) {
+    final seen = <String, int>{};
+    for (final t in out) {
+      seen.update(t, (n) => n + 1, ifAbsent: () => 1);
+    }
+    out = [
+      for (final (i, d) in devices.indexed)
+        seen[out[i]]! > 1
+            ? _joined([d.name, deviceLine(d, withIndex: withIndex)])
+            : out[i],
+    ];
+  }
+  return out;
+}
+
 /// One row of a device in focus: the device card, the CLI's run header.
 class DeviceRow {
   const DeviceRow(this.label, this.value, {this.extra = false});
@@ -294,8 +318,8 @@ class DeviceRow {
 /// Driver (where the line does not hold it), then the extras -- each property, and `Linked by`.  Hardware is
 /// the processor's units count and facts line where [processor] is given,
 /// else the device's own facts.  Name is the device's name where it is not
-/// the title above the rows: the processor's name, or with no processor the
-/// device's own.
+/// the title above the rows -- the processor's name, or with no processor
+/// the device's own -- and says more than its kind (`CPU`).
 List<DeviceRow> deviceRows(DeviceDescription d,
     {ProcessorInfo? processor, PackageInfo? package, int systemMemoryBytes = 0}) {
   final rows = <DeviceRow>[];
@@ -316,7 +340,7 @@ List<DeviceRow> deviceRows(DeviceDescription d,
   row('Hardware', hardware);
   row('Processor', d.processor);
   final title = processor != null ? processor.name : d.name;
-  if (d.name != title) row('Name', d.name);
+  if (d.name != title && d.name != _kindWord(d.type)) row('Name', d.name);
 
   final s = _softwareParts(d);
   row('API', s.api);

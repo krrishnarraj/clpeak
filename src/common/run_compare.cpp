@@ -72,16 +72,6 @@ const TestResult *findTest(const DeviceResult &d, const std::string &key)
     return nullptr;
 }
 
-// _describedAs: what two devices of two runs share when they are described
-// alike -- backend, platform, name, and the software path but its versions
-// and driver.
-std::string describedAs(const DeviceResult &d)
-{
-    const SoftwareInfo &s = d.software;
-    return d.backend + '\0' + d.platform + '\0' + d.name + '\0' + s.implementation + '\0' +
-           s.nativeApi + '\0' + s.provider + '\0' + s.accelerator;
-}
-
 // _pathOf: what a device is a view through, whatever its driver -- its
 // backend and the path an ML runtime chose.
 std::string pathOf(const DeviceResult &d)
@@ -300,6 +290,14 @@ DeviceCompare compareDevices(const CompareRun &runA, const DeviceResult &a,
 
 } // namespace
 
+// _describedAs.
+std::string describedAs(const DeviceResult &d)
+{
+    const SoftwareInfo &s = d.software;
+    return d.backend + '\0' + d.platform + '\0' + d.name + '\0' + s.implementation + '\0' +
+           s.nativeApi + '\0' + s.provider + '\0' + s.accelerator;
+}
+
 const char *toString(PairedBy by)
 {
     switch (by)
@@ -316,11 +314,7 @@ const char *toString(PairedBy by)
 CompareRun::CompareRun(const RunDocument &doc) : document(doc), measures(RunMeasures::of(doc))
 {
     std::map<std::string, int> seen;
-    for (const DeviceResult &d : doc.devices)
-    {
-        const std::string name = d.backend + '\0' + d.name;
-        occurrence_[&d] = seen[name]++;
-    }
+    for (const DeviceResult &d : doc.devices) occurrence_[&d] = seen[describedAs(d)]++;
 }
 
 int CompareRun::occurrenceOf(const DeviceResult &device) const
@@ -658,11 +652,10 @@ RunCompare RunCompare::of(const CompareRun &a, const CompareRun &b, const Headli
 
 namespace {
 
-std::string readingName(const std::string &backend, const std::string &device, int occurrence,
-                        const std::string &testKey, const std::string &metricId)
+std::string readingName(const std::string &described, int occurrence, const std::string &testKey,
+                        const std::string &metricId)
 {
-    return backend + '\0' + device + '\0' + std::to_string(occurrence) + '\0' + testKey + '\0' +
-           metricId;
+    return described + '\0' + std::to_string(occurrence) + '\0' + testKey + '\0' + metricId;
 }
 
 } // namespace
@@ -672,7 +665,8 @@ ReadingBaseline::ReadingBaseline(const RunDocument &doc)
     std::map<std::string, int> seen;
     for (const DeviceResult &d : doc.devices)
     {
-        const int occurrence = seen[d.backend + '\0' + d.name]++;
+        const std::string described = describedAs(d);
+        const int occurrence = seen[described]++;
         for (const TestResult *t : testsInCategoryOrder(d))
             for (const MetricResult &m : t->metrics)
             {
@@ -685,31 +679,30 @@ ReadingBaseline::ReadingBaseline(const RunDocument &doc)
                 r.units.symbol   = t->unitOf(m);
                 r.units.quantity = m.hasUnit ? m.quantity : t->quantity;
                 // The first of a name, as the app's findTest and _metric take it.
-                readings_.emplace(readingName(d.backend, d.name, occurrence, t->key(), m.id), r);
+                readings_.emplace(readingName(described, occurrence, t->key(), m.id), r);
             }
     }
 }
 
-const ReadingBaseline::Reading *ReadingBaseline::find(const std::string &backend,
-                                                      const std::string &device, int occurrence,
+const ReadingBaseline::Reading *ReadingBaseline::find(const DeviceResult &device, int occurrence,
                                                       const std::string &testKey,
                                                       const std::string &metricId) const
 {
-    const auto it = readings_.find(readingName(backend, device, occurrence, testKey, metricId));
+    const auto it = readings_.find(readingName(describedAs(device), occurrence, testKey, metricId));
     return it == readings_.end() ? nullptr : &it->second;
 }
 
-std::string ReadingBaseline::note(const std::string &backend, const std::string &device,
-                                  int occurrence, int deviceIndex, const std::string &testKey,
-                                  int revision, const std::string &metricId, double value,
+std::string ReadingBaseline::note(const DeviceResult &device, int occurrence,
+                                  const std::string &testKey, int revision,
+                                  const std::string &metricId, double value,
                                   Direction direction, const UnitInfo &units) const
 {
-    const Reading *base = find(backend, device, occurrence, testKey, metricId);
+    const Reading *base = find(device, occurrence, testKey, metricId);
     if (!base || !std::isfinite(value)) return "";
 
     // judge(), for a reading and its baseline: one backend, one test, so the
     // tie order comes down to the device index.
-    const Direction d = direction == base->direction || deviceIndex <= base->deviceIndex
+    const Direction d = direction == base->direction || device.deviceIndex <= base->deviceIndex
                             ? direction
                             : base->direction;
     const Verdict v = Verdict::of(value, base->value, d, revision != base->revision);

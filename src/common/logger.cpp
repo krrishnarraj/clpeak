@@ -72,26 +72,25 @@ logger::logger(std::string compareFileName, bool mirrorToRunLog)
 int logger::openDeviceOccurrence() const
 {
     if (curDeviceIdx == kNoIndex || curDeviceIdx >= doc.devices.size()) return 0;
-    const DeviceResult &me = doc.devices[curDeviceIdx];
+    const std::string me = xpupeak::describedAs(doc.devices[curDeviceIdx]);
     int n = 0;
     for (std::size_t i = 0; i < curDeviceIdx; i++)
-        if (doc.devices[i].backend == me.backend && doc.devices[i].name == me.name) n++;
+        if (xpupeak::describedAs(doc.devices[i]) == me) n++;
     return n;
 }
 
 std::string logger::baselineNote(const LogEvent &e) const
 {
     if (!baseline || !baseline->readings || e.kind != LogEvent::Kind::Metric ||
-        e.metric.status != ResultStatus::Ok)
+        e.metric.status != ResultStatus::Ok || curDeviceIdx >= doc.devices.size())
         return "";
     UnitInfo unit;
     unit.symbol   = e.metric.hasUnit ? e.metric.unit : e.unit;
     unit.quantity = e.metric.hasUnit ? e.metric.quantity : e.quantity;
     const Direction direction =
         e.metric.direction == Direction::FromUnit ? e.direction : e.metric.direction;
-    return baseline->readings->note(e.backend, e.device, openDeviceOccurrence(), e.deviceIndex,
-                                    e.testKey(), e.testRevision, e.metric.id, e.metric.value,
-                                    direction, unit);
+    return baseline->readings->note(doc.devices[curDeviceIdx], openDeviceOccurrence(), e.testKey(),
+                                    e.testRevision, e.metric.id, e.metric.value, direction, unit);
 }
 
 logger::~logger()

@@ -320,8 +320,8 @@ struct TestResult {
 
 // One device's identity within a backend+platform, within one run: its
 // name, plus the enumeration index when the backend reports one.  Across two
-// runs a device is named by its name's occurrence instead, which a second
-// card does not shift (include/common/run_compare.h).
+// runs a device is known by how it is described instead, which a second card
+// does not shift (describedAs(), include/common/run_compare.h).
 std::string deviceKey(const std::string &name, int deviceIndex);
 
 

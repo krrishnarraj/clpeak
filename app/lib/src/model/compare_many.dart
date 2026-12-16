@@ -274,7 +274,7 @@ class ManyDevice {
   /// run saw none.
   final List<DeviceCompare?> pairs;
 
-  /// Which of the base's devices of this backend and name it is, from 0.
+  /// Which of the base's devices described alike it is, from 0.
   final int occurrence;
 
   /// The readings two or more runs took, the base's first, in its order.

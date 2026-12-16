@@ -139,7 +139,7 @@ Abbreviated; the values are illustrative.
       ]
     },
     {
-      "backend": "ONNX", "name": "Apple CoreML (Neural Engine)", "type": "npu",
+      "backend": "ONNX", "name": "Apple Neural Engine", "type": "npu",
       "device_index": 0, "processor": "npu0", "link": "soc",
       "software": { "provider": "CoreMLExecutionProvider", "version": "1.31.0" },
       "tests": [
@@ -325,7 +325,7 @@ that nothing links to another gets a processor of its own.
 |---|---|
 | `id` | `pkg0`, `pkg1`, … |
 | `kind` | `soc` (the host CPU and whatever shares its package: an integrated GPU, an on-die NPU), `cpu` (a host CPU with nothing joined), `discrete` (a card). Absent for a package of its own whose processor no API says is integrated or not |
-| `vendor` | a vendor (*Vocabulary*), when known: the host package's from `system.soc`'s first word where it names one, else its CPU's |
+| `vendor` | a vendor (*Vocabulary*), when known: the host package's from `system.soc`'s first word where that is a vendor or one of its brands, else its CPU's |
 | `name` | "Apple M1 Pro", "NVIDIA GeForce RTX 5060": the host package's is `system.soc` where there is one, else its CPU's; another's, its processor's |
 | `ext` | experimental fields |
 
@@ -345,7 +345,7 @@ consumer can merge them differently.
 | `kind` | `cpu`, `gpu`, `npu` or `accelerator` |
 | `package` | its package's `id` |
 | `vendor`, `vendor_name` | the vendor (*Vocabulary*), and the vendor's own string |
-| `name` | its name |
+| `name` | what its devices call it: the first name, in run order, that one's API gave; else an NPU's unit name; else the plain word for its kind (*Device*). The host CPU's is the CPU backend's, or the host's brand |
 | GPU and NPU facts | `vendor_id` and `device_id` (the PCI ids, lower-case hex — a model's ids, not a unit's), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `memory_bytes` |
 | CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
 | `ext` | experimental fields |
@@ -392,7 +392,7 @@ hardware is (*Hardware*); the device says how the backend reaches it: its
 | `processor` | C | the `id` of the processor it is a view of |
 | `link` | C | what linked it there (*Linking*) |
 | `software` | C | the software path its backend reaches it by (below) |
-| `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
+| `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`), or for an NPU whose API gives none, whose runtime reaches only one vendor's, that vendor's name (`Qualcomm`). Absent where the API answers the device's name for it (wgpu-native on a Mali). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
 | `properties` | C / I | the backend's own extras (below), `key` and `value` strings. The shape is contract; the content informational |
 | `tests` | C | the tests |
@@ -413,6 +413,18 @@ twice, and a multi-GPU box has N identical cards; without it their readings
 fold into one block and every test ends up with two of everything.
 `software.driver` is deliberately **not** identity, so a baseline stays
 comparable across a driver update.
+
+**A `name` is the hardware's**, never the runtime's, the provider's or the
+accelerator's: those are `software`. It is what the device's API calls the
+hardware (`Qualcomm(R) Adreno(TM) X1-45 GPU`, as ONNX Runtime's hardware
+device and Windows describe it; `Apple M1 Pro`, the `MTLDevice` Core ML
+names). An NPU its API does not name has its vendor's unit name, one whichever
+runtime reached it: `Apple Neural Engine`, `Qualcomm Hexagon NPU`,
+`MediaTek APU`, `Google Tensor TPU`, `Samsung Exynos NPU`, `Intel NPU`,
+`AMD XDNA NPU`. Any other device its API does not name has the plain word for
+its kind: `GPU`, `CPU`, `NPU`, `Accelerator`. So devices of one backend on
+one processor share a name — every ONNX Runtime provider on one GPU has the
+GPU's — and what tells them apart is `software` and the index.
 
 **`software`**, all C and each key optional, is the path from the backend to
 the hardware, in the order a device line reads it (*Showing a device*):
@@ -845,7 +857,12 @@ mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 
 **Vendors**, with the ids an API's vendor id maps from — PCI ids, and the
 ids Khronos assigns above 0xFFFF to vendors with none — and a CPU's CPUID
-vendor string or ARM MIDR implementer:
+vendor string or ARM MIDR implementer. Where there is no id, a vendor is read
+from the first word of a vendor's string, a CPU's name or `system.soc`: the
+vendor's own (`Intel(R) Core(TM) …`, `NVIDIA Corporation`), or a brand or
+initials only it uses — `Snapdragon` and `QTI` are `qualcomm`, `Dimensity`
+and `Helio` `mediatek`, `Exynos` `samsung`, `Tensor` `google`, `Kirin` and
+`HiSilicon` `huawei`.
 
 | vendor | PCI / Khronos ids | CPU |
 |---|---|---|
@@ -1139,6 +1156,11 @@ the extras. Devices of one backend on one processor whose lines read alike get
 `#<device_index>` as one more part (MoltenVK's twin of one GPU). A list with
 room adds the driver: the CLI listing as its last column.
 
+A list of one backend's devices by name — the app's device chips — gives each
+its `name`, and after it its line where another in the list has that name
+(`GPU · ONNX Runtime 1.31.0 · CUDA provider`), then `#<device_index>` where
+the lines read alike too.
+
 | backend | a device's line | driver |
 |---|---|---|
 | CPU | *(none)* | |
@@ -1161,7 +1183,7 @@ shows these rows, each where known, in this order:
 |---|---|
 | Hardware | the processor's units and facts line; with no processor (the CLI's run header, before anything is linked), the device's own `facts` read the same way, by its `type` |
 | Processor | `processor` |
-| Name | `name`, where the title above the rows is not it: the processor's name, or with no processor the device's own |
+| Name | `name`, where the title above the rows is not it (the processor's name, or with no processor the device's own) and it is more than the plain word for the device's `type` |
 | API, Platform, Implementation, Provider, Accelerator | the parts of its line |
 | Driver | `software.driver`, where the line does not hold it |
 | *More from <backend>*, folded | each of `properties` |

@@ -6,6 +6,7 @@ add_library(peak_common STATIC
     diagnostics.cpp
     dynlib.cpp
     hardware_link.cpp
+    hardware_names.cpp
     host_resources.cpp
     kernel_constants.cpp
     path_scrub.cpp

@@ -100,9 +100,8 @@ class CompareRun {
   /// The class of each dim key the file declares (`dim_keys`).
   Map<String, String> get declaredDims => document.meta?.dimKeys ?? const {};
 
-  /// [device]'s place among this run's devices of its backend and name,
-  /// from 0 in file order: what tells a screen's two devices of one name
-  /// apart (MoltenVK lists one GPU twice).  It names no device across two
+  /// [device]'s place among this run's devices described alike, from 0 in
+  /// file order: what tells twins apart (MoltenVK lists one GPU twice).  It names no device across two
   /// runs, whose order need not agree ([PairCompare.devices]).
   int occurrenceOf(DeviceRun device) => _occurrence[device] ?? 0;
 
@@ -110,10 +109,10 @@ class CompareRun {
     final seen = <String, int>{};
     final out = <DeviceRun, int>{};
     for (final r in doc.runs) {
-      final name = '${r.backend}\u0000${r.device}';
-      final n = seen[name] ?? 0;
+      final described = _describedAs(r);
+      final n = seen[described] ?? 0;
       out[r] = n;
-      seen[name] = n + 1;
+      seen[described] = n + 1;
     }
     return out;
   }
@@ -629,8 +628,7 @@ class DeviceCompare {
   final DeviceRun a;
   final DeviceRun b;
 
-  /// Which of A's devices of this backend and name it is, from 0: what a
-  /// screen numbers two of one name by.
+  /// Which of A's devices described alike it is, from 0.
   final int occurrence;
 
   /// The readings both measured, in A's order.
@@ -667,7 +665,8 @@ List<String> _backendsOf(Iterable<DeviceRun> devices) =>
 
 /// What two devices of two runs share when they are described alike
 /// (docs/format-v4.md, Reading by reading): backend, platform, name, and
-/// the software path but its versions and driver.
+/// the software path but its versions and driver.  Never the name alone:
+/// every ONNX Runtime provider on one GPU has the GPU's.
 String _describedAs(DeviceRun d) => [
       d.backend,
       d.platform,

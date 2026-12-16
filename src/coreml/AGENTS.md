@@ -58,7 +58,8 @@ Each compute device is described once, by `coremlDescribe()` in
 `beginDevice()`).  The Neural Engine is the SoC's NPU (its core count a
 fact), the GPU the `MTLDevice` Core ML names, by its registry ID
 (`coreml_device_info_t::gpuRegistryId`), which links it to the Metal
-backend's view, and the CPU the host.  `software.accelerator` is
+backend's view and whose Metal name it has, and the CPU the host, named
+plainly `CPU`.  `software.accelerator` is
 `neural_engine`, `gpu` or `cpu`; there is no driver, since the OS is Core
 ML's and `system.os` holds its release.  The one property is the newest
 model spec this OS accepts (`coremlSpecVersion()`), which decides which

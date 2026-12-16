@@ -96,7 +96,7 @@
     },
     {
      "backend": "CoreML",
-     "name": "GPU via Core ML (Apple M1 Pro)",
+     "name": "Apple M1 Pro",
      "type": "gpu",
      "device_index": 1,
      "software": {
@@ -105,7 +105,7 @@
     },
     {
      "backend": "CoreML",
-     "name": "CPU via Core ML",
+     "name": "CPU",
      "type": "cpu",
      "device_index": 2,
      "software": {
@@ -119,12 +119,12 @@
    "flag": "litert",
    "available": true,
    "notes": [
-    "NPU via LiteRT: no libLiteRtDispatch_<vendor> library in ~/.cache/uv/archive-v0/NwrV7eNvWCIAF3CxobJpF/ai_edge_litert; --litert-npu-dir names where the vendor runtime is"
+    "skipping NPU: no libLiteRtDispatch_<vendor> library in ~/.cache/uv/archive-v0/NwrV7eNvWCIAF3CxobJpF/ai_edge_litert; --litert-npu-dir names where the vendor runtime is"
    ],
    "devices": [
     {
      "backend": "LiteRT",
-     "name": "GPU via LiteRT (Metal)",
+     "name": "GPU",
      "type": "gpu",
      "device_index": 0,
      "software": {
@@ -139,7 +139,7 @@
     },
     {
      "backend": "LiteRT",
-     "name": "CPU via LiteRT (XNNPACK)",
+     "name": "CPU",
      "type": "cpu",
      "device_index": 1,
      "software": {
@@ -161,7 +161,7 @@
    "devices": [
     {
      "backend": "ONNX",
-     "name": "Apple CoreML (Neural Engine)",
+     "name": "Apple Neural Engine",
      "type": "npu",
      "device_index": 0,
      "software": {
@@ -171,7 +171,7 @@
     },
     {
      "backend": "ONNX",
-     "name": "ONNX Runtime CPU",
+     "name": "CPU",
      "type": "cpu",
      "device_index": 1,
      "software": {

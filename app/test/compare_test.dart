@@ -568,19 +568,20 @@ void main() {
         () {
       // The OptiPlex 7060 under Windows, then Linux: Mesa calls the GPU
       // what Intel's driver does not, WebGPU sits on D3D12 and then Vulkan,
-      // OpenVINO drops a word -- and Linux has llvmpipe besides.
+      // ONNX Runtime names its hardware on Windows alone -- and Linux has
+      // llvmpipe besides.
       const intel = 'Intel(R) UHD Graphics 630';
       const mesa = 'Intel(R) UHD Graphics 630 (CFL GT2)';
+      const core = 'Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz';
       const openvino = {'provider': 'OpenVINOExecutionProvider'};
       final windows = machine([
         view('gpu0', 'Vulkan', intel,
             software: {'implementation': 'Intel Corporation'}),
         view('gpu0', 'OpenCL', intel, platform: 'Intel(R) OpenCL HD Graphics'),
         view('gpu0', 'WebGPU', intel, software: {'native_api': 'd3d12'}),
-        view('gpu0', 'ONNX', 'OpenVINO (Intel Corporation GPU)',
-            software: openvino),
-        view('cpu0', 'ONNX', 'OpenVINO (Intel CPU)', software: openvino),
-        view('cpu0', 'ONNX', 'ONNX Runtime CPU',
+        view('gpu0', 'ONNX', intel, software: openvino),
+        view('cpu0', 'ONNX', core, software: openvino),
+        view('cpu0', 'ONNX', core,
             software: {'provider': 'CPUExecutionProvider'}),
       ]);
       final linux = machine([
@@ -588,26 +589,25 @@ void main() {
             software: {'implementation': 'Intel open-source Mesa driver'}),
         view('cpu0', 'Vulkan', 'llvmpipe (LLVM 21.1.8, 256 bits)',
             software: {'implementation': 'llvmpipe'}),
-        view('cpu0', 'OpenCL', 'Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz',
-            platform: 'Intel(R) OpenCL'),
+        view('cpu0', 'OpenCL', core, platform: 'Intel(R) OpenCL'),
         view('gpu0', 'OpenCL', intel, platform: 'Intel(R) OpenCL Graphics'),
         view('gpu0', 'WebGPU', mesa, software: {'native_api': 'vulkan'}),
-        view('gpu0', 'ONNX', 'OpenVINO (Intel GPU)', software: openvino),
-        view('cpu0', 'ONNX', 'OpenVINO (Intel CPU)', software: openvino),
-        view('cpu0', 'ONNX', 'ONNX Runtime CPU',
+        view('gpu0', 'ONNX', 'GPU', software: openvino),
+        view('cpu0', 'ONNX', 'CPU', software: openvino),
+        view('cpu0', 'ONNX', 'CPU',
             software: {'provider': 'CPUExecutionProvider'}),
       ]);
       final c = _compare(windows, linux);
       expect(devices(c), [
-        'ONNX: OpenVINO (Intel CPU) = OpenVINO (Intel CPU)',
-        'ONNX: ONNX Runtime CPU = ONNX Runtime CPU',
+        'ONNX: $core = CPU',
+        'ONNX: $core = CPU',
         'only B: Vulkan llvmpipe (LLVM 21.1.8, 256 bits)',
-        'only B: OpenCL Intel(R) Core(TM) i5-8500T CPU @ 2.10GHz',
+        'only B: OpenCL $core',
         'Vulkan: $intel = $mesa',
         'OpenCL: $intel / Intel(R) OpenCL HD Graphics = '
             '$intel / Intel(R) OpenCL Graphics',
         'WebGPU: $intel / d3d12 = $mesa / vulkan',
-        'ONNX: OpenVINO (Intel Corporation GPU) = OpenVINO (Intel GPU)',
+        'ONNX: $intel = GPU',
       ]);
       final gpu = _pair(c, 'gpu0');
       expect([for (final d in gpu.devices) d.renamed],
@@ -615,6 +615,14 @@ void main() {
       // Each reading is set beside its own: Vulkan's against Vulkan's.
       expect(gpu.devices.first.readings.single.a.value, 1e11);
       expect(gpu.devices.first.readings.single.b.value, 1e11);
+      // One name, two providers: each meets its own.
+      expect([
+        for (final d in _pair(c, 'cpu0').devices)
+          '${d.a.software.provider} ${d.b.software.provider} #${d.occurrence}'
+      ], [
+        'OpenVINOExecutionProvider OpenVINOExecutionProvider #0',
+        'CPUExecutionProvider CPUExecutionProvider #0',
+      ]);
     });
 
     test('a platform listed ahead of another is no reason to cross them', () {
@@ -665,7 +673,7 @@ void main() {
           machine([
             view('gpu0', 'OpenCL', 'Intel(R) UHD Graphics 630',
                 platform: 'Intel(R) OpenCL HD Graphics'),
-            view('cpu0', 'ONNX', 'OpenVINO (Intel CPU)',
+            view('cpu0', 'ONNX', 'CPU',
                 software: {'provider': 'OpenVINOExecutionProvider'}),
           ]),
           machine([
@@ -673,12 +681,12 @@ void main() {
                 platform: 'rusticl'),
             view('gpu0', 'OpenCL', 'Intel(R) UHD Graphics 630',
                 platform: 'Intel(R) OpenCL Graphics'),
-            view('cpu0', 'ONNX', 'ONNX Runtime CPU',
+            view('cpu0', 'ONNX', 'CPU',
                 software: {'provider': 'CPUExecutionProvider'}),
           ]));
       expect(devices(c), [
-        'only A: ONNX OpenVINO (Intel CPU)',
-        'only B: ONNX ONNX Runtime CPU',
+        'only A: ONNX CPU',
+        'only B: ONNX CPU',
         'only A: OpenCL Intel(R) UHD Graphics 630',
         'only B: OpenCL Mesa Intel(R) UHD Graphics 630 (CFL GT2)',
         'only B: OpenCL Intel(R) UHD Graphics 630',
@@ -702,7 +710,7 @@ void main() {
       expect(d.readings.single.readingId, 'x4');
 
       // One GPU listed twice by one backend, described alike: the two pair
-      // in order, and a screen numbers them by the occurrence of the name.
+      // in order, by their place among those described alike.
       final twice = gpus([rtx], twice: true);
       final p = _compare(twice, twice).pairs.single;
       expect([for (final x in p.devices) '${x.name} #${x.occurrence} ${x.b.index}'],
@@ -983,13 +991,13 @@ void main() {
       // The Neural Engine pairs with nothing, so its ONNX Runtime device has
       // no partner; its Core ML one is of a backend the desktop lacks.
       expect([for (final d in c.unpairedDevicesA) _device(d)],
-          ['ONNX:0 Apple CoreML (Neural Engine)']);
+          ['ONNX:0 Apple Neural Engine']);
       // The Threadripper through Vulkan and OpenCL, which reach no M1 Pro
       // CPU, and the RTX through ONNX Runtime, which reaches no M1 Pro GPU.
       expect([for (final d in c.unpairedDevicesB) _device(d)], [
         'Vulkan:1 llvmpipe (LLVM 19.1.1, 256 bits)',
         'OpenCL:1 pthread-AMD Ryzen Threadripper PRO 3955WX 16-Cores',
-        'ONNX:0 NVIDIA CUDA (NVIDIA GeForce RTX 5060)',
+        'ONNX:0 GPU',
       ]);
       _expectEveryDeviceOnce(c);
 
@@ -1000,22 +1008,22 @@ void main() {
       final r = c.withPair(npu, c.b.measures.forProcessor('gpu0')!);
       final onnx = _through(r.pairOf(npu)!, 'ONNX');
       expect([for (final d in [...onnx.devicesA, ...onnx.devicesB]) _device(d)], [
-        'ONNX:0 Apple CoreML (Neural Engine)',
-        'ONNX:0 NVIDIA CUDA (NVIDIA GeForce RTX 5060)',
+        'ONNX:0 Apple Neural Engine',
+        'ONNX:0 GPU',
       ]);
       expect([for (final x in onnx.both) x.key.id],
           ['gemm|flops|dtype=fp16', 'gemm|ops|dtype=int8']);
       expect([for (final d in r.unpairedDevicesA) _device(d)], [
         'Vulkan:0 Apple M1 Pro',
         'OpenCL:0 Apple M1 Pro',
-        'LiteRT:0 GPU (Metal)',
+        'LiteRT:0 GPU',
       ]);
       expect([for (final d in r.unpairedDevicesB) _device(d)], [
         'Vulkan:0 NVIDIA GeForce RTX 5060',
         'Vulkan:1 llvmpipe (LLVM 19.1.1, 256 bits)',
         'OpenCL:0 NVIDIA GeForce RTX 5060',
         'OpenCL:1 pthread-AMD Ryzen Threadripper PRO 3955WX 16-Cores',
-        'LiteRT:0 WebGPU (NVIDIA GeForce RTX 5060)',
+        'LiteRT:0 NVIDIA GeForce RTX 5060',
       ]);
       _expectEveryDeviceOnce(r);
     });

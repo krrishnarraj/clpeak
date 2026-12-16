@@ -589,6 +589,9 @@ class _DeviceChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A name is not unique: two providers of ONNX Runtime can be on one
+    // processor, and MoltenVK shows one GPU twice.
+    final titles = deviceTitles([for (final r in runs) r.description]);
     return Semantics(
       container: true,
       label: 'Device',
@@ -598,11 +601,7 @@ class _DeviceChips extends StatelessWidget {
         children: [
           for (var i = 0; i < runs.length; i++)
             CDeviceChip(
-              // A name is not unique -- MoltenVK shows one GPU twice -- so
-              // the backend's index tells such twins apart.
-              label: runs.where((r) => r.device == runs[i].device).length > 1
-                  ? '${runs[i].device} #${runs[i].index}'
-                  : runs[i].device,
+              label: titles[i],
               kind: kinds[i].isEmpty ? null : kinds[i],
               selected: runs[i].key == selectedKey,
               onTap: () => onSelected(runs[i].key),

@@ -257,6 +257,23 @@ std::vector<std::string> deviceLines(const std::vector<const DeviceResult *> &de
     return out;
 }
 
+std::vector<std::string> deviceTitles(const std::vector<const DeviceResult *> &devices)
+{
+    std::vector<std::string> out;
+    for (const DeviceResult *d : devices) out.push_back(d->name);
+    // The name, then with its line, then with its index: each only for the
+    // ones that still read alike.
+    for (const bool withIndex : {false, true})
+    {
+        std::map<std::string, int> seen;
+        for (const std::string &t : out) seen[t]++;
+        for (size_t i = 0; i < devices.size(); i++)
+            if (seen[out[i]] > 1)
+                out[i] = joined({devices[i]->name, deviceLine(*devices[i], withIndex)});
+    }
+    return out;
+}
+
 std::vector<DeviceRow> deviceRows(const DeviceResult &d, const ProcessorInfo *processor,
                                   const PackageInfo *package, std::uint64_t systemMemoryBytes)
 {
@@ -278,7 +295,7 @@ std::vector<DeviceRow> deviceRows(const DeviceResult &d, const ProcessorInfo *pr
     row("Hardware", hardware);
     row("Processor", d.processor);
     const std::string title = processor ? processor->name : d.name;
-    if (d.name != title) row("Name", d.name);
+    if (d.name != title && d.name != kindWord(deviceTypeString(d.type))) row("Name", d.name);
 
     const SoftwareParts s = softwareParts(d);
     row("API", s.api);

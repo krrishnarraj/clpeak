@@ -39,7 +39,7 @@ measured, sit in comments beside the code.
 | File | Purpose |
 |------|---------|
 | `litert_peak.h` | The backend's declarations: `LitertPeak`, `LitertAccel`, `LitertForm`, `litert_device_info_t`, `litertUsableDevices()`, the runtime status. The public entry header, `include/litert/litert_backend.h`, declares `litertBackend()` and the setters the app calls -- `litertSetLibraryOverride()`, `litertSetNpuDirOverride()`, `litertSetNpuStageDir()` |
-| `litert_peak.cpp` | `LitertPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `litertUsableDevices()` probes each accelerator with one tiny model; `kNpuVendors` (dispatch-library name → display name) and `litertStageNpuVendor()`; `litertDescribe()`, each device's description; `litertBackend()`, the registry's entry |
+| `litert_peak.cpp` | `LitertPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `litertUsableDevices()` probes each accelerator with one tiny model; `kNpuVendors` (dispatch-library name → vendor) and `litertStageNpuVendor()`; `litertDescribe()`, each device's description; `litertBackend()`, the registry's entry |
 | `litert_runtime.{h,cpp}` | `litertRuntime()` — dlopens libLiteRt and resolves every entry point by name into `LitertApi` (one X-macro, required and optional lists), and reads the library's own ABI from what it exports (`abiVersion`, `abi11`); `litertSetLibraryOverride()` / `litertPendingLibrary()`, `litertSetNpuDirOverride()`, `litertLoadDiagnostic()` |
 | `litert_session.{h,cpp}` | `LitertSession`: one environment per accelerator, the options payloads, model load + compile, tensor buffers, `run()` / `sync()` / `timeRuns()`, the sink logger and console capture, the profiler; `litertResetEnvironment()`, `litertCreateFloorUs()`, `litertProfilesNameKernels()` |
 | `tflite_model.{h,cpp}` | A minimal back-to-front FlatBuffer builder and `TfliteModel`, which serializes tensors, buffers, operators and their options tables to the `.tflite` wire format |
@@ -64,8 +64,10 @@ accelerator is for: the NPU is the SoC's (its dispatch library's vendor in
 platform's default GPU, and the CPU the host.  The WebGPU accelerator logs
 the adapter it selected as its first model compiles, and the probe reads it
 (`litertSelectedAdapter()`, from the session's `creationLog()`): its name is
-the `Device` property, its vendor `facts.vendor_name` -- which links it to
-that vendor's one GPU -- and its type `facts.integrated`.  `software.accelerator` is
+the device's, its vendor `facts.vendor_name` -- which links it to
+that vendor's one GPU -- and its type `facts.integrated`.  The NPU has its
+vendor's unit name and every other device the kind's plain word
+(include/common/hardware_names.h).  `software.accelerator` is
 `npu`, `gpu` or `cpu`; the GPU's `native_api` is the API of the GPU memory
 its probe's compiled model asks for (`LitertSession::gpuBackend()`), OpenGL
 ES where the OpenCL accelerator says it fell back to it, and where neither
@@ -73,7 +75,7 @@ names one, the accelerator library that loaded
 (`gpuBackendFromLoadedLibrary()`) -- the WebGPU fences key on that name.
 Absent when nothing names it.  No driver and no version:
 LiteRT reports none.  The properties are `C API version` (the ABI, below)
-and the device detail, an NPU's `SoC model` where Android gives one.
+and an NPU's `SoC model` where Android gives one.
 
 ## The runtime is dlopen'd, never linked
 

@@ -328,8 +328,8 @@ static std::string helpText()
   helpLine(s, "--skip-crashed", "with --resume, for a run that crashed: record the test\n"
                                 "it died in instead of running it again");
   helpLine(s, "--compare file", "compare this run with a saved one: beside each row, its\n"
-                                "reading there on the same device (backend, name, and\n"
-                                "which of that name); then the processors paired by kind\n"
+                                "reading there on the same device (backend, name and\n"
+                                "software path); then the processors paired by kind\n"
                                 "and model, their headlines and, for two different parts,\n"
                                 "every measure both have.  Two revisions of one test say\n"
                                 "\"method changed\"");

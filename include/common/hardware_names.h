@@ -1,0 +1,46 @@
+#ifndef XPUPEAK_HARDWARE_NAMES_H
+#define XPUPEAK_HARDWARE_NAMES_H
+
+#include <string>
+
+#include <common/benchmark_enums.h>   // DeviceType
+#include <common/vocabulary.h>        // Vendor
+
+// ── What hardware is called ────────────────────────────────────────────────
+//
+// A device's name says what the hardware is and never how it was reached
+// (docs/format-v4.md, Device): the runtime, its provider and its accelerator
+// are `software`.  It is what the device's API calls it; where the API names
+// nothing -- most ML runtimes say only which accelerator they picked -- an
+// NPU's is its vendor's name for the unit, from the one table here, so an NPU
+// is called the same through ONNX Runtime, LiteRT and Core ML, and any other
+// device's is the plain word for its kind.
+
+namespace xpupeak {
+
+// One vendor's NPU: the vendor's own spelling, for `facts.vendor_name` where
+// the API gives none, and what its unit is called.
+struct NpuUnit {
+    Vendor      vendor;
+    const char *maker;   // "Qualcomm"
+    const char *name;    // "Qualcomm Hexagon NPU"
+};
+
+// nullptr for a vendor with no NPU in the table.
+const NpuUnit *npuUnitOf(Vendor vendor);
+
+// "GPU", "CPU", "NPU"; "Accelerator" for anything else.
+const char *kindName(DeviceType type);
+
+// How much a device's name says of its hardware, from the name alone -- so a
+// file re-links as the run did, and no field of its own has to carry it.
+enum class NameWorth {
+    Kind,   // empty, or the plain word for its kind: names nothing
+    Unit,   // an NPU's from the table above: its vendor's unit, not which one
+    Api,    // what an API calls the hardware
+};
+NameWorth nameWorth(const std::string &name);
+
+} // namespace xpupeak
+
+#endif  // XPUPEAK_HARDWARE_NAMES_H

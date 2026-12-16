@@ -40,6 +40,12 @@ enum class PairedBy {
 };
 const char *toString(PairedBy by);
 
+// What two devices of two runs share when they are described alike
+// (docs/format-v4.md, Reading by reading), as one string: backend, platform,
+// name, and the software path but its versions and driver.  Never the name
+// alone: every ONNX Runtime provider on one GPU has the GPU's.
+std::string describedAs(const DeviceResult &d);
+
 // One side of a compare: a run's document and what the measure engine made
 // of it.
 struct CompareRun {
@@ -50,10 +56,10 @@ struct CompareRun {
     const RunDocument &document;
     RunMeasures        measures;
 
-    // `device`'s place among this run's devices of its backend and name,
-    // from 0 in file order: what tells two devices of one name apart in a
-    // report (MoltenVK lists one GPU twice).  It names no device across two
-    // runs, whose order need not agree (PairCompare::devices).
+    // `device`'s place among this run's devices described alike, from 0 in
+    // file order: what tells twins apart in a report (MoltenVK lists one
+    // GPU twice).  It names no device across two runs, whose order need not
+    // agree (PairCompare::devices).
     int occurrenceOf(const DeviceResult &device) const;
 
 private:
@@ -157,7 +163,7 @@ struct ReadingCompare {
 struct DeviceCompare {
     const DeviceResult *a = nullptr;
     const DeviceResult *b = nullptr;
-    int occurrence = 0;                        // A's of its backend and name
+    int occurrence = 0;                        // A's among its run's described alike
     bool renamed() const { return a->name != b->name; }
     std::vector<ReadingCompare> readings;      // A's order
     std::vector<CompareValue> onlyA, onlyB;
@@ -233,8 +239,9 @@ struct RunCompare {
 // ── The baseline a run's rows meet ─────────────────────────────────────────
 //
 // --compare's per-row note, reading by reading: every measured reading of
-// the saved run by its device's backend, name and occurrence, its test key
-// and its id, with what judge() needs of it.
+// the saved run by how its device is described (describedAs()) and its place
+// among those described alike, its test key and its id, with what judge()
+// needs of it.
 class ReadingBaseline {
 public:
     struct Reading {
@@ -247,17 +254,16 @@ public:
 
     explicit ReadingBaseline(const RunDocument &doc);
 
-    const Reading *find(const std::string &backend, const std::string &device, int occurrence,
-                        const std::string &testKey, const std::string &metricId) const;
+    const Reading *find(const DeviceResult &device, int occurrence, const std::string &testKey,
+                        const std::string &metricId) const;
 
     // A reading of this run against the baseline's of the same device, test
     // and id: "  (was 4.48 TFLOPS, +3.1% better)", "  (was 4.48 TFLOPS,
     // method changed)"; "" where the baseline has none.  `value` is this
     // run's, printed as `units` scales it.
-    std::string note(const std::string &backend, const std::string &device, int occurrence,
-                     int deviceIndex, const std::string &testKey, int revision,
-                     const std::string &metricId, double value, Direction direction,
-                     const UnitInfo &units) const;
+    std::string note(const DeviceResult &device, int occurrence, const std::string &testKey,
+                     int revision, const std::string &metricId, double value,
+                     Direction direction, const UnitInfo &units) const;
 
 private:
     std::map<std::string, Reading> readings_;

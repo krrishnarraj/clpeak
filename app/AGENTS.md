@@ -132,10 +132,11 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   (`lib/src/services/benchmark_service.dart`)
 - A phone run's power state in `conditions`? → `HostFacts` (`lib/src/services/host_facts.dart`)
 - The device catalog and its processors? → `BackendCatalog` (`lib/src/model/catalog.dart`)
-- Showing a processor or a device? → `processorLabel`, `processorLine`, `deviceLines`, `deviceRows`
+- Showing a processor or a device? → `processorLabel`, `processorLine`, `deviceLines`, `deviceTitles`, `deviceRows`
   (`lib/src/model/device_text.dart`); cards: `groupDevices` (`ui/dashboard/processor_groups.dart`)
 - A backend's or a headline's name on screen? → `backendTitle` (`device_text.dart`),
-  `headlineLabel` (`lib/src/ui/common/format.dart`)
+  `headlineLabel` (`lib/src/ui/common/format.dart`); what a device was reached through,
+  beside its name → `throughText` (there too)
 - Argv? → `RunConfig.toArgs` (`lib/src/model/run_config.dart`); `--verbose` is
   `SettingsService.verbose`, passed to `BenchmarkService.start`
 - The run document? → `RunDocument` (`lib/src/model/run_document.dart`), with

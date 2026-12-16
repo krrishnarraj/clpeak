@@ -330,6 +330,10 @@ bool vendorFromPciId(std::uint32_t id, Vendor &out);
 // implementer byte (0x61 is Apple).
 bool vendorFromCpuid(const std::string &vendorString, Vendor &out);
 bool vendorFromMidrImplementer(unsigned implementer, Vendor &out);
+// The vendor a name's first word says: the vendor's own ("NVIDIA
+// Corporation", "Intel(R) UHD Graphics", "QUALCOMM"), or a brand or initials
+// only it uses ("Snapdragon(R) X", "Exynos 2400", "QTI SM8650").
+bool vendorFromName(const std::string &name, Vendor &out);
 
 // ── System ─────────────────────────────────────────────────────────────────
 

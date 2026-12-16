@@ -10,6 +10,7 @@
 
 #include <common/coreml_cache.h>
 #include <common/hardware_link.h>
+#include <common/hardware_names.h>
 #include <common/json_writer.h>
 #include <common/options.h>
 
@@ -22,10 +23,12 @@
 // ---------------------------------------------------------------------------
 // Execution-provider table
 // ---------------------------------------------------------------------------
-// Maps ORT registration names to how XpuPeak presents them.  Providers not in
-// this table are still listed (name passed through) so a new EP shows up
-// rather than being silently hidden; it just carries Unknown type until the
-// table learns it.  The Azure EP is the one deliberate exclusion: it proxies
+// Maps ORT registration names to what XpuPeak's notes and log lines call the
+// provider, and to the kind of device it runs on.  Never a device's name:
+// that says what the hardware is (onnxHardwareName).  Providers not in this
+// table are still listed (registration name passed through) so a new EP shows
+// up rather than being silently hidden; it just carries Unknown type until
+// the table learns it.  The Azure EP is the one deliberate exclusion: it proxies
 // inference to a remote service, and XpuPeak measures local silicon only.
 
 struct EpTableEntry
@@ -436,6 +439,54 @@ static std::string metadataPciInfo(const std::string &v)
                              (unsigned)part[3]);
 }
 
+// The vendor whose NPU a provider drives, for a runtime that pairs no
+// hardware device with it: these reach one vendor's and no other.
+static bool onnxNpuVendor(const std::string &providerKey, xpupeak::Vendor &out)
+{
+  using xpupeak::Vendor;
+  static const struct { const char *key; Vendor vendor; } kVendors[] = {
+      {"CoreMLExecutionProvider", Vendor::Apple},
+      {"OpenVINOExecutionProvider", Vendor::Intel},
+      {"QNNExecutionProvider", Vendor::Qualcomm},
+      {"VitisAIExecutionProvider", Vendor::Amd},
+  };
+  for (const auto &v : kVendors)
+    if (providerKey == v.key)
+    {
+      out = v.vendor;
+      return true;
+    }
+  return false;
+}
+
+// What the hardware under a provider's device is called: ONNX Runtime's own
+// name for it (its hardware device's "Description", which it has on Windows)
+// or OpenVINO's ("FULL_DEVICE_NAME", which ends in the kind: "Intel(R) UHD
+// Graphics 630 (iGPU)"); else an NPU's unit name, by its vendor, and the
+// plain word for any other kind.
+static std::string onnxHardwareName(const onnx_ep_info_t &ep, const HardwareFacts &facts)
+{
+  for (const char *key : {"Description", "FULL_DEVICE_NAME"})
+    for (const auto *kvs : {&ep.hardware, &ep.hwMetadata})
+      for (const auto &kv : *kvs)
+      {
+        if (kv.first != key)
+          continue;
+        std::string name = kv.second;
+        for (const std::string suffix : {" (iGPU)", " (dGPU)"})
+          if (name.size() > suffix.size() &&
+              name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+            name.erase(name.size() - suffix.size());
+        if (xpupeak::nameWorth(name) != xpupeak::NameWorth::Kind)
+          return name;
+      }
+  xpupeak::Vendor vendor;
+  if (ep.deviceType == DeviceType::Npu && xpupeak::vendorOf(facts, vendor))
+    if (const xpupeak::NpuUnit *unit = xpupeak::npuUnitOf(vendor))
+      return unit->name;
+  return xpupeak::kindName(ep.deviceType);
+}
+
 // A provider's device as the listing and a run both describe it
 // (include/common/AGENTS.md § What a backend describes at beginDevice()).
 //
@@ -450,12 +501,11 @@ static std::string metadataPciInfo(const std::string &v)
 // version as its driver -- a built-in one has none beyond the runtime's.
 //
 // Its properties are a plugin device's metadata, the only inventory an NPU
-// offers (a SoC model, a device name), less what a typed field holds and the
+// offers (a SoC model), less what a typed field holds and the
 // bus trivia, paths and identifiers a provider also reports.
 static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t &ep, int index)
 {
   DeviceDescription d;
-  d.name  = ep.displayName;
   d.index = index;
   d.type  = ep.deviceType;
 
@@ -481,6 +531,11 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
   facts.deviceId   = xpupeak::pciIdText(ep.hwDeviceId);
   facts.vendorName = ep.hwVendor;
   facts.memoryBytes = ep.deviceMemoryBytes;
+  xpupeak::Vendor vendor;
+  if (ep.deviceType == DeviceType::Npu && !xpupeak::vendorOf(facts, vendor) &&
+      onnxNpuVendor(ep.providerKey, vendor))
+    facts.vendorName = xpupeak::npuUnitOf(vendor)->maker;
+  d.name = onnxHardwareName(ep, facts);
 
   // A plugin device's metadata and its provider's (`hardware`), and the
   // device the environment pairs with a built-in one (`hwMetadata`).
@@ -512,11 +567,11 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
 
   if (ep.epDevicePtr)
   {
-    // What is hidden: the keys read above into identity and facts, the
+    // What is hidden: the keys read above into identity, facts and name, the
     // provider's own version (the driver) and path, and the bus and batch
     // trivia that explain no number here.
     static const char *const kHidden[] = {
-        "Device", "card_idx", "Discrete", "pci_bus_id",
+        "Device", "Description", "card_idx", "Discrete", "pci_bus_id",
         "cuda_compute_capability", "cuda_device_id", "version",
         "library_path", "LUID", "DxgiAdapterNumber",
         "DxgiHighPerformanceIndex", "DxgiVideoMemory", "ov_device",

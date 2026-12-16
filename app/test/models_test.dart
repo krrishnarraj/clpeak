@@ -1,5 +1,7 @@
 import 'package:xpupeak/src/ffi/xpupeak_events.dart';
 import 'package:xpupeak/src/model/catalog.dart';
+import 'package:xpupeak/src/model/device_info.dart';
+import 'package:xpupeak/src/model/device_text.dart';
 import 'package:xpupeak/src/model/result_model.dart';
 import 'package:xpupeak/src/model/run_config.dart';
 import 'package:xpupeak/src/model/run_document.dart';
@@ -131,7 +133,7 @@ void main() {
               },
               {
                 'backend': 'Core ML',
-                'name': 'CPU via Core ML',
+                'name': 'CPU',
                 'type': 'cpu',
                 'device_index': 1,
               },
@@ -727,6 +729,38 @@ void main() {
       // Clearing the name falls back to the timestamp id.
       expect(named.withName('').displayTitle, '20260712_094501');
     });
+  });
+
+  test('devices of one name are told apart by their line, then their index',
+      () {
+    DeviceDescription onnx(int index, String name, String provider) =>
+        DeviceDescription.fromJson({
+          'backend': 'ONNX',
+          'name': name,
+          'type': 'gpu',
+          'device_index': index,
+          'software': {'provider': provider, 'version': '1.32.0'},
+        });
+    const adreno = 'Qualcomm(R) Adreno(TM) X1-45 GPU';
+    expect(
+        deviceTitles([
+          onnx(0, 'Qualcomm Hexagon NPU', 'QNNExecutionProvider'),
+          onnx(1, adreno, 'QNNExecutionProvider'),
+          onnx(2, adreno, 'DmlExecutionProvider'),
+          onnx(3, adreno, 'DmlExecutionProvider'),
+        ]),
+        [
+          'Qualcomm Hexagon NPU',
+          '$adreno · ONNX Runtime 1.32.0 · QNN provider',
+          '$adreno · ONNX Runtime 1.32.0 · Dml provider · #2',
+          '$adreno · ONNX Runtime 1.32.0 · Dml provider · #3',
+        ]);
+    // A name that is only the kind's word is no Name row of its own.
+    final rows = deviceRows(onnx(0, 'GPU', 'CUDAExecutionProvider'),
+        processor: const ProcessorInfo(
+            id: 'gpu0', kind: 'gpu', name: 'NVIDIA GeForce RTX 5060'));
+    expect([for (final r in rows) r.label],
+        ['Implementation', 'Provider']);
   });
 
   group('formatValue', () {

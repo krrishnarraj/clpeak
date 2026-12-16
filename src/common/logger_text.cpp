@@ -535,14 +535,30 @@ ProcessorText processorText(const xpupeak::ProcessorMeasures &g, const RunDocume
     return {xpupeak::processorLabel(own), xpupeak::processorLine(own)};
 }
 
-// A device by its backend, and by its backend's name for it where that
-// backend reached the processor more than once, as the app labels it.
-std::string deviceLabel(const DeviceResult &d, const std::vector<const DeviceResult *> &all)
+// How a report reached a processor: each of its devices by its backend, and
+// by its line too (device_text.h) where that backend reached it more than
+// once.
+std::vector<std::string> deviceLabels(const std::vector<const DeviceResult *> &devices)
 {
-    const auto same = std::count_if(all.begin(), all.end(), [&](const DeviceResult *r) {
-        return r->backend == d.backend;
-    });
-    return same > 1 ? d.backend + " " + d.name + " #" + std::to_string(d.deviceIndex) : d.backend;
+    const std::vector<std::string> lines = xpupeak::deviceLines(devices);
+    std::vector<std::string> out;
+    for (size_t i = 0; i < devices.size(); i++)
+    {
+        const auto same = std::count_if(devices.begin(), devices.end(), [&](const DeviceResult *r) {
+            return r->backend == devices[i]->backend;
+        });
+        out.push_back(same > 1 && !lines[i].empty() ? devices[i]->backend + " (" + lines[i] + ")"
+                                                    : devices[i]->backend);
+    }
+    return out;
+}
+
+// A device one run alone saw: its backend, its name and its line, since
+// several of a backend's can have one name.
+std::string deviceInFull(const DeviceResult &d)
+{
+    const std::string line = xpupeak::deviceLine(d);
+    return d.backend + " " + d.name + (line.empty() ? "" : " (" + line + ")");
 }
 
 // A headline's reading in a person's words: its data type and qualifiers,
@@ -720,11 +736,7 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
         if (!any)
             out << under << "No headline applies to this kind of device.\n";
         if (!g.devices.empty())
-        {
-            std::vector<std::string> through;
-            for (const DeviceResult *d : g.devices) through.push_back(deviceLabel(*d, g.devices));
-            out << under << "measured through " << joinedWith(through, ", ") << "\n";
-        }
+            out << under << "measured through " << joinedWith(deviceLabels(g.devices), ", ") << "\n";
     }
     out << "\n";
 }
@@ -847,9 +859,9 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
                     out << "   " << d.a->backend << " " << d.a->name << " is the baseline's "
                         << d.b->name << ".\n";
             for (const DeviceResult *d : p.devicesOnlyA)
-                out << "   Only this run saw " << d->backend << " " << d->name << ".\n";
+                out << "   Only this run saw " << deviceInFull(*d) << ".\n";
             for (const DeviceResult *d : p.devicesOnlyB)
-                out << "   Only the baseline saw " << d->backend << " " << d->name << ".\n";
+                out << "   Only the baseline saw " << deviceInFull(*d) << ".\n";
             if (verbose && !p.both.empty())
             {
                 out << "   Measured on both, by measure (" << p.both.size() << "):\n";
@@ -864,13 +876,13 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
                 out << "   One model, but no device both runs saw on it: by measure.\n";
             else
             {
-                // Rows above that met a baseline device of the same name
+                // Rows above that met a baseline device described alike
                 // compared two parts that share it (an M1 Pro of 8+2 cores
                 // and one of 6+2): these are the comparable figures.
                 bool named = false;
                 for (const DeviceResult *d : p.a->devices)
                     for (const DeviceResult *e : p.b->devices)
-                        if (d->backend == e->backend && d->name == e->name &&
+                        if (xpupeak::describedAs(*d) == xpupeak::describedAs(*e) &&
                             a.occurrenceOf(*d) == b.occurrenceOf(*e))
                             named = true;
                 if (named)

@@ -40,7 +40,7 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | File | Purpose |
 |------|---------|
 | `onnx_peak.h` | The backend's declarations: `OnnxPeak`, `onnx_ep_info_t`, the ladder constants (`kOnnxPlateauGain`, `kOnnxMaxCreateUs`, …), the runtime and plugin-library status. The public entry header, `include/onnx/onnx_backend.h`, declares `onnxBackend()` and the setters the app calls -- `onnxSetLibraryOverride()`, `onnxSetEpLibraries()` with `OnnxEpLibrary`, `onnxSetWinml()` |
-| `onnx_peak.cpp` | `OnnxPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `kEpTable` -- the EP → display-name/type map -- and `onnxAvailableEps()`; `onnxDescribe()`, each device's description; `onnxBackend()`, the registry's entry |
+| `onnx_peak.cpp` | `OnnxPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `kEpTable` -- the EP → log-label/type map -- and `onnxAvailableEps()`; `onnxDescribe()`, each device's description; `onnxBackend()`, the registry's entry |
 | `onnx_runtime.{h,cpp}` | `ortRuntime()` -- dlopens the runtime and resolves the `OrtApi` table; the runtime setup, fixed for the process by the first runtime that loads: `onnxSetLibraryOverride()` (`--onnx-lib` / the FFI setter, kept in an `xpupeak::RuntimeLibrary`), `onnxSetWinml()`, `onnxPendingSetup()` (a choice waiting for the next start); `onnxLoadDiagnostic()`; the Windows search (the runtime beside the Windows ML catalog, then the system's by absolute path); `XPUPEAK_ONNX_STATIC` swaps the dlopen for a direct `OrtGetApiBase()` call on iOS |
 | `onnx_session.{h,cpp}` | `onnxEnv()`, `onnxCreateSession()` (its flags are documented in the header), `onnxStatusText()`; per-EP options (`appendProvider()`, `genericEpOptions()`), the CPU-fallback guard and the placement guard; `onnxDeviceLost()` / `onnxFailureStatus()`; `onnxProviderFenceReason()`; `onnxNonFiniteReason()`; `onnxHeldBytes()` and `onnxDeviceMemoryShortfall()`; `onnxCollectExecutedOps()` and the fusion judgement (`onnxOpsRanQuantizedMatMul()`); `onnxDtypeUnsupportedReason()` |
 | `onnx_threads.{h,cpp}` | `OnnxCallerPin` -- on a CPU provider, the thread that calls `Run()` pinned to the CPUs ONNX Runtime's intra-op pool leaves free |
@@ -81,10 +81,17 @@ own when several are paired:
   `onnxAvailableEps()`): each session passes `device_id` = the hardware
   device's `DxgiAdapterNumber` (`onnx_ep_info_t::dxgiAdapter`), which is what
   ONNX Runtime's own DirectML factory does with that device.  The second is
-  "DirectML #2", its `epDevice` "GPU#2" keying the probe memos.
+  "DirectML #2" in the log, its `epDevice` "GPU#2" keying the probe memos.
 - **WebGPU takes Dawn's high-performance adapter** whatever device it is
   created for, and only one per process, so it stays one device, attached to
   the one discrete GPU where exactly one is, and to none otherwise.
+
+**What it is called** (`onnxHardwareName()`): the hardware device's
+`Description`, which ONNX Runtime has on Windows, or OpenVINO's
+`FULL_DEVICE_NAME`; else the NPU's unit name or the kind's plain word
+(include/common/hardware_names.h).  An NPU with no hardware device has its
+provider's vendor (`onnxNpuVendor()`).  `onnx_ep_info_t::displayName` is the
+provider, for notes and log lines alone.
 
 **How it is reached** (`software`): `provider` and ONNX Runtime's `version`
 -- the runtime is part of what is measured, since one provider's rows move
@@ -159,7 +166,7 @@ holds what differs from a built-in provider:
   `OrtEpDevice` is one `onnx_ep_info_t` with `epDevicePtr` set and `epDevice`
   a label ("NPU", "GPU#2") that keys the probe memos with the library
   (`epIdentity()`): a plugin can serve the device a built-in provider of the
-  same name does, as a different build.  The display name is `kEpTable`'s
+  same name does, as a different build.  The log label is `kEpTable`'s
   only when the device is the one the table means.
 - **The append is the V2 one** (`onnxAppendPluginDevice()`), with the same
   options as a built-in provider (`genericEpOptions()`).  A plugin XpuPeak
