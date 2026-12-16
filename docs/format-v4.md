@@ -350,6 +350,18 @@ consumer can merge them differently.
 | CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
 | `ext` | experimental fields |
 
+**A processor's name** is chosen among its devices': the names an API gave,
+else an NPU's unit name, else the plain word for its kind (*Device*). Of
+those, the one most devices give, and on a tie the first in run order. A
+Mesa driver appends the codename it knows the chip by — `Intel(R) UHD
+Graphics 630 (CFL GT2)`, `AMD Radeon RX 7900 XTX (RADV NAVI31)`, `NVIDIA
+GeForce RTX 4090 (NVK AD102)` — and no other driver of the part does, so
+that last parenthesis is dropped first, for a device whose `software` says it
+runs on one of them (Intel's, `radv`, `NVK`, `Honeykrisp`), Vulkan's or a
+WebGPU adapter over it, and for any other device there with the same name. One
+GPU then has one name on every OS. The device keeps the name as its API gave
+it.
+
 **Engines.** A CPU's matrix engine is an engine of the CPU processor, not a
 processor of its own: `kind: matrix`, a `name` (`AMX`, `SME`), a `scope` —
 one per `core` (Intel's AMX) or one per `cluster` (Apple's AMX and M4's SME)

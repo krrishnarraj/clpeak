@@ -764,8 +764,8 @@ std::map<size_t, Group> Linker::groups()
         // A backend listing a GPU once per API under it (WebGPU over D3D12
         // and Vulkan, oneAPI over Level Zero and OpenCL) shows one GPU, not
         // two: what it lists is counted per API.
-        g.backends[n.d->nativeApi.empty() ? n.d->backend
-                                          : n.d->backend + " over " + n.d->nativeApi]++;
+        const std::string &api = n.d->software.nativeApi;
+        g.backends[api.empty() ? n.d->backend : n.d->backend + " over " + api]++;
     }
     return out;
 }
@@ -1104,15 +1104,40 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
     return m;
 }
 
-// What one processor's views call it: the first, in run order, that an API
-// named, else an NPU's unit name, and a kind's plain word only where no view
-// has more.
+// What one processor's views call it: of the names worth most -- an API's
+// before an NPU's unit name, and that before a kind's plain word -- each less
+// the codename a Mesa driver appends, the one most views give, and of those
+// the first in run order.  A view that says no driver (LiteRT's, over its own
+// WebGPU) has a Mesa driver's name where one of the others has the same.
 std::string viewsName(const std::vector<const LinkDevice *> &views)
 {
-    const LinkDevice *best = nullptr;
+    std::map<std::string, std::string> plain;   // a Mesa driver's name -> the hardware's
     for (const LinkDevice *d : views)
-        if (!best || nameWorth(d->name) > nameWorth(best->name)) best = d;
-    return best ? best->name : std::string();
+    {
+        const std::string name = hardwareName(d->name, d->software);
+        if (name != d->name) plain[d->name] = name;
+    }
+    std::vector<std::pair<std::string, int>> names;   // in run order
+    NameWorth worth = NameWorth::Kind;
+    for (const LinkDevice *d : views)
+    {
+        const NameWorth w = nameWorth(d->name);
+        if (w < worth) continue;
+        if (w > worth) names.clear();
+        worth = w;
+        const auto mesa = plain.find(d->name);
+        const std::string &name = mesa == plain.end() ? d->name : mesa->second;
+        auto it = std::find_if(names.begin(), names.end(),
+                               [&](const std::pair<std::string, int> &n) { return n.first == name; });
+        if (it == names.end())
+            names.emplace_back(name, 1);
+        else
+            it->second++;
+    }
+    auto best = std::max_element(names.begin(), names.end(),
+                                 [](const std::pair<std::string, int> &a,
+                                    const std::pair<std::string, int> &b) { return a.second < b.second; });
+    return best == names.end() ? std::string() : best->first;
 }
 
 // A CPU's vendor: CPUID's vendor string, an ARM MIDR's implementer, else the
@@ -1312,7 +1337,7 @@ void linkHardware(RunDocument &doc, LinkHost how)
     std::vector<LinkDevice> devices;
     devices.reserve(doc.devices.size());
     for (const DeviceResult &d : doc.devices)
-        devices.push_back({d.backend, d.software.nativeApi, d.deviceIndex, d.name, d.type,
+        devices.push_back({d.backend, d.software, d.deviceIndex, d.name, d.type,
                            d.evidence, d.facts});
 
     HostCpu host;

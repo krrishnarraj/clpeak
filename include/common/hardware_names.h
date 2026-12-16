@@ -4,6 +4,7 @@
 #include <string>
 
 #include <common/benchmark_enums.h>   // DeviceType
+#include <common/device_info.h>       // SoftwareInfo
 #include <common/vocabulary.h>        // Vendor
 
 // ── What hardware is called ────────────────────────────────────────────────
@@ -40,6 +41,14 @@ enum class NameWorth {
     Api,    // what an API calls the hardware
 };
 NameWorth nameWorth(const std::string &name);
+
+// The hardware's name in a device's.  Mesa's Vulkan drivers append the chip
+// they drive the part as -- "Intel(R) UHD Graphics 630 (CFL GT2)", "AMD
+// Radeon RX 7900 XTX (RADV NAVI31)", "NVIDIA GeForce RTX 4090 (NVK AD102)" --
+// which no other driver of the part does, so that is dropped; the driver is
+// known by the device's `software`, not by the look of the name.  Any other
+// device's name is returned as it is, and the device keeps its own.
+std::string hardwareName(const std::string &name, const SoftwareInfo &software);
 
 } // namespace xpupeak
 

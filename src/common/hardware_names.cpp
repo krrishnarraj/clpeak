@@ -19,7 +19,45 @@ const NpuUnit kNpuUnits[] = {
 const char *const kNoNames[] = {"GPU", "CPU", "NPU", "Accelerator",
                                 "NPU Compute Accelerator Device"};
 
+// Mesa's drivers that append a chip's codename, by the driverName each
+// reports: Intel's (anv and hasvk), radv, NVK, and Asahi's Honeykrisp
+// ("Apple M1 Pro (G13S B1)").  `implementation` holds it for a Vulkan device;
+// WebGPU's adapter description, its `driver`, begins with it in Dawn and is
+// the driverInfo alone, "Mesa 26.0.8", in wgpu-native.
+const char *const kMesaCodenameDrivers[] = {"Intel open-source Mesa driver", "radv", "NVK",
+                                            "Honeykrisp"};
+// Of Mesa's other drivers, the ones that wrap another GPU's name in
+// parentheses -- Dozen and Venus.  turnip, panvk, v3dv and KosmicKrisp append
+// nothing.
+const char *const kMesaWrappers[] = {"Microsoft Direct3D12 (", "Virtio-GPU Venus ("};
+
+bool startsWith(const std::string &s, const std::string &prefix)
+{
+    return s.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool mesaAppendsCodename(const std::string &name, const SoftwareInfo &software)
+{
+    for (const std::string driver : kMesaCodenameDrivers)
+        if (startsWith(software.implementation, driver) || startsWith(software.driver, driver + ":"))
+            return true;
+    if (!startsWith(software.driver, "Mesa ") || software.nativeApi != toString(NativeApi::Vulkan))
+        return false;
+    for (const char *wrapper : kMesaWrappers)
+        if (startsWith(name, wrapper)) return false;
+    return true;
+}
+
 } // namespace
+
+std::string hardwareName(const std::string &name, const SoftwareInfo &software)
+{
+    const size_t open = name.rfind(" (");
+    if (name.empty() || name.back() != ')' || open == std::string::npos || open == 0 ||
+        !mesaAppendsCodename(name, software))
+        return name;
+    return name.substr(0, open);
+}
 
 const NpuUnit *npuUnitOf(Vendor vendor)
 {

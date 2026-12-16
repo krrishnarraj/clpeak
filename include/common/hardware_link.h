@@ -126,10 +126,11 @@ std::string scrubIdentifiers(const std::string &message);
 // One device as the linker sees it.
 struct LinkDevice {
     std::string    backend;           // as the document names it: "Vulkan"
-    // The API a layered backend reached it over (software.native_api):
-    // WebGPU's "d3d12" and "vulkan" adapters of one GPU are one backend
-    // listing it twice, not two devices.
-    std::string    nativeApi;
+    // The path it was reached by.  The API a layered backend reached it over
+    // (native_api): WebGPU's "d3d12" and "vulkan" adapters of one GPU are one
+    // backend listing it twice, not two devices.  And the driver, which says
+    // whether its name carries a codename of the driver's (hardwareName()).
+    SoftwareInfo   software;
     int            deviceIndex = -1;
     std::string    name;
     DeviceType     type = DeviceType::Unknown;
