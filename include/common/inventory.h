@@ -4,11 +4,13 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <utility>
 #include <vector>
 #include <common/benchmark_enums.h>  // Backend, DeviceType
 #include <common/device_info.h>      // DeviceDescription
 #include <common/hardware_facts.h>   // HardwareFacts, DeviceEvidence, PackageInfo, ProcessorInfo
 #include <common/host_info.h>        // SystemInfo
+#include <common/vocabulary.h>       // BackendStatus
 
 // One device of a backend's listing: its description, as the backend's run
 // gives the same device to beginDevice() (include/common/device_info.h), and
@@ -30,6 +32,9 @@ struct BackendInventory
   // Why `available` is false: "onnxruntime library not found", "driver init
   // failed or no devices found".  Printed in place of the device list.
   std::string                    unavailableReason;
+  // The same as a word, by the run's own (docs/format-v4.md, What each
+  // backend did); COUNT for a backend that gave none.
+  xpupeak::BackendStatus         status = xpupeak::BackendStatus::COUNT;
   // What the listing says of an available backend whether or not
   // --verbose: a plugin library someone named that did not register, a
   // runtime switch that waits for the next launch.
@@ -42,6 +47,14 @@ struct BackendInventory
   // Every device, flat and in the backend's own numbering, each naming its
   // platform where the backend has platforms (OpenCL).
   std::vector<InventoryDevice>   devices;
+
+  // Not available, and why: the word and the text.
+  void unavailable(xpupeak::BackendStatus why, std::string reason)
+  {
+    available         = false;
+    status            = why;
+    unavailableReason = std::move(reason);
+  }
 };
 
 // The hardware a listing's devices are views of: the system, its packages
@@ -72,7 +85,7 @@ DeviceResult inventoryDeviceResult(const BackendInventory &b, const InventoryDev
 std::string inventoryDeviceToken(Backend b, int index);
 
 // JSON serializer used by the GUI catalog (xpupeak_copy_backend_catalog_json):
-//   {"backends":[{"name","flag","available",reason?,warnings?,notes?,
+//   {"backends":[{"name","flag","available",status?,reason?,warnings?,notes?,
 //                 "devices":[<device>]}],
 //    system?, packages?, processors?}
 // Each device is the result document's device without its tests and its

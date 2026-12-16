@@ -418,6 +418,7 @@ logger::DeviceScope::DeviceScope(logger *log, const DeviceSpec &spec)
         log->doc.devices.push_back(fresh);
         log->curDeviceIdx = log->doc.devices.size() - 1;
     }
+    log->doc.backendOutcome(log->curBackend, xpupeak::BackendStatus::Ran);
 
     LogEvent e = log->makeEvent(LogEvent::Kind::DeviceBegin);
     e.props            = fresh.properties;

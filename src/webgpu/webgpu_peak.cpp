@@ -391,22 +391,13 @@ int WebgpuPeak::runAll()
 {
   const WebgpuRuntime *rt = webgpuRuntime();
   if (!rt)
-  {
-    log->note("WebGPU: " + webgpuLoadDiagnostic() + "\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoRuntime, webgpuLoadDiagnostic());
 
   InstanceHolder holder;
   if (!holder.init(rt))
-  {
-    log->note("WebGPU: failed to create instance\n");
-    return -1;
-  }
+    return unavailable(xpupeak::BackendStatus::Failed, "failed to create a WebGPU instance");
   if (holder.adapters.empty())
-  {
-    log->note("WebGPU: no adapters found\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice, "no adapters found");
 
   auto backendScope = log->beginBackend("WebGPU");
 
@@ -487,20 +478,20 @@ BackendInventory WebgpuPeak::enumerate()
   const WebgpuRuntime *rt = webgpuRuntime();
   if (!rt)
   {
-    inv.unavailableReason = webgpuLoadDiagnostic();
+    inv.unavailable(xpupeak::BackendStatus::NoRuntime, webgpuLoadDiagnostic());
     return inv;
   }
 
   InstanceHolder holder;
   if (!holder.init(rt))
   {
-    inv.unavailableReason = "failed to create a WebGPU instance";
+    inv.unavailable(xpupeak::BackendStatus::Failed, "failed to create a WebGPU instance");
     return inv;
   }
 
   inv.available = !holder.adapters.empty();
   if (!inv.available)
-    inv.unavailableReason = "no adapters found";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice, "no adapters found");
 
   for (size_t i = 0; i < holder.adapters.size(); i++)
   {

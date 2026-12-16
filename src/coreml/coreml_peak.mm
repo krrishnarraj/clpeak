@@ -38,6 +38,14 @@ int coremlSpecVersion()
   return 8;
 }
 
+// Why coremlDevices() gave none: an OS without the API it needs, or no device.
+static xpupeak::BackendStatus coremlGap()
+{
+  if (@available(macOS 14.4, iOS 17.4, *))
+    return xpupeak::BackendStatus::NoDevice;
+  return xpupeak::BackendStatus::NoRuntime;
+}
+
 std::vector<coreml_device_info_t> coremlDevices(std::string *why)
 {
   std::vector<coreml_device_info_t> out;
@@ -166,10 +174,7 @@ int CoreMLPeak::runAll()
   std::string why;
   auto devs = coremlDevices(&why);
   if (devs.empty())
-  {
-    log->note("Core ML: " + why + "\n");
-    return 0;
-  }
+    return unavailable(coremlGap(), why);
 
   // Whatever earlier runs left in Core ML's compile cache -- a crashed run's
   // models, or the ONNX backend's CoreML sessions -- goes before the first
@@ -235,7 +240,7 @@ BackendInventory CoreMLPeak::enumerate()
   auto devs = coremlDevices(&why);
   if (devs.empty())
   {
-    inv.unavailableReason = why.empty() ? "no compute devices" : why;
+    inv.unavailable(coremlGap(), why);
     return inv;
   }
   inv.available = true;

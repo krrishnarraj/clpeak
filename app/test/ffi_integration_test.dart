@@ -102,6 +102,11 @@ void main() {
           isTrue);
       expect(doc.meta!.verbose, isTrue);
       expect(doc.meta!.builtBackends, contains('CPU'));
+      // Every one of them says what became of it.
+      expect(doc.meta!.backends.map((b) => b.name), doc.meta!.builtBackends);
+      for (final b in doc.meta!.backends) {
+        expect(b.status, b.name == 'CPU' ? 'ran' : 'not_selected');
+      }
       final raw = jsonDecode(out.readAsStringSync()) as Map<String, dynamic>;
       expect((raw['inventory'] as List).map((b) => b['name']), contains('CPU'));
       expect(
@@ -138,7 +143,16 @@ void main() {
     });
 
     test('cancel stops a long run early', () async {
-      final run = XpuPeakRunner(bindings).start(['--cpu']);
+      final out = File(
+          '${Directory.systemTemp.path}/xpupeak_dart_ffi_cancel.xpupeak.json');
+      addTearDown(() {
+        for (final end in ['.json', '.partial.json']) {
+          final f = File(out.path.replaceFirst(RegExp(r'\.json$'), end));
+          if (f.existsSync()) f.deleteSync();
+        }
+      });
+      final run = XpuPeakRunner(bindings)
+          .start(['--cpu', '--onnx', '-o', out.path]);
       final sw = Stopwatch()..start();
       Future.delayed(const Duration(seconds: 2), run.cancel);
       final events = await run.events.toList();
@@ -146,6 +160,12 @@ void main() {
       expect(await run.result, xpuPeakRunCancelled);
       expect((events.last as DoneEvent).cancelled, isTrue);
       expect(sw.elapsed.inSeconds, lessThan(30));
+      // The backend it was in ran; the one after it was never asked.
+      final doc = RunDocument.fromJson(
+          jsonDecode(out.readAsStringSync()) as Map<String, dynamic>);
+      final status = {for (final b in doc.meta!.backends) b.name: b.status};
+      expect(status['CPU'], 'ran');
+      if (status.containsKey('ONNX')) expect(status['ONNX'], 'not_reached');
     });
   }, skip: skip);
 }

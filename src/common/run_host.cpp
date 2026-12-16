@@ -60,6 +60,7 @@ int runBackendHere(const RunHost &host, Backend b, const CliOptions &opts, bool 
         peak->log = host.makeLogger(mirror);
         peak->applyOptions(opts);
         const int status = peak->runAll();
+        peak->recordOutcome(status);
         finished(peak->log->doc);
         // Whatever this backend had Core ML compile is finished with; the
         // backends that use Core ML clean up after themselves as they go,
@@ -163,6 +164,13 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
     runLog.setFallbackRenderer(host.renderLog);
     if (resuming)
         seedResume(resume, opts, doc, runLog, checkpoint);   // the parts before
+    else
+        // Until a backend says what became of it: what a run that ends
+        // before it leaves in its file.
+        for (const auto &be : backends)
+            doc.backendOutcome(backendInfo(be.id).name,
+                               opts.backendEnabled(be.id) ? xpupeak::BackendStatus::NotReached
+                                                          : xpupeak::BackendStatus::NotSelected);
     if (opts.enableOutput)
     {
         runLog.openSidecar(opts.outputFile, /*append=*/resuming && resume.sidecarFound);

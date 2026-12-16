@@ -29,6 +29,11 @@ namespace xpupeak {
 // was given: it is not shared, and --resume parses it again.
 std::string scrubPaths(const std::string &text);
 
+// `text` with every absolute path in it cut to its file name: what a
+// contract field says of a library that would not load, where the folder
+// helps no one.
+std::string fileNamesOnly(const std::string &text);
+
 // argv as a result records it: the program by its file name alone, every
 // argument after it through scrubPaths().
 std::vector<std::string> scrubArgv(const std::vector<std::string> &argv);

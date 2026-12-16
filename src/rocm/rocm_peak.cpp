@@ -175,22 +175,28 @@ float RocmPeak::runKernel(RocmDevice &dev, hipFunction_t fn,
   return totalUs > 0.0f ? totalUs / static_cast<float>(iters) : -1.0f;
 }
 
+// What a runtime that would not start, or that counts no device, comes to:
+// the same for a run and the listing.  HIP answers "no device" without the
+// kernel's GPU driver too.
+struct RocmGap
+{
+  xpupeak::BackendStatus status;
+  const char *reason;
+};
+
+static RocmGap rocmGap(hipError_t r)
+{
+  if (r == hipSuccess || r == hipErrorNoDevice)
+    return {xpupeak::BackendStatus::NoDevice, "no devices found"};
+  return {xpupeak::BackendStatus::Failed, "runtime init failed"};
+}
+
 int RocmPeak::runAll()
 {
-  if (!initRuntime())
+  if (!initRuntime() || devIndices.empty())
   {
-    if (m_initResult == hipErrorNoDevice)
-    {
-      log->note("ROCm: no devices found\n");
-      return 0;
-    }
-    log->note("ROCm: runtime init failed\n");
-    return -1;
-  }
-  if (devIndices.empty())
-  {
-    log->note("ROCm: no devices found\n");
-    return 0;
+    const RocmGap gap = rocmGap(m_initResult);
+    return unavailable(gap.status, gap.reason);
   }
 
   auto backendScope = log->beginBackend("ROCm");
@@ -312,9 +318,11 @@ BackendInventory RocmPeak::enumerate()
   inv.id = kBackend;
 
   int n = 0;
-  if (hipGetDeviceCount(&n) != hipSuccess || n == 0)
+  const hipError_t r = hipGetDeviceCount(&n);
+  if (r != hipSuccess || n == 0)
   {
-    inv.unavailableReason = "runtime init failed or no devices found";
+    const RocmGap gap = rocmGap(r);
+    inv.unavailable(gap.status, gap.reason);
     return inv;
   }
   inv.available = true;

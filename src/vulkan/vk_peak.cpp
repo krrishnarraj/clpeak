@@ -521,25 +521,33 @@ float vkPeak::runKernel(VulkanDevice &dev, VkPipeline pipeline,
   return timed / static_cast<float>(iters);
 }
 
+// What an instance the loader would not make comes to, the same for a run
+// and the listing: INCOMPATIBLE_DRIVER is its answer where no driver is
+// installed.
+struct VulkanGap
+{
+  xpupeak::BackendStatus status;
+  std::string reason;
+};
+
+static VulkanGap vulkanGap(VkResult r)
+{
+  if (r == VK_ERROR_INCOMPATIBLE_DRIVER)
+    return {xpupeak::BackendStatus::NoRuntime, "no compatible driver found"};
+  return {xpupeak::BackendStatus::Failed,
+          "failed to create an instance (VkResult " + std::to_string(r) + ")"};
+}
+
 int vkPeak::runAll()
 {
   auto backendScope = log->beginBackend("Vulkan");
   if (!initInstance())
   {
-    if (m_instanceResult == VK_ERROR_INCOMPATIBLE_DRIVER)
-    {
-      log->note("Vulkan: no compatible driver found\n");
-      return 0;
-    }
-    log->note("Vulkan: failed to create instance (VkResult " +
-              std::to_string(m_instanceResult) + ")\n");
-    return -1;
+    const VulkanGap gap = vulkanGap(m_instanceResult);
+    return unavailable(gap.status, gap.reason);
   }
   if (physicalDevices.empty())
-  {
-    log->note("Vulkan: no devices found\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
 
   for (size_t d = 0; d < physicalDevices.size(); d++)
   {
@@ -804,13 +812,14 @@ BackendInventory vkPeak::enumerate()
   vkPeak vk;
   if (!vk.initInstance())
   {
-    inv.unavailableReason = "failed to create a Vulkan instance";
+    const VulkanGap gap = vulkanGap(vk.m_instanceResult);
+    inv.unavailable(gap.status, gap.reason);
     return inv;  // available stays false
   }
 
   inv.available = !vk.physicalDevices.empty();
   if (!inv.available)
-    inv.unavailableReason = "no devices found";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
 
   for (size_t i = 0; i < vk.physicalDevices.size(); i++)
   {

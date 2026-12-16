@@ -346,6 +346,34 @@ void RunDocument::append(const RunDocument &other)
         if (existing->software.empty())   existing->software   = d.software;
         if (existing->ext.empty())        existing->ext        = d.ext;
     }
+    for (const BackendOutcome &b : other.backends)
+    {
+        xpupeak::BackendStatus status;
+        if (fromString(b.status, status)) backendOutcome(b.name, status, b.reason);
+    }
+}
+
+void RunDocument::backendOutcome(const std::string &backend, xpupeak::BackendStatus status,
+                                 const std::string &reason)
+{
+    using xpupeak::BackendStatus;
+    if (std::any_of(devices.begin(), devices.end(),
+                    [&](const DeviceResult &d) { return d.backend == backend; }))
+    {
+        if (status == BackendStatus::NotSelected || status == BackendStatus::NotReached)
+            status = BackendStatus::Ran;
+        else if (status != BackendStatus::Ran)
+            status = BackendStatus::Failed;
+    }
+    const BackendOutcome now{backend, toString(status),
+                             status == BackendStatus::Ran ? std::string() : reason};
+    for (BackendOutcome &b : backends)
+        if (b.name == backend)
+        {
+            b = now;
+            return;
+        }
+    backends.push_back(now);
 }
 
 RunProgress::Device &RunProgress::device(const std::string &backend, int deviceIndex)
@@ -578,6 +606,23 @@ void writeBuild(JsonWriter &w, const BuildInfo &b)
     w.endArray();
     w.strIf("config", b.config);
     w.endObject();
+}
+
+// One backend per line, as `build.backends` lists them.  A reason is a field
+// sites publish, so a library it names goes by its file name.
+void writeBackends(JsonWriter &w, const std::vector<BackendOutcome> &backends)
+{
+    if (backends.empty()) return;
+    w.beginArray("backends");
+    for (const BackendOutcome &b : backends)
+    {
+        w.beginObjectInline();
+        w.str("name", b.name);
+        w.str("status", b.status);
+        w.strIf("reason", xpupeak::fileNamesOnly(b.reason));
+        w.endObject();
+    }
+    w.endArray();
 }
 
 // One entry per line: the log reads as a transcript and greps like one,
@@ -1152,6 +1197,7 @@ void writeDocument(const RunDocument &doc, std::ostream &out,
     writeProcessors(w, doc.processors);
     writeDimKeyClasses(w, doc, /*shared=*/progress == nullptr);
 
+    writeBackends(w, doc.backends);
     w.beginArray("devices");
     for (const DeviceResult &d : doc.devices)
         writeDevice(w, d, progress ? DeviceJson::Checkpoint : DeviceJson::Result);
@@ -1739,6 +1785,10 @@ void readDocument(const JsonValue &root, RunDocument &out)
             proc.ext        = readExt(p);
             out.processors.push_back(std::move(proc));
         }
+    if (const JsonValue *bs = root.find("backends"))
+        for (const JsonValue &b : bs->items())
+            if (!b.str("name").empty())
+                out.backends.push_back({b.str("name"), b.str("status"), b.str("reason")});
     if (const JsonValue *ds = root.find("devices"))
         for (const JsonValue &d : ds->items()) out.devices.push_back(readDevice(d));
     // `inventory` is not read back: this loader serves --compare, which needs

@@ -285,16 +285,11 @@ float OneapiPeak::runKernel(OneapiDevice &dev,
 int OneapiPeak::runAll()
 {
   if (!initRuntime())
-  {
-    log->note("oneAPI: runtime init failed\n");
-    return -1;
-  }
+    return unavailable(xpupeak::BackendStatus::Failed, "runtime init failed");
   if (devices.empty())
-  {
-    log->note("oneAPI: no SYCL devices found (no GPU, CPU, or accelerator "
-              "visible to the SYCL runtime)\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice,
+                       "no SYCL devices found (no GPU, CPU, or accelerator "
+                       "visible to the SYCL runtime)");
 
   auto backendScope = log->beginBackend("oneAPI");
 
@@ -370,7 +365,7 @@ BackendInventory OneapiPeak::enumerate()
   auto devs = enumerateDevices();
   if (devs.empty())
   {
-    inv.unavailableReason = "no SYCL devices found";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice, "no SYCL devices found");
     return inv;
   }
   inv.available = true;

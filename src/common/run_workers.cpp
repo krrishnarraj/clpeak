@@ -202,6 +202,7 @@ std::string inventoryToWire(const BackendInventory &inv)
     JsonWriter w(os, /*compact=*/true);
     w.beginObject();
     w.boolean("available", inv.available);
+    if (inv.status != BackendStatus::COUNT) w.str("status", toString(inv.status));
     w.str("reason", inv.unavailableReason);
     w.beginArray("warnings");
     for (const std::string &s : inv.warnings) w.rawString(s);
@@ -256,6 +257,8 @@ bool inventoryFromWire(const std::string &payload, BackendInventory &inv)
         return false;
     inv.available         = v.flag("available");
     inv.unavailableReason = v.str("reason");
+    BackendStatus status;
+    if (fromString(v.str("status"), status)) inv.status = status;
     if (const JsonValue *a = v.find("warnings"))
         for (const JsonValue &x : a->items()) inv.warnings.push_back(x.asString());
     if (const JsonValue *a = v.find("notes"))
@@ -1517,7 +1520,7 @@ BackendInventory listInWorker(Backend b, const std::vector<std::string> &args)
     const WorkerLauncher *launcher = workerLauncher();
     if (!launcher || !worker.start(*launcher, {"list", backendInfo(b).flag}, args, error))
     {
-        inv.unavailableReason = "the device scan could not start (" + error + ")";
+        inv.unavailable(BackendStatus::Failed, "the device scan could not start (" + error + ")");
         unreported(inv.unavailableReason);
         return inv;
     }
@@ -1553,13 +1556,13 @@ BackendInventory listInWorker(Backend b, const std::vector<std::string> &args)
     const std::string ended = worker.finish();
     if (!done)
     {
-        inv.unavailableReason = "the device scan " + ended;
+        inv.unavailable(BackendStatus::Failed, "the device scan " + ended);
         unreported(inv.unavailableReason);
         return inv;
     }
     if (!haveListing)
     {
-        inv.unavailableReason = "the device scan sent no listing";
+        inv.unavailable(BackendStatus::Failed, "the device scan sent no listing");
         unreported(inv.unavailableReason);
         return inv;
     }
@@ -1800,6 +1803,11 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
     // and then an fp8_e5m2 one may each end a worker.
     std::vector<ArmedStep> armedSteps;
     int status = 0, respawns = 0;
+    // The backend stops here: what its devices measured stays, and the file
+    // says it did not run to its end.
+    const auto stopped = [&](const std::string &how) {
+        doc.backendOutcome(name, BackendStatus::Failed, "its process " + how);
+    };
     for (;;)
     {
         const bool       armIsUser = !respawnArm && userArm;
@@ -1812,6 +1820,7 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
         {
             XPUPEAK_LOG(Error, "the %s backend's process could not start (%s)", name.c_str(),
                         a.error.c_str());
+            stopped("could not start (" + a.error + ")");
             status |= 1;
             break;
         }
@@ -1845,6 +1854,7 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
         {
             XPUPEAK_LOG(Error, "the %s backend's process %s; %s", name.c_str(), a.ended.c_str(),
                         kept);
+            stopped(a.ended);
             break;
         }
         // In a risky step and no Benchmark: a probe as a device opens, which
@@ -1858,6 +1868,7 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
         {
             XPUPEAK_LOG(Error, "the %s backend's process %s %s; the run was cancelled, so %s",
                         name.c_str(), a.ended.c_str(), where.c_str(), kept);
+            stopped(a.ended);
             break;
         }
         // A worker passes over every step it was armed with, so dying at one
@@ -1871,6 +1882,7 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
             XPUPEAK_LOG(Error, "the %s backend's process %s %s again, where the one before it "
                         "ended, so the backend stops there; %s",
                         name.c_str(), a.ended.c_str(), where.c_str(), kept);
+            stopped(a.ended);
             break;
         }
         // The next worker records the Benchmark it was armed with in place of
@@ -1882,6 +1894,7 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
             XPUPEAK_LOG(Error, "the %s backend's process %s %s again, where the one before it "
                         "crashed, so the backend stops there; %s",
                         name.c_str(), a.ended.c_str(), where.c_str(), kept);
+            stopped(a.ended);
             break;
         }
         if (respawns >= kMaxRespawns)
@@ -1890,6 +1903,7 @@ int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &
                         "the backend stops there; %s",
                         name.c_str(), a.ended.c_str(), where.c_str(), respawns + 1,
                         respawns + 1 == 2 ? "nd" : respawns + 1 == 3 ? "rd" : "th", kept);
+            stopped(a.ended);
             break;
         }
         if (atStep)

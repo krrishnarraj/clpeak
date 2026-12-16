@@ -259,6 +259,7 @@ void RunCheckpoint::write(const RunDocument &live)
     snapshot.packages       = doc.packages;
     snapshot.processors     = doc.processors;
     snapshot.devices        = doc.devices;
+    snapshot.backends       = doc.backends;
     snapshot.append(live);
     if (inPart) snapshot.meta.resumed.push_back(partRecord(snapshot));
 

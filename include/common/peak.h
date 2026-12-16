@@ -164,13 +164,17 @@ public:
     std::vector<int> resumeDevicesDone;
     std::map<int, std::bitset<static_cast<size_t>(Benchmark::COUNT)>> resumeBenchmarksDone;
 
-    bool isDeviceSelected(int index) const {
+    // Asked once of every device the backend finds, which is also how
+    // recordOutcome() knows whether it found any and took one.
+    bool isDeviceSelected(int index) {
+        devicesFound++;
         for (int i : resumeDevicesDone)
             if (i == index) return false;
-        if (selectedDevices.empty()) return true;
+        bool selected = selectedDevices.empty();
         for (int i : selectedDevices)
-            if (i == index) return true;
-        return false;
+            if (i == index) selected = true;
+        if (selected) devicesTaken++;
+        return selected;
     }
     // --------------------------------------------------------------------
 
@@ -184,7 +188,24 @@ public:
     // Run all enabled benchmarks on available devices.
     virtual int runAll() = 0;
 
+    // What became of the backend, onto its logger's document once runAll()
+    // has returned `status` (run_host.cpp): what it said itself, else what
+    // its devices and that status say.
+    void recordOutcome(int status);
+
+protected:
+    // runAll() has nothing to run on: the note a person sees, the backend's
+    // outcome in the document (docs/format-v4.md, What each backend did),
+    // and what runAll() returns, an absent runtime or device being no error:
+    //
+    //   if (devIndices.empty())
+    //     return unavailable(BackendStatus::NoDevice, "no devices found");
+    int unavailable(xpupeak::BackendStatus why, const std::string &reason);
+
 private:
+    int devicesFound = 0;
+    int devicesTaken = 0;
+
     // Whether the part of the run this one resumes finished `b` on the
     // device open in this backend's logger.
     bool resumedPast(Benchmark b) const;

@@ -50,11 +50,19 @@ void main() {
       expect(meta.standard, isTrue);
       expect(meta.buildConfig, 'release');
       expect(meta.buildBackends.map((b) => '${b.name}:${b.kind}'), [
-        'Metal:gpu', 'Vulkan:gpu', 'OpenCL:gpu', 'CPU:cpu', //
-        'CoreML:ai', 'LiteRT:ai', 'ONNX:ai',
+        'Metal:gpu', 'Vulkan:gpu', 'OpenCL:gpu', 'WebGPU:gpu', //
+        'CPU:cpu', 'CoreML:ai', 'LiteRT:ai', 'ONNX:ai',
       ]);
       expect(meta.buildBackends.where((b) => b.portable).map((b) => b.name),
-          ['Vulkan', 'OpenCL', 'ONNX']);
+          ['Vulkan', 'OpenCL', 'WebGPU', 'ONNX']);
+      // A word this build does not know is kept as written.
+      expect(meta.backends.map((b) => '${b.name}:${b.status}'), [
+        'Metal:ran', 'Vulkan:ran', 'OpenCL:ran', 'WebGPU:no_runtime', //
+        'CPU:ran', 'CoreML:ran', 'LiteRT:ran', 'ONNX:ran',
+        'Future:some_newer_word',
+      ]);
+      expect(meta.backends.where((b) => b.isGap).map((b) => b.reason),
+          ['WebGPU library not found', '']);
 
       final s = meta.systemInfo;
       expect(s.name, 'MacBook Pro (14-inch, 2021)');

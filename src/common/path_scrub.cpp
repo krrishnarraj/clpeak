@@ -234,6 +234,36 @@ std::string scrubPaths(const std::string &text)
     return out;
 }
 
+std::string fileNamesOnly(const std::string &text)
+{
+    std::string out;
+    for (size_t i = 0; i < text.size();)
+    {
+        const char prev  = i ? text[i - 1] : ' ';
+        const bool fresh = !nameChar(prev) && !isSep(prev) && prev != ':';
+        const bool drive = std::isalpha(static_cast<unsigned char>(text[i])) &&
+                           i + 2 < text.size() && text[i + 1] == ':' && isSep(text[i + 2]);
+        const bool root  = isSep(text[i]) && i + 1 < text.size() &&
+                           (nameChar(text[i + 1]) || isSep(text[i + 1]));
+        if (!fresh || !(drive || root))
+        {
+            out += text[i++];
+            continue;
+        }
+        // To the quote that closes it, or unquoted to the end of the word
+        // its last separator is in: a folder's name may hold spaces.
+        const bool   quoted = prev == '\'' || prev == '"';
+        const size_t limit  = std::min(text.find(quoted ? prev : '\n', i), text.size());
+        size_t       name   = i;
+        for (size_t k = i; k < limit; k++)
+            if (isSep(text[k])) name = k + 1;
+        const size_t end = quoted ? limit : std::min(text.find_first_of(" \t", name), limit);
+        out.append(text, name, end - name);
+        i = end;
+    }
+    return out;
+}
+
 std::vector<std::string> scrubArgv(const std::vector<std::string> &argv)
 {
     std::vector<std::string> out;

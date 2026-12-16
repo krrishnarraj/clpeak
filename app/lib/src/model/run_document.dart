@@ -445,6 +445,7 @@ class RunMeta {
     this.standard = false,
     this.buildConfig = '',
     this.buildBackends = const [],
+    this.backends = const [],
     this.systemInfo = const SystemInfo(),
     this.conditions = const RunConditions(),
     this.annotations = const {},
@@ -471,6 +472,11 @@ class RunMeta {
 
   /// [builtBackends] with their kinds.
   final List<BuildBackend> buildBackends;
+
+  /// What became of each of them in this run: which have no devices here
+  /// because the runtime or the hardware is not there, and which were not
+  /// asked.
+  final List<BackendOutcome> backends;
 
   /// [system], typed.
   final SystemInfo systemInfo;
@@ -588,6 +594,10 @@ class RunMeta {
       standard: invocation['standard'] == true,
       buildConfig: build['config'] is String ? build['config'] as String : '',
       buildBackends: backends,
+      backends: [
+        for (final b in (m['backends'] is List ? m['backends'] as List : const []))
+          if (b is Map && b['name'] is String) BackendOutcome.fromJson(b),
+      ],
       systemInfo: SystemInfo.fromJson(m['system']),
       conditions: RunConditions.fromJson(m['conditions']),
       // A flat map of strings; a value of another kind is shown as written.

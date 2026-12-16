@@ -35,6 +35,37 @@ void Peak::applyOptions(const CliOptions &opts)
             resumeBenchmarksDone[done.first.index] |= done.second;
 }
 
+int Peak::unavailable(xpupeak::BackendStatus why, const std::string &reason)
+{
+    const std::string name = backendInfo(backend()).name;
+    log->note(name + ": " + reason + "\n");
+    log->doc.backendOutcome(name, why, reason);
+    return why == xpupeak::BackendStatus::Failed ? -1 : 0;
+}
+
+void Peak::recordOutcome(int status)
+{
+    using xpupeak::BackendStatus;
+    RunDocument &doc = log->doc;
+    const std::string name = backendInfo(backend()).name;
+    const std::string said = doc.backends.empty() ? std::string() : doc.backends.front().status;
+    if (status != 0)
+    {
+        if (said != toString(BackendStatus::Failed))
+            doc.backendOutcome(name, BackendStatus::Failed, "it ended in an error");
+    }
+    else if (!said.empty())
+        return;   // by unavailable(), or by opening a device
+    else if (xpupeak::cancelRequested())
+        return;   // cut short before it opened one: the run never reached it
+    else if (devicesTaken > 0)
+        doc.backendOutcome(name, BackendStatus::Failed, "no device could be opened");
+    else if (devicesFound > 0)
+        doc.backendOutcome(name, BackendStatus::NotSelected, "--devices names none of its devices");
+    else
+        doc.backendOutcome(name, BackendStatus::NoDevice, "no devices found");
+}
+
 bool Peak::resumedPast(Benchmark b) const
 {
     if (resumeBenchmarksDone.empty() || !log) return false;

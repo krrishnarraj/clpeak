@@ -314,6 +314,7 @@ void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc
     doc.packages   = plan.seed.packages;
     doc.processors = plan.seed.processors;
     doc.devices    = plan.seed.devices;
+    doc.backends   = plan.seed.backends;
 
     // The document's log starts with the parts before, as the sidecar holds
     // them -- less the reading lines a run without --verbose keeps off its

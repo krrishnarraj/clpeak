@@ -92,6 +92,15 @@ void main() {
                   of: find.byType(ListView), matching: find.byType(Scrollable))
               .first);
       expect(find.text('Explore each backend'), findsOneWidget);
+
+      // The machine, and what could not run on it and why.
+      const gap = 'WebGPU: WebGPU library not found\nFuture: some newer word';
+      await tester.scrollUntilVisible(find.text(gap), 300,
+          scrollable: find
+              .descendant(
+                  of: find.byType(ListView), matching: find.byType(Scrollable))
+              .first);
+      expect(find.text('Could not run'), findsOneWidget);
     });
 
     testWidgets('"via" opens that backend on that device ($where)',

@@ -731,8 +731,8 @@ int LitertPeak::runAll()
   if (!rt)
   {
     const std::string why = litertLoadDiagnostic();
-    log->note("LiteRT: " + (why.empty() ? std::string("LiteRT library (libLiteRt) not found") : why) + "\n");
-    return 0;   // absent runtime is not an error, like a missing GPU driver
+    return unavailable(xpupeak::BackendStatus::NoRuntime,
+                       why.empty() ? "LiteRT library (libLiteRt) not found" : why);
   }
 
   const std::string pending = pendingNote();
@@ -746,10 +746,7 @@ int LitertPeak::runAll()
   for (const auto &sk : skipped)
     XPUPEAK_VLOG("LiteRT: skipping %s (%s)\n", sk.first.displayName.c_str(), sk.second.c_str());
   if (devs.empty())
-  {
-    log->note("LiteRT: no accelerator could run a model\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice, "no accelerator could run a model");
 
   auto backendScope = log->beginBackend("LiteRT");
 
@@ -895,7 +892,8 @@ BackendInventory LitertPeak::enumerate()
   if (!rt)
   {
     const std::string why = litertLoadDiagnostic();
-    inv.unavailableReason = why.empty() ? "LiteRT library (libLiteRt) not found" : why;
+    inv.unavailable(xpupeak::BackendStatus::NoRuntime,
+                    why.empty() ? "LiteRT library (libLiteRt) not found" : why);
     return inv;
   }
   inv.available = true;

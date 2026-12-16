@@ -26,6 +26,11 @@
         "portable": true
       },
       {
+        "name": "WebGPU",
+        "kind": "gpu",
+        "portable": true
+      },
+      {
         "name": "CPU",
         "kind": "cpu"
       },
@@ -204,6 +209,17 @@
       "compute_units": 16,
       "compute_unit": "core"
     }
+  ],
+  "backends": [
+    { "name": "Metal", "status": "ran" },
+    { "name": "Vulkan", "status": "ran" },
+    { "name": "OpenCL", "status": "ran" },
+    { "name": "WebGPU", "status": "no_runtime", "reason": "WebGPU library not found" },
+    { "name": "CPU", "status": "ran" },
+    { "name": "CoreML", "status": "ran" },
+    { "name": "LiteRT", "status": "ran" },
+    { "name": "ONNX", "status": "ran" },
+    { "name": "Future", "status": "some_newer_word" }
   ],
   "devices": [
     {

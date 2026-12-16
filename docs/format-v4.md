@@ -98,6 +98,12 @@ Abbreviated; the values are illustrative.
   ],
   "dim_keys": { "dtype": "identity", "isa": "variant", "scope": "identity", "simd_bits": "variant" },
 
+  "backends": [
+    {"name": "Metal", "status": "ran"},
+    {"name": "Vulkan", "status": "not_selected"},
+    {"name": "CPU", "status": "ran"},
+    {"name": "ONNX", "status": "ran"}
+  ],
   "devices": [
     {
       "backend": "Metal", "name": "Apple M1 Pro", "type": "gpu", "device_index": 0,
@@ -157,7 +163,7 @@ Abbreviated; the values are illustrative.
   ],
 
   "log": [
-    {"elapsed_s": 0.31, "level": "warning", "backend": "ONNX", "message": "ONNX: onnxruntime library not found"},
+    {"elapsed_s": 0.31, "level": "warning", "backend": "ONNX", "message": "ONNX: this onnxruntime build exposes CPU providers only"},
     {"elapsed_s": 4.2, "level": "debug", "backend": "Metal", "device": "Apple M1 Pro", "device_index": 0, "test": "global-memory-bandwidth", "message": "global-memory-bandwidth: working set 1024 MB"}
   ]
 }
@@ -185,6 +191,7 @@ Abbreviated; the values are illustrative.
 | `resumed` | C | present only for a run continued after its process ended part-way: one entry per part after the first (*Resumed runs*) |
 | `packages`, `processors` | C | the hardware (*Hardware*) |
 | `dim_keys` | C | every dim key the file's tests and readings use, with its class: `{"dtype": "identity", "width": "variant"}`. A reader takes the class of a key it does not know from here (*Measure keys*) |
+| `backends` | C | what became of every backend in the build (*What each backend did*) |
 | `devices` | C | one entry per benchmarked device |
 | `ext` | — | experimental fields (*Compatibility*) |
 | `inventory` | D | `--verbose` only: what `--list-devices` would have shown (*Inventory*) |
@@ -218,6 +225,26 @@ not asked", not "nothing happened". `standard` is `true` for a run that used
 this build's default budgets, warm-up and iterations and ran every category
 and test: the run a leaderboard ranks. Choosing backends and devices
 (`--cuda`, `--devices`) leaves a run standard; absent means not standard.
+
+### What each backend did
+
+`backends` holds one object per entry of `build.backends`, in the same order:
+`name` (C), `status` (C), a word of its list, and `reason` (I), a person's
+words for it, where there are any. It is why a backend has no devices in this
+run, which the hardware alone does not say:
+
+| `status` | what it says |
+|---|---|
+| `ran` | it opened at least one device, so it is in `devices`. A device none of the run's tests apply to is there without tests, and a Benchmark its process crashed in is an `error` row |
+| `no_runtime` | the library or the driver it runs on is not installed, or did not load: no ONNX Runtime, no Vulkan or OpenCL driver, an OS too old for Core ML's. It says nothing of the hardware |
+| `no_device` | its runtime loaded, and gives no device the backend can use. HIP and SYCL answer the same where a GPU is there and its driver is not |
+| `not_selected` | the backend flags or `--devices` left it out |
+| `not_reached` | the run was cancelled before the backend opened a device. In a checkpoint, every backend still to come |
+| `failed` | its runtime gave an error as it started, no device of it would open, or its process crashed where it could not go on. Readings it took before that stand in `devices` |
+
+A backend the build does not have is not listed, and the run says nothing of
+what it reaches. A resumed run's entry is its latest part's, and one with
+devices from an earlier part is `ran`, or `failed` where it could not go on.
 
 ## System
 
@@ -910,6 +937,7 @@ mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 | form factor detail | `phone`, `tablet`, `embedded` |
 | `form_factor_from` | `model`, `os`, `characteristics`, `battery`, `platform_role`, `chassis`, `device_tree`, `default` |
 | power source | `ac`, `battery` |
+| backend status | `ran`, `no_runtime`, `no_device`, `not_selected`, `not_reached`, `failed` |
 | backend kind | `gpu` (CUDA, ROCm, Metal, oneAPI, Vulkan, OpenCL, WebGPU), `cpu` (CPU), `ai` (CoreML, LiteRT, ONNX); `portable`: Vulkan, OpenCL, ONNX, WebGPU |
 | `software.native_api` | `vulkan`, `metal`, `d3d12`, `d3d11`, `opengl`, `opengles`, `opencl`, `level_zero`, `cuda`, `hip`, `webgpu`, `native_cpu` |
 
@@ -1116,7 +1144,8 @@ before it.
 `--verbose` only (D). The `backends` array of the device catalog, exactly as
 the GUI's run screen and `--list-devices` see it, taken before the run: every
 backend compiled in (`name`, `flag`), whether it was `available` and if not
-its `reason`, its `warnings` (what the listing says of an available backend
+its `reason`, for one that lists no device the `status` a run would give it
+(*What each backend did*), its `warnings` (what the listing says of an available backend
 in any case: a plugin library that did not register, a runtime switch
 waiting for the next launch), any `notes` from enumeration (a provider the
 runtime names but nothing here can run), and in `devices` every device it
@@ -1612,6 +1641,18 @@ takes only runs made the same way:
 | `resumed` | complete, but measured in parts, at other times and maybe other temperatures; a part with `skipped` recorded a crash instead of a reading | in, marked |
 | `conditions` | battery power, low-power mode, a thermal state that rose | in, shown; low-power runs may be set apart |
 
+What a run did not measure is not missing from the machine. A run has no NPU
+readings because the machine has no NPU, or because nothing in the run could
+reach one, and `backends` tells the two apart only in part: where any of the
+build's backends of kind `ai` is `no_runtime`, `not_selected`, `not_reached`
+or `failed`, or the build has none, the run says nothing of an NPU. Only where
+each of them is `ran` or `no_device` did every runtime look and find none --
+and a runtime reaches only what it was built for, as a stock ONNX Runtime
+reaches the CPU alone. So a site says "not measured", never "none", and counts
+a machine as covered for a kind of processor by the runs that reached one. The
+same goes for a GPU and the backends of kind `gpu`, except that `processors`
+lists the GPUs the OS does.
+
 A ranking may also want a released `generator.version` (`4.0.0`): a
 development build (`4.0.0-40-gabc1234`, `-dirty`, `unknown`) runs code no
 release has.
@@ -1806,7 +1847,8 @@ it ran on or the person who ran it, and no minor may add:
 - a GPU's UUID or LUID, a PCI bus address, a Metal registry ID — only their
   per-run tokens (*Linking*);
 - the key those tokens are made under, which only the checkpoint holds;
-- the parts of a path that name the user or the install. A path is written
+- the parts of a path that name the user or the install. A `backends[].reason`
+  names a library by its file name alone. Any other path is written
   with the home directory as `~` and the user's own temporary directory as
   `$TMPDIR`; any other home's name as `<user>` (`/Users/<user>`,
   `/home/<user>`, `C:\Users\<user>`) and macOS's per-user folder as
@@ -1857,6 +1899,7 @@ XpuPeak.
 | the app's history in `~/.clpeak` (`%USERPROFILE%\.clpeak`), or `<app documents>/clpeak` on a phone | `~/.xpupeak` (`%USERPROFILE%\.xpupeak`), or `<app documents>/xpupeak` |
 | `host`: `os`, `os_version`, `arch`, `cpu`, `logical_cores`, `memory_bytes` | `system`: the maker, model and marketing name, the SoC, the form factor, `virtual` and `translated`, the OS in detail, `arch`, `memory_bytes`. The CPU's cores go to its processor |
 | `build.backends`: names | objects with `kind`, `portable` and `sdk` |
+| why a backend has no devices: the log's words only | `backends[]`, a `status` for each |
 | — | `run_id`, `conditions`, `annotations`, `invocation.standard` |
 | — | `packages[]`, `processors[]`; on devices `processor`, `link`, `facts`, `evidence`, `software` |
 | a device's `driver`, whatever each backend put there (the OS release on Apple, the CUDA version CUDA's driver supports) | `software.driver`, with one meaning: the vendor software's version; absent where the OS is the driver |

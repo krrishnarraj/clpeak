@@ -90,10 +90,7 @@ int MetalPeak::runAll()
     impl = new MetalPeakImpl();
     impl->allDevices = copyXpuPeakMetalDevices();
     if (impl->allDevices.count == 0)
-    {
-        log->note("Metal: no devices found\n");
-        return 0;
-    }
+        return unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
 
     auto backendScope = log->beginBackend("Metal");
 
@@ -113,8 +110,9 @@ int MetalPeak::runAll()
 #if !TARGET_OS_IPHONE
         if (!dev.info.isAppleSilicon)
         {
-            log->note("Metal: skipping " + dev.info.deviceName +
-                      " -- requires Apple silicon (M1 or newer)\n");
+            unavailable(xpupeak::BackendStatus::NoDevice,
+                        "skipping " + dev.info.deviceName +
+                            " -- requires Apple silicon (M1 or newer)");
             continue;
         }
 #endif
@@ -162,7 +160,7 @@ BackendInventory MetalPeak::enumerate()
     NSArray<id<MTLDevice>> *devs = copyXpuPeakMetalDevices();
     if (devs.count == 0)
     {
-        inv.unavailableReason = "no devices found";
+        inv.unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
         return inv;
     }
 

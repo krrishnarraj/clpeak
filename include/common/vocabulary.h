@@ -374,6 +374,19 @@ bool        fromString(const std::string &s, BackendKind &out);
 BackendKind backendKind(Backend b);
 bool        backendPortable(Backend b);
 
+// What became of a backend in a run (docs/format-v4.md, What each backend
+// did), and in a listing why it lists no device.  `ran`: it opened a device.
+// `no_runtime`: the library or the driver it runs on is not installed or did
+// not load.  `no_device`: that loaded, and gives no device the backend can
+// use.  `not_selected`: the backend flags or --devices left it out.
+// `not_reached`: the run was cancelled, or has not got there yet.  `failed`:
+// its process crashed, or its runtime gave an error.
+enum class BackendStatus : unsigned char {
+    Ran, NoRuntime, NoDevice, NotSelected, NotReached, Failed, COUNT
+};
+const char *toString(BackendStatus s);
+bool        fromString(const std::string &s, BackendStatus &out);
+
 // ── Devices ────────────────────────────────────────────────────────────────
 //
 // The API a layered implementation runs on (`software.native_api`): Vulkan

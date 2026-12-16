@@ -627,11 +627,9 @@ int OnnxPeak::runAll()
   const OrtRuntime *rt = ortRuntime();
   if (!rt)
   {
-    std::string why = onnxLoadDiagnostic();
-    log->note("ONNX: " +
-              (why.empty() ? std::string("onnxruntime library not found") : why) +
-              "\n");
-    return 0;   // absent runtime is not an error, like a missing GPU driver
+    const std::string why = onnxLoadDiagnostic();
+    return unavailable(xpupeak::BackendStatus::NoRuntime,
+                       why.empty() ? "onnxruntime library not found" : why);
   }
 
   std::vector<std::pair<onnx_ep_info_t, std::string>> skipped;
@@ -653,10 +651,7 @@ int OnnxPeak::runAll()
       XPUPEAK_VLOG("ONNX: %s\n", n.c_str());
   }
   if (eps.empty())
-  {
-    log->note("ONNX: no execution providers available\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice, "no execution providers available");
 
   // A stock onnxruntime is built CPU-only, and its provider list says so.
   // Without this note the backend looks broken on a machine with an obvious
@@ -844,7 +839,8 @@ BackendInventory OnnxPeak::enumerate()
   if (!rt)
   {
     const std::string why = onnxLoadDiagnostic();
-    inv.unavailableReason = why.empty() ? "onnxruntime library not found" : why;
+    inv.unavailable(xpupeak::BackendStatus::NoRuntime,
+                    why.empty() ? "onnxruntime library not found" : why);
     return inv;
   }
   // Capabilities, not viability: a backend with providers that all fail
@@ -852,7 +848,8 @@ BackendInventory OnnxPeak::enumerate()
   // --list-devices reports the runtime rather than "library not found".
   if (onnxAvailableEps(*rt).empty())
   {
-    inv.unavailableReason = "the runtime registers no execution providers";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice,
+                    "the runtime registers no execution providers");
     return inv;
   }
   inv.available = true;

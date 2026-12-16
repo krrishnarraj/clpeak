@@ -305,6 +305,12 @@ void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &
     w.str("name", backendInfo(b.id).name);
     w.str("flag", backendInfo(b.id).flag);
     w.boolean("available", b.available);
+    // A backend that lists nothing and said no word for it has a runtime
+    // that gives it no device.
+    if (b.devices.empty())
+      w.str("status", toString(b.status != xpupeak::BackendStatus::COUNT
+                                   ? b.status
+                                   : xpupeak::BackendStatus::NoDevice));
     w.strIf("reason", xpupeak::scrubPaths(b.unavailableReason));
     texts("warnings", b.warnings);
     texts("notes", b.notes);

@@ -737,6 +737,15 @@ class SystemPanel extends StatelessWidget {
                 milliseconds: (meta.durationSeconds * 1000).round()))
             : ''
       ),
+      (
+        'Could not run',
+        [
+          for (final b in meta.backends)
+            if (b.isGap)
+              '${backendTitle(b.name)}: '
+                  '${b.reason.isNotEmpty ? b.reason : _keyWords(b.status).toLowerCase()}',
+        ].join('\n')
+      ),
       // What only a person knows, under the keys they were saved with.
       for (final e in meta.annotations.entries)
         if (e.key != 'system.name' && e.value.trim().isNotEmpty)

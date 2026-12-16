@@ -257,22 +257,27 @@ float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
   return totalUs / static_cast<float>(iters); // microseconds / iter
 }
 
+// What a driver that would not start, or that counts no device, comes to:
+// the same for a run and the listing.
+struct CudaGap
+{
+  xpupeak::BackendStatus status;
+  const char *reason;
+};
+
+static CudaGap cudaGap(CUresult r)
+{
+  if (r == CUDA_SUCCESS || r == CUDA_ERROR_NO_DEVICE)
+    return {xpupeak::BackendStatus::NoDevice, "no devices found"};
+  return {xpupeak::BackendStatus::Failed, "driver init failed"};
+}
+
 int CudaPeak::runAll()
 {
-  if (!initDriver())
+  if (!initDriver() || devIndices.empty())
   {
-    if (m_initResult == CUDA_ERROR_NO_DEVICE)
-    {
-      log->note("CUDA: no devices found\n");
-      return 0;
-    }
-    log->note("CUDA: driver init failed\n");
-    return -1;
-  }
-  if (devIndices.empty())
-  {
-    log->note("CUDA: no devices found\n");
-    return 0;
+    const CudaGap gap = cudaGap(m_initResult);
+    return unavailable(gap.status, gap.reason);
   }
 
   auto backendScope = log->beginBackend("CUDA");
@@ -353,15 +358,14 @@ BackendInventory CudaPeak::enumerate()
   BackendInventory inv;
   inv.id = kBackend;
 
-  if (cuInit(0) != CUDA_SUCCESS)
-  {
-    inv.unavailableReason = "driver init failed";
-    return inv;
-  }
   int n = 0;
-  if (cuDeviceGetCount(&n) != CUDA_SUCCESS || n == 0)
+  CUresult r = cuInit(0);
+  if (r == CUDA_SUCCESS)
+    r = cuDeviceGetCount(&n);
+  if (r != CUDA_SUCCESS || n == 0)
   {
-    inv.unavailableReason = "no devices found";
+    const CudaGap gap = cudaGap(r);
+    inv.unavailable(gap.status, gap.reason);
     return inv;
   }
   inv.available = true;

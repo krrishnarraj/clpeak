@@ -241,6 +241,32 @@ DeviceDescription openclDescribe(const cl::Device &device, const device_info_t &
   return desc;
 }
 
+// The platforms, each of them a driver.  The loader answers
+// PLATFORM_NOT_FOUND where none is installed, and the stub the Android build
+// links INVALID_OPERATION where the phone has no OpenCL library: both no
+// platforms, and any other error the caller's.
+std::vector<cl::Platform> openclPlatforms()
+{
+  std::vector<cl::Platform> platforms;
+  try
+  {
+    cl::Platform::get(&platforms);
+  }
+  catch (cl::Error &error)
+  {
+    if (error.err() != CL_PLATFORM_NOT_FOUND_KHR && error.err() != CL_INVALID_VALUE &&
+        error.err() != CL_INVALID_OPERATION)
+      throw;
+    platforms.clear();
+  }
+  return platforms;
+}
+
+std::string errorText(const cl::Error &error)
+{
+  return std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
+}
+
 } // namespace
 
 int clPeak::runAll()
@@ -248,8 +274,9 @@ int clPeak::runAll()
   auto backendScope = log->beginBackend("OpenCL");
   try
   {
-    std::vector<cl::Platform> platforms;
-    cl::Platform::get(&platforms);
+    const std::vector<cl::Platform> platforms = openclPlatforms();
+    if (platforms.empty())
+      return unavailable(xpupeak::BackendStatus::NoRuntime, "no platforms found");
 
     // Devices are numbered consecutively across platforms -- the index
     // --devices takes, --list-devices prints and the document records -- so
@@ -562,19 +589,7 @@ int clPeak::runAll()
   }
   catch (cl::Error &error)
   {
-    std::stringstream ss;
-    ss << error.what() << " (" << error.err() << ")";
-    log->note(ss.str() + "\n");
-
-    // skip error for no platform
-    if (error.err() == CL_INVALID_VALUE || error.err() == CL_PLATFORM_NOT_FOUND_KHR)
-    {
-      log->note("no platforms found\n");
-    }
-    else
-    {
-      return -1;
-    }
+    return unavailable(xpupeak::BackendStatus::Failed, errorText(error));
   }
 
   return 0;
@@ -662,11 +677,10 @@ BackendInventory clPeak::enumerate()
 
   try
   {
-    std::vector<cl::Platform> platforms;
-    cl::Platform::get(&platforms);
+    const std::vector<cl::Platform> platforms = openclPlatforms();
     inv.available = !platforms.empty();
     if (!inv.available)
-      inv.unavailableReason = "no platforms found";
+      inv.unavailable(xpupeak::BackendStatus::NoRuntime, "no platforms found");
 
     int deviceIndex = 0;  // consecutive across platforms, as runAll numbers them
     for (size_t p = 0; p < platforms.size(); p++)
@@ -702,9 +716,7 @@ BackendInventory clPeak::enumerate()
   }
   catch (cl::Error &error)
   {
-    inv.available = false;
-    inv.unavailableReason = std::string("no platforms found (") + error.what() +
-                            " " + std::to_string(error.err()) + ")";
+    inv.unavailable(xpupeak::BackendStatus::Failed, errorText(error));
     inv.devices.clear();
   }
 

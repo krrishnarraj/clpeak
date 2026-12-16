@@ -418,6 +418,15 @@ struct BuildInfo {
     std::string config;                  // CMake configuration ("Release", "Debug"), when the build stamped it
 };
 
+// What became of one of the build's backends in this run: why one has no
+// devices here is why a reader may or may not take the hardware it reaches
+// as absent.
+struct BackendOutcome {
+    std::string name;                    // as the document's devices name it: "CUDA"
+    std::string status;                  // BackendStatus, as written: "ran", "no_runtime"
+    std::string reason;                  // a person's words for it, when there are any
+};
+
 // How XpuPeak was asked to run.  Recorded because every number here is
 // sensitive to it: a shorter --max-time-gpu measures a different thing, and a
 // selective run is not a full one even though the file looks the same shape.
@@ -573,6 +582,11 @@ struct RunDocument {
     std::vector<ProcessorInfo> processors;
     std::vector<DeviceResult>  devices;
 
+    // Every backend of the build, in run order, and what became of it.  A
+    // backend's logger's document holds its own alone, which append() folds
+    // in here.
+    std::vector<BackendOutcome> backends;
+
     // Every backend's `--list-devices` view, taken before the run: which
     // backends were available (and why not), and every device each one saw
     // -- including the ones a --devices list left out.  Written under
@@ -590,7 +604,14 @@ struct RunDocument {
     // Find a device by DeviceResult::key(), or nullptr.
     DeviceResult *findDevice(const std::string &deviceKey);
 
-    // Append another document's devices.  Used to fold the per-backend
+    // What became of `backend`, in place of what was said of it before.  One
+    // with devices here ran: a later word that it had none to run on (a
+    // resumed run's, whose driver has gone) is a failure, and one that it
+    // had nothing left to run leaves it `ran`.
+    void backendOutcome(const std::string &backend, xpupeak::BackendStatus status,
+                        const std::string &reason = std::string());
+
+    // Append another document's devices, and its backends' outcomes.  Used to fold the per-backend
     // loggers into one file; `meta`, `packages`, `processors`, `inventory`
     // and `log` are the caller's.
     void append(const RunDocument &other);

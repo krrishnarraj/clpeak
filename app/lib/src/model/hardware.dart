@@ -200,6 +200,35 @@ class BuildBackend {
   final String sdk;
 }
 
+/// What became of one of the build's backends in a run (`backends`).
+class BackendOutcome {
+  const BackendOutcome({required this.name, this.status = '', this.reason = ''});
+
+  /// As `devices[].backend` names it.
+  final String name;
+
+  /// `ran`, `no_runtime`, `no_device`, `not_selected`, `not_reached` or
+  /// `failed`; a newer build's word as written.
+  final String status;
+
+  /// A person's words for it; empty for one that gave none.
+  final String reason;
+
+  /// The run came to it and it could not run, or not to its end: not one
+  /// left out by whoever started the run, or not reached before a cancel.
+  bool get isGap =>
+      !const {'', 'ran', 'not_selected', 'not_reached'}.contains(status);
+
+  factory BackendOutcome.fromJson(Object? json) {
+    final m = _map(json);
+    return BackendOutcome(
+      name: _str(m, 'name'),
+      status: _str(m, 'status'),
+      reason: _str(m, 'reason'),
+    );
+  }
+}
+
 /// One chip or card: an SoC, a host CPU package, a discrete GPU.
 class PackageInfo {
   const PackageInfo({
