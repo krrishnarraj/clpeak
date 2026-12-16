@@ -2,6 +2,7 @@
 #include <common/diagnostics.h> // XPUPEAK_VLOG
 #include <common/hardware_names.h>  // nameWorth, hardwareName
 #include <common/host_cpu.h>    // probeHostCpu
+#include <common/host_gpus.h>   // probeHostGpus
 #include <common/host_info.h>   // systemIsSoc, deviceTreeSoc
 #include <common/options.h>     // backendFromName, backendInfo
 #include <common/run_checkpoint.h>  // the run's evidence key
@@ -635,6 +636,7 @@ struct Node
 {
     const LinkDevice *d = nullptr;
     size_t        input = 0;     // index into the caller's devices
+    int           os = -1;       // the OS's own view: its place in the OS's list, and no device
     ProcessorKind kind = ProcessorKind::Accelerator;
     bool          host = false;
     std::string   soc;           // "npu" | "gpu" | "accelerator" | ""
@@ -661,13 +663,29 @@ struct Group
     int           integrated = -1;
     std::map<std::string, std::set<std::string>> universal;
     std::map<std::string, int> backends;   // devices per backend, per API under it
+    int           os = -1;                 // its place in the OS's list; -1 for a GPU not there
 };
+
+// What the OS's list counts as beside the backends: it lists a GPU once, so
+// two of its entries are two GPUs.
+const char kOsList[] = "the OS";
+
+// A node as a --verbose line names it: a device's token, and a GPU of the
+// OS's by its model's ids or its name, neither of which is an identifier.
+std::string nodeText(const Node &n)
+{
+    if (n.os < 0) return tokenOf(*n.d);
+    const HardwareFacts &f = n.d->facts;
+    return std::string(kOsList) + "'s " +
+           (!f.deviceId.empty() ? f.vendorId + ":" + f.deviceId
+            : n.d->name.empty() ? std::string("GPU") : n.d->name);
+}
 
 class Linker
 {
 public:
     Linker(const std::vector<LinkDevice> &devices, const LinkHost &host, const std::string &socName)
-        : in(devices), hostCpu(host), soc(socName)
+        : in(devices), machine(host), soc(socName)
     {
         std::vector<size_t> order(devices.size());
         for (size_t i = 0; i < order.size(); i++) order[i] = i;
@@ -687,6 +705,26 @@ public:
             n.vendorKnown = vendorOf(devices[i].facts, n.vendor);
             nodes.push_back(n);
         }
+        // After every device, so that a device's word on its GPU comes first.
+        for (const LinkGpu &g : host.gpus)
+        {
+            LinkDevice d;
+            d.backend  = kOsList;
+            d.name     = g.name;
+            d.type     = DeviceType::Gpu;
+            d.evidence = g.evidence;
+            d.facts    = g.facts;
+            osGpus.push_back(std::move(d));
+        }
+        for (size_t i = 0; i < osGpus.size(); i++)
+        {
+            Node n;
+            n.d    = &osGpus[i];
+            n.os   = static_cast<int>(i);
+            n.kind = ProcessorKind::Gpu;
+            n.vendorKnown = vendorOf(osGpus[i].facts, n.vendor);
+            nodes.push_back(n);
+        }
         parent.resize(nodes.size());
         for (size_t i = 0; i < parent.size(); i++) parent[i] = i;
     }
@@ -695,9 +733,10 @@ public:
 
 private:
     const std::vector<LinkDevice> &in;
-    LinkHost     hostCpu;
+    LinkHost     machine;
     std::string  soc;
-    std::vector<Node>   nodes;      // run order
+    std::vector<LinkDevice> osGpus; // the OS's list, as views of no backend
+    std::vector<Node>   nodes;      // run order, then the OS's list
     std::vector<size_t> parent;
     std::vector<std::string> notes; // the --verbose lines for pairs left apart
 
@@ -722,7 +761,7 @@ private:
     std::string tokens(const Group &g) const
     {
         std::string s;
-        for (size_t m : g.members) s += (s.empty() ? "" : ", ") + tokenOf(*nodes[m].d);
+        for (size_t m : g.members) s += (s.empty() ? "" : ", ") + nodeText(nodes[m]);
         return s;
     }
 
@@ -747,6 +786,7 @@ std::map<size_t, Group> Linker::groups()
             g.kind = n.kind;      // a typed view outranks an untyped one
         g.members.push_back(i);
         g.host = g.host || n.host;
+        if (g.os < 0) g.os = n.os;
         g.soc  = g.soc || !n.soc.empty();
         g.socGpuOnly = g.socGpuOnly && n.soc == "gpu";
         if (n.vendorKnown && !g.vendorKnown)
@@ -838,7 +878,8 @@ void Linker::ruleHost()
 }
 
 // Strong: an equal token of one kind merges.  A device's `link` names the
-// first kind it shares with another device of its set.
+// first kind it shares with another device of its set, or with the OS's
+// listing of it.
 void Linker::ruleStrong()
 {
     for (const char *k : kStrong)
@@ -909,8 +950,8 @@ void Linker::ruleSocNpu()
 }
 
 // Sole: the views of one vendor's one GPU (NPU, accelerator) merge, when the
-// run shows there is only one: no backend lists two, and nothing says two of
-// them are different devices.
+// run shows there is only one: neither a backend nor the OS lists two, and
+// nothing says two of them are different devices.
 void Linker::ruleSole()
 {
     const ProcessorKind kinds[] = {ProcessorKind::Gpu, ProcessorKind::Npu, ProcessorKind::Accelerator};
@@ -949,7 +990,7 @@ void Linker::ruleSole()
                 // Said for the sets nothing universal identifies: the ones a
                 // better rule might have joined to another.
                 for (size_t r : roots)
-                    if (gs[r].universal.empty())
+                    if (gs[r].universal.empty() && nodes[r].os < 0)
                         notes.push_back(tokens(gs[r]) + " not linked by vendor: " + why);
                 continue;
             }
@@ -1010,8 +1051,8 @@ void Linker::ruleSocGpu()
 
 // Sole, for a GPU nothing identifies and whose vendor is unknown -- the
 // platform's default GPU (LiteRT's WebGPU and Metal accelerators), a runtime
-// that names no adapter: it joins the run's one GPU, when the run shows only
-// one, and never one of several.
+// that names no adapter: it joins the one GPU the run and the OS show, and
+// never one of several.
 void Linker::ruleWildcard()
 {
     std::map<size_t, Group> gs = groups();
@@ -1033,7 +1074,7 @@ void Linker::ruleWildcard()
     for (const auto &b : gpusPerBackend)
         if (b.second > 1) why = b.first + " lists " + std::to_string(b.second) + " GPUs";
     if (why.empty() && candidates.size() != 1)
-        why = candidates.empty() ? "no other backend identifies a GPU"
+        why = candidates.empty() ? "nothing identifies a GPU here"
                                  : std::to_string(candidates.size()) + " GPUs are in this run";
     for (size_t w : wild)
     {
@@ -1065,7 +1106,8 @@ int kindRank(ProcessorKind k)
 // Facts merged from the views of one processor, most native first (run
 // order is the registry's): each field from the first view that gives it,
 // the vendor and device ids together from the first view whose vendor id is
-// a known one, and a count together with what it counts.
+// a known one, and a count together with what it counts.  The OS's own view
+// comes last, so it only fills what no API gave.
 HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
 {
     HardwareFacts m;
@@ -1108,9 +1150,10 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
 // What one processor's views call it: of the names worth most -- an API's
 // before an NPU's unit name, and that before a kind's plain word -- each less
 // the codename a Mesa driver appends, the one most views give, and of those
-// the first in run order.  A view that says no driver (LiteRT's, over its own
+// the first in run order.  The OS's own name for it has no vote, and stands
+// only where no API has one.  A view that says no driver (LiteRT's, over its own
 // WebGPU) has a Mesa driver's name where one of the others has the same.
-std::string viewsName(const std::vector<const LinkDevice *> &views)
+std::string viewsName(const std::vector<const LinkDevice *> &views, const std::string &osName)
 {
     std::map<std::string, std::string> plain;   // a Mesa driver's name -> the hardware's
     for (const LinkDevice *d : views)
@@ -1138,6 +1181,7 @@ std::string viewsName(const std::vector<const LinkDevice *> &views)
     auto best = std::max_element(names.begin(), names.end(),
                                  [](const std::pair<std::string, int> &a,
                                     const std::pair<std::string, int> &b) { return a.second < b.second; });
+    if (worth < NameWorth::Api && !osName.empty()) return osName;
     return best == names.end() ? std::string() : best->first;
 }
 
@@ -1168,7 +1212,8 @@ HardwareLink Linker::run()
     for (Node &n : nodes)
         if (n.link.empty()) n.link = toString(LinkEvidence::Own);
 
-    // One processor per set, the host CPU's whether or not a device is in it.
+    // One processor per set, the host CPU's whether or not a device is in it,
+    // and a GPU's that only the OS lists.
     struct Proc
     {
         Group group;
@@ -1204,6 +1249,10 @@ HardwareLink Linker::run()
         if (a.inHost != b.inHost) return a.inHost;
         if (kindRank(a.group.kind) != kindRank(b.group.kind))
             return kindRank(a.group.kind) < kindRank(b.group.kind);
+        // The OS's list in its order, then what it does not list in run order:
+        // a run of fewer devices then numbers the machine's GPUs alike.
+        if ((a.group.os >= 0) != (b.group.os >= 0)) return a.group.os >= 0;
+        if (a.group.os != b.group.os) return a.group.os < b.group.os;
         return a.first < b.first;
     });
 
@@ -1213,7 +1262,7 @@ HardwareLink Linker::run()
 
     PackageInfo hostPkg;
     hostPkg.id   = "pkg0";
-    hostPkg.kind = toString(hostCpu.soc ? PackageKind::Soc : PackageKind::Cpu);
+    hostPkg.kind = toString(machine.soc ? PackageKind::Soc : PackageKind::Cpu);
     out.packages.push_back(hostPkg);
 
     std::map<ProcessorKind, unsigned> counts;
@@ -1224,15 +1273,16 @@ HardwareLink Linker::run()
         info.id   = processorIdFor(p.group.kind, counts[p.group.kind]++);
         std::vector<const LinkDevice *> views;
         for (size_t m : p.group.members) views.push_back(nodes[m].d);
+        const LinkGpu *os = p.group.os >= 0 ? &machine.gpus[static_cast<size_t>(p.group.os)] : nullptr;
 
         if (p.group.host)
         {
             // The host's own, whatever ran on it: never a device's, whose
             // CPU driver reports its own vendor (Intel's OpenCL runtime on
             // an AMD CPU) and its own idea of a count.
-            info.name             = hostCpu.name;
-            info.facts.cpu        = hostCpu.cpu;
-            info.facts.vendorName = hostCpu.vendorName;
+            info.name             = machine.name;
+            info.facts.cpu        = machine.cpu;
+            info.facts.vendorName = machine.vendorName;
             Vendor v;
             if (cpuVendor(info.facts, info.name, v)) info.vendor = toString(v);
             info.vendorName = !info.facts.vendorName.empty() ? info.facts.vendorName
@@ -1241,7 +1291,12 @@ HardwareLink Linker::run()
         else
         {
             info.facts = mergedFacts(views);
-            info.name  = viewsName(views);
+            // The names its devices give, the OS's view not among them.
+            std::vector<const LinkDevice *> named;
+            for (size_t m : p.group.members)
+                if (nodes[m].os < 0) named.push_back(nodes[m].d);
+            info.name = viewsName(named, os ? os->name : std::string());
+            if (os) info.evidence = os->evidence;
             Vendor v;
             if (vendorOf(info.facts, v)) info.vendor = toString(v);
             info.vendorName = info.facts.vendorName;
@@ -1265,6 +1320,14 @@ HardwareLink Linker::run()
         }
         for (size_t m : p.group.members)
         {
+            if (nodes[m].os >= 0)
+            {
+                const int in = nodes[m].d->facts.integrated;
+                XPUPEAK_VLOG("hardware: %s%s -> %s%s\n", nodeText(nodes[m]).c_str(),
+                             in < 0 ? "" : in ? " (integrated)" : " (discrete)", info.id.c_str(),
+                             nodes[p.group.members.front()].os < 0 ? "" : ", which no device reached");
+                continue;
+            }
             out.processorOf[nodes[m].input] = info.id;
             out.linkOf[nodes[m].input]      = nodes[m].link;
         }
@@ -1286,6 +1349,7 @@ HardwareLink Linker::run()
     for (size_t i = 0; i < nodes.size(); i++)
     {
         const Node &n = nodes[i];
+        if (n.os >= 0) continue;   // said above
         const std::string &id = out.processorOf[n.input];
         XPUPEAK_VLOG("hardware: %s (%s) -> %s by %s\n", tokenOf(*n.d).c_str(), n.d->name.c_str(),
                      id.c_str(), n.link.c_str());
@@ -1318,6 +1382,35 @@ HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost 
     return Linker(devices, host, socName).run();
 }
 
+namespace {
+
+// A LUID and a registry ID last until the machine restarts, and a resumed
+// run's devices can be from before it did.  Where its GPUs have tokens of such
+// a kind and none is of one the OS lists now, the list's say nothing, and
+// would only tell each GPU apart from itself.
+void dropStaleTokens(std::vector<LinkGpu> &gpus, const std::vector<LinkDevice> &devices)
+{
+    for (const char *kind : {"luid", "registry"})
+    {
+        bool any = false, shared = false;
+        for (const LinkDevice &d : devices)
+        {
+            const auto t = d.evidence.tokens.find(kind);
+            if (d.type != DeviceType::Gpu || t == d.evidence.tokens.end()) continue;
+            any = true;
+            for (const LinkGpu &g : gpus)
+            {
+                const auto u = g.evidence.tokens.find(kind);
+                shared = shared || (u != g.evidence.tokens.end() && u->second == t->second);
+            }
+        }
+        if (any && !shared)
+            for (LinkGpu &g : gpus) g.evidence.tokens.erase(kind);
+    }
+}
+
+} // namespace
+
 void linkHardware(RunDocument &doc, HostFrom from)
 {
     std::vector<LinkDevice> devices;
@@ -1344,6 +1437,9 @@ void linkHardware(RunDocument &doc, HostFrom from)
         if (!cpuBackend)
             for (const std::string &line : h.topologyLines)
                 XPUPEAK_VLOG("hardware: host %s\n", line.c_str());
+        for (const HostGpu &g : probeHostGpus(doc.meta.system))
+            host.gpus.push_back({g.name, evidenceFrom(g.identity, doc.meta.evidenceKey), g.facts});
+        dropStaleTokens(host.gpus, devices);
     }
     else
     {
@@ -1366,6 +1462,16 @@ void linkHardware(RunDocument &doc, HostFrom from)
             }
         for (const PackageInfo &p : doc.packages)
             host.soc = host.soc || (p.id == "pkg0" && p.kind == toString(PackageKind::Soc));
+        // The GPUs the OS listed, as their processors kept them: every one
+        // with evidence of its own, and those no device reached.
+        for (const ProcessorInfo &p : doc.processors)
+            if (p.kind == toString(ProcessorKind::Gpu) &&
+                (!p.evidence.empty() || devicesOf(doc, p.id).empty()))
+            {
+                LinkGpu g{p.name, p.evidence, p.facts};
+                g.facts.vendorName = p.vendorName;
+                host.gpus.push_back(std::move(g));
+            }
         if (host.name.empty()) host.name = doc.meta.system.soc;
         if (host.cpu.isa.empty()) host.cpu.isa = doc.meta.system.arch;
     }

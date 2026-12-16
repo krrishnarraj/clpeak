@@ -341,6 +341,32 @@ void main() {
       });
     });
 
+    test('a GPU only the OS lists has no measures, and can tell two apart', () {
+      RunDocument listed(Map<String, Object> evidence) => RunDocument.fromJson({
+            'processors': [
+              {'id': 'cpu0', 'kind': 'cpu', 'package': 'pkg0'},
+              {'id': 'gpu0', 'kind': 'gpu', 'package': 'pkg0', 'evidence': evidence},
+              {'id': 'gpu1', 'kind': 'gpu', 'package': 'pkg0', 'name': 'UHD 630'},
+              {'id': 'gpu2', 'kind': 'gpu', 'package': 'pkg1'},
+            ],
+            'devices': [
+              {
+                'backend': 'Vulkan',
+                'name': 'UHD 630',
+                'type': 'gpu',
+                'processor': 'gpu1',
+                'evidence': {'pci_bus': 'a1'},
+              },
+            ],
+          });
+      final apart = RunMeasures.of(listed({'pci_bus': 'b2'}));
+      expect([for (final g in apart.groups) g.id], ['cpu0', 'gpu1']);
+      expect(apart.forProcessor('gpu0'), isNull);
+      final one = RunMeasures.of(listed({'pci_bus': 'a1'}));
+      expect([for (final g in one.groups) g.id], ['cpu0', 'gpu1']);
+      expect(one.forProcessor('gpu0'), same(one.forProcessor('gpu1')));
+    });
+
     test('a file nothing linked is measured device by device', () {
       final doc = _fixture('soc_laptop');
       doc.processors.clear();

@@ -65,7 +65,7 @@
       "items": {"$ref": "#/$defs/package"}
     },
     "processors": {
-      "description": "C. The CPUs, GPUs and NPUs in the packages, each with run-local id (cpu0, gpu0, npu0) and its merged facts.",
+      "description": "C. The CPUs, GPUs and NPUs in the packages, the host CPU and the GPUs the OS lists whether or not a device reached them, each with run-local id (cpu0, gpu0, npu0) and its merged facts.",
       "type": "array",
       "items": {"$ref": "#/$defs/processor"}
     },
@@ -318,6 +318,7 @@
             "vendor": {"description": "C.", "$ref": "#/$defs/word"},
             "vendor_name": {"description": "C. The vendor's own string.", "type": "string"},
             "name": {"description": "C.", "type": "string"},
+            "evidence": {"description": "C. A GPU's, where the OS lists it: the listing's identifiers as tokens.", "$ref": "#/$defs/evidence"},
             "ext": {"$ref": "#/$defs/ext"}
           }
         }

@@ -79,7 +79,7 @@ struct HardwareFacts {
 };
 
 // What links a device to its processor, as the document keeps it: tokens for
-// the strong identifiers its API gave -- HMACs under a key made per run and
+// the strong identifiers its API gave (or, on a processor, the OS) -- HMACs under a key made per run and
 // never written to the result, so two devices in one file can be seen to
 // share an identifier while nothing correlates across files -- and the
 // weaker evidence, which identifies nothing.  The raw identifiers never
@@ -115,6 +115,7 @@ struct ProcessorInfo {
     std::string   vendorName;     // the vendor's own string: "NVIDIA Corporation"
     std::string   name;
     HardwareFacts facts;          // merged; written on the processor itself
+    DeviceEvidence evidence;      // the OS's own listing of it (a GPU): tokens only
     std::string   ext;
 };
 

@@ -132,8 +132,9 @@ String kindOfDevice(BackendCatalog catalog, CatalogDevice device) {
 
 /// The catalog's usable devices, a card per processor in the order a run
 /// numbers them, then the devices nothing linked, by kind.  With [empty],
-/// a processor no listed device reaches gets a card too (the dashboard says
-/// so; the custom run has nothing to offer on it).
+/// the host CPU gets a card when no listed device reaches it too (the
+/// dashboard says so; the custom run has nothing to offer on it); a GPU only
+/// the OS lists never does.
 List<ProcessorGroup> groupDevices(BackendCatalog catalog,
     {bool empty = false}) {
   final all = [
@@ -161,7 +162,7 @@ List<ProcessorGroup> groupDevices(BackendCatalog catalog,
       for (final g in all)
         if (g.device.processor == processor.id) g,
     ];
-    if (mine.isEmpty && !empty) continue;
+    if (mine.isEmpty && !(empty && processor.kind == 'cpu')) continue;
     claimed.addAll([for (final g in mine) g.device]);
     final kind = processor.kind.isNotEmpty
         ? processor.kind

@@ -27,6 +27,11 @@
 //   Sole   -- a device the strong rules leave alone joins the only candidate
 //             of its kind and vendor: never one of several.
 //
+// The GPUs the OS itself lists (include/common/host_gpus.h) take part as
+// views of no backend, by the same rules: one that a device joins is further
+// evidence of what it is, and one that none does is a processor nothing
+// measured.
+//
 // Nothing else merges, and a device nothing links is a processor of its own.
 //
 // The identifiers themselves never leave the process: a GPU's UUID is in
@@ -138,13 +143,22 @@ struct LinkDevice {
     HardwareFacts  facts;
 };
 
-// The host CPU, which every run has whether or not a device ran on it, and
-// whether the machine is an SoC by its own account.
+// One GPU the OS lists, its identity made into tokens.
+struct LinkGpu {
+    std::string    name;              // "" where the OS has none
+    DeviceEvidence evidence;
+    HardwareFacts  facts;
+};
+
+// The machine, which is the same whichever devices ran: its CPU, whether it
+// is an SoC by its own account, and the GPUs its OS lists, in an order that
+// is the machine's too.
 struct LinkHost {
     std::string name;
     std::string vendorName;           // the vendor's own string: "GenuineIntel"
     CpuFacts    cpu;
     bool        soc = false;          // systemIsSoc() or deviceTreeSoc()
+    std::vector<LinkGpu> gpus;
 };
 
 // The run's hardware: its packages and processors, ids assigned, and for
@@ -161,15 +175,16 @@ struct HardwareLink {
 };
 
 // Link `devices` (in any order: run order is taken from the Backend enum
-// and the device index).  `socName` names the host package where the system
-// gives one (SystemInfo::soc).  Every decision, and every plausible pair
+// and the device index).  Ids follow the OS's list where it has the GPU, so
+// `gpu0` is one GPU whichever devices ran.  `socName` names the host package
+// where the system gives one (SystemInfo::soc).  Every decision, and every plausible pair
 // left apart, is a --verbose line; none holds an identifier.
 HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,
                          const std::string &socName);
 
-// Where the host CPU comes from.
+// Where the host's CPU and the OS's GPUs come from.
 enum class HostFrom {
-    Probe,      // this machine (probeHostCpu()): a run's own document, before it is saved
+    Probe,      // this machine (probeHostCpu(), probeHostGpus()): a run's own document, before it is saved
     File,       // the document alone: re-linking a saved file, wherever it came from
 };
 

@@ -498,13 +498,12 @@ struct Distinction
     Distinction(const RunDocument &doc, const ProcessorInfo &p) : vendor(trimmed(p.vendor))
     {
         add(p.facts);
+        add(p.evidence);
         for (const DeviceResult &d : doc.devices)
         {
             if (d.processor != trimmed(p.id)) continue;
             add(d.facts);
-            for (const char *kind : {"luid", "pci_bus", "registry"})
-                if (const auto t = d.evidence.tokens.find(kind); t != d.evidence.tokens.end())
-                    tokens[kind].insert(t->second);
+            add(d.evidence);
             paths.insert(d.backend + "|" + d.software.nativeApi);
         }
     }
@@ -521,6 +520,11 @@ private:
     void add(const HardwareFacts &f)
     {
         if (!f.vendorId.empty() && !f.deviceId.empty()) ids[f.vendorId].insert(f.deviceId);
+    }
+    void add(const DeviceEvidence &e)
+    {
+        for (const char *kind : {"luid", "pci_bus", "registry"})
+            if (const auto t = e.tokens.find(kind); t != e.tokens.end()) tokens[kind].insert(t->second);
     }
 };
 
@@ -595,6 +599,13 @@ RunMeasures RunMeasures::of(const RunDocument &doc)
                 if (measureReading(d, *t, m, doc.meta.dimKeyClasses, r)) g.add(r);
             }
     }
+    // A processor no device reached has no measures: the host CPU stays, as
+    // the machine's, and a GPU only the OS lists does not.
+    out.groups.erase(std::remove_if(out.groups.begin(), out.groups.end(),
+                                    [](const ProcessorMeasures &g) {
+                                        return g.devices.empty() && g.kind() != "cpu";
+                                    }),
+                     out.groups.end());
     return out;
 }
 

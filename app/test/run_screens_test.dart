@@ -376,6 +376,16 @@ void main() {
     // OpenCL's device names its platform's index for RunConfig.
     expect(groups[1].devices[2].ref, (platformIndex: 0, deviceIndex: 0));
 
+    // A GPU only the OS lists has no card, on the dashboard either.
+    final listed = BackendCatalog.fromJson({
+      ..._catalogJson,
+      'processors': [
+        ..._catalogJson['processors'] as List,
+        {'id': 'gpu1', 'kind': 'gpu', 'package': 'pkg1'},
+      ],
+    });
+    expect(groupDevices(listed, empty: true), hasLength(3));
+
     // An older library lists no hardware: one card per kind, unnamed, so
     // each row names its device.
     final old = BackendCatalog.fromJson({'backends': _catalogJson['backends']});

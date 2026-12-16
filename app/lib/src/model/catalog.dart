@@ -136,7 +136,8 @@ class BackendCatalog {
 
   /// The processors the listed devices are views of, in the order a run
   /// numbers them: `cpu0`, `gpu0`, `npu0`.  A processor no listed device
-  /// reaches is here too (the host CPU, when no CPU backend is built in).
+  /// reaches is here too: the host CPU, when no CPU backend is built in, and
+  /// a GPU only the OS lists.
   final List<ProcessorInfo> processors;
 
   /// Backends that actually enumerated at least one device.

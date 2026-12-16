@@ -281,12 +281,10 @@ bool _apart(Map<String, Set<String>> a, Map<String, Set<String>> b) =>
 class _Distinction {
   _Distinction(RunDocument doc, ProcessorInfo p) : vendor = p.vendor {
     _add(p.facts);
+    _addTokens(p.evidence);
     for (final d in doc.devicesOf(p.id)) {
       _add(d.facts);
-      for (final kind in const ['luid', 'pci_bus', 'registry']) {
-        final token = d.evidence[kind];
-        if (token is String) tokens.putIfAbsent(kind, () => {}).add(token);
-      }
+      _addTokens(d.evidence);
       paths.add('${d.backend}|${d.software.nativeApi}');
     }
   }
@@ -313,6 +311,13 @@ class _Distinction {
       ids.putIfAbsent(f.vendorId, () => {}).add(f.deviceId);
     }
   }
+
+  void _addTokens(Map<String, Object> evidence) {
+    for (final kind in const ['luid', 'pci_bus', 'registry']) {
+      final token = evidence[kind];
+      if (token is String) tokens.putIfAbsent(kind, () => {}).add(token);
+    }
+  }
 }
 
 /// The file's processors of [kind] in the host package where they are one:
@@ -337,12 +342,12 @@ class RunMeasures {
   RunMeasures._(this.groups);
 
   /// The document's processors in its order, each with the devices that
-  /// name it -- a processor nothing measured included, the host package's
-  /// one GPU or NPU once however many times it is listed -- then each
-  /// device linked to none, on its own.
+  /// name it -- the host CPU whether or not one does, and any other only
+  /// where one does; the host package's one GPU or NPU once however many
+  /// times it is listed -- then each device linked to none, on its own.
   final List<ProcessorMeasures> groups;
 
-  /// The group processor [id] is in.
+  /// The group processor [id] is in; null for one no device reached.
   ProcessorMeasures? forProcessor(String id) {
     for (final g in groups) {
       if (g.listed.any((p) => p.id == id)) return g;
@@ -383,6 +388,9 @@ class RunMeasures {
         }
       }
     }
+    // A processor no device reached has no measures: the host CPU stays, as
+    // the machine's, and a GPU only the OS lists does not.
+    groups.removeWhere((g) => g.devices.isEmpty && g.kind != 'cpu');
     return RunMeasures._(groups);
   }
 }

@@ -475,6 +475,7 @@ class ProcessorInfo {
     this.vendorName = '',
     this.name = '',
     this.facts = const HardwareFacts(),
+    this.evidence = const {},
   });
 
   /// `cpu0`, `gpu0`, `npu0`.
@@ -492,6 +493,10 @@ class ProcessorInfo {
   final String name;
   final HardwareFacts facts;
 
+  /// The OS's own listing of it, for a GPU: a token per identifier, as a
+  /// device's evidence has them.
+  final Map<String, Object> evidence;
+
   factory ProcessorInfo.fromJson(Object? json) {
     final m = _map(json);
     return ProcessorInfo(
@@ -502,6 +507,7 @@ class ProcessorInfo {
       vendorName: _str(m, 'vendor_name'),
       name: _str(m, 'name'),
       facts: HardwareFacts.fromJson(m),
+      evidence: evidenceFromJson(m['evidence']),
     );
   }
 }

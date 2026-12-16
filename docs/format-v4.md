@@ -314,11 +314,13 @@ A **package** is one chip or card: an SoC, a CPU package, a discrete GPU. A
 answer (*Linking*), written before the file is saved. Ids are run-local and
 deterministic for one machine: a processor's is its kind and its place among
 that kind's — `cpu0`, `gpu1`, `npu0`, `accelerator0` — counted over the host
-package's processors first, then the rest in order of first appearance in run
-order, so `gpu0` is the same GPU on every run there. Packages are `pkg0`, the
-host's, then one per processor outside it, in the same order. The host CPU
-processor is always there, whether or not a device ran on it, and a device
-that nothing links to another gets a processor of its own.
+package's processors first, then the rest; among each, the GPUs the OS lists
+(below) in that list's order, then the others in order of first appearance in
+run order. So `gpu0` is the same GPU on every run there, whichever backends
+and devices it had, wherever the OS lists it. Packages are `pkg0`, the host's,
+then one per processor outside it, in the same order. The host CPU processor
+is always there, and so is each GPU the OS lists, whether or not a device ran
+on it; a device that nothing links to another gets a processor of its own.
 
 `packages[]`, all C:
 
@@ -337,8 +339,9 @@ first whose vendor id is a known PCI one, a count together with what it
 counts. The host CPU's name and facts are the host's own, read from the OS,
 CPUID and MIDR in every run, so they are the same whichever backends ran, and
 never a device's: a CPU driver reports its own vendor (Intel's OpenCL runtime
-on an AMD CPU). Each device keeps its own API's (`devices[].facts`), so a
-consumer can merge them differently.
+on an AMD CPU). The OS's own facts of a GPU come after every device's: they
+fill what no API gave. Each device keeps its own API's (`devices[].facts`), so
+a consumer can merge them differently.
 
 | key | meaning |
 |---|---|
@@ -346,23 +349,43 @@ consumer can merge them differently.
 | `kind` | `cpu`, `gpu`, `npu` or `accelerator` |
 | `package` | its package's `id` |
 | `vendor`, `vendor_name` | the vendor (*Vocabulary*), and the vendor's own string |
-| `name` | what its devices call it (below). The host CPU's is the OS's brand string for it, else CPUID's, else the cores its MIDRs name (`4x Cortex-A55 + 4x Cortex-A78`) |
+| `name` | what its devices call it (below). Absent where nothing names it: a GPU no device reached, on Linux. The host CPU's is the OS's brand string for it, else CPUID's, else the cores its MIDRs name (`4x Cortex-A55 + 4x Cortex-A78`) |
 | GPU and NPU facts | `vendor_id` and `device_id` (the PCI ids, lower-case hex — a model's ids, not a unit's), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `memory_bytes` |
 | CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
+| `evidence` | a GPU's, where the OS lists it: the listing's identifiers, as a device's `evidence` has them (*Linking*) |
 | `ext` | experimental fields |
+
+**The GPUs the OS lists** are part of the machine whichever backends ran, so
+every run has them, as it has its CPU: one no device reached is a processor
+with its ids and no readings. It is what the OS says without any compute or
+graphics API:
+
+| OS | the list, in its order | what it gives |
+|---|---|---|
+| Linux | `/sys/bus/pci/devices` of the display class (`03`), and AMD's processing accelerators (`12`), by address; one per slot, and no SR-IOV function | the PCI bus address and ids. `integrated`: Intel's at `0000:00:02.0` outside a VM, and AMD's on the root bus outside one or in a slot with functions of AMD's CPU vendor id, `1022`; not: Intel's on another bus outside a VM, AMD's behind a bridge of `1002`, NVIDIA's beside an x86 CPU. No name |
+| Windows | DXCore's hardware adapters for Direct3D 11 (Windows 10 2004 and later), by vendor and device id | the LUID, the ids, the driver's name for it, `integrated` as DXCore has it outside a VM; a Qualcomm GPU is |
+| macOS | IOKit's `IOAccelerator` entries, outside a VM, by vendor and device id | the registry ID, the name; on Apple silicon the core count (`gpu-core-count`), and it is integrated; on an Intel Mac the PCI ids, and Intel's is |
+| Android, iOS | nothing: an app is told of the SoC's one GPU only by the APIs the backends use | |
+
+Only GPUs of `amd`, `apple`, `intel`, `nvidia` and `qualcomm` are listed: a
+server's management controller, a VM's display and a software renderer are
+not, nor is a GPU on no PCI bus (an ARM board's, on Linux). `integrated` is
+left out where the OS's word does not settle it, as for an older AMD card.
 
 **The host package's kind** is `soc` on a machine that is built on one by the
 system's own account — Apple silicon, iOS, Android, Windows on Arm (not
 Windows Server), and an ARM or RISC-V Linux machine its device tree describes
 (a Raspberry Pi, a Jetson, an ARM laptop; not a VM's virtual board) — and on
-any other where a device put an integrated processor in the package. It is
-`cpu` otherwise. So an x86 CPU whose integrated GPU or NPU no backend in the
-run reached reads `cpu`: there, `cpu` means that no integrated processor is
-known, not that there is none.
+any other where a device, or the OS's list of GPUs, puts an integrated
+processor in the package. It is `cpu` otherwise: no integrated processor is
+known, which is not that there is none. An NPU that no backend in the run
+reached is not known, nor an integrated GPU the OS does not list or does not
+call one.
 
 **A processor's name** is chosen among its devices': the names an API gave,
 else an NPU's unit name, else the plain word for its kind (*Device*). Of
-those, the one most devices give, and on a tie the first in run order. A
+those, the one most devices give, and on a tie the first in run order. The
+OS's name for a GPU stands only where no API gives one. A
 Mesa driver appends the codename it knows the chip by — `Intel(R) UHD
 Graphics 630 (CFL GT2)`, `AMD Radeon RX 7900 XTX (RADV NAVI31)`, `NVIDIA
 GeForce RTX 4090 (NVK AD102)` — and no other driver of the part does, so
@@ -477,7 +500,8 @@ sentence case and its value carries its unit.
 Each backend passes, with each device, what its API says about who the
 device is, and what it says about the hardware (`facts`). Before the file is
 saved, the tool merges the devices that are views of one processor, by these
-rules and no others:
+rules and no others. Each GPU the OS lists (*Hardware*) takes part as a view
+no backend has, with its identifiers and facts; it is never a device.
 
 - **Host.** Every device that executes on the CPU is the host CPU: the CPU
   backend, llvmpipe and lavapipe, PoCL, Intel's CPU runtime, oneAPI's CPU
@@ -498,7 +522,8 @@ rules and no others:
   SoC. Android's NNAPI runs somewhere on the SoC and names no one unit: an
   `accelerator` of its own, on the SoC.
 - **Sole.** The views of one vendor's GPU (NPU, accelerator) that nothing
-  else links merge when the run shows only one: no backend lists two of that
+  else links merge when the run shows only one: neither a backend nor the OS
+  lists two of that
   kind and vendor (two of its devices the rules above joined are one), and nothing says two of them are different devices — two
   vendors, two PCI device ids under one vendor id (one GPU can be numbered
   twice: Windows gives an Adreno DXGI's `4d4f4351` ids beside Vulkan's
@@ -511,7 +536,9 @@ rules and no others:
   one it selected (`facts.vendor_name`), so it joins that vendor's one GPU
   this way. A GPU whose vendor is unknown and that nothing identifies — the
   platform's default GPU (LiteRT's Metal accelerator), a runtime that names
-  none — joins the run's one GPU on the same terms. Never one of several.
+  none — joins the one GPU the run and the OS's list show, on the same terms:
+  where the OS lists two, it stays apart though the run reached only one.
+  Never one of several.
 - **Nothing else merges.** A device left alone is a processor of its own.
 
 A processor is in the host package when it is the host CPU, is on the SoC by
@@ -519,9 +546,11 @@ the rules above, or is integrated (`facts.integrated`); otherwise it is a
 package of its own, `discrete` when its API says it is not integrated.
 
 `link` says how a device came to its processor: the first of `uuid`, `luid`,
-`pci_bus` and `registry` it shares with another device there; `host` or
-`soc` for a device with that evidence; `sole` for one the sole rule joined,
-and for the device it joined; `own` for a processor of its own.
+`pci_bus` and `registry` it shares with another device there, or with the
+OS's listing of the processor (`processors[].evidence`); `host` or `soc` for a
+device with that evidence; `sole` for one the sole rule joined, to a device or
+to a GPU the OS lists, and for the device it joined; `own` for a processor of
+its own, which nothing says is one the OS lists.
 
 `evidence` keeps what the linker saw, so that better rules can re-link an old
 file: a token per strong identifier (`uuid`, `luid`, `pci_bus`, `registry`),
@@ -540,7 +569,9 @@ token.
 Every decision is a `debug` line on the log under `--verbose` — `hardware:
 vulkan:0 (Apple M1 Pro) -> gpu0 by sole` — and so is every device a rule
 left apart that it might have joined, with the reason (`litert:0 not linked:
-its GPU is not named (Vulkan lists 2 GPUs)`). No line holds an identifier:
+its GPU is not named (Vulkan lists 2 GPUs)`). Each GPU the OS lists has a line
+too, by its ids or its name: `hardware: the OS's 8086:3e92 (integrated) ->
+gpu0, which no device reached`. No line holds an identifier:
 what a library relays has its identifiers replaced by their tokens (*Log*).
 
 ## Test
@@ -1108,13 +1139,16 @@ devices they list as a run links its own (*Linking*): each backend's
 enumeration reports, for every device, the type, facts and identity its run
 gives that device's `beginDevice()`, so a listing names the processors and
 packages a run of the same backends, seeing the same devices, writes —
-`gpu0` in the listing is the GPU `--devices gpu0` runs. `--list-devices`
-prints the system, then each processor as *Showing a device* shows one --
-its label and facts line -- and under it the devices that reach it, each its
-`backend:index` token, its line and its driver. The catalog holds the same hardware beside `backends`,
-as `system`, `packages` and `processors` in the shapes of *System* and
-*Hardware*, and each of its devices names its `processor`. A listing's identity tokens are made under a
-key of the listing process's own and are never written; the catalog holds
+`gpu0` in the listing is the GPU `--devices gpu0` runs, and is `gpu0` in that
+run's file. `--list-devices` prints the system, then the host CPU and each
+processor a device reaches as *Showing a device* shows one -- its label and
+facts line -- and under it the devices that reach it, each its
+`backend:index` token, its line and its driver. The catalog holds the same
+hardware beside `backends`, as `system`, `packages` and `processors` in the
+shapes of *System* and *Hardware*, a GPU no device reaches included and none
+with `evidence`, and each of its devices names its `processor`. A listing's
+identity tokens are made under a key of the listing process's own and are
+never written; the catalog holds
 the linker's answer only. A run's `inventory` is the `backends` array as
 enumerated, so its devices name no `processor`: the run's own devices name
 theirs.
@@ -1243,7 +1277,8 @@ it, so better rules reach old files for free (*Compatibility*).
 - **A device with no `processor`**, or one naming a processor the file does
   not list, is a processor of its own. **A processor no device names** was
   not measured but is part of the machine: the host CPU, when no device ran on
-  it.
+  it, and a GPU only the OS lists (*Hardware*). Such a GPU has no readings, so
+  a list of what a run measured, a compare and a ranking leave it out.
 - **The host package has one GPU and one NPU.** A file can still list several:
   an API that gives a device no identifier and no vendor leaves the linker
   nothing to join it by (*Linking*). So a reader takes the `gpu` processors
@@ -1254,7 +1289,7 @@ it, so better rules reach old files for free (*Compatibility*).
   - device ids under one `vendor_id`, and none in common: the processors' own
     and their devices' `facts`;
   - a `luid`, a `pci_bus` or a `registry` token, and none of that kind in
-    common;
+    common: the processors' own `evidence` and their devices';
   - a device of one `backend` over one `native_api` (absent equals absent):
     that backend lists both.
 
@@ -1263,8 +1298,9 @@ it, so better rules reach old files for free (*Compatibility*).
   NPU's unit name; else the first (*Device*). `accelerator` processors, CPUs
   and everything outside the host package stay as listed: two cards of one
   model are two cards.
-- **Ids are the run's.** `gpu0` in two runs of one machine is one GPU when
-  both runs saw the same devices (*Hardware*). Across machines an id is only
+- **Ids are the run's.** `gpu0` in two runs of one machine is one GPU where
+  its OS lists GPUs, else when both runs saw the same devices (*Hardware*).
+  Across machines an id is only
   a label, and processors pair by kind and model (below).
 - **`link` and `evidence`** are the linker's answer and what it saw. A reader
   with rules of its own can re-link a file from them and the devices'
@@ -1313,8 +1349,8 @@ fields:
 3. `system.os.name` is `Android` or `iOS`, and the system has a key (below):
    that key's fields. The device's model says which SoC it has.
 
-Otherwise nothing does: an x86 package (whose `kind` depends on whether the
-run saw its integrated GPU), a server's, or a board whose OS does not name its
+Otherwise nothing does: an x86 package (whose `kind` depends on whether its
+integrated GPU is known), a server's, or a board whose OS does not name its
 SoC (a Raspberry Pi).
 
 **A CPU** in `pkg0`, where something names the package: the package's fields.
@@ -1503,8 +1539,9 @@ the measure keys both have.
   (*Model keys*). Each of the first run's processors, in its order, takes the
   first of the second run's of its kind and key still free, where it has a
   key; then the rest of each kind pair in order, first with first. What is
-  left is unpaired, and listed. A processor nothing measured takes part, and
-  so does a device that is a processor of its own. A person may re-pair them,
+  left is unpaired, and listed. The host CPU takes part though no device ran
+  on it, and so does a device that is a processor of its own; a GPU no device
+  reached does not. A person may re-pair them,
   whatever their kinds.
 - **The keys both have.** For each, each side's best (*The best of a key*),
   with the backend that reached it, and their ratio, turned by the key's

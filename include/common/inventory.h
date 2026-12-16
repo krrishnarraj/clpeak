@@ -52,13 +52,14 @@ struct InventoryHardware
 {
   SystemInfo                 system;
   std::vector<PackageInfo>   packages;
-  std::vector<ProcessorInfo> processors;
+  std::vector<ProcessorInfo> processors;   // a GPU only the OS lists among them, and no evidence
 
   bool empty() const { return processors.empty(); }
 };
 
 // Link a listing: every device's `processor`, and the hardware, from
-// probeSystem() and probeHostCpu() as a run's linker has them.
+// probeSystem(), probeHostCpu() and probeHostGpus() as a run's linker has
+// them.
 InventoryHardware linkInventory(std::vector<BackendInventory> &inv);
 
 // A listed device as the run document holds a device (deviceFromDescription),
@@ -91,8 +92,8 @@ class JsonWriter;
 void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &inv);
 
 // --list-devices, grouped by processor as the app's cards are, in the
-// presenter's words (include/common/device_text.h): the system line; each
-// processor of `hw` with its id (what --devices takes for all its devices),
+// presenter's words (include/common/device_text.h): the system line; the
+// host CPU and each processor of `hw` a device reaches, with its id (what --devices takes for all its devices),
 // name, label and facts line, then its devices in run order, one aligned row
 // each -- the exact `backend:index` token --devices takes, the device's
 // line, its driver; the backends' warnings; the backends with nothing to

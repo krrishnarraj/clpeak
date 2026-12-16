@@ -194,7 +194,8 @@ InventoryHardware linkInventory(std::vector<BackendInventory> &inv)
   // The listing as a run's document would hold its devices, linked by the
   // run's own linker: the same rules, the same ids, the same --verbose lines.
   // The evidence is made here, under this process's key, from the identity
-  // each description holds, and never leaves this function.
+  // each description holds and from the OS's list of GPUs, and never leaves
+  // this function.
   RunDocument doc;
   doc.meta.system = probeSystem();
   for (const BackendInventory &b : inv)
@@ -219,6 +220,8 @@ InventoryHardware linkInventory(std::vector<BackendInventory> &inv)
   hw.system     = std::move(doc.meta.system);
   hw.packages   = std::move(doc.packages);
   hw.processors = std::move(doc.processors);
+  for (ProcessorInfo &p : hw.processors)
+    p.evidence = DeviceEvidence();
   return hw;
 }
 
@@ -228,19 +231,7 @@ bool resolveProcessorSelectors(const std::vector<BackendInventory> &inv,
 {
   for (const std::string &id : opts.deviceProcessors)
   {
-    const auto known = std::find_if(hw.processors.begin(), hw.processors.end(),
-                                    [&](const ProcessorInfo &p) { return p.id == id; });
-    if (known == hw.processors.end())
-    {
-      std::vector<std::string> ids;
-      for (const ProcessorInfo &p : hw.processors)
-        ids.push_back(p.id);
-      error = "--devices " + id + ": the backends that run reach no " + id +
-              (ids.empty() ? "" : "; they reach " + joined(ids) +
-                                      " (--list-devices with the same backend flags lists them)");
-      return false;
-    }
-    std::vector<std::string> tokens;
+    bool found = false;
     for (const BackendInventory &b : inv)
     {
       if (!opts.enabledBackends.test(static_cast<size_t>(b.id)))
@@ -249,7 +240,7 @@ bool resolveProcessorSelectors(const std::vector<BackendInventory> &inv,
       {
         if (d.processor != id)
           continue;
-        tokens.push_back(inventoryDeviceToken(b.id, d.index));
+        found = true;
         const bool listed = std::any_of(opts.devices.begin(), opts.devices.end(),
                                         [&](const DeviceSelector &s) {
                                           return s.backend == b.id && s.index == d.index;
@@ -258,11 +249,34 @@ bool resolveProcessorSelectors(const std::vector<BackendInventory> &inv,
           opts.devices.push_back({b.id, d.index});
       }
     }
-    if (tokens.empty())
-    {
-      error = "--devices " + id + ": no device of a backend that runs is on " + id;
-      return false;
-    }
+    if (found)
+      continue;
+    // The processors they do reach: the machine can have others (the host
+    // CPU, a GPU only the OS lists).
+    std::vector<std::string> reached;
+    for (const ProcessorInfo &p : hw.processors)
+      for (const BackendInventory &b : inv)
+        if (opts.enabledBackends.test(static_cast<size_t>(b.id)) &&
+            std::any_of(b.devices.begin(), b.devices.end(),
+                        [&](const InventoryDevice &d) { return d.processor == p.id; }))
+        {
+          reached.push_back(p.id);
+          break;
+        }
+    const auto known = std::find_if(hw.processors.begin(), hw.processors.end(),
+                                    [&](const ProcessorInfo &p) { return p.id == id; });
+    std::string what;
+    if (known != hw.processors.end())
+      what = !known->name.empty()             ? known->name
+             : known->facts.deviceId.empty() ? known->vendor
+                                             : known->facts.vendorId + ":" + known->facts.deviceId;
+    error = "--devices " + id + ": the backends that run reach no " + id +
+            (known == hw.processors.end() ? ""
+                                          : ", which this machine has" +
+                                                (what.empty() ? "" : " (" + what + ")")) +
+            (reached.empty() ? "" : "; they reach " + joined(reached) +
+                                        " (--list-devices with the same backend flags lists them)");
+    return false;
   }
   return true;
 }
@@ -345,7 +359,8 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
       listed[i].line = lines[i];
   }
 
-  // The groups: each processor with the devices that reach it, then each
+  // The groups: each processor with the devices that reach it, less a GPU
+  // only the OS lists, then each
   // device that names none the listing has, as a processor of its own
   // (docs/format-v4.md, By processor) -- the linker leaves none today.
   struct Group
@@ -366,6 +381,10 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
       for (const Listed &l : listed)
         if (l.device.processor == p.id)
           g.devices.push_back(&l);
+      // The host CPU always, and any other processor only where --devices can
+      // take it.
+      if (g.devices.empty() && p.kind != toString(xpupeak::ProcessorKind::Cpu))
+        continue;
       groups.push_back(std::move(g));
     }
   for (const Listed &l : listed)

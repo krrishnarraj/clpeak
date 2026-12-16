@@ -1,7 +1,8 @@
 import 'run_document.dart';
 
-/// One processor as the history index remembers it: enough to name a run's
-/// hardware in a list without opening the file.
+/// One processor as the history index remembers it -- the host CPU, and each
+/// other a device reached: enough to name a run's hardware in a list without
+/// opening the file.
 class ProcessorSummary {
   const ProcessorSummary({required this.id, this.kind = '', this.name = ''});
 
@@ -194,7 +195,8 @@ class RunSummary {
       formFactorDetail: meta?.systemInfo.formFactorDetail ?? '',
       processors: [
         for (final p in doc.processors)
-          ProcessorSummary(id: p.id, kind: p.kind, name: p.name),
+          if (p.kind == 'cpu' || doc.devicesOf(p.id).isNotEmpty)
+            ProcessorSummary(id: p.id, kind: p.kind, name: p.name),
       ],
     );
   }

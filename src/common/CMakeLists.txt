@@ -9,6 +9,7 @@ add_library(peak_common STATIC
     hardware_link.cpp
     hardware_names.cpp
     host_cpu.cpp
+    host_gpus.cpp
     host_resources.cpp
     kernel_constants.cpp
     path_scrub.cpp

@@ -219,13 +219,13 @@ private:
 // A document's measures, per processor.
 struct RunMeasures {
     // The document's processors in its order, each with the devices that
-    // name it -- a processor nothing measured included, the host package's
-    // one GPU or NPU once however many times it is listed -- then each
-    // device linked to none, on its own.
+    // name it -- the host CPU whether or not one does, and any other only
+    // where one does; the host package's one GPU or NPU once however many
+    // times it is listed -- then each device linked to none, on its own.
     std::vector<ProcessorMeasures> groups;
 
     static RunMeasures of(const RunDocument &doc);
-    // The group processor `id` is in.
+    // The group processor `id` is in; null for one no device reached.
     const ProcessorMeasures *forProcessor(const std::string &id) const;
 };
 

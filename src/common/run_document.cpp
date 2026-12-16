@@ -913,6 +913,7 @@ void writeProcessors(JsonWriter &w, const std::vector<ProcessorInfo> &processors
         w.strIf("vendor_name", p.vendorName);
         w.strIf("name", p.name);
         writeFacts(w, p.facts);
+        writeEvidence(w, p.evidence);
         writeExt(w, p.ext);
         w.endObject();
     }
@@ -1734,6 +1735,7 @@ void readDocument(const JsonValue &root, RunDocument &out)
             proc.name       = p.str("name");
             readFacts(p, proc.facts);
             proc.facts.vendorName.clear();   // the processor's own, read above
+            if (const JsonValue *e = p.find("evidence")) readEvidence(*e, proc.evidence);
             proc.ext        = readExt(p);
             out.processors.push_back(std::move(proc));
         }
