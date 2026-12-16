@@ -173,6 +173,7 @@
         "family": {"description": "C.", "type": "string"},
         "board": {"description": "C. The board, written only where the product name is a placeholder.", "type": "string"},
         "soc": {"description": "C. The SoC's name, else the CPU brand.", "type": "string"},
+        "soc_model": {"description": "C. The SoC's model apart from its maker, where the OS gives it so: Android's ro.soc.model (SM8650).", "type": "string"},
         "os": {
           "description": "C. name (macOS, iOS, Android, Linux, Windows, Windows Server), version, build, kernel, distribution.",
           "type": "object",

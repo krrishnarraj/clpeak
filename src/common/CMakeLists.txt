@@ -16,6 +16,7 @@ add_library(peak_common STATIC
     logger.cpp
     logger_text.cpp
     measures.cpp
+    model_key.cpp
     options.cpp
     host_info.cpp
     json.cpp

@@ -26,7 +26,7 @@
 /// run's processors, each row's best value and its lead over the next best
 /// judged as two runs' values are ([Standing]).
 ///
-/// Processors pair by kind, then by model ([processorModel]), and a person
+/// Processors pair by kind, then by model ([modelKey]), and a person
 /// may pair them otherwise ([RunCompare.withPair]).  Where the two values
 /// set side by side are readings of one backend's test at two revisions, a
 /// compare says the method changed instead of giving a ratio.
@@ -41,6 +41,7 @@ library;
 
 import 'headlines.dart';
 import 'measures.dart';
+import 'model_key.dart';
 import 'result_model.dart';
 import 'run_document.dart';
 import 'run_summary.dart';
@@ -68,10 +69,11 @@ enum CompareMode {
 
 /// Why two processors are side by side.
 enum PairedBy {
-  /// One kind, one model ([processorModel]).
+  /// One kind, one model ([modelKey]).
   model,
 
-  /// One kind, two models: the first of that kind on each side still free.
+  /// One kind, not known to be one model: the first of it on each side
+  /// still free.
   kind,
 
   /// A person paired them ([RunCompare.withPair]), whatever their kinds.
@@ -249,68 +251,6 @@ Verdict _judge(CompareValue a, CompareValue b) {
 
 // ── Pairing ────────────────────────────────────────────────────────────────
 
-/// What two processors of two runs must share to be one part
-/// (docs/format-v4.md, Models), as one string.  [g]'s kind, then:
-///
-/// - a CPU: its vendor, its name and the cores of each cluster, fastest
-///   first (`8+2`; else its core count: an M1 Pro is `8+2` or `6+2`), and,
-///   where the file has them, CPUID's family and model or the clusters'
-///   MIDRs, which tell parts with one generic name apart;
-/// - an integrated GPU: its package's name and its compute units;
-/// - any other GPU: its PCI vendor and device ids, else its vendor and name;
-/// - an NPU, or a processor of any other kind: its vendor, its name and its
-///   package's name.
-///
-/// A device linked to no processor (a file older than linking) is a part of
-/// its own: its type, then its API's PCI ids, else its name.  Names are
-/// compared as the APIs spell them.
-String processorModel(CompareRun run, ProcessorMeasures g) {
-  final p = g.processor;
-  if (p == null) {
-    if (g.devices.isEmpty) return g.kind;
-    final d = g.devices.first;
-    final f = d.facts;
-    return [
-      g.kind,
-      if (f.vendorId.isNotEmpty && f.deviceId.isNotEmpty)
-        'pci:${f.vendorId}:${f.deviceId}'
-      else
-        d.device,
-    ].join('|');
-  }
-  final f = p.facts;
-  final package = run.document.packageById(p.package)?.name ?? '';
-  switch (p.kind) {
-    case 'cpu':
-      final c = f.cpu;
-      final cores = c.clusters.isNotEmpty
-          ? c.clusters.map((k) => '${k.cores}').join('+')
-          : (c.cores > 0 ? '${c.cores}' : '');
-      final midrs = [
-        for (final k in c.clusters)
-          if (k.midr.isNotEmpty) k.midr,
-      ];
-      return [
-        'cpu', p.vendor, p.name, cores,
-        if (c.cpuidFamily >= 0) 'cpuid:${c.cpuidFamily}:${c.cpuidModel}',
-        if (midrs.isNotEmpty) 'midr:${midrs.join('+')}',
-      ].join('|');
-    case 'gpu':
-      if (f.integrated == true) {
-        return [
-          'gpu', 'integrated', package.isNotEmpty ? package : p.name,
-          '${f.computeUnits}',
-        ].join('|');
-      }
-      if (f.vendorId.isNotEmpty && f.deviceId.isNotEmpty) {
-        return 'gpu|pci:${f.vendorId}:${f.deviceId}';
-      }
-      return ['gpu', p.vendor, p.name].join('|');
-    default:
-      return [p.kind, p.vendor, p.name, package].join('|');
-  }
-}
-
 /// Two processors set side by side: one of A's and one of B's.
 class ProcessorPair {
   const ProcessorPair(this.a, this.b, {this.by = PairedBy.person});
@@ -328,12 +268,12 @@ class ProcessorPair {
 /// own, by its type).  Pairs come in A's order.
 List<ProcessorPair> pairProcessors(CompareRun a, CompareRun b) {
   final free = [...b.measures.groups];
-  final modelOf = {for (final g in free) g: processorModel(b, g)};
+  final modelOf = {for (final g in free) g: modelKey(b.document, g)};
   final paired = <ProcessorMeasures, ProcessorPair>{};
   for (final ga in a.measures.groups) {
-    final model = processorModel(a, ga);
-    final i =
-        free.indexWhere((gb) => gb.kind == ga.kind && modelOf[gb] == model);
+    final model = modelKey(a.document, ga);
+    final i = free.indexWhere(
+        (gb) => gb.kind == ga.kind && sameModelKey(modelOf[gb]!, model));
     if (i >= 0) {
       paired[ga] = ProcessorPair(ga, free.removeAt(i), by: PairedBy.model);
     }
@@ -809,12 +749,12 @@ class PairCompare {
 
     // One model on both sides: the devices both runs saw on it compare
     // reading by reading too ([_sameDevices]).
-    final modelA = processorModel(runA, a);
-    final modelB = processorModel(runB, b);
+    final modelA = modelKey(runA.document, a);
+    final modelB = modelKey(runB.document, b);
     final devices = <DeviceCompare>[];
     final devicesOnlyA = <DeviceRun>[];
     final devicesOnlyB = <DeviceRun>[];
-    if (modelA == modelB) {
+    if (sameModelKey(modelA, modelB)) {
       final same = _sameDevices(a.devices, b.devices);
       for (final (da, db) in same.both) {
         devices.add(DeviceCompare._of(runA, da, runB, db));
@@ -860,11 +800,11 @@ class PairCompare {
   final ProcessorMeasures b;
   final PairedBy pairedBy;
 
-  /// Each side's [processorModel].
+  /// Each side's [modelKey], empty for no known part.
   final String modelA;
   final String modelB;
 
-  bool get sameModel => modelA == modelB;
+  bool get sameModel => sameModelKey(modelA, modelB);
 
   /// [CompareMode.readings] where the two are one model and both runs saw
   /// a device on it; else [CompareMode.processors].

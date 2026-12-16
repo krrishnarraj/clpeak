@@ -296,6 +296,51 @@ void main() {
       expect(best.backend, 'Metal');
     });
 
+    group('an SoC whose GPU the file lists three times', () {
+      // Vulkan's, OpenCL's and a runtime's that names nothing, in one
+      // package; [luids] are their tokens, where they have one.
+      RunDocument split({List<String> luids = const ['', '', '']}) {
+        final names = ['GPU', 'Adreno X1-45', 'Adreno X1-45 GPU'];
+        return RunDocument.fromJson({
+          'packages': [
+            {'id': 'pkg0', 'kind': 'soc', 'name': 'Snapdragon X'},
+          ],
+          'processors': [
+            {'id': 'cpu0', 'kind': 'cpu', 'package': 'pkg0'},
+            for (final (i, name) in names.indexed)
+              {'id': 'gpu$i', 'kind': 'gpu', 'package': 'pkg0', 'name': name},
+          ],
+          'devices': [
+            for (final (i, backend) in ['LiteRT', 'Vulkan', 'OpenCL'].indexed)
+              {
+                'backend': backend,
+                'name': names[i],
+                'device_index': 0,
+                'type': 'gpu',
+                'processor': 'gpu$i',
+                if (luids[i].isNotEmpty) 'evidence': {'luid': luids[i]},
+              },
+          ],
+        });
+      }
+
+      test('is one, shown by the first an API names', () {
+        final m = RunMeasures.of(split());
+        expect([for (final g in m.groups) g.id], ['cpu0', 'gpu1']);
+        final gpu = m.forProcessor('gpu0')!;
+        expect(gpu, same(m.forProcessor('gpu2')));
+        expect(gpu.name, 'Adreno X1-45');
+        expect([for (final d in gpu.devices) d.backend],
+            ['LiteRT', 'Vulkan', 'OpenCL']);
+      });
+
+      test('stays apart where any two are told apart', () {
+        final m = RunMeasures.of(split(luids: ['', 'a1', 'b2']));
+        expect([for (final g in m.groups) g.id],
+            ['cpu0', 'gpu0', 'gpu1', 'gpu2']);
+      });
+    });
+
     test('a file nothing linked is measured device by device', () {
       final doc = _fixture('soc_laptop');
       doc.processors.clear();

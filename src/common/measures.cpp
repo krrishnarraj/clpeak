@@ -1,5 +1,6 @@
 #include <common/measures.h>
 
+#include <common/hardware_names.h>
 #include <common/json.h>
 #include <common/vocabulary.h>
 
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 
 // The engine of docs/format-v4.md, Comparing runs.  The app's engine
 // (app/lib/src/model/measures.dart, headlines.dart) is the other half of a
@@ -467,18 +469,105 @@ bool ProcessorMeasures::headline(const Headline &h, HeadlineValue &out) const
     return found;
 }
 
+namespace {
+
+using TextSets = std::map<std::string, std::set<std::string>>;
+
+// Whether some key has values on both sides and none in common.
+bool apart(const TextSets &a, const TextSets &b)
+{
+    for (const auto &kv : a)
+    {
+        const auto other = b.find(kv.first);
+        if (other != b.end() &&
+            std::none_of(kv.second.begin(), kv.second.end(),
+                         [&](const std::string &v) { return other->second.count(v) > 0; }))
+            return true;
+    }
+    return false;
+}
+
+// What a file holds that can tell two processors of one package apart.
+struct Distinction
+{
+    std::string           vendor;
+    TextSets              ids;      // device ids by the vendor id they are under
+    TextSets              tokens;   // LUIDs, PCI buses, registry IDs
+    std::set<std::string> paths;    // a backend, and the API under it
+
+    Distinction(const RunDocument &doc, const ProcessorInfo &p) : vendor(trimmed(p.vendor))
+    {
+        add(p.facts);
+        for (const DeviceResult &d : doc.devices)
+        {
+            if (d.processor != trimmed(p.id)) continue;
+            add(d.facts);
+            for (const char *kind : {"luid", "pci_bus", "registry"})
+                if (const auto t = d.evidence.tokens.find(kind); t != d.evidence.tokens.end())
+                    tokens[kind].insert(t->second);
+            paths.insert(d.backend + "|" + d.software.nativeApi);
+        }
+    }
+
+    bool from(const Distinction &o) const
+    {
+        return (!vendor.empty() && !o.vendor.empty() && vendor != o.vendor) || apart(ids, o.ids) ||
+               apart(tokens, o.tokens) ||
+               std::any_of(paths.begin(), paths.end(),
+                           [&](const std::string &path) { return o.paths.count(path) > 0; });
+    }
+
+private:
+    void add(const HardwareFacts &f)
+    {
+        if (!f.vendorId.empty() && !f.deviceId.empty()) ids[f.vendorId].insert(f.deviceId);
+    }
+};
+
+// The file's processors of `kind` in the host package where they are one: a
+// package has one GPU and one NPU, so several there are one the tool could
+// not link, unless something tells any two of them apart -- then none are.
+std::vector<const ProcessorInfo *> listedApart(const RunDocument &doc, const std::string &kind)
+{
+    std::vector<const ProcessorInfo *> out;
+    for (const ProcessorInfo &p : doc.processors)
+        if (trimmed(p.kind) == kind && trimmed(p.package) == "pkg0") out.push_back(&p);
+    if (out.size() < 2) return {};
+    std::vector<Distinction> says;
+    for (const ProcessorInfo *p : out) says.emplace_back(doc, *p);
+    for (size_t a = 0; a < says.size(); a++)
+        for (size_t b = a + 1; b < says.size(); b++)
+            if (says[a].from(says[b])) return {};
+    return out;
+}
+
+} // namespace
+
 RunMeasures RunMeasures::of(const RunDocument &doc)
 {
     RunMeasures out;
+    const std::vector<const ProcessorInfo *> ones[] = {listedApart(doc, "gpu"),
+                                                       listedApart(doc, "npu")};
     std::map<std::string, size_t> byProcessor;
     for (const ProcessorInfo &p : doc.processors)
     {
         const std::string id = trimmed(p.id);
         if (byProcessor.count(id)) continue;
-        byProcessor[id] = out.groups.size();
         ProcessorMeasures g;
-        g.id        = id;
         g.processor = &p;
+        g.listed    = {&p};
+        for (const auto &one : ones)
+            if (std::find(one.begin(), one.end(), &p) != one.end())
+            {
+                // Shown as the first of those whose name says most.
+                g.listed    = one;
+                g.processor = *std::max_element(
+                    one.begin(), one.end(), [](const ProcessorInfo *a, const ProcessorInfo *b) {
+                        return nameWorth(trimmed(a->name)) < nameWorth(trimmed(b->name));
+                    });
+            }
+        g.id = trimmed(g.processor->id);
+        for (const ProcessorInfo *q : g.listed) byProcessor.emplace(trimmed(q->id), out.groups.size());
         out.groups.push_back(std::move(g));
     }
     for (const DeviceResult &d : doc.devices)
@@ -512,7 +601,8 @@ RunMeasures RunMeasures::of(const RunDocument &doc)
 const ProcessorMeasures *RunMeasures::forProcessor(const std::string &id) const
 {
     for (const ProcessorMeasures &g : groups)
-        if (g.linked() && g.id == id) return &g;
+        for (const ProcessorInfo *p : g.listed)
+            if (trimmed(p->id) == id) return &g;
     return nullptr;
 }
 

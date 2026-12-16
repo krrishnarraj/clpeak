@@ -14,10 +14,12 @@ const NpuUnit kNpuUnits[] = {
     {Vendor::Samsung,  "Samsung",  "Samsung Exynos NPU"},
 };
 
-// What an API answers in place of a name: the words kindName() gives, and
-// the one name AMD's Windows driver registers every XDNA NPU under.
+// What an API answers in place of a name: the words kindName() gives, the one
+// name AMD's Windows driver registers every XDNA NPU under, and what the host
+// CPU is called where neither the OS nor the CPU says (host_cpu.cpp).
 const char *const kNoNames[] = {"GPU", "CPU", "NPU", "Accelerator",
-                                "NPU Compute Accelerator Device"};
+                                "NPU Compute Accelerator Device",
+                                "Apple CPU", "Linux CPU", "Windows CPU", "Unknown CPU"};
 
 // Mesa's drivers that append a chip's codename, by the driverName each
 // reports: Intel's (anv and hasvk), radv, NVK, and Asahi's Honeykrisp

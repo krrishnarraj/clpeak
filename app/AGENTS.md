@@ -145,6 +145,7 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `TestResult.collapsible` (`run_document.dart`)
 - Peaks and measure keys? → `RunMeasures.of` (`lib/src/model/measures.dart`); the
   headline catalog: `HeadlineCatalog` (`headlines.dart`) over `assets/measures.json`
+- Which part a processor is? → `modelKey` (`model_key.dart`)
 - Comparing runs? → two: `RunCompare.of` (`lib/src/model/compare.dart`); two to
   `maxCompareRuns` (4), A the base: `ManyCompare.of` and `Standing`
   (`lib/src/model/compare_many.dart`), read from History by `compareRuns`

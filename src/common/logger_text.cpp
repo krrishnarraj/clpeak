@@ -770,6 +770,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
     for (const xpupeak::PairCompare &p : c.pairs)
         out << "  " << padTo(groupTitle(*p.a), width) << "  with  " << groupTitle(*p.b) << "  ("
             << (p.pairedBy == xpupeak::PairedBy::Model ? "one model"
+                : p.modelA.empty() || p.modelB.empty() ? "paired by kind: not both are named"
                                                        : "two models, paired by kind")
             << ")\n";
     for (const xpupeak::ProcessorMeasures *g : c.unpairedA)
@@ -885,7 +886,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
                         if (xpupeak::describedAs(*d) == xpupeak::describedAs(*e) &&
                             a.occurrenceOf(*d) == b.occurrenceOf(*e))
                             named = true;
-                if (named)
+                if (named && !p.modelA.empty() && !p.modelB.empty())
                     out << "   Two models of one name: the notes beside the rows above set two parts\n"
                            "   side by side; by measure:\n";
             }

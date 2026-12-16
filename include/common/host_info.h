@@ -57,6 +57,7 @@ struct SystemInfo {
     std::string family;         // DMI product_family, SMBIOS SystemFamily
     std::string board;          // the board, where the product name is an OEM placeholder
     std::string soc;            // "Apple M1 Pro"; the CPU brand where there is no SoC name
+    std::string socModel;       // Android's ro.soc.model, apart from its maker: "SM8650"
 
     OsInfo        os;
     std::string   arch;         // the binary's: "arm64", "x86_64"

@@ -841,7 +841,9 @@ SystemInfo probeSystem()
         if (!s.name.empty()) break;
     }
     // Android 12 and later: "QTI" + "SM8650", "Google" + "GS201".
-    s.soc = trim(prop("ro.soc.manufacturer") + " " + prop("ro.soc.model"));
+    s.soc      = trim(prop("ro.soc.manufacturer") + " " + prop("ro.soc.model"));
+    s.socModel = trim(prop("ro.soc.model"));
+    if (lower(s.socModel) == "unknown") s.socModel.clear();
     const std::string characteristics = lower(prop("ro.build.characteristics"));
     setForm(s, FormFactor::Mobile, characteristics.empty() ? FormFactorEvidence::Os
                                                            : FormFactorEvidence::Characteristics);

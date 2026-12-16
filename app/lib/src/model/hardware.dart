@@ -47,6 +47,7 @@ class SystemInfo {
     this.family = '',
     this.board = '',
     this.soc = '',
+    this.socModel = '',
     this.osName = '',
     this.osVersion = '',
     this.osBuild = '',
@@ -94,6 +95,10 @@ class SystemInfo {
   /// "Apple M1 Pro"; the CPU brand where there is no SoC name.
   final String soc;
 
+  /// The SoC's model apart from its maker, where the OS gives it so:
+  /// `SM8650` (Android's `ro.soc.model`).
+  final String socModel;
+
   final String osName;
   final String osVersion;
   final String osBuild;
@@ -121,6 +126,7 @@ class SystemInfo {
       family: _str(m, 'family'),
       board: _str(m, 'board'),
       soc: _str(m, 'soc'),
+      socModel: _str(m, 'soc_model'),
       osName: _str(os, 'name'),
       osVersion: _str(os, 'version'),
       osBuild: _str(os, 'build'),

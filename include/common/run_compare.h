@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <common/measures.h>
+#include <common/model_key.h>
 #include <common/run_document.h>
 
 // ── Two runs side by side ──────────────────────────────────────────────────
@@ -34,8 +35,8 @@ enum class CompareSide { A, B };
 
 // Why two processors are side by side.
 enum class PairedBy {
-    Model,    // one kind, one model (processorModel)
-    Kind,     // one kind, two models: the first of that kind on each side still free
+    Model,    // one kind, one model (modelKey())
+    Kind,     // one kind, not known to be one model: the first of it on each side still free
     Person,   // a person paired them, whatever their kinds
 };
 const char *toString(PairedBy by);
@@ -169,10 +170,6 @@ struct DeviceCompare {
     std::vector<CompareValue> onlyA, onlyB;
 };
 
-// What two processors of two runs must share to be one part
-// (docs/format-v4.md, Models), as one string: equality is what counts.
-std::string processorModel(const CompareRun &run, const ProcessorMeasures &g);
-
 // Two processors side by side.
 struct PairCompare {
     const CompareRun        *runA = nullptr;
@@ -180,7 +177,7 @@ struct PairCompare {
     const CompareRun        *runB = nullptr;
     const ProcessorMeasures *b    = nullptr;
     PairedBy                 pairedBy = PairedBy::Person;
-    std::string              modelA, modelB;
+    std::string              modelA, modelB;   // modelKey()s; empty for no known part
 
     std::vector<HeadlineCompare> headlines;     // catalog order
     std::vector<KeyCompare>      both;          // by category, then measureKeyOrder
@@ -191,7 +188,7 @@ struct PairCompare {
     std::vector<DeviceCompare>       devices;
     std::vector<const DeviceResult *> devicesOnlyA, devicesOnlyB;
 
-    bool sameModel() const { return modelA == modelB; }
+    bool sameModel() const { return sameModelKey(modelA, modelB); }
     // Reading by reading where one model and a device both runs saw.
     bool byReadings() const { return !devices.empty(); }
 

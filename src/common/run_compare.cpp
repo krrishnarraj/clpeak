@@ -20,14 +20,6 @@ namespace xpupeak {
 
 namespace {
 
-std::string trimmed(const std::string &s)
-{
-    const char *ws = " \t\r\n";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    return s.substr(b, s.find_last_not_of(ws) - b + 1);
-}
-
 int sign(int c) { return c < 0 ? -1 : (c > 0 ? 1 : 0); }
 
 // compare.dart's _valueOrder: the measure engine's tie order over two runs'
@@ -397,63 +389,6 @@ Verdict judge(const CompareValue &a, const CompareValue &b)
 
 // ── Pairing ──────────────────────────────────────────────────────────────────
 
-std::string processorModel(const CompareRun &run, const ProcessorMeasures &g)
-{
-    auto join = [](const std::vector<std::string> &parts) {
-        std::string out;
-        for (size_t i = 0; i < parts.size(); i++) out += (i ? "|" : "") + parts[i];
-        return out;
-    };
-    const ProcessorInfo *p = g.processor;
-    if (!p)
-    {
-        if (g.devices.empty()) return g.kind();
-        const DeviceResult &d = *g.devices.front();
-        const std::string vid = trimmed(d.facts.vendorId), did = trimmed(d.facts.deviceId);
-        return join({g.kind(), !vid.empty() && !did.empty() ? "pci:" + vid + ":" + did : d.name});
-    }
-    const HardwareFacts &f = p->facts;
-    std::string package;
-    for (const PackageInfo &pkg : run.document.packages)
-        if (trimmed(pkg.id) == trimmed(p->package))
-        {
-            package = trimmed(pkg.name);
-            break;
-        }
-    const std::string kind = trimmed(p->kind), vendor = trimmed(p->vendor), name = trimmed(p->name);
-    if (kind == "cpu")
-    {
-        const CpuFacts &c = f.cpu;
-        std::string cores;
-        if (!c.clusters.empty())
-            for (size_t i = 0; i < c.clusters.size(); i++)
-                cores += (i ? "+" : "") + std::to_string(c.clusters[i].cores);
-        else if (c.cores > 0)
-            cores = std::to_string(c.cores);
-        std::vector<std::string> parts = {"cpu", vendor, name, cores};
-        if (c.cpuidFamily >= 0)
-            parts.push_back("cpuid:" + std::to_string(c.cpuidFamily) + ":" + std::to_string(c.cpuidModel));
-        std::string midrs;
-        for (const CpuCluster &k : c.clusters)
-        {
-            const std::string m = trimmed(k.midr);
-            if (!m.empty()) midrs += (midrs.empty() ? "" : "+") + m;
-        }
-        if (!midrs.empty()) parts.push_back("midr:" + midrs);
-        return join(parts);
-    }
-    if (kind == "gpu")
-    {
-        if (f.integrated == 1)
-            return join({"gpu", "integrated", !package.empty() ? package : name,
-                         std::to_string(f.computeUnits)});
-        const std::string vid = trimmed(f.vendorId), did = trimmed(f.deviceId);
-        if (!vid.empty() && !did.empty()) return "gpu|pci:" + vid + ":" + did;
-        return join({"gpu", vendor, name});
-    }
-    return join({kind, vendor, name, package});
-}
-
 std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun &b)
 {
     std::vector<const ProcessorMeasures *> free;
@@ -461,15 +396,15 @@ std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun 
     for (const ProcessorMeasures &g : b.measures.groups)
     {
         free.push_back(&g);
-        modelOf[&g] = processorModel(b, g);
+        modelOf[&g] = modelKey(b.document, g);
     }
     std::map<const ProcessorMeasures *, ProcessorPair> paired;
     for (const ProcessorMeasures &ga : a.measures.groups)
     {
-        const std::string model = processorModel(a, ga);
+        const std::string model = modelKey(a.document, ga);
         const std::string kind  = ga.kind();
         const auto it = std::find_if(free.begin(), free.end(), [&](const ProcessorMeasures *gb) {
-            return gb->kind() == kind && modelOf[gb] == model;
+            return gb->kind() == kind && sameModelKey(modelOf[gb], model);
         });
         if (it != free.end())
         {
@@ -613,9 +548,9 @@ PairCompare PairCompare::of(const CompareRun &runA, const ProcessorMeasures &a,
 
     // One model on both sides: the devices both runs saw on it compare
     // reading by reading too (sameDevices).
-    out.modelA = processorModel(runA, a);
-    out.modelB = processorModel(runB, b);
-    if (out.modelA == out.modelB)
+    out.modelA = modelKey(runA.document, a);
+    out.modelB = modelKey(runB.document, b);
+    if (out.sameModel())
     {
         SameDevices same = sameDevices(a.devices, b.devices);
         for (const auto &[da, db] : same.both)

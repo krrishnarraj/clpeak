@@ -482,6 +482,7 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
     w.strIf("family",       s.family);
     w.strIf("board",        s.board);
     w.strIf("soc",          s.soc);
+    w.strIf("soc_model",    s.socModel);
     const OsInfo &os = s.os;
     if (!os.name.empty() || !os.version.empty() || !os.build.empty() || !os.kernel.empty() ||
         !os.distribution.empty())
@@ -1373,6 +1374,7 @@ void readSystem(const JsonValue &v, SystemInfo &s)
     s.family           = v.str("family");
     s.board            = v.str("board");
     s.soc              = v.str("soc");
+    s.socModel         = v.str("soc_model");
     if (const JsonValue *os = v.find("os"); os && os->isObject())
     {
         s.os.name         = os->str("name");

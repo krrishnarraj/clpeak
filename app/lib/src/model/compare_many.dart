@@ -529,7 +529,8 @@ class ManyCompare {
           if (px == null) continue;
           final by = px.pairedBy == PairedBy.person || p.pairedBy == PairedBy.person
               ? PairedBy.person
-              : processorModel(x, px.b) == processorModel(y, p.b)
+              : sameModelKey(
+                      modelKey(x.document, px.b), modelKey(y.document, p.b))
                   ? PairedBy.model
                   : PairedBy.kind;
           pairs.add(ProcessorPair(px.b, p.b, by: by));

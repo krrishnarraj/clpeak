@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xpupeak/src/model/compare.dart';
 import 'package:xpupeak/src/model/headlines.dart';
 import 'package:xpupeak/src/model/measures.dart';
+import 'package:xpupeak/src/model/model_key.dart';
 import 'package:xpupeak/src/model/result_model.dart';
 import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/model/vocabulary.dart';
@@ -129,7 +130,7 @@ String _oneLatency(double value,
       'schema': 'xpupeak/run',
       'format_version': 4,
       'processors': [
-        {'id': 'gpu0', 'kind': 'gpu', 'name': 'GPU'},
+        {'id': 'gpu0', 'kind': 'gpu', 'name': 'Some GPU'},
       ],
       'devices': [
         {
@@ -172,20 +173,30 @@ void main() {
       }
     });
 
-    test('a model is read from the facts docs/format-v4.md names', () {
+    test('a model key is read as docs/format-v4.md fixes it', () {
       final laptop = _run(_laptop);
       final desktop = _run(_desktop);
       String model(CompareRun run, String id) =>
-          processorModel(run, run.measures.forProcessor(id)!);
-      // A CPU by its cores per cluster, and CPUID where the file has it.
-      expect(model(laptop, 'cpu0'), 'cpu|apple|Apple M1 Pro|8+2');
+          modelKey(run.document, run.measures.forProcessor(id)!);
+      // An SoC's by the SoC, with the counts Apple bins one name by.
+      expect(model(laptop, 'cpu0'),
+          'cpu|vendor=apple|soc=apple m1 pro|cores=8+2');
+      expect(model(laptop, 'gpu0'),
+          'gpu|vendor=apple|soc=apple m1 pro|units=16');
+      expect(model(laptop, 'npu0'), 'npu|vendor=apple|soc=apple m1 pro');
+      // An x86 CPU by its name, cores and CPUID; a card by its PCI ids.
       expect(model(desktop, 'cpu0'),
-          'cpu|amd|AMD Ryzen Threadripper PRO 3955WX 16-Cores|16|cpuid:23:49');
-      // An integrated GPU by its package and cores; a card by its PCI ids.
-      expect(model(laptop, 'gpu0'), 'gpu|integrated|Apple M1 Pro|16');
-      expect(model(desktop, 'gpu0'), 'gpu|pci:10de:2d05');
-      expect(model(laptop, 'npu0'),
-          'npu|apple|Apple Neural Engine|Apple M1 Pro');
+          'cpu|vendor=amd|name=amd ryzen threadripper pro 3955wx 16-cores'
+          '|cores=16|cpuid=23:49');
+      expect(model(desktop, 'gpu0'), 'gpu|pci=10de:2d05');
+    });
+
+    test('a processor nothing names is no known model', () {
+      final run = _oneLatency(1e-6).replaceAll('"Some GPU"', '"GPU"');
+      final c = _compare(run, run);
+      expect(c.pairs.single.pairedBy, PairedBy.kind);
+      expect(c.pairs.single.modelA, isEmpty);
+      expect(c.pairs.single.sameModel, isFalse);
     });
 
     test('two runs of one machine pair by model', () {
@@ -1286,7 +1297,12 @@ void main() {
       // Against itself, device by device.
       final self = RunCompare.of(unlinked, unlinked, catalog: _catalog);
       expect(self.pairs, hasLength(10));
-      expect(self.pairs.every((p) => p.pairedBy == PairedBy.model), isTrue);
+      // By model where its name says one; the Neural Engine's and LiteRT's
+      // plain "GPU" and "CPU" name no part.
+      for (final p in self.pairs) {
+        final named = !const {'Apple Neural Engine', 'GPU', 'CPU'}.contains(p.a.name);
+        expect(p.pairedBy, named ? PairedBy.model : PairedBy.kind, reason: p.a.name);
+      }
       _expectAllTies(self);
 
       // Against the file that links them: the first device of each kind

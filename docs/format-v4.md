@@ -240,6 +240,7 @@ answer is absent, and what would identify the unit or its owner is never read
 | `family` | C | DMI `product_family` / SMBIOS `SystemFamily`: `XPS`, `ThinkPad X1 Carbon Gen 10` |
 | `board` | C | the board (DMI `board_name`, SMBIOS `BaseBoardProduct`), written only where the product name is a placeholder: the machine was built from parts, and the board is what names it |
 | `soc` | C | the SoC: "Apple M1 Pro", Android's `ro.soc.manufacturer` + `ro.soc.model` ("QTI SM8650"); the CPU brand where there is no SoC name |
+| `soc_model` | C | the SoC's model apart from its maker, where the OS gives it so: Android's `ro.soc.model` (`SM8650`, `MT6878`). Absent everywhere else, and where the property is empty or `unknown`: no name is taken apart to find one |
 | `os` | C | `name`: `macOS`, `iOS`, `Android`, `Linux`, `Windows`, `Windows Server`. `version`, the user-visible release: `27.2`, `16`, Linux's `VERSION_ID` (`24.04`), `11 24H2`. `build`: `26B123`, `BP2A.250605.031`, `26100.2314`. `kernel`, the kernel's release where it is not the version (Darwin's, Linux's, Android's). On Linux `distribution`, os-release's `PRETTY_NAME` ("Ubuntu 24.04.1 LTS") |
 | `arch` | C | the binary's architecture: `arm64`, `x86_64` |
 | `memory_bytes` | C | physical memory |
@@ -251,7 +252,7 @@ answer is absent, and what would identify the unit or its owner is never read
 |---|---|---|---|---|
 | macOS | `Apple`; `hw.model`; IORegistry `IODeviceTree:/product` `product-name` (Apple silicon) | `product-soc-name`, else the CPU brand | an internal battery among IOKit's power sources: laptop, else desktop (`battery`) | `kern.hv_vmm_present`; `sysctl.proc_translated` |
 | iOS | `Apple`; `hw.machine`, or `SIMULATOR_MODEL_IDENTIFIER` in the simulator; no name | the CPU brand, where the OS gives one | mobile; `iPhone…` phone, `iPad…` tablet (`model`) | the simulator, whose hardware and kernel are the Mac's |
-| Android | `ro.product.manufacturer`, `.brand`, `.model`, `.device`; `ro.product.marketname`, its partition copies, `ro.config.marketing_name`, `ro.vendor.oplus.market.name` | `ro.soc.manufacturer` + `ro.soc.model` | mobile; tablet where `ro.build.characteristics` says `tablet`, else phone, and no detail for a TV, a watch or a car (`characteristics`; `os` where the property is empty) | the emulator (`ro.kernel.qemu`, `ro.boot.qemu`, `ro.hardware` `ranchu` or `goldfish`); a kernel of another ISA than the binary's |
+| Android | `ro.product.manufacturer`, `.brand`, `.model`, `.device`; `ro.product.marketname`, its partition copies, `ro.config.marketing_name`, `ro.vendor.oplus.market.name` | `ro.soc.manufacturer` + `ro.soc.model`, which is `soc_model` too | mobile; tablet where `ro.build.characteristics` says `tablet`, else phone, and no detail for a TV, a watch or a car (`characteristics`; `os` where the property is empty) | the emulator (`ro.kernel.qemu`, `ro.boot.qemu`, `ro.hardware` `ranchu` or `goldfish`); a kernel of another ISA than the binary's |
 | Linux | DMI `sys_vendor`, `product_name`, `product_family`, `product_version`, `board_vendor`, `board_name`; on a board with no DMI, `/proc/device-tree/model`, made by the vendor its first `compatible` names | the CPU brand | DMI `chassis_type` (`chassis`), then ACPI's `pm_profile` (`platform_role`), then a battery under `/sys/class/power_supply` (`battery`), then a device-tree board (`device_tree`) | DMI vendor and product strings, `/sys/hypervisor`, the x86 `hypervisor` CPU flag, a `linux,dummy-virt` device tree; a kernel of another ISA than the binary's |
 | Windows | SMBIOS through `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily`, `SystemVersion`, `BaseBoardManufacturer`, `BaseBoardProduct` | the CPU brand | `PowerDeterminePlatformRoleEx` (`platform_role`), then a battery (`GetSystemPowerStatus`, `battery`) | SMBIOS vendor and product strings — not the CPUID hypervisor bit, which virtualization-based security sets on bare metal; `IsWow64Process2` |
 
@@ -443,7 +444,11 @@ names). An NPU its API does not name has its vendor's unit name, one whichever
 runtime reached it: `Apple Neural Engine`, `Qualcomm Hexagon NPU`,
 `MediaTek APU`, `Google Tensor TPU`, `Samsung Exynos NPU`, `Intel NPU`,
 `AMD XDNA NPU`. Any other device its API does not name has the plain word for
-its kind: `GPU`, `CPU`, `NPU`, `Accelerator`. So devices of one backend on
+its kind: `GPU`, `CPU`, `NPU`, `Accelerator`. Those four words are
+**placeholders**, which name no hardware, and so are `NPU Compute Accelerator
+Device`, AMD's Windows driver's name for every XDNA NPU, and `Apple CPU`,
+`Linux CPU`, `Windows CPU` and `Unknown CPU`, the host CPU's where nothing
+says what it is. So devices of one backend on
 one processor share a name — every ONNX Runtime provider on one GPU has the
 GPU's — and what tells them apart is `software` and the index.
 
@@ -1239,6 +1244,25 @@ it, so better rules reach old files for free (*Compatibility*).
   not list, is a processor of its own. **A processor no device names** was
   not measured but is part of the machine: the host CPU, when no device ran on
   it.
+- **The host package has one GPU and one NPU.** A file can still list several:
+  an API that gives a device no identifier and no vendor leaves the linker
+  nothing to join it by (*Linking*). So a reader takes the `gpu` processors
+  whose `package` is `pkg0` as one processor, and the `npu` ones there as
+  another, unless the file tells any two of that kind apart; then it joins
+  none of them. Two are told apart when both have
+  - a `vendor`, and the two differ;
+  - device ids under one `vendor_id`, and none in common: the processors' own
+    and their devices' `facts`;
+  - a `luid`, a `pci_bus` or a `registry` token, and none of that kind in
+    common;
+  - a device of one `backend` over one `native_api` (absent equals absent):
+    that backend lists both.
+
+  The one processor has all their devices and readings. Its `id`, `name` and
+  facts are those of the first of them an API named; else the first with an
+  NPU's unit name; else the first (*Device*). `accelerator` processors, CPUs
+  and everything outside the host package stay as listed: two cards of one
+  model are two cards.
 - **Ids are the run's.** `gpu0` in two runs of one machine is one GPU when
   both runs saw the same devices (*Hardware*). Across machines an id is only
   a label, and processors pair by kind and model (below).
@@ -1257,32 +1281,126 @@ jq '.devices | group_by(.processor) | map({processor: .[0].processor, devices: m
 ```
 
 A table of readings flattens the same tree: one row per reading, with the
-run's `run_id`, the processor and its package, the processor's model
+run's `run_id`, the processor and its package, the processor's model key
 (below), the backend, the device's `name` and `device_index`, the test's key
 (`id@variant`) and `revision`, and the reading's family, quantity, unit,
 direction, effective dims (*Comparing runs*), and value or status.
 
-### Models
+### Model keys
 
-Processors of two machines are one part when their models match: a site
-groups runs by the model, and a compare pairs processors by kind and then by
-model. The file holds the facts a model is read from; the model, like a peak,
-is the reader's to derive. The recommended reading:
+Processors of two machines are one part when their **model keys** are equal:
+a site groups runs by the key, and a compare pairs processors by kind and then
+by it. The key is derived from the file and never stored, like a peak, and
+this section fixes it as *Measure keys* fixes a measure's, so that every
+reader gives one part the same key — whichever OS, backends and runtimes a
+run reached it through.
 
-| processor | its model | because |
-|---|---|---|
-| a CPU | `vendor`, `name`, and each cluster's `cores` (or `cores`); where the name is generic, `cpuid`'s `family` and `model` (x86) or the clusters' `midr` (ARM) | one name covers parts binned to fewer cores: an Apple M1 Pro has 8+2 or 6+2 |
-| an integrated GPU (`integrated: true`) | its package's `name`, and its `compute_units` | the SoC names its GPU, binned by cores too (an M1 Pro's has 14 or 16), and an API's ids for it need not name a part: on an M1 Pro, Vulkan's device id is `64` |
-| a discrete GPU | `vendor_id` and `device_id`, else `vendor` and `name` | the PCI device id names the part |
-| an NPU, an accelerator | `vendor`, `name`, and its package's `name` | the SoC names it: the Neural Engine of an M1 Pro |
+**Fields.** A key is the processor's `kind`, then fields in the order given
+below, each written `field=text`, all joined by `|`. A field's **text** is its
+value with every run of `|` and ASCII whitespace made one space, none at
+either end, and `A`–`Z` in lower case; nothing else is changed. A number is in
+decimal. A field whose value is absent, or whose text is empty, is left out
+whole.
 
-`vendor` is a word of the vocabulary; `name`, `vendor_name` and the other
-facts are as the APIs spell them, so a reader that keys on a name compares it
-as written. A system's model is its `manufacturer` and `model` (`Apple`,
-`MacBookPro18,3`; `samsung`, `SM-S921B`), or its `board` where it was built
-from parts. A display calls it by the `system.name` annotation, else `name`,
-else `model`, `board` or `soc` (*System*). Naming a model id — `SM-S921B` is
-a Galaxy S24 — is the reader's job, never the tool's.
+**What names the host package** (`pkg0`) is the first of these that holds, as
+fields:
+
+1. `system.soc_model` is present: `vendor`, the package's, and `soc`, that
+   model.
+2. The package's `kind` is `soc`, `system.arch` is neither `x86_64` nor `x86`,
+   and `system.soc` is present: `vendor`, the package's, and `soc`,
+   `system.soc`.
+3. `system.os.name` is `Android` or `iOS`, and the system has a key (below):
+   that key's fields. The device's model says which SoC it has.
+
+Otherwise nothing does: an x86 package (whose `kind` depends on whether the
+run saw its integrated GPU), a server's, or a board whose OS does not name its
+SoC (a Raspberry Pi).
+
+**A CPU** in `pkg0`, where something names the package: the package's fields.
+Its own name and counts stay out, since a phone parks cores and the OS shows
+only those online. For `vendor` `apple`, whose one name covers parts binned to
+fewer cores, then `cores`: each of `clusters[]`'s `cores`, in the file's order
+— fastest first — joined by `+`.
+
+**Any other CPU**:
+
+1. `vendor`;
+2. `name`, unless it is a placeholder (*Device*);
+3. `cores`, the processor's;
+4. `cpuid`, its `family` and `model` joined by `:`, where the file has them;
+   else `midr`: from each cluster's `midr` of eight digits, the first two,
+   `:`, and the fifth to the seventh — the implementer and the part, without
+   the stepping — each distinct one once, in order by code unit, joined by
+   `+`.
+
+With no `name` and neither id, it has no key.
+
+**A GPU, an NPU or any other kind in `pkg0`**: the package's fields, where
+something names it; else, where `system.arch` is `x86_64` or `x86`, the host
+CPU's: its `vendor`, and `cpu`, its `name`, unless that is a placeholder.
+The package has one of each kind (*By processor*), so neither its own name nor
+its ids, which differ from one API to another, are in the key. For a `gpu`
+whose key has `vendor=apple`, then `units`, its `compute_units`, where known: an
+M1 Pro's has 14 or 16. No other GPU's count is in its key, since only some
+APIs give one. Where neither names it, it is keyed as the next.
+
+**Any other processor** — a card, or one on a package nothing names:
+
+1. `pci`, its `vendor_id` and `device_id` joined by `:`, each without leading
+   zeros, where both then have one to four hex digits. Wider ids are not PCI's
+   but another scheme's (ACPI's `4d4f4351`, an Arm GPU's id register), which
+   one OS or API gives and another does not. Where the vendor is `1002` (AMD),
+   then `name`, unless it is a placeholder: one device id covers the cards cut
+   from one chip (`744c` is the RX 7900 XTX, XT and GRE).
+2. Without those: `vendor` and `name`. With a name that is a placeholder or an
+   NPU's unit name (*Device*), it has no key.
+
+A device with no processor (*By processor*) is keyed as a processor in no
+package: its `type`, its `facts` and its `name`, with no `vendor`.
+
+**No key is no known part.** It equals no other, another without a key
+included: two GPUs each called "GPU" in two runs are not known to be one part.
+A pair of them is never one model.
+
+**The system's key** is `system`, then `maker`, its `manufacturer`, then
+`model`, or where that is absent `board`. With neither of the two it has none.
+
+```
+Apple M1 Pro, 8+2 cores, a GPU of 16
+  cpu|vendor=apple|soc=apple m1 pro|cores=8+2
+  gpu|vendor=apple|soc=apple m1 pro|units=16
+  npu|vendor=apple|soc=apple m1 pro
+Snapdragon 8 Gen 3 (Android)
+  cpu|vendor=qualcomm|soc=sm8650
+  gpu|vendor=qualcomm|soc=sm8650
+Snapdragon X (Windows)
+  gpu|vendor=qualcomm|soc=snapdragon(r) x - x126100 - qualcomm(r) oryon(tm) cpu
+Core i5-8500T and its UHD Graphics 630 (Windows and Linux)
+  cpu|vendor=intel|name=intel(r) core(tm) i5-8500t cpu @ 2.10ghz|cores=6|cpuid=6:158
+  gpu|vendor=intel|cpu=intel(r) core(tm) i5-8500t cpu @ 2.10ghz
+Raspberry Pi 5 (Linux)
+  cpu|vendor=arm|name=cortex-a76|cores=4|midr=41:d0b
+  gpu|vendor=broadcom|name=v3d 7.1.7.0
+GeForce RTX 5060
+  gpu|pci=10de:2d05
+Radeon RX 7900 XTX
+  gpu|pci=1002:744c|name=amd radeon rx 7900 xtx
+An OptiPlex, and a PC built from parts
+  system|maker=dell inc.|model=optiplex 7060
+  system|maker=asus|board=pro ws wrx80e-sage se wifi
+```
+
+A key says what the run was shown, and nothing in it says a run was virtual or
+translated. A virtual machine's CPU (`system.virtual`) has the cores its guest
+was given, and a translated binary's (`system.translated`) is the one the
+translator presents, so a reader that groups by model sets both apart, as a
+ranking does (*Which runs rank*).
+
+A model key is for matching. A display calls a processor by its `name`, and a
+system by the `system.name` annotation, else `name`, else `model`, `board` or
+`soc` (*System*). Naming a model — `SM-S921B` is a Galaxy S24, `sm8650` a
+Snapdragon 8 Gen 3 — is the reader's job, never the tool's.
 
 ## Comparing runs
 
@@ -1381,16 +1499,13 @@ headline catalog (below) selects among these bests.
 A compare sets two runs' processors side by side in pairs, and in each pair
 the measure keys both have.
 
-- **Pairing.** Processors pair by kind, then by model (*Models*). Each of the
-  first run's processors, in its order, takes the first of the second run's
-  of its kind and model still free; then the rest of each kind pair in
-  order, first with first. What is left is unpaired, and listed. A processor
-  nothing measured takes part, and so does a device that is a processor of
-  its own (*By processor*): by its `type`, its model being its API's
-  `vendor_id` and `device_id`, else its `name`. A CPU's model holds CPUID's
-  `family` and `model`, or its clusters' `midr`, wherever the file has them:
-  they tell apart parts that share a generic name, and agree where the name
-  is specific. A person may re-pair them, whatever their kinds.
+- **Pairing.** Processors (*By processor*) pair by kind, then by model key
+  (*Model keys*). Each of the first run's processors, in its order, takes the
+  first of the second run's of its kind and key still free, where it has a
+  key; then the rest of each kind pair in order, first with first. What is
+  left is unpaired, and listed. A processor nothing measured takes part, and
+  so does a device that is a processor of its own. A person may re-pair them,
+  whatever their kinds.
 - **The keys both have.** For each, each side's best (*The best of a key*),
   with the backend that reached it, and their ratio, turned by the key's
   direction so that above 1 means the first run is better: the first's value
@@ -1411,7 +1526,8 @@ the measure keys both have.
   backend's best (*The best of a key*), so its test at two revisions says
   "method changed" there. A device of a backend both runs have, on a
   processor with no partner through it, is listed.
-- **Reading by reading.** Where a pair's processors are one model, the
+- **Reading by reading.** Where a pair's processors are one model — one key,
+  however they were paired — the
   devices both runs saw on them compare reading by reading as well: one
   machine before and after a driver update, a rebuild or another operating
   system. Of the devices on the pair's processors, two are one device when

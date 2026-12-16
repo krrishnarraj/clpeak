@@ -17,6 +17,7 @@
 /// the native library, as history does.
 library;
 
+import 'hardware_names.dart';
 import 'headlines.dart';
 import 'result_model.dart';
 import 'run_document.dart';
@@ -215,13 +216,19 @@ class HeadlineValue {
 /// not linked to processors, on one device, which is then all the engine
 /// can say is one piece of hardware.
 class ProcessorMeasures {
-  ProcessorMeasures._(this.id, this.processor, this.devices);
+  ProcessorMeasures._(this.id, this.processor, this.devices,
+      {this.listed = const []});
 
   /// The processor's id, or for an unlinked device its key.
   final String id;
 
   /// Null for an unlinked device.
   final ProcessorInfo? processor;
+
+  /// Every processor of the file this one stands for, itself among them, in
+  /// the file's order: more than one where the file lists its SoC's one GPU
+  /// or NPU several times (docs/format-v4.md, By processor).
+  final List<ProcessorInfo> listed;
 
   /// Every backend's view of it, in run order.
   final List<DeviceRun> devices;
@@ -266,18 +273,79 @@ class ProcessorMeasures {
   }
 }
 
+/// Whether some key has values on both sides and none in common.
+bool _apart(Map<String, Set<String>> a, Map<String, Set<String>> b) =>
+    a.keys.any((k) => b.containsKey(k) && a[k]!.intersection(b[k]!).isEmpty);
+
+/// What a file holds that can tell two processors of one package apart.
+class _Distinction {
+  _Distinction(RunDocument doc, ProcessorInfo p) : vendor = p.vendor {
+    _add(p.facts);
+    for (final d in doc.devicesOf(p.id)) {
+      _add(d.facts);
+      for (final kind in const ['luid', 'pci_bus', 'registry']) {
+        final token = d.evidence[kind];
+        if (token is String) tokens.putIfAbsent(kind, () => {}).add(token);
+      }
+      paths.add('${d.backend}|${d.software.nativeApi}');
+    }
+  }
+
+  final String vendor;
+
+  /// Device ids by the vendor id they are under.
+  final Map<String, Set<String>> ids = {};
+
+  /// LUIDs, PCI buses, registry IDs.
+  final Map<String, Set<String>> tokens = {};
+
+  /// A backend, and the API under it.
+  final Set<String> paths = {};
+
+  bool from(_Distinction o) =>
+      (vendor.isNotEmpty && o.vendor.isNotEmpty && vendor != o.vendor) ||
+      _apart(ids, o.ids) ||
+      _apart(tokens, o.tokens) ||
+      paths.any(o.paths.contains);
+
+  void _add(HardwareFacts f) {
+    if (f.vendorId.isNotEmpty && f.deviceId.isNotEmpty) {
+      ids.putIfAbsent(f.vendorId, () => {}).add(f.deviceId);
+    }
+  }
+}
+
+/// The file's processors of [kind] in the host package where they are one:
+/// a package has one GPU and one NPU, so several there are one the tool
+/// could not link, unless something tells any two of them apart -- then none
+/// are.
+List<ProcessorInfo> _listedApart(RunDocument doc, String kind) {
+  final out = [
+    for (final p in doc.processors)
+      if (p.kind == kind && p.package == 'pkg0') p,
+  ];
+  if (out.length < 2) return const [];
+  final says = [for (final p in out) _Distinction(doc, p)];
+  for (final (i, a) in says.indexed) {
+    if (says.skip(i + 1).any(a.from)) return const [];
+  }
+  return out;
+}
+
 /// A document's measures, per processor.
 class RunMeasures {
   RunMeasures._(this.groups);
 
   /// The document's processors in its order, each with the devices that
-  /// name it -- a processor nothing measured included -- then each device
-  /// linked to none, on its own.
+  /// name it -- a processor nothing measured included, the host package's
+  /// one GPU or NPU once however many times it is listed -- then each
+  /// device linked to none, on its own.
   final List<ProcessorMeasures> groups;
 
+  /// The group processor [id] is in.
   ProcessorMeasures? forProcessor(String id) {
     for (final g in groups) {
-      if (g.linked && g.id == id) return g;
+      if (g.listed.any((p) => p.id == id)) return g;
     }
     return null;
   }
@@ -285,10 +353,18 @@ class RunMeasures {
   factory RunMeasures.of(RunDocument doc) {
     final groups = <ProcessorMeasures>[];
     final byProcessor = <String, ProcessorMeasures>{};
+    final ones = [_listedApart(doc, 'gpu'), _listedApart(doc, 'npu')];
     for (final p in doc.processors) {
       if (byProcessor.containsKey(p.id)) continue;
-      final g = ProcessorMeasures._(p.id, p, []);
-      byProcessor[p.id] = g;
+      final listed =
+          ones.firstWhere((one) => one.contains(p), orElse: () => [p]);
+      // Shown as the first of those whose name says most.
+      final shown = listed.reduce((a, b) =>
+          nameWorth(b.name).index > nameWorth(a.name).index ? b : a);
+      final g = ProcessorMeasures._(shown.id, shown, [], listed: listed);
+      for (final q in listed) {
+        byProcessor.putIfAbsent(q.id, () => g);
+      }
       groups.add(g);
     }
     for (final run in doc.runs) {
