@@ -214,17 +214,17 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
         if (opts.resume.backendsDone.test(static_cast<size_t>(be.id)))
             continue;
 
+        checkpoint.beginBackend(backendInfo(be.id).name);
         // A runtime that crashes takes only its own worker down, and two
         // runtimes that cannot share a process never meet: the worker's
         // readings, log and checkpoint writes come back here as they happen
         // (include/common/run_workers.h).
         if (xpupeak::workerLauncher())
-        {
             status |= xpupeak::runInWorker(host, be.id, runArgs, opts, doc);
-            continue;
-        }
-        status |= runBackendHere(host, be.id, opts, opts.verbose && opts.enableOutput,
-                                 [&](const RunDocument &part) { doc.append(part); });
+        else
+            status |= runBackendHere(host, be.id, opts, opts.verbose && opts.enableOutput,
+                                     [&](const RunDocument &part) { doc.append(part); });
+        checkpoint.endBackend();
     }
 
     // Every device onto the processor it is a view of, before the file is

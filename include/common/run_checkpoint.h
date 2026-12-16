@@ -79,6 +79,12 @@ public:
     // Seconds spent running: the parts before this one, and this one so far.
     double runningS() const;
 
+    // The run starts `backend`, as the document names it, and is done with
+    // it: its time (BackendOutcome::durationS) goes onto the host's document
+    // at the end, and as far as it goes into every write between.
+    void beginBackend(const std::string &backend);
+    void endBackend();
+
     const RunProgress &progress() const { return prog; }
 
     // The run's key for linking evidence (RunMeta::evidenceKey): what the
@@ -161,6 +167,8 @@ private:
     RunProgress  prog;
     double       priorS = 0.0;
     std::chrono::steady_clock::time_point start;
+    std::string  backendOpen;          // between beginBackend() and endBackend()
+    std::chrono::steady_clock::time_point backendStart;
     bool         warned = false;       // a failed write said so once
 
     Relay        relay;

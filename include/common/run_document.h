@@ -265,7 +265,8 @@ struct TestResult {
 
     std::vector<MetricResult> metrics;
 
-    // Wall-clock seconds the test was open, summed over reopens.  A test that
+    // Wall-clock seconds the test was open, summed over reopens -- and over
+    // the parts of a resumed run that measured it.  A test that
     // took forty seconds against a half-second budget is its own diagnosis --
     // a calibration that overran, a driver that stalled -- and nothing else in
     // the document says how long anything took.
@@ -425,6 +426,13 @@ struct BackendOutcome {
     std::string name;                    // as the document's devices name it: "CUDA"
     std::string status;                  // BackendStatus, as written: "ran", "no_runtime"
     std::string reason;                  // a person's words for it, when there are any
+
+    // Wall-clock seconds the run spent on it, from its start -- its process,
+    // its runtime, its devices -- to its end, a worker started again after a
+    // crash included; a resumed run's parts summed.  0 for one the run never
+    // started.  The host's to say (RunCheckpoint::beginBackend): a backend's
+    // own document has none.
+    double      durationS = 0.0;
 };
 
 // How XpuPeak was asked to run.  Recorded because every number here is
@@ -610,6 +618,10 @@ struct RunDocument {
     // had nothing left to run leaves it `ran`.
     void backendOutcome(const std::string &backend, xpupeak::BackendStatus status,
                         const std::string &reason = std::string());
+
+    // Add `seconds` to what the run has spent on `backend`
+    // (BackendOutcome::durationS).  Nothing for one `backends` does not have.
+    void addBackendTime(const std::string &backend, double seconds);
 
     // Append another document's devices, and its backends' outcomes.  Used to fold the per-backend
     // loggers into one file; `meta`, `packages`, `processors`, `inventory`

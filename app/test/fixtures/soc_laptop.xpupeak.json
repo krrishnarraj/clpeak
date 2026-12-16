@@ -211,7 +211,7 @@
     }
   ],
   "backends": [
-    { "name": "Metal", "status": "ran" },
+    { "name": "Metal", "status": "ran", "duration_s": 72.4 },
     { "name": "Vulkan", "status": "ran" },
     { "name": "OpenCL", "status": "ran" },
     { "name": "WebGPU", "status": "no_runtime", "reason": "WebGPU library not found" },

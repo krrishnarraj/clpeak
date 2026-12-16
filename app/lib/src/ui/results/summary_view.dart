@@ -487,8 +487,13 @@ String _words(MeasuredReading r) {
   return words.isEmpty ? r.test.title : words.join(' · ');
 }
 
+/// A backend's line with how long it took, where the file says.
+String _tileLine(String line, String time) =>
+    time.isEmpty ? line : '$line · $time';
+
 /// Every backend that ran tests, as a way into its tab: its name, how many
-/// tests on how many devices, and the kinds of those devices.  Tiles in a
+/// tests on how many devices and how long they took, and the kinds of those
+/// devices.  Tiles in a
 /// grid on a wide window, a list on a phone.
 class BackendTiles extends StatelessWidget {
   const BackendTiles({super.key, required this.document, required this.onOpen});
@@ -518,6 +523,7 @@ class BackendTiles extends StatelessWidget {
           name: b,
           line:
               '${countOf(tests[b]!, 'test')} on ${countOf(devices[b]!, 'device')}',
+          time: formatSeconds(document.backendSeconds(b)),
           kinds: kinds[b]!,
         ),
     ];
@@ -545,7 +551,7 @@ class BackendTiles extends StatelessWidget {
                             Text(backendTitle(tiles[i].name),
                                 style: t.title.copyWith(
                                     fontSize: 16, letterSpacing: -0.16)),
-                            Text(tiles[i].line,
+                            Text(_tileLine(tiles[i].line, tiles[i].time),
                                 style: t.small
                                     .copyWith(fontSize: 12.5, color: t.muted)),
                           ],
@@ -594,7 +600,7 @@ class BackendTiles extends StatelessWidget {
                       width: width,
                       child: _BackendTile(
                         name: tiles[i].name,
-                        line: tiles[i].line,
+                        line: _tileLine(tiles[i].line, tiles[i].time),
                         kinds: tiles[i].kinds,
                         onTap: () => onOpen(tiles[i].name),
                       ),

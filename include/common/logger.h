@@ -365,15 +365,21 @@ protected:
   unsigned long long testSeqCounter = 0;
   unsigned long long curTestSeq     = 0;
 
-  // When the open test was opened, for its `duration_s`.  The logger's own
-  // clock, so a test is timed whether or not a RunLog is live.
+  // Where the open test is timed from, for its `duration_s`: when it was
+  // opened, or last timed (timeOpenTest).  The logger's own clock, so a test
+  // is timed whether or not a RunLog is live.
   std::chrono::steady_clock::time_point testOpenedAt;
 
   // The device's ML build history when the open test was opened, and how
-  // many builds it held then, for the test's `sessions`: the builds after the
-  // mark are the test's.  Null on a device that builds no sessions.
+  // many builds it held at `testOpenedAt`, for the test's `sessions`: the
+  // builds after the mark are the test's.  Null on a device that builds no sessions.
   const xpupeak::MlBuildHistory *testBuildHistory = nullptr;
   std::size_t testBuildMark = 0;
+
+  /// Put the open test's time and session builds so far on it, and time on
+  /// from here: as it closes, and before a save that holds it open
+  /// (boundary()), which is all a run ended there keeps of it.
+  void timeOpenTest();
 
   /// Emit TestEnd for the open test (if any) and drop back to device scope.
   void closeOpenTest();

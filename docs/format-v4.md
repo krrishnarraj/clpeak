@@ -99,10 +99,10 @@ Abbreviated; the values are illustrative.
   "dim_keys": { "dtype": "identity", "isa": "variant", "scope": "identity", "simd_bits": "variant" },
 
   "backends": [
-    {"name": "Metal", "status": "ran"},
+    {"name": "Metal", "status": "ran", "duration_s": 41.07},
     {"name": "Vulkan", "status": "not_selected"},
-    {"name": "CPU", "status": "ran"},
-    {"name": "ONNX", "status": "ran"}
+    {"name": "CPU", "status": "ran", "duration_s": 58.63},
+    {"name": "ONNX", "status": "ran", "duration_s": 48.31}
   ],
   "devices": [
     {
@@ -229,9 +229,9 @@ and test: the run a leaderboard ranks. Choosing backends and devices
 ### What each backend did
 
 `backends` holds one object per entry of `build.backends`, in the same order:
-`name` (C), `status` (C), a word of its list, and `reason` (I), a person's
-words for it, where there are any. It is why a backend has no devices in this
-run, which the hardware alone does not say:
+`name` (C), `status` (C), a word of its list, `reason` (I), a person's
+words for it, where there are any, and `duration_s` (I), below. It is why a
+backend has no devices in this run, which the hardware alone does not say:
 
 | `status` | what it says |
 |---|---|
@@ -245,6 +245,15 @@ run, which the hardware alone does not say:
 A backend the build does not have is not listed, and the run says nothing of
 what it reaches. A resumed run's entry is its latest part's, and one with
 devices from an earlier part is `ran`, or `failed` where it could not go on.
+
+`duration_s` is the wall-clock seconds the run spent on the backend: starting
+its process, loading its runtime and finding its devices included, as is a
+process started again after a crash, and the time it was held or paused. A
+resumed run's parts are summed. It is there for every backend the run started,
+whatever its `status` — a runtime that took a minute to say it has no device
+shows it — and absent for one it never started. It is more than its tests'
+`duration_s` together, by what it spent outside every test; the run's is more
+than its backends' by what it spent between them.
 
 ## System
 
@@ -617,7 +626,7 @@ what a library relays has its identifiers replaced by their tokens (*Log*).
 | `direction` | C | `higher_is_better` \| `lower_is_better` |
 | `quantity`, `unit` | C | see *Units* |
 | `description` | I | what the test measures, in plain language |
-| `duration_s` | I | wall-clock seconds the test was open (summed over reopens). A test that took forty seconds against a half-second budget is its own diagnosis |
+| `duration_s` | I | wall-clock seconds the test was open, the time it was held or paused at a reading included; summed over reopens, and over the parts of a resumed run whose readings of it are kept. A test that took forty seconds against a half-second budget is its own diagnosis |
 | `sessions` | I | the ML sessions built while the test was open, and the seconds building them took (below); only on a device that builds them |
 | `metrics` | C | the readings |
 | `ext` | — | experimental fields |
@@ -1123,7 +1132,7 @@ the resume.
 The parts end in one document under the same name and the same `run_id`.
 `generated_at` is the first part's start, `log[].elapsed_s` goes on counting
 from it across the gap, and `duration_s` is the time spent running, the parts
-summed. The `log` holds the parts in order, each later one starting with an
+summed, as are a backend's and a test's. The `log` holds the parts in order, each later one starting with an
 `info` line `resumed the run started at …`. And `resumed` holds one entry per
 part after the first (C):
 

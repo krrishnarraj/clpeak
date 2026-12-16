@@ -11,6 +11,7 @@ import '../../model/measures.dart';
 import '../../model/result_model.dart';
 import '../../model/run_document.dart';
 import '../../theme/xpupeak_theme.dart';
+import '../common/format.dart';
 import '../common/kit.dart';
 import 'results_kit.dart';
 import 'summary_view.dart';
@@ -914,6 +915,7 @@ class _TestLineState extends State<_TestLine> {
                   _NameWithInfo(
                     name: test.displayTitle,
                     description: test.description,
+                    note: _tookNote(test),
                     style: t.title,
                   ),
                   if (preview.isNotEmpty) ...[
@@ -964,6 +966,7 @@ class _TestLineState extends State<_TestLine> {
                   _NameWithInfo(
                     name: test.displayTitle,
                     description: test.description,
+                    note: _tookNote(test),
                     style: t.title.copyWith(fontSize: 14.5),
                   ),
                   const SizedBox(height: 3),
@@ -1007,6 +1010,17 @@ class _Chevron extends StatelessWidget {
       );
 }
 
+/// How long a test took, for the foot of its explanation; empty where
+/// nothing says, as in a live run.
+String _tookNote(TestResult test) {
+  final took = formatSeconds(test.durationSeconds);
+  if (took.isEmpty) return '';
+  final built = formatSeconds(test.buildSeconds);
+  return built.isEmpty
+      ? 'Took $took'
+      : 'Took $took, $built of it building models';
+}
+
 /// A name, plus its info glyph when it has something to explain.
 ///
 /// The glyph rides in the text flow, right after the last word, rather than
@@ -1020,11 +1034,15 @@ class _NameWithInfo extends StatelessWidget {
     required this.name,
     required this.description,
     required this.style,
+    this.note = '',
     this.small = false,
   });
 
   final String name;
   final String description;
+
+  /// A muted line under the explanation; empty for none.
+  final String note;
   final TextStyle style;
 
   /// Sized for a reading's smaller type.
@@ -1041,6 +1059,7 @@ class _NameWithInfo extends StatelessWidget {
             child: _InfoGlyph(
               title: name,
               description: description,
+              note: note,
               small: small,
             ),
           ),
@@ -1062,11 +1081,13 @@ class _InfoGlyph extends StatelessWidget {
   const _InfoGlyph({
     required this.title,
     required this.description,
+    this.note = '',
     this.small = false,
   });
 
   final String title;
   final String description;
+  final String note;
 
   /// Sized for a reading's smaller type.
   final bool small;
@@ -1075,7 +1096,7 @@ class _InfoGlyph extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     return CTap(
-      onTap: () => _showInfoDialog(context, title, description),
+      onTap: () => _showInfoDialog(context, title, description, note),
       semanticLabel: 'About $title',
       focusRadius: BorderRadius.circular(CP.rPill),
       builder: (context, hovered, pressed) => Padding(
@@ -1098,7 +1119,7 @@ class _InfoGlyph extends StatelessWidget {
 /// animated route would cost the running kernel a burst of frames (see the
 /// live-run note in app/AGENTS.md).
 Future<void> _showInfoDialog(
-    BuildContext context, String title, String description) {
+    BuildContext context, String title, String description, String note) {
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -1109,15 +1130,21 @@ Future<void> _showInfoDialog(
     pageBuilder: (context, _, _) => _InfoDialog(
       title: title,
       description: description,
+      note: note,
     ),
   );
 }
 
 class _InfoDialog extends StatelessWidget {
-  const _InfoDialog({required this.title, required this.description});
+  const _InfoDialog({
+    required this.title,
+    required this.description,
+    required this.note,
+  });
 
   final String title;
   final String description;
+  final String note;
 
   @override
   Widget build(BuildContext context) {
@@ -1132,8 +1159,18 @@ class _InfoDialog extends StatelessWidget {
         constraints:
             BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
         child: SingleChildScrollView(
-          child: Text(description,
-              style: t.prose.copyWith(fontSize: 14, color: t.ink)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(description,
+                  style: t.prose.copyWith(fontSize: 14, color: t.ink)),
+              if (note.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(note, style: t.caption),
+              ],
+            ],
+          ),
         ),
       ),
     );

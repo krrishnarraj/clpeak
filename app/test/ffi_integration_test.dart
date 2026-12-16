@@ -165,6 +165,11 @@ void main() {
           jsonDecode(out.readAsStringSync()) as Map<String, dynamic>);
       final status = {for (final b in doc.meta!.backends) b.name: b.status};
       expect(status['CPU'], 'ran');
+      // ... for the time it had until the cancel.
+      expect(doc.backendSeconds('CPU'), greaterThan(0));
+      expect(doc.backendSeconds('CPU'),
+          lessThanOrEqualTo(doc.meta!.durationSeconds));
+      expect(doc.backendSeconds('ONNX'), 0);
       if (status.containsKey('ONNX')) expect(status['ONNX'], 'not_reached');
     });
   }, skip: skip);

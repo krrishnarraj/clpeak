@@ -10,6 +10,11 @@
 
 namespace {
 RunCheckpoint *g_current = nullptr;
+
+double secondsSince(std::chrono::steady_clock::time_point t)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
 }
 
 RunCheckpoint::RunCheckpoint(RunDocument &doc)
@@ -108,8 +113,19 @@ ResumeRecord RunCheckpoint::partRecord(const RunDocument &d) const
 
 double RunCheckpoint::runningS() const
 {
-    return priorS +
-           std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return priorS + secondsSince(start);
+}
+
+void RunCheckpoint::beginBackend(const std::string &backend)
+{
+    backendOpen  = backend;
+    backendStart = std::chrono::steady_clock::now();
+}
+
+void RunCheckpoint::endBackend()
+{
+    doc.addBackendTime(backendOpen, secondsSince(backendStart));
+    backendOpen.clear();
 }
 
 void RunCheckpoint::benchmarkFinished(const std::string &backend, int deviceIndex,
@@ -261,6 +277,8 @@ void RunCheckpoint::write(const RunDocument &live)
     snapshot.devices        = doc.devices;
     snapshot.backends       = doc.backends;
     snapshot.append(live);
+    if (!backendOpen.empty())
+        snapshot.addBackendTime(backendOpen, secondsSince(backendStart));
     if (inPart) snapshot.meta.resumed.push_back(partRecord(snapshot));
 
     // Written beside and renamed over: a death mid-write leaves the

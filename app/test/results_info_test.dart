@@ -87,6 +87,41 @@ void main() {
     expect(find.text('What the wait for one memory read costs.'), findsNothing);
   });
 
+  testWidgets("a saved test's info ends with how long it took", (tester) async {
+    final doc = RunDocument.fromJson({
+      'devices': [
+        {
+          'backend': 'ONNX',
+          'name': 'CPU',
+          'tests': [
+            {
+              'id': 'gemm',
+              'title': 'GEMM',
+              'description': 'How fast it multiplies matrices.',
+              'category': 'ai',
+              'duration_s': 2831.2,
+              'sessions': {'build_s': 2.74, 'built': 1},
+              'metrics': [
+                {'id': 'fp32', 'value': 1.0}
+              ],
+            }
+          ],
+        }
+      ],
+    });
+    await tester.pumpWidget(_host(doc));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('results-tab:ONNX')));
+    await tester.pump();
+
+    expect(find.textContaining('Took'), findsNothing);
+    await tester.tap(_info);
+    await tester.pump();
+    expect(find.text('How fast it multiplies matrices.'), findsWidgets);
+    expect(find.text('Took 47m 11s, 2.7s of it building models'),
+        findsOneWidget);
+  });
+
   testWidgets('each documented reading carries its own info', (tester) async {
     final doc = RunDocument();
     doc.runFor('CPU', 'CPU', 'M1 Pro').openTest(_header(

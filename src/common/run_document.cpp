@@ -333,6 +333,8 @@ void RunDocument::append(const RunDocument &other)
         {
             TestResult *known = existing->findTest(t.key());
             if (!known) { existing->tests.push_back(t); continue; }
+            known->durationS += t.durationS;
+            known->sessions  += t.sessions;
             for (const MetricResult &m : t.metrics)
             {
                 const bool had = std::any_of(known->metrics.begin(), known->metrics.end(),
@@ -365,15 +367,24 @@ void RunDocument::backendOutcome(const std::string &backend, xpupeak::BackendSta
         else if (status != BackendStatus::Ran)
             status = BackendStatus::Failed;
     }
-    const BackendOutcome now{backend, toString(status),
-                             status == BackendStatus::Ran ? std::string() : reason};
+    BackendOutcome now;
+    now.name   = backend;
+    now.status = toString(status);
+    if (status != BackendStatus::Ran) now.reason = reason;
     for (BackendOutcome &b : backends)
         if (b.name == backend)
         {
+            now.durationS = b.durationS;
             b = now;
             return;
         }
     backends.push_back(now);
+}
+
+void RunDocument::addBackendTime(const std::string &backend, double seconds)
+{
+    for (BackendOutcome &b : backends)
+        if (b.name == backend) b.durationS += seconds;
 }
 
 RunProgress::Device &RunProgress::device(const std::string &backend, int deviceIndex)
@@ -620,6 +631,7 @@ void writeBackends(JsonWriter &w, const std::vector<BackendOutcome> &backends)
         w.str("name", b.name);
         w.str("status", b.status);
         w.strIf("reason", xpupeak::fileNamesOnly(b.reason));
+        if (b.durationS > 0.0) w.num("duration_s", b.durationS);
         w.endObject();
     }
     w.endArray();
@@ -1788,7 +1800,8 @@ void readDocument(const JsonValue &root, RunDocument &out)
     if (const JsonValue *bs = root.find("backends"))
         for (const JsonValue &b : bs->items())
             if (!b.str("name").empty())
-                out.backends.push_back({b.str("name"), b.str("status"), b.str("reason")});
+                out.backends.push_back({b.str("name"), b.str("status"), b.str("reason"),
+                                        b.num("duration_s")});
     if (const JsonValue *ds = root.find("devices"))
         for (const JsonValue &d : ds->items()) out.devices.push_back(readDevice(d));
     // `inventory` is not read back: this loader serves --compare, which needs

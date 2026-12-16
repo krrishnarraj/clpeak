@@ -16,6 +16,11 @@ class TestResult {
   final TestHeader header;
   final List<MetricResult> metrics = [];
 
+  /// Seconds the test was open, and of those, the ones spent building an ML
+  /// runtime's sessions: a saved run's, 0 while a run is live.
+  double durationSeconds = 0;
+  double buildSeconds = 0;
+
   String get id => header.id;
   String get key => header.key;
   String get title => header.title;
@@ -646,6 +651,14 @@ class RunDocument {
     return null;
   }
 
+  /// Seconds the run spent on [backend]; 0 while a run is live.
+  double backendSeconds(String backend) {
+    for (final b in meta?.backends ?? const <BackendOutcome>[]) {
+      if (b.name == backend) return b.durationSeconds;
+    }
+    return 0;
+  }
+
   PackageInfo? packageById(String id) {
     for (final p in packages) {
       if (p.id == id) return p;
@@ -712,6 +725,10 @@ class RunDocument {
       for (final t in (dm['tests'] as List? ?? const [])) {
         final tm = t as Map<String, dynamic>;
         final test = run.openTest(TestHeader.fromJson(tm));
+        test.durationSeconds = (tm['duration_s'] as num?)?.toDouble() ?? 0;
+        if (tm['sessions'] case final Map sessions) {
+          test.buildSeconds = (sessions['build_s'] as num?)?.toDouble() ?? 0;
+        }
         for (final m in (tm['metrics'] as List? ?? const [])) {
           test.metrics.add(MetricResult.fromJson(m as Map<String, dynamic>));
         }

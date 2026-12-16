@@ -83,7 +83,8 @@
         "properties": {
           "name": {"description": "C. As devices[].backend names it.", "type": "string", "minLength": 1},
           "status": {"description": "C. ran, no_runtime, no_device, not_selected, not_reached or failed.", "$ref": "#/$defs/word"},
-          "reason": {"description": "I. A person's words for it: LiteRT library (libLiteRt) not found.", "type": "string"}
+          "reason": {"description": "I. A person's words for it: LiteRT library (libLiteRt) not found.", "type": "string"},
+          "duration_s": {"description": "I. Wall-clock seconds the run spent on it, its process and runtime starting included; a resumed run's parts summed. Absent for one the run never started.", "$ref": "#/$defs/seconds"}
         }
       }
     },
@@ -415,7 +416,7 @@
         "quantity": {"description": "C. What the values count: flops, ops, bytes_per_second, seconds, items_per_second, ratio, count, unknown.", "$ref": "#/$defs/word"},
         "unit": {"description": "C. The display symbol of the SI unit the values are in.", "type": "string"},
         "description": {"description": "I.", "type": "string"},
-        "duration_s": {"description": "I.", "$ref": "#/$defs/seconds"},
+        "duration_s": {"description": "I. Wall-clock seconds the test was open, summed over reopens and a resumed run's parts.", "$ref": "#/$defs/seconds"},
         "sessions": {"description": "I. The ML sessions built while the test was open, and what building them cost; only on a device that builds them.", "$ref": "#/$defs/sessions"},
         "metrics": {"description": "C. The readings.", "type": "array", "items": {"$ref": "#/$defs/metric"}},
         "ext": {"$ref": "#/$defs/ext"}

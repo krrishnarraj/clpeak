@@ -172,6 +172,18 @@ void main() {
     expect(find.text('Explore each backend'), findsNothing);
   });
 
+  testWidgets('how long a backend took is on its tile, where the file says',
+      (tester) async {
+    _size(tester, wide: true);
+    await tester.pumpWidget(
+        _host(ResultsBody(document: _laptop(), catalog: _catalog)));
+    await tester.pump();
+
+    // Metal's entry has a duration; CPU's has none, and its tile says none.
+    expect(find.textContaining(' · 1m 12s'), findsOneWidget);
+    expect(find.text('7 tests on 1 device'), findsOneWidget);
+  });
+
   testWidgets('the header names the run and has one action, Share',
       (tester) async {
     _size(tester, wide: true);

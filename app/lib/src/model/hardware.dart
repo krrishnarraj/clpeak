@@ -202,7 +202,12 @@ class BuildBackend {
 
 /// What became of one of the build's backends in a run (`backends`).
 class BackendOutcome {
-  const BackendOutcome({required this.name, this.status = '', this.reason = ''});
+  const BackendOutcome({
+    required this.name,
+    this.status = '',
+    this.reason = '',
+    this.durationSeconds = 0,
+  });
 
   /// As `devices[].backend` names it.
   final String name;
@@ -213,6 +218,10 @@ class BackendOutcome {
 
   /// A person's words for it; empty for one that gave none.
   final String reason;
+
+  /// Seconds the run spent on it, its process and runtime starting
+  /// included; 0 for one it never started.
+  final double durationSeconds;
 
   /// The run came to it and it could not run, or not to its end: not one
   /// left out by whoever started the run, or not reached before a cancel.
@@ -225,6 +234,7 @@ class BackendOutcome {
       name: _str(m, 'name'),
       status: _str(m, 'status'),
       reason: _str(m, 'reason'),
+      durationSeconds: (m['duration_s'] as num?)?.toDouble() ?? 0,
     );
   }
 }

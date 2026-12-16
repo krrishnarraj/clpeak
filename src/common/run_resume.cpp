@@ -75,6 +75,7 @@ void readSavedRun(const std::string &path, ResumePlan &plan)
     if (!loadRunJson(path, doc)) return;
     plan.priorLog      = std::move(doc.log);
     plan.priorRunningS = doc.meta.durationS;
+    plan.priorBackends = std::move(doc.backends);
     plan.cancelled     = doc.meta.cancelled;
 }
 
@@ -142,6 +143,27 @@ double priorRunning(const ResumePlan &plan)
         last = std::max(last, e.elapsedS);
     }
     return total + (last - start);
+}
+
+// Each backend's time in the parts before, onto `doc`'s `backends`, which
+// are the checkpoint's: what a cancelled run's document says, or what the
+// part before ran after its last write, which was all on the backend its log
+// was last in -- a backend that finishes is itself a write.
+void priorBackendTimes(const ResumePlan &plan, double runningS, RunDocument &doc)
+{
+    for (const BackendOutcome &was : plan.priorBackends)
+        for (BackendOutcome &b : doc.backends)
+            if (b.name == was.name) b.durationS = was.durationS;
+    const double unsaved = runningS - plan.seed.meta.durationS;
+    if (!plan.priorBackends.empty() || unsaved <= 0.0) return;
+    const double from = latestPartStart(plan.seed.meta);
+    for (auto it = plan.priorLog.rbegin(); it != plan.priorLog.rend(); ++it)
+    {
+        if (it->elapsedS < from) return;
+        if (it->backend.empty()) continue;
+        if (!plan.progress.backendDone(it->backend)) doc.addBackendTime(it->backend, unsaved);
+        return;
+    }
 }
 
 // "macOS 27.2.1 (build 26B131, kernel 27.2.0)",
@@ -325,7 +347,9 @@ void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc
             prior.push_back(e);
     log.seedPrior(std::move(prior), plan.clockOffsetS);
 
-    checkpoint.seed(plan.progress, priorRunning(plan));
+    const double runningS = priorRunning(plan);
+    priorBackendTimes(plan, runningS, doc);
+    checkpoint.seed(plan.progress, runningS);
     if (opts.skipCrashed) checkpoint.armCrashSkip(crashSite(plan));
     ResumeRecord part;
     part.at       = plan.startedAt;

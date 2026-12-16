@@ -76,3 +76,12 @@ String formatDuration(Duration d) {
   }
   return '${d.inSeconds}s';
 }
+
+/// Seconds as the results show what a backend or a test took: `0.4s`,
+/// `3.2s`, `48s`, `2m 12s`.  Empty for none, which is a file that says none.
+String formatSeconds(double seconds) {
+  if (seconds <= 0) return '';
+  if (seconds < 0.1) return '<0.1s';
+  if (seconds < 9.95) return '${seconds.toStringAsFixed(1)}s';
+  return formatDuration(Duration(seconds: seconds.round()));
+}

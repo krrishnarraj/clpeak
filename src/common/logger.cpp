@@ -160,7 +160,10 @@ void logger::boundary()
     auto save = [this] {
         if (RunCheckpoint *checkpoint = RunCheckpoint::current())
             if (contextDepth >= 2)
+            {
+                timeOpenTest();
                 checkpoint->held(curBackend, curDeviceIndex, doc);
+            }
     };
     xpupeak::thermalGate(save);
     xpupeak::holdGate(save);
@@ -483,19 +486,27 @@ static TestResult::Sessions buildsSince(const xpupeak::MlBuildHistory &h, std::s
     return b;
 }
 
+void logger::timeOpenTest()
+{
+    if (contextDepth != 3) return;
+    TestResult *t = openTest();
+    if (!t) return;
+    const auto now = std::chrono::steady_clock::now();
+    t->durationS += std::chrono::duration<double>(now - testOpenedAt).count();
+    testOpenedAt = now;
+    // The same history the test opened under, still live: the device's
+    // run holds it around every test.
+    if (testBuildHistory && testBuildHistory == xpupeak::mlBuildHistory())
+    {
+        t->sessions += buildsSince(*testBuildHistory, testBuildMark);
+        testBuildMark = testBuildHistory->records().size();
+    }
+}
+
 void logger::closeOpenTest()
 {
     if (contextDepth != 3) return;
-    if (TestResult *t = openTest())
-    {
-        t->durationS += std::chrono::duration<double>(
-                            std::chrono::steady_clock::now() - testOpenedAt)
-                            .count();
-        // The same history the test opened under, still live: the device's
-        // run holds it around every test.
-        if (testBuildHistory && testBuildHistory == xpupeak::mlBuildHistory())
-            t->sessions += buildsSince(*testBuildHistory, testBuildMark);
-    }
+    timeOpenTest();
     testBuildHistory = nullptr;
     dispatchEvent(makeEvent(LogEvent::Kind::TestEnd));
     curTestIdx   = kNoIndex;
