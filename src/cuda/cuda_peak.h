@@ -245,6 +245,7 @@ public:
   int runComputeInt32(CudaDevice &dev, benchmark_config_t &cfg);
   int runGlobalBandwidth(CudaDevice &dev, benchmark_config_t &cfg);
   int runTransferBandwidth(CudaDevice &dev, benchmark_config_t &cfg);
+  void runHostMemoryRead(CudaDevice &dev);
   int runKernelLatency(CudaDevice &dev, benchmark_config_t &cfg);
   int runWmma(CudaDevice &dev, benchmark_config_t &cfg);
   int runCublas(CudaDevice &dev, benchmark_config_t &cfg);
@@ -289,6 +290,7 @@ namespace cuda_kernels {
   extern const Blob compute_int8_dp;
   extern const Blob compute_int32;
   extern const Blob global_bandwidth;
+  extern const Blob host_memory_read;
   extern const Blob kernel_latency;
   extern const Blob wmma_fp16;
   extern const Blob wmma_bf16;

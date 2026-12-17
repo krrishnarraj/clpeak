@@ -333,6 +333,8 @@ int CudaPeak::runAll()
       runImageBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::TransferBW))
       runTransferBandwidth(dev, cfg);
+    if (auto run = admit(Benchmark::HostMemoryRead))
+      runHostMemoryRead(dev);
 
     // ---- Phase 4: latency (us) -----------------------------------------
     if (auto run = admit(Benchmark::KernelLatency))

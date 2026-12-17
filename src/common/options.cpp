@@ -196,6 +196,7 @@ static const TestFlag testFlags[] = {
     {Benchmark::LocalBW, "work-group local / shared memory"},
     {Benchmark::ImageBW, "image / texture memory"},
     {Benchmark::TransferBW, "host <-> device, each direction"},
+    {Benchmark::HostMemoryRead, "CUDA single-pass reads from resident, mapped or staged memory (opt-in)"},
     {Benchmark::CacheBandwidth, "per cache level and DRAM"},
     {Benchmark::TextureSample, "bilinear texel rate"},
 
@@ -383,7 +384,7 @@ static std::string helpText()
   for (int i = 0; i < numCategoryFlags; i++)
     helpLine(s, std::string("--") + categoryFlags[i].name, categoryFlags[i].blurb);
   s += "\n";
-  s += " TESTS (--<test> / --no-<test>; default: every test a backend supports):\n";
+  s += " TESTS (--<test> / --no-<test>; default: supported tests except opt-in tests):\n";
   for (int c = 0; c < numCategoryFlags; c++)
   {
     s += "  ";
@@ -958,7 +959,8 @@ Invocation invocationFrom(const CliOptions &opts, int argc, char **argv)
 
   // Recorded only when the run was narrowed.  A full run would list every
   // test there is, which says nothing.
-  if (!opts.enabledTests.all())
+  const CliOptions defaults;
+  if (opts.enabledTests != defaults.enabledTests)
     for (int t = 0; t < numTestFlags; t++)
       if (opts.enabledTests.test(static_cast<size_t>(testFlags[t].test)))
         inv.tests.push_back(benchmarkFlag(testFlags[t].test));
@@ -968,11 +970,10 @@ Invocation invocationFrom(const CliOptions &opts, int argc, char **argv)
   // This build's defaults, and nothing narrowed: the run a leaderboard can
   // rank.  Which backends and devices ran is a choice of hardware, not of
   // method, so it leaves a run standard.
-  const CliOptions defaults;
   inv.standard = !opts.forceIters && opts.warmupCount == defaults.warmupCount &&
                  opts.targetTimeUs == defaults.targetTimeUs &&
                  opts.targetTimeUsCpu == defaults.targetTimeUsCpu &&
                  opts.targetTimeUsMlGpu == defaults.targetTimeUsMlGpu &&
-                 opts.enabledTests.all() && opts.enabledCategories.all();
+                 opts.enabledTests == defaults.enabledTests && opts.enabledCategories.all();
   return inv;
 }

@@ -176,6 +176,7 @@ struct CliOptions {
   {
     enabledBackends.set();
     enabledTests.set();
+    enabledTests.reset(static_cast<size_t>(Benchmark::HostMemoryRead));
     enabledCategories.set();
   }
 

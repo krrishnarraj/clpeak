@@ -310,6 +310,9 @@ constexpr FamilyInfo kFamilies[] = {
     {Benchmark::TransformerBlock, "transformer-block",
         "Transformer block", Category::Ai,
         FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+    {Benchmark::HostMemoryRead,   "host-memory-read",
+        "GPU host memory read", Category::Bandwidth,
+        FM::Memory,  false, DType::Uint32,  AR::SameAsDtype, DType::Uint32},
 };
 static_assert(sizeof(kFamilies) / sizeof(kFamilies[0]) ==
                   static_cast<std::size_t>(Benchmark::COUNT),
