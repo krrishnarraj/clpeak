@@ -342,6 +342,7 @@ void RunDocument::append(const RunDocument &other)
                 if (!had) known->metrics.push_back(m);
             }
         }
+        existing->durationS += d.durationS;
         if (existing->properties.empty()) existing->properties = d.properties;
         if (existing->facts.empty())      existing->facts      = d.facts;
         if (existing->evidence.empty())   existing->evidence   = d.evidence;
@@ -1015,6 +1016,7 @@ void writeDevice(JsonWriter &w, const DeviceResult &d, DeviceJson how)
     }
     if (how != DeviceJson::Listing)
     {
+        if (d.durationS > 0.0) w.num("duration_s", d.durationS);
         w.beginArray("tests");
         for (const TestResult &t : d.tests) writeTest(w, t, how == DeviceJson::Result);
         w.endArray();
@@ -1696,6 +1698,7 @@ DeviceResult readDevice(const JsonValue &v)
     if (const JsonValue *e = v.find("evidence")) readEvidence(*e, d.evidence);
     if (const JsonValue *s = v.find("software")) readSoftware(*s, d.software);
     d.ext = readExt(v);
+    d.durationS = v.num("duration_s");
     if (const JsonValue *ts = v.find("tests"))
         for (const JsonValue &t : ts->items()) d.tests.push_back(readTest(t));
     return d;

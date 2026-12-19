@@ -162,6 +162,7 @@ void logger::boundary()
             if (contextDepth >= 2)
             {
                 timeOpenTest();
+                timeOpenDevice();
                 checkpoint->held(curBackend, curDeviceIndex, doc);
             }
     };
@@ -422,6 +423,7 @@ logger::DeviceScope::DeviceScope(logger *log, const DeviceSpec &spec)
         log->curDeviceIdx = log->doc.devices.size() - 1;
     }
     log->doc.backendOutcome(log->curBackend, xpupeak::BackendStatus::Ran);
+    log->deviceOpenedAt = std::chrono::steady_clock::now();
 
     LogEvent e = log->makeEvent(LogEvent::Kind::DeviceBegin);
     e.props            = fresh.properties;
@@ -452,6 +454,7 @@ void logger::DeviceScope::end()
     if (closed) return;
     closed = true;
     assert(log->contextDepth == 2);
+    log->timeOpenDevice();
     log->dispatchEvent(log->makeEvent(LogEvent::Kind::DeviceEnd));
     // Likewise its device, which a resumed run then does not open.
     if (RunCheckpoint *checkpoint = RunCheckpoint::current())
@@ -484,6 +487,15 @@ static TestResult::Sessions buildsSince(const xpupeak::MlBuildHistory &h, std::s
         if (r.overran) b.overran++;
     }
     return b;
+}
+
+void logger::timeOpenDevice()
+{
+    if (contextDepth < 2 || curDeviceIdx == kNoIndex) return;
+    const auto now = std::chrono::steady_clock::now();
+    doc.devices[curDeviceIdx].durationS +=
+        std::chrono::duration<double>(now - deviceOpenedAt).count();
+    deviceOpenedAt = now;
 }
 
 void logger::timeOpenTest()

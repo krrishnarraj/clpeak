@@ -355,6 +355,11 @@ struct DeviceResult {
 
     std::vector<TestResult> tests;
 
+    // Wall-clock seconds the device was open, summed over reopens and over
+    // the parts of a resumed run: its tests and what its backend did between
+    // them -- opening it, probing it, building what its tests share.
+    double durationS = 0.0;
+
     // Whether it names a platform of its own: a backend with platforms.
     bool hasPlatform() const { return !platform.empty() && platform != backend; }
 

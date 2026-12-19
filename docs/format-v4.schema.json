@@ -394,6 +394,7 @@
             "properties": {"key": {"type": "string"}, "value": {"type": "string"}}
           }
         },
+        "duration_s": {"description": "I. Wall-clock seconds the device was open, summed over reopens and a resumed run's parts.", "$ref": "#/$defs/seconds"},
         "tests": {"description": "C.", "type": "array", "items": {"$ref": "#/$defs/test"}},
         "ext": {"$ref": "#/$defs/ext"}
       }

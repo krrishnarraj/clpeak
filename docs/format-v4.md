@@ -251,9 +251,11 @@ its process, loading its runtime and finding its devices included, as is a
 process started again after a crash, and the time it was held or paused. A
 resumed run's parts are summed. It is there for every backend the run started,
 whatever its `status` — a runtime that took a minute to say it has no device
-shows it — and absent for one it never started. It is more than its tests'
-`duration_s` together, by what it spent outside every test; the run's is more
-than its backends' by what it spent between them.
+shows it — and absent for one it never started. It is more than its devices'
+`duration_s` together, by what it spent outside every device — its runtime
+starting, finding its devices; a device's is more than its tests' by what it
+spent between them; and the run's is more than its backends' by what it spent
+between those.
 
 ## System
 
@@ -476,6 +478,7 @@ hardware is (*Hardware*); the device says how the backend reaches it: its
 | `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`), or for an NPU whose API gives none, whose runtime reaches only one vendor's, that vendor's name (`Qualcomm`). Absent where the API answers the device's name for it (wgpu-native on a Mali). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
 | `properties` | C / I | the backend's own extras (below), `key` and `value` strings. The shape is contract; the content informational |
+| `duration_s` | I | wall-clock seconds the device was open: its tests, and what its backend did on it between them — opening it, probing what it can run, building what its tests share — the time it was held or paused included; summed over reopens, and over the parts of a resumed run whose readings of it are kept. Its backend's `duration_s` is more, by what the backend spent outside every device |
 | `tests` | C | the tests |
 | `ext` | — | experimental fields |
 
@@ -1134,7 +1137,7 @@ the resume.
 The parts end in one document under the same name and the same `run_id`.
 `generated_at` is the first part's start, `log[].elapsed_s` goes on counting
 from it across the gap, and `duration_s` is the time spent running, the parts
-summed, as are a backend's and a test's. The `log` holds the parts in order, each later one starting with an
+summed, as are a backend's, a device's and a test's. The `log` holds the parts in order, each later one starting with an
 `info` line `resumed the run started at …`. And `resumed` holds one entry per
 part after the first (C):
 

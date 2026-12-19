@@ -376,6 +376,14 @@ protected:
   const xpupeak::MlBuildHistory *testBuildHistory = nullptr;
   std::size_t testBuildMark = 0;
 
+  /// When the open device is timed from, for its `duration_s`: when it was
+  /// opened, or last timed (timeOpenDevice).
+  std::chrono::steady_clock::time_point deviceOpenedAt;
+
+  /// Put the open device's time so far on it, and time on from here: as it
+  /// closes, and before a save that holds it open (boundary()).
+  void timeOpenDevice();
+
   /// Put the open test's time and session builds so far on it, and time on
   /// from here: as it closes, and before a save that holds it open
   /// (boundary()), which is all a run ended there keeps of it.
