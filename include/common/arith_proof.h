@@ -427,8 +427,10 @@ constexpr int64_t kCancelMinProducts = 1024;
 // How far a +-1 target may land from its value when the output is a float:
 // eight units in the last place of an fp16, for the few roundings a kernel
 // makes in applying its scales, which it may do in fp16 whatever the graph's
-// type.  No verdict rests on it.  The outputs whose target is 0 sum the same
-// kind of terms and must be exactly 0, which no float kernel manages.
+// type.  It is no line between arithmetics.  The outputs whose target is 0 sum
+// the same kind of terms and must be exactly 0, which is where a float kernel's
+// noise shows; the +-1 ones catch an answer too coarse to show any, such as
+// one that is 0 throughout, and that misses them by their whole size.
 constexpr double kScaleRounding = 8.0 / 1024.0;
 
 // An nvfp4 operand's scale is an fp8 block scale times one fp32 scale both
@@ -456,8 +458,7 @@ struct CancelSpec
   int64_t block = 0;
   // Let A span -127..127 instead of -128..127, for a kernel that rescales
   // activations by their largest magnitude alone, with no zero point: -128
-  // would shift every code it makes.  ONNX Runtime's int8 MatMulNBits is one
-  // on an M1 Pro, though it still fails, by its +-1 targets only.
+  // would shift every code it makes.
   bool symmetricAct = false;
   // Whether the graph quantizes the product back to A's type.  False for
   // weight-only and nvfp4 graphs, whose product is a float.
