@@ -31,7 +31,7 @@ static library.  Source files are Objective-C++ (`.mm`).
 | `mtl_internal.h` | Internal header: ObjC imports, pimpl definitions, helper declarations — included by all `.mm` files |
 | `compute_float.mm` | `runComputeSP`, `runComputeHP`, `runComputeMP` |
 | `simdgroup.mm` | `runSimdgroupMatrix` |
-| `mtl_blas.mm` | `runMpsGemm` — MPS/MPSGraph matrix multiply; `runMpsAttention` — MPSGraph scaled-dot-product-attention peak (`--attention`, fp16, fixed llama-class shape, needs macOS 15 / iOS 18). Its FLOPs count the two matmuls only, so it reads below raw GEMM peak by design. **Any MPSGraph-based test must gate on `mtl_device_info_t::mpsGraphSupported`** — on the iOS Simulator MPSGraph aborts the process and the throw cannot be caught (rationale in `mtl_device.mm`). **int8 GEMM is impossible on Metal** — MPSGraph matmul is float-only and MPSCNN's UInt8 weights are storage quantization, dequantized before compute |
+| `mtl_blas.mm` | `runMpsGemm` — MPS/MPSGraph matrix multiply; `RowProbe`, each row's answer check (*MPS's answers*); `runMpsAttention` — MPSGraph scaled-dot-product-attention peak (`--attention`, fp16, fixed llama-class shape, needs macOS 15 / iOS 18). Its FLOPs count the two matmuls only, so it reads below raw GEMM peak by design. **Any MPSGraph-based test must gate on `mtl_device_info_t::mpsGraphSupported`** — on the iOS Simulator MPSGraph aborts the process and the throw cannot be caught (rationale in `mtl_device.mm`). **int8 GEMM is impossible on Metal** — MPSGraph matmul is float-only and MPSCNN's UInt8 weights are storage quantization, dequantized before compute |
 | `global_bandwidth.mm` | `runGlobalBandwidth` |
 | `local_bandwidth.mm` | `runLocalBandwidth` |
 | `image_bandwidth.mm` | `runImageBandwidth`; `runTextureSampleRate` (`--texture-sample`, unit `texels` with `Category::Bandwidth` passed explicitly) — bilinear filtered-fetch rate from a cache-resident texture, rgba8 + rgba16f. A TMU test, not a bandwidth one; the addressing constraints that keep it at TMU rate are in `mtl_kernels/texture_sample.metal`. M1 Pro reference: rgba8 ~115, rgba16f ~92 GTexels/s |
@@ -89,7 +89,8 @@ See `include/common/AGENTS.md` § `dims`.  Metal specifics:
 - Vector tests carry their data type on the test and `width` per reading.
 - `matrix-compute@simdgroup_matrix` carries its 8x8x8 `tile` on the test and each row's
   `dtype`.
-- `gemm@MPS` is `impl` mps, its bf16 row mpsgraph; `attention@MPSGraph` is
+- `gemm@MPS` is `impl` mps, its bf16 row mpsgraph, and `acc` is there only where
+  the answer shows a 16-bit total (*MPS's answers*); `attention@MPSGraph` is
   `{dtype: fp16, impl: mpsgraph}` on the test.
 - `global-memory-bandwidth` is `{op: read}` on the test and `width` per
   reading; `image-memory-bandwidth` and `texture-sample` take
@@ -102,6 +103,24 @@ See `include/common/AGENTS.md` § `dims`.  Metal specifics:
   first shipped (its history before a 3.0 rename included), in a way that
   moved its numbers; the reason is beside the line that sets it.  1
   otherwise.  The Vulkan and OpenCL backends count the same way.
+
+## MPS's answers
+
+MPS picks the kernel, so a GEMM row's data type is checked against its product
+(`include/common/arith_proof.h`). `checkAnswer()` runs the row's own matmul on
+a probe's operands, at the row's own size and in its own buffers, and puts the
+timed fill back before the row is timed.
+
+| row | question | if the answer says otherwise |
+|---|---|---|
+| `fp32` | were the operands held at that width | skipped as Unsupported |
+| `fp16`, `bf16` | what were the products added up in, and, where that is a wider type, in what groups they were rounded to 16 bits first | `acc` and the text name what it shows |
+
+- A probe that could not run (no memory, a GPU error) refuses nothing: the row
+  is published with a text that claims its operands alone, and the run's log
+  says why.
+- The attention row is not checked: a softmax sits between its two matmuls, so
+  no probe applies. Its text claims fp16 operands and nothing more.
 
 ## Architecture Note
 
