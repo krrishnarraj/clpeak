@@ -13,9 +13,14 @@
 //     and an "8k" row reports the large-N sustained rate.  Per-size results
 //     go to stderr under --verbose.
 //   * BNNS matmul: fp16 / bf16 via the direct BNNSMatMul call, whose fp16
-//     keeps its sums in fp32 (an M1 Pro answers within 300 ppm).  int8 has NO
-//     direct matmul in BNNS (quantized inference layers only) and is emitted
-//     as an Unsupported row.
+//     keeps its sums in fp32 (an M1 Pro answers within 300 ppm).
+//   * BNNS int8: BNNSMatMul refuses it, so it goes through the fully connected
+//     layer, int8 x int8 into int32 -- the same product, its weights the
+//     transposed operand.  On an M1 Pro that runs AMX's integer instruction
+//     (matint).  BNNSGraph takes int8 operands too, between dequantize and
+//     quantize, but widens them: the multiply is the fp16 row's own matfp
+//     loop, a tenth of its codes are off by one, and its 3.8 "TOPS" would be
+//     fp16's rate under int8's name.  So it has no int8 row.
 //   * BNNSGraph matmul: the API that replaces BNNSMatMul (macOS 15 / iOS 18),
 //     and the fp16 path Core ML's CPU unit runs.  Its fp16 keeps its sums in
 //     fp16 (about 10000 ppm), and runs at over twice the direct call's rate:
@@ -23,8 +28,9 @@
 //     measurements, so the rows stand side by side (`fp16`, `fp16 acc_fp16`)
 //     and do not race.
 //
-// Accelerate threads internally, so these are single rows (no ST/MT split):
-// the number is the library/coprocessor peak, not a per-core figure.
+// Accelerate threads internally -- all but the fully connected layer, which
+// bnnsInt8() drives from several threads -- so these are single rows (no ST/MT
+// split): the number is the library/coprocessor peak, not a per-core figure.
 // bf16 note: on cores without hardware bf16 (M1) the library emulates and
 // the row lands *below* the NEON fp32 rows -- honest, and it shows exactly
 // what the API delivers on that part.
@@ -40,10 +46,12 @@
 #include <Availability.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -124,6 +132,91 @@ SweepResult sweep(const std::vector<uint64_t> &sizes, size_t elemBytes,
   }
   return res;
 }
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+// The rate of an N x N int8 matmul through BNNS's fully connected layer, 0
+// when it did not run as integers (`error` says why).  The layer runs a batch
+// on the thread that calls it, whatever n_threads says, and one thread keeps
+// one AMX unit busy; there is one per cluster, so the rows are split over a
+// few callers and the best count is taken (M1 Pro, two performance clusters:
+// 1.4 TOPS from one, 2.8 from two, 2.9 from four, 2.6 from ten).
+double bnnsInt8(uint64_t n, CpuThreadPool &pool, std::string &error)
+{
+  std::vector<int8_t> x(n * n), w(n * n);
+  std::vector<int32_t> z(n * n, 0);
+  for (uint64_t i = 0; i < n * n; i++)
+  {
+    x[i] = (int8_t)((int)((i * 7919) % 255) - 127);
+    w[i] = (int8_t)((int)((i * 104729) % 251) - 125);
+  }
+
+  auto vec = [&](BNNSDataType t) {
+    BNNSNDArrayDescriptor d;
+    std::memset(&d, 0, sizeof(d));
+    d.layout     = BNNSDataLayoutVector;
+    d.size[0]    = n;
+    d.data_type  = t;
+    d.data_scale = 1.0f;
+    return d;
+  };
+  BNNSLayerParametersFullyConnected params;
+  std::memset(&params, 0, sizeof(params));
+  params.i_desc = vec(BNNSDataTypeInt8);
+  params.o_desc = vec(BNNSDataTypeInt32);
+  params.w_desc = vec(BNNSDataTypeInt8);
+  params.w_desc.layout  = BNNSDataLayoutRowMajorMatrix;
+  params.w_desc.size[1] = n;
+  params.w_desc.data    = w.data();
+  params.activation.function = BNNSActivationFunctionIdentity;
+  BNNSFilterParameters fp;
+  std::memset(&fp, 0, sizeof(fp));
+  fp.n_threads = 1;
+  BNNSFilter layer = BNNSFilterCreateLayerFullyConnected(&params, &fp);
+  if (!layer)
+  {
+    error = "BNNS takes no int8 fully connected layer on this machine";
+    return 0.0;
+  }
+
+  double best = 0.0;
+  std::atomic<int> failed{0};
+  for (int callers = 1; callers <= pool.maxThreads(); callers *= 2)
+  {
+    const std::function<void(int)> body = [&](int t) {
+      const uint64_t lo = n * t / callers, hi = n * (t + 1) / callers;
+      if (BNNSFilterApplyBatch(layer, hi - lo, x.data() + lo * n, n, z.data() + lo * n, n) != 0)
+        failed = 1;
+    };
+    const double rate = bestFlops(n, [&] { pool.run(callers, body); });
+    XPUPEAK_VLOG("  [accelerate] bnns int8 N=%llu, %d callers: %.1f OPS\n",
+                 (unsigned long long)n, callers, rate);
+    best = std::max(best, rate);
+  }
+  BNNSFilterDestroy(layer);
+  if (failed)
+  {
+    error = "BNNS did not run an int8 fully connected layer";
+    return 0.0;
+  }
+
+  // An int32 sum is exact, so one element that is off was not added up as
+  // integers (the operands are full-range, past what fp16 holds).
+  for (uint64_t s = 0; s < 256; s++)
+  {
+    const uint64_t i = (s * 7907) % n, j = (s * 6101) % n;
+    int32_t sum = 0;
+    for (uint64_t k = 0; k < n; k++)
+      sum += (int32_t)x[i * n + k] * (int32_t)w[j * n + k];
+    if (sum != z[i * n + j])
+    {
+      error = "BNNS's int8 answer is not the exact integer sum, so it was not multiplied as integers";
+      return 0.0;
+    }
+  }
+  return best;
+}
+#pragma clang diagnostic pop
 
 #ifdef XPUPEAK_HAVE_BNNSGRAPH
 
@@ -361,8 +454,8 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
   {
     auto test = currentDeviceScope->beginTest(
         {"flops",
-         "Matrix-multiply speed through the direct matmul call of Apple's BNNS "
-         "library, in reduced (16-bit) precision.",
+         "Matrix-multiply speed through the direct calls of Apple's BNNS library, "
+         "in 16-bit floats and 8-bit whole numbers.",
          TestShape::Heterogeneous, "data type", Direction::FromUnit, "BNNS",
          {{Dim::Impl, dim::Impl::Bnns}}});
 
@@ -370,7 +463,7 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
     const char *bf16Note = "bfloat16 inputs, the AI-oriented 16-bit format.  On "
                            "chips with no bf16 hardware the library emulates it, "
                            "and the rate falls accordingly.";
-    const char *int8Note = "8-bit whole-number inputs.";
+    const char *int8Note = "8-bit whole-number inputs, summed in 32-bit whole numbers.";
 
     // Each reading is named by its data type: `fp16`, `bf16`, `int8`.
     auto idOf = [&](const Dims &d) { return cpuReadingId(*this, d, {Dim::Dtype}); };
@@ -441,13 +534,23 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
                 "BNNSMatMul needs macOS 13 / iOS 16", bf16Note, bf16Type);
     }
 
-    // In the ops it would have been measured in, not the test's flops.
+    // In ops, not the test's flops.
     logger::EmitOptions int8Opts;
     int8Opts.description = int8Note;
     int8Opts.unit        = "ops";
     int8Opts.dims        = {{Dim::Dtype, DType::Int8}};
-    test.skip(idOf(int8Opts.dims), ResultStatus::Unsupported,
-              "BNNS exposes no int8 GEMM (quantized inference layers only)", int8Opts);
+    const std::string int8Id = idOf(int8Opts.dims);
+    std::string error;
+    const SweepResult int8 = sweep({512, 1024, 2048, 4096}, 2, info.totalMemBytes, "bnns int8",
+                                   [&](uint64_t n) { return bnnsInt8(n, *pool, error); });
+    if (int8.peakFlops > 0.0)
+    {
+      int8Opts.dims.set({Dim::ProblemSize, int8.peakN});
+      test.emit(int8Id, (float)int8.peakFlops, int8Opts);
+    }
+    else
+      test.skip(int8Id, ResultStatus::Unsupported,
+                error.empty() ? "BNNS ran no int8 matmul" : error, int8Opts);
   }
 
   // ---- BNNSGraph matmul: fp16 ----
