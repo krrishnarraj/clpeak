@@ -33,7 +33,7 @@ Built as `peak_cuda` static library.
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt8DP` |
 | `wmma.cpp` | `runWmma` — WMMA/MMA tensor-core umbrella |
-| `cuda_blas.cpp` | `runCublas` — cuBLASLt tensor-core GEMM benchmarks |
+| `cuda_blas.cpp` | `runCublas` — cuBLASLt tensor-core GEMM benchmarks; `RowProbe`, each row's answer check (*cuBLASLt's answers*) |
 | `global_bandwidth.cpp` | `runGlobalBandwidth` |
 | `local_bandwidth.cpp` | `runLocalBandwidth` |
 | `image_bandwidth.cpp` | `runImageBandwidth` |
@@ -91,11 +91,34 @@ See `include/common/AGENTS.md` § Test documentation.  CUDA specifics:
   alone (`int8 16x8x32`, the second int8 tile, names its `tile` too:
   `metricNamesTile`).  The integer rows carry `metricUnit = "ops"` — that override is what makes a
   `wmma_int` twin unnecessary.
-- `gemm@cuBLASLt` is likewise one test; `blasOpts()` attaches
-  the note and integer rows carry their own unit.
-- `cuda_blas.cpp` threads a `note` next to each row's dims, from which
+- `gemm@cuBLASLt` is likewise one test; `rowOpts()` attaches
+  each row's description and dims, and the integer rows' own unit.
+- `cuda_blas.cpp` threads a `RowText` next to each row's dims, from which
   `rowId()` spells its id, through `runVariantAB` / `runVariant` /
-  `runVariantFp4`.
+  `runVariantFp4` to `runMatmul()`.  It names the operands and adds a note;
+  what is said of the accumulator comes from the row's check alone, so a
+  skipped row names none.
+
+## cuBLASLt's answers
+
+The library picks the kernel, so a GEMM row's data type is checked against
+its product (`include/common/arith_proof.h`).  Once the algorithms have
+raced, `checkAnswer()` runs the fastest once on the probe's operands, at the
+row's own size and in its own buffers, reads the product back, and puts the
+timed fill back before the row is timed.
+
+| row | question | if the answer says otherwise |
+|---|---|---|
+| `fp32`, `fp64`, `tf32` | were the operands held at that width | the next fastest algorithm; none left, skipped as Unsupported |
+| `int8`, `int4` | is it the exact integer sum | the same |
+| `fp16`, `bf16`, fp8, `nvfp4`, `mxfp4` | what were the products added up in | `acc` and the text name what it shows |
+
+- A probe that could not run (no host memory, an error) refuses nothing: the
+  row is published as asked for, and the run's log says why it is unknown.
+- Copy to the device on `dev.stream` and wait: it is non-blocking, so it does
+  not wait for a plain `cuMemcpyHtoD` to land.
+- The block scales' layout, which cuBLASLt's header does not give, is at
+  `RowProbe::scales()`.
 
 ## Reading dims
 
@@ -115,7 +138,8 @@ See `include/common/AGENTS.md` § `dims`.  CUDA specifics:
   at another `tile`.
 - `gemm@cuBLASLt` is `impl` cublaslt, and each row's dims sit beside its note
   at the `runVariant` / `runVariantAB` / `runVariantFp4` call.  fp16 is
-  `{acc: fp16}` (CUBLAS_COMPUTE_16F); `fp8_e5m2` is E5M2 x E4M3, so
+  asked for as `{acc: fp16}` (CUBLAS_COMPUTE_16F), and every `acc` published
+  is the one the answer shows (*cuBLASLt's answers*); `fp8_e5m2` is E5M2 x E4M3, so
   `{dtype: fp8_e5m2, weights: fp8_e4m3}`.
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `{memory: pinned}` and `direction`.
