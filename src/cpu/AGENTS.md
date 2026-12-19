@@ -60,7 +60,7 @@ local memory, DRAM ↔ global memory.
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt16`/`Int8` (the same multiply-add on 16- and 8-bit lanes, under the GPUs' `integer-compute-short` / `-char` families so their readings meet; no int8 test on x86, which has no byte multiply, so `runAll()` does not open one there), `runComputeInt8DP`/`Int16DP` (int16 on x86 and Arm; Arm's is SVE SDOT into int64, so a NEON-only core holds a skip) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
 | `crypto.cpp` | `runCryptoAes/Sha256/Sha512/Crc32c` (sha512 is Arm-only) — `Category::Crypto` in GB/s, own `--crypto` flag |
 | `cpu_matrix.cpp` | `runCpuMatrix` — AMX / SMMLA / BFMMLA / SME under `Benchmark::MatrixCompute` (`--matrix-compute`) |
-| `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep, `BNNSMatMul` fp16/bf16 (fp32 sums), BNNS's fully connected layer for int8 (int32 sums, in ops), and BNNSGraph fp16 (macOS 15 / iOS 18; `fp16 acc_fp16`, the accumulator read off its answer's error), whose model is MIL text written to a temporary file. **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally, and the int8 layer, which does not, is driven from the pool |
+| `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep, `BNNSMatMul` fp16/bf16, BNNS's fully connected layer for int8 (int32 sums, in ops), and BNNSGraph fp16 (macOS 15 / iOS 18), whose model is MIL text written to a temporary file. Each row's answer is checked (*Apple's libraries' answers*). **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally, and the int8 layer, which does not, is driven from the pool |
 | `bandwidth.cpp` | `runDramBandwidth` (STREAM read/copy/triad) + `runCacheBandwidth` (one `cache-bandwidth` test: per-level read, ST+MT, and the L1 write/copy rows that expose the store-port width, each reading naming its `op` and `level` (`read L2 MT`, `write L1 ST`); `mtSlices` sizes each MT thread for its own core) |
 | `latency.cpp` | `runMemoryLatency` — random pointer-chase per cache level, plus the `DRAM linear`, MLP (`DRAM x8`/`x32`) and TLB-miss (`page_stride`) rows |
 | `microarch.cpp` | `runAtomics`, `runBranchPenalty`, `runStoreForward` (seconds-per-op cost probes) and `runSmtScaling` (flops at 1 thread/core vs all logical threads on the one-accumulator `fp32lat` chain, found through the widest fp32 chain's ISA label; the full chain is not run, since its all-thread reading is the fp32 test's MT and SMT adds nothing to it) |
@@ -186,6 +186,25 @@ a size `probeCacheSizes()` measured never reaches them.
   gets no `microarch`: its CPUID family, model and stepping are stored as they
   are, and naming them is a reader's table.
 
+## Apple's libraries' answers
+
+The library picks the kernel, so a row's data type is checked against a
+product (`include/common/arith_proof.h`). Once the sizes of a sweep have been
+timed, the fastest runs once more on a probe's operands, in buffers of its own.
+
+| row | question | if the answer says otherwise |
+|---|---|---|
+| `fp32`, `fp64` | were the operands held at that width | the next fastest size; none left, skipped as Unsupported. `fp32 n8192` is asked at its own size |
+| `int8` | is it the exact integer sum | the same, and a probe that could not tell refuses too, so the sweep starts where one can: at 2048 |
+| `fp16`, `bf16` | what were the products added up in | `acc` and the text name what it shows |
+
+- A CPU with no arithmetic in a 16-bit type skips its rows
+  (`cpuLacksArithmetic()`): BNNS takes bf16 on an M1 and multiplies it in
+  another type.
+- A total of 16 bits and an answer of zeros look alike to the third probe, so
+  the 16-bit rows' timed answers are compared with a double-precision sum too
+  (`common/answer_check.h`).
+
 ## Rules that span files
 
 The per-kernel rationale lives in the kernel headers themselves. Read the
@@ -248,8 +267,8 @@ A reading's id is spelled from its dims, never typed beside them:
 the same on every machine, and the scope at both its values. One kernel's
 pair is `ST` and `MT`; divide/sqrt names `{dtype, op}` (`fp64 fdiv MT`), the
 matrix engine `{dtype, acc}` (`bf16 ST`, `int16 acc_int64 ST`), the
-libraries `{dtype}` (`fp32`, Accelerate's large-N `fp32 n8192`, and
-BNNSGraph's `fp16 acc_fp16`), cache bandwidth `{op, level}` (`read L1
+libraries `{dtype, acc}` (`fp32`, BNNSGraph's `fp16 acc_fp16`, and
+Accelerate's large-N `fp32 n8192`), cache bandwidth `{op, level}` (`read L1
 ST`), memory latency `{level, pattern, in_flight}` (`DRAM x8`,
 `page_stride`). A test whose kernel the host lacks holds one skip, named by
 its format (`bf16`) or, with none, its family (`aes`). The

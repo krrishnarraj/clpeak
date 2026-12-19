@@ -12,34 +12,43 @@
 //     N=2048, both sag at larger N), so the headline row is the sweep peak
 //     and an "8k" row reports the large-N sustained rate.  Per-size results
 //     go to stderr under --verbose.
-//   * BNNS matmul: fp16 / bf16 via the direct BNNSMatMul call, whose fp16
-//     keeps its sums in fp32 (an M1 Pro answers within 300 ppm).
+//   * BNNS matmul: fp16 / bf16 via the direct BNNSMatMul call.
 //   * BNNS int8: BNNSMatMul refuses it, so it goes through the fully connected
 //     layer, int8 x int8 into int32 -- the same product, its weights the
-//     transposed operand.  On an M1 Pro that runs AMX's integer instruction
-//     (matint).  BNNSGraph takes int8 operands too, between dequantize and
-//     quantize, but widens them: the multiply is the fp16 row's own matfp
-//     loop, a tenth of its codes are off by one, and its 3.8 "TOPS" would be
-//     fp16's rate under int8's name.  So it has no int8 row.
+//     transposed operand.  BNNSGraph takes int8 operands too, between
+//     dequantize and quantize, but widens them: the multiply is the fp16 row's
+//     own matfp loop, a tenth of its codes are off by one, and its 3.8 "TOPS"
+//     would be fp16's rate under int8's name.  So it has no int8 row.
 //   * BNNSGraph matmul: the API that replaces BNNSMatMul (macOS 15 / iOS 18),
-//     and the fp16 path Core ML's CPU unit runs.  Its fp16 keeps its sums in
-//     fp16 (about 10000 ppm), and runs at over twice the direct call's rate:
-//     2.1 against 5.2 TFLOPS on an M1 Pro.  Two accumulators are two
-//     measurements, so the rows stand side by side (`fp16`, `fp16 acc_fp16`)
-//     and do not race.
+//     and the fp16 path Core ML's CPU unit runs.  On an M1 Pro it keeps its
+//     totals in fp16 and runs at over twice the direct call's rate, whose
+//     totals are wider.  Two accumulators are two measurements, so the rows
+//     stand side by side (`fp16`, `fp16 acc_fp16`) and do not race.
+//
+// The library picks the kernel, so every row's data type is checked against a
+// product (common/arith_proof.h): once the sizes have been timed, the fastest
+// runs once more on operands that other arithmetic gets wrong.
+//   fp32, fp64   whether the operands kept their width.  A size that did not is
+//                passed over for the next fastest.
+//   int8         whether the sums are the exact integers, likewise.
+//   fp16, bf16   what type the products were added up in, which `acc` and the
+//                row's text then say.  It refuses nothing.  On an M1 Pro
+//                BNNSMatMul's total is wide and, from N=1024, rounded to 16
+//                bits once, halfway along K: a small term in the first half is
+//                lost beside a large one, and one in the second half is not.
+// A CPU without arithmetic in a 16-bit type has no row for it: BNNS takes bf16
+// on an M1 all the same, and multiplies it in something else.
 //
 // Accelerate threads internally -- all but the fully connected layer, which
-// bnnsInt8() drives from several threads -- so these are single rows (no ST/MT
+// Int8Layer drives from several threads -- so these are single rows (no ST/MT
 // split): the number is the library/coprocessor peak, not a per-core figure.
-// bf16 note: on cores without hardware bf16 (M1) the library emulates and
-// the row lands *below* the NEON fp32 rows -- honest, and it shows exactly
-// what the API delivers on that part.
 
 #include "cpu_peak.h"
 #include <common/common.h>
 #include "compute_common.h"
 
 #include <common/answer_check.h>
+#include <common/arith_proof.h>
 #include <common/float_formats.h>
 
 #include <Accelerate/Accelerate.h>
@@ -52,7 +61,10 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <unistd.h>
 #include <vector>
 
@@ -105,43 +117,176 @@ bool fitsInMem(uint64_t n, size_t elemBytes, uint64_t totalMemBytes)
   return need <= std::min(cap, 2ull << 30);
 }
 
-struct SweepResult {
-  double peakFlops    = 0.0;   // best over the sweep
-  uint64_t peakN       = 0;
-  double largestFlops = 0.0;   // rate at the largest size that ran
-  uint64_t largestN    = 0;
+// One size of a sweep and its rate; n is 0 for none.
+struct SizeRate {
+  uint64_t n   = 0;
+  double flops = 0.0;
 };
 
+// Every size that ran, smallest first.
 template <class RunSize>
-SweepResult sweep(const std::vector<uint64_t> &sizes, size_t elemBytes,
-                  uint64_t totalMemBytes, const char *label, RunSize runSize)
+std::vector<SizeRate> sweep(const std::vector<uint64_t> &sizes, size_t elemBytes,
+                            uint64_t totalMemBytes, const std::string &label, RunSize runSize)
 {
-  SweepResult res;
+  std::vector<SizeRate> ran;
   for (uint64_t n : sizes)
   {
     if (!fitsInMem(n, elemBytes, totalMemBytes))
       break;
-    double g = runSize(n);
+    const double g = runSize(n);
     if (g <= 0.0)
       continue;
-    XPUPEAK_VLOG("  [accelerate] %s N=%llu: %.1f FLOPS\n", label,
+    XPUPEAK_VLOG("  [accelerate] %s N=%llu: %.1f FLOPS\n", label.c_str(),
                  (unsigned long long)n, g);
-    if (g > res.peakFlops) { res.peakFlops = g; res.peakN = n; }
-    res.largestFlops = g;
-    res.largestN      = n;
+    ran.push_back({n, g});
   }
-  return res;
+  return ran;
 }
+
+// The fastest size whose answer stands.  `refusal(n)` runs the library once at
+// that size on a probe's operands and says why it does not, or "".  With no
+// size standing n is 0, and `why` is the fastest one's refusal.
+template <class Refusal>
+SizeRate fastestStanding(std::vector<SizeRate> ran, std::string &why, Refusal refusal)
+{
+  std::stable_sort(ran.begin(), ran.end(),
+                   [](const SizeRate &x, const SizeRate &y) { return x.flops > y.flops; });
+  for (const SizeRate &s : ran)
+  {
+    const std::string no = refusal(s.n);
+    if (no.empty())
+      return s;
+    if (why.empty())
+      why = no;
+  }
+  return {};
+}
+
+// A probe's verdict, always recorded where it is not the expected one.
+void logVerdict(bool expected, const std::string &label, uint64_t n, const std::string &summary)
+{
+  if (expected)
+    XPUPEAK_VLOG("  [accelerate] %s N=%llu answer: %s\n", label.c_str(), (unsigned long long)n, summary.c_str());
+  else
+    XPUPEAK_LOG(Info, "%s N=%llu answer: %s", label.c_str(), (unsigned long long)n, summary.c_str());
+}
+
+// ---- Accelerate: fp32 / fp64 ----
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-// The rate of an N x N int8 matmul through BNNS's fully connected layer, 0
-// when it did not run as integers (`error` says why).  The layer runs a batch
-// on the thread that calls it, whatever n_threads says, and one thread keeps
-// one AMX unit busy; there is one per cluster, so the rows are split over a
-// few callers and the best count is taken (M1 Pro, two performance clusters:
-// 1.4 TOPS from one, 2.8 from two, 2.9 from four, 2.6 from ten).
-double bnnsInt8(uint64_t n, CpuThreadPool &pool, std::string &error)
+void gemm(uint64_t n, const float *a, const float *b, float *c)
+{
+  cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)n, (int)n, (int)n,
+              1.0f, a, (int)n, b, (int)n, 0.0f, c, (int)n);
+}
+void gemm(uint64_t n, const double *a, const double *b, double *c)
+{
+  cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)n, (int)n, (int)n,
+              1.0, a, (int)n, b, (int)n, 0.0, c, (int)n);
+}
+#pragma clang diagnostic pop
+
+template <class T>
+double gemmFlops(uint64_t n)
+{
+  std::vector<T> a(n * n, (T)1), b(n * n, (T)0.5), c(n * n, (T)0);
+  return bestFlops(n, [&] { gemm(n, a.data(), b.data(), c.data()); });
+}
+
+// Why an N x N gemm's answer is not T's arithmetic; empty where it is.
+template <class T>
+std::string gemmRefusal(uint64_t n)
+{
+  const DType type = std::is_same<T, double>::value ? DType::Fp64 : DType::Fp32;
+  xpupeak::WidthSpec spec;
+  spec.type = type;
+  spec.rows = spec.depth = spec.cols = (int64_t)n;
+  const xpupeak::OperandWidthProbe probe(spec);
+  std::vector<T> a(n * n), b(n * n), c(n * n);
+  probe.writeA(a.data(), n, 1);
+  probe.writeB(b.data(), 1, n);
+  gemm(n, a.data(), b.data(), c.data());
+  const xpupeak::ArithProof p =
+      probe.judge(xpupeak::ProductView::rowMajor(c.data(), type, spec.rows, spec.cols));
+  logVerdict(p.proven(), toString(type), n, xpupeak::proofSummary(p));
+  return xpupeak::refutedReason(p, "Accelerate's", toString(type));
+}
+
+// ---- BNNS's fully connected layer: int8 ----
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+// An N x N int8 matmul into int32, its weights the transposed second operand.
+// The layer runs a batch on the thread that calls it, whatever n_threads says,
+// and one thread keeps one AMX unit busy; there is one per cluster, so the rows
+// are split over a few callers.
+class Int8Layer
+{
+public:
+  Int8Layer(uint64_t n, const int8_t *weights) : n_(n)
+  {
+    auto vec = [&](BNNSDataType t) {
+      BNNSNDArrayDescriptor d;
+      std::memset(&d, 0, sizeof(d));
+      d.layout     = BNNSDataLayoutVector;
+      d.size[0]    = n;
+      d.data_type  = t;
+      d.data_scale = 1.0f;
+      return d;
+    };
+    BNNSLayerParametersFullyConnected params;
+    std::memset(&params, 0, sizeof(params));
+    params.i_desc = vec(BNNSDataTypeInt8);
+    params.o_desc = vec(BNNSDataTypeInt32);
+    params.w_desc = vec(BNNSDataTypeInt8);
+    params.w_desc.layout  = BNNSDataLayoutRowMajorMatrix;
+    params.w_desc.size[1] = n;
+    params.w_desc.data    = const_cast<int8_t *>(weights);
+    params.activation.function = BNNSActivationFunctionIdentity;
+    BNNSFilterParameters fp;
+    std::memset(&fp, 0, sizeof(fp));
+    fp.n_threads = 1;
+    layer_ = BNNSFilterCreateLayerFullyConnected(&params, &fp);
+  }
+  ~Int8Layer()
+  {
+    if (layer_)
+      BNNSFilterDestroy(layer_);
+  }
+  Int8Layer(const Int8Layer &) = delete;
+  Int8Layer &operator=(const Int8Layer &) = delete;
+
+  // Why there is no layer, or a run of it failed; empty where all went well.
+  std::string error() const
+  {
+    return !layer_   ? "BNNS takes no int8 fully connected layer on this machine"
+           : failed_ ? "BNNS did not run an int8 fully connected layer"
+                     : "";
+  }
+
+  void run(CpuThreadPool &pool, int callers, const int8_t *x, int32_t *z)
+  {
+    const std::function<void(int)> body = [&](int t) {
+      const uint64_t lo = n_ * t / callers, hi = n_ * (t + 1) / callers;
+      if (!layer_ || BNNSFilterApplyBatch(layer_, hi - lo, x + lo * n_, n_, z + lo * n_, n_) != 0)
+        failed_ = true;
+    };
+    pool.run(callers, body);
+  }
+
+private:
+  uint64_t n_;
+  BNNSFilter layer_ = nullptr;
+  std::atomic<bool> failed_{false};
+};
+#pragma clang diagnostic pop
+
+// The rate of an N x N int8 matmul at the caller count it runs best with
+// (`callers`), 0 when it did not run (`error` says why).  M1 Pro, two
+// performance clusters: 1.4 TOPS from one caller, 2.8 from two, 2.9 from four,
+// 2.6 from ten.
+double int8Ops(uint64_t n, CpuThreadPool &pool, int &callers, std::string &error)
 {
   std::vector<int8_t> x(n * n), w(n * n);
   std::vector<int32_t> z(n * n, 0);
@@ -150,83 +295,164 @@ double bnnsInt8(uint64_t n, CpuThreadPool &pool, std::string &error)
     x[i] = (int8_t)((int)((i * 7919) % 255) - 127);
     w[i] = (int8_t)((int)((i * 104729) % 251) - 125);
   }
-
-  auto vec = [&](BNNSDataType t) {
-    BNNSNDArrayDescriptor d;
-    std::memset(&d, 0, sizeof(d));
-    d.layout     = BNNSDataLayoutVector;
-    d.size[0]    = n;
-    d.data_type  = t;
-    d.data_scale = 1.0f;
-    return d;
-  };
-  BNNSLayerParametersFullyConnected params;
-  std::memset(&params, 0, sizeof(params));
-  params.i_desc = vec(BNNSDataTypeInt8);
-  params.o_desc = vec(BNNSDataTypeInt32);
-  params.w_desc = vec(BNNSDataTypeInt8);
-  params.w_desc.layout  = BNNSDataLayoutRowMajorMatrix;
-  params.w_desc.size[1] = n;
-  params.w_desc.data    = w.data();
-  params.activation.function = BNNSActivationFunctionIdentity;
-  BNNSFilterParameters fp;
-  std::memset(&fp, 0, sizeof(fp));
-  fp.n_threads = 1;
-  BNNSFilter layer = BNNSFilterCreateLayerFullyConnected(&params, &fp);
-  if (!layer)
-  {
-    error = "BNNS takes no int8 fully connected layer on this machine";
-    return 0.0;
-  }
-
+  Int8Layer layer(n, w.data());
   double best = 0.0;
-  std::atomic<int> failed{0};
-  for (int callers = 1; callers <= pool.maxThreads(); callers *= 2)
+  for (int c = 1; c <= pool.maxThreads() && layer.error().empty(); c *= 2)
   {
-    const std::function<void(int)> body = [&](int t) {
-      const uint64_t lo = n * t / callers, hi = n * (t + 1) / callers;
-      if (BNNSFilterApplyBatch(layer, hi - lo, x.data() + lo * n, n, z.data() + lo * n, n) != 0)
-        failed = 1;
-    };
-    const double rate = bestFlops(n, [&] { pool.run(callers, body); });
+    const double rate = bestFlops(n, [&] { layer.run(pool, c, x.data(), z.data()); });
     XPUPEAK_VLOG("  [accelerate] bnns int8 N=%llu, %d callers: %.1f OPS\n",
-                 (unsigned long long)n, callers, rate);
-    best = std::max(best, rate);
-  }
-  BNNSFilterDestroy(layer);
-  if (failed)
-  {
-    error = "BNNS did not run an int8 fully connected layer";
-    return 0.0;
-  }
-
-  // An int32 sum is exact, so one element that is off was not added up as
-  // integers (the operands are full-range, past what fp16 holds).
-  for (uint64_t s = 0; s < 256; s++)
-  {
-    const uint64_t i = (s * 7907) % n, j = (s * 6101) % n;
-    int32_t sum = 0;
-    for (uint64_t k = 0; k < n; k++)
-      sum += (int32_t)x[i * n + k] * (int32_t)w[j * n + k];
-    if (sum != z[i * n + j])
+                 (unsigned long long)n, c, rate);
+    if (rate > best)
     {
-      error = "BNNS's int8 answer is not the exact integer sum, so it was not multiplied as integers";
-      return 0.0;
+      best = rate;
+      callers = c;
     }
   }
-  return best;
+  if (layer.error().empty())
+    return best;
+  error = layer.error();
+  return 0.0;
+}
+
+// Why an N x N int8 matmul's answer was not shown to be int8's; empty where it
+// was.  An integer row has to be proven, so a probe that could not tell
+// refuses too.
+std::string int8Refusal(uint64_t n, CpuThreadPool &pool, int callers)
+{
+  xpupeak::ExactSumSpec spec;
+  spec.rows = spec.depth = spec.cols = (int64_t)n;
+  const xpupeak::ExactSumProbe probe(spec);
+  std::vector<int8_t> x(n * n), w(n * n);
+  std::vector<int32_t> z(n * n, 0);
+  probe.writeA(x.data(), DType::Int8, n, 1);
+  probe.writeB(w.data(), DType::Int8, n, 1);
+  Int8Layer layer(n, w.data());
+  layer.run(pool, callers, x.data(), z.data());
+  const std::string error = layer.error();
+  const xpupeak::ArithProof p =
+      error.empty() ? probe.judge(xpupeak::ProductView::rowMajor(z.data(), DType::Int32, spec.rows, spec.cols))
+                    : xpupeak::unproven(xpupeak::Probe::ExactSum, error);
+  logVerdict(p.proven(), "bnns int8", n, xpupeak::proofSummary(p));
+  return xpupeak::unprovenReason(p, "BNNS's", "int8");
+}
+
+// ---- 16-bit floats: BNNSMatMul and BNNSGraph ----
+
+// One N x N matmul of 16-bit operands, row-major: z = x y.  False where the
+// library did not run it.
+using Matmul16 = std::function<bool(uint16_t *x, uint16_t *y, uint16_t *z)>;
+
+// A library's 16-bit matmul and how its row treats it.
+struct Library16
+{
+  const char *name;
+  std::vector<uint64_t> sizes;
+  // The matmul at one size; empty where the library refused, with why.
+  std::function<Matmul16(uint64_t n, std::string &error)> make;
+  ResultStatus refused; // what a refusal at every size is
+};
+
+// The rate of `mm` at N, 0 when it did not run, and its answer measured into
+// `check`: the probe below reads a product of zeros as a 16-bit total, so a
+// wrong answer has to be caught here.
+double matmul16Flops(const Matmul16 &mm, uint64_t n, DType type, const char *library,
+                     xpupeak::AnswerCheck &check)
+{
+  const bool bf16 = type == DType::Bf16;
+  auto narrow = [&](float f) { return bf16 ? xpupeak::floatToBf16(f) : xpupeak::floatToHalf(f); };
+  auto widen = [&](uint16_t v) { return bf16 ? xpupeak::bf16ToFloat(v) : xpupeak::halfToFloat(v); };
+  // Few distinct values, both signs.
+  std::vector<uint16_t> x(n * n), y(n * n), z(n * n, 0);
+  for (uint64_t i = 0; i < n * n; i++)
+  {
+    x[i] = narrow((float)((i * 7919) % 17) / 16.0f - 0.5f);
+    y[i] = narrow((float)((i * 104729) % 13) / 12.0f - 0.5f);
+  }
+  bool ran = true;
+  const double flops = bestFlops(n, [&] { ran = mm(x.data(), y.data(), z.data()) && ran; });
+  if (!ran)
+    return 0.0;
+
+  // A scattered sample of the answer against a double-precision sum.
+  constexpr size_t kSamples = 256;
+  float got[kSamples];
+  double ref[kSamples];
+  for (size_t s = 0; s < kSamples; s++)
+  {
+    const uint64_t i = (s * 7907) % n, j = (s * 6101) % n;
+    double sum = 0.0;
+    for (uint64_t k = 0; k < n; k++)
+      sum += (double)widen(x[i * n + k]) * (double)widen(y[k * n + j]);
+    got[s] = widen(z[i * n + j]);
+    ref[s] = sum;
+  }
+  const std::string who = std::string(library) + "'s";
+  xpupeak::judgeAnswer(check, got, ref, kSamples,
+                       {who.c_str(), "gemm", "the double-precision reference",
+                        "the double-precision reference"});
+  XPUPEAK_VLOG("  [accelerate] %s %s N=%llu error: %.0f ppm\n", library, toString(type),
+               (unsigned long long)n, check.ppm);
+  return flops;
+}
+
+// The type `library` adds an N x N matmul's products up in.
+xpupeak::TotalProof runningTotal(const Library16 &library, uint64_t n, DType type)
+{
+  xpupeak::AbsorbSpec spec;
+  spec.act = spec.weight = type;
+  spec.rows = spec.depth = spec.cols = (int64_t)n;
+  const xpupeak::AbsorbProbe probe(spec);
+  std::string error;
+  const Matmul16 mm = library.make(n, error);
+  bool ran = false;
+  // The product starts as NaNs: one the library left alone must not read as
+  // the zeros of a 16-bit total.
+  std::vector<uint16_t> x(n * n), y(n * n), z(n * n, 0xffff);
+  if (mm)
+  {
+    probe.writeA(x.data(), type, n, 1);
+    probe.writeB(y.data(), type, 1, n);
+    ran = mm(x.data(), y.data(), z.data());
+  }
+  const xpupeak::TotalProof t =
+      ran ? probe.judge(xpupeak::ProductView::rowMajor(z.data(), type, spec.rows, spec.cols))
+          : xpupeak::unknownTotal(error.empty() ? std::string(library.name) + " did not run it" : error);
+  logVerdict(t.total != xpupeak::Total::Unknown, std::string(library.name) + " " + toString(type), n,
+             xpupeak::proofSummary(t));
+  return t;
+}
+
+#define XPUPEAK_BNNSMATMUL_API API_AVAILABLE(macos(13.0), ios(16.0))
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+XPUPEAK_BNNSMATMUL_API
+Matmul16 makeBnnsMatmul(uint64_t n, DType type)
+{
+  auto desc = [=](void *data) {
+    BNNSNDArrayDescriptor d;
+    std::memset(&d, 0, sizeof(d));
+    d.layout    = BNNSDataLayoutRowMajorMatrix;
+    d.size[0]   = n;
+    d.size[1]   = n;
+    d.data      = data;
+    d.data_type = type == DType::Bf16 ? BNNSDataTypeBFloat16 : BNNSDataTypeFloat16;
+    return d;
+  };
+  auto work = std::make_shared<std::vector<char>>();
+  return [=](uint16_t *x, uint16_t *y, uint16_t *z) {
+    const BNNSNDArrayDescriptor a = desc(x), b = desc(y), c = desc(z);
+    if (work->empty())
+      work->resize((size_t)std::max<ssize_t>(
+          BNNSMatMulWorkspaceSize(false, false, 1.0f, &a, &b, &c, nullptr), 1));
+    return BNNSMatMul(false, false, 1.0f, &a, &b, &c, work->data(), nullptr) == 0;
+  };
 }
 #pragma clang diagnostic pop
 
 #ifdef XPUPEAK_HAVE_BNNSGRAPH
 
 #define XPUPEAK_BNNSGRAPH_API API_AVAILABLE(macos(15.0), ios(18.0))
-
-// An fp16 answer whose relative RMS error is past this kept its sums in fp16.
-// The line sits between the two accumulators: rounding an exact sum to fp16
-// once costs about 300 ppm at any size, and running the sum in fp16 cost
-// 4400 ppm at N=512, growing with N to 22000 at N=4096 (M1 Pro).
-constexpr double kFp16SumPpm = 1200.0;
 
 // The compiler's and the executor's complaints, kept for the skip reason.
 XPUPEAK_BNNSGRAPH_API
@@ -286,80 +512,72 @@ bnns_graph_t compileFp16Matmul(uint64_t n, std::string &error)
   return graph;
 }
 
-// The rate of an N x N fp16 matmul, 0 when it did not run (`error` says why),
-// and its answer measured into `check`.
-XPUPEAK_BNNSGRAPH_API
-double bnnsGraphFp16(uint64_t n, xpupeak::AnswerCheck &check, std::string &error)
+// A compiled matmul, its context and its workspace.
+class XPUPEAK_BNNSGRAPH_API GraphMatmul
 {
-  bnns_graph_t graph = compileFp16Matmul(n, error);
-  if (!graph.data)
-    return 0.0;
-  bnns_graph_context_t ctx = BNNSGraphContextMake(graph);
-  double flops = 0.0;
-  void *work = nullptr;
-  const size_t page = (size_t)getpagesize();
-  size_t workBytes = ctx.data ? BNNSGraphContextGetWorkspaceSize(ctx, nullptr) : SIZE_MAX;
-  if (workBytes != SIZE_MAX)
-    workBytes = (std::max<size_t>(workBytes, 1) + page - 1) / page * page;
-  if (workBytes == SIZE_MAX || posix_memalign(&work, page, workBytes) != 0)
-    error = "BNNSGraph gave no workspace for an fp16 matmul";
-  else
+public:
+  GraphMatmul(uint64_t n, std::string &error) : n_(n), graph_(compileFp16Matmul(n, error))
   {
-    // Few distinct values, both signs: sums that stay small next to their
-    // terms' count, which is where an fp16 running sum shows its rounding.
-    std::vector<uint16_t> x(n * n), y(n * n), z(n * n, 0);
-    for (uint64_t i = 0; i < n * n; i++)
+    if (!graph_.data)
+      return;
+    ctx_ = BNNSGraphContextMake(graph_);
+    const size_t page = (size_t)getpagesize();
+    workBytes_ = ctx_.data ? BNNSGraphContextGetWorkspaceSize(ctx_, nullptr) : SIZE_MAX;
+    if (workBytes_ != SIZE_MAX)
+      workBytes_ = (std::max<size_t>(workBytes_, 1) + page - 1) / page * page;
+    if (workBytes_ == SIZE_MAX || posix_memalign(&work_, page, workBytes_) != 0)
     {
-      x[i] = xpupeak::floatToHalf((float)((i * 7919) % 17) / 16.0f - 0.5f);
-      y[i] = xpupeak::floatToHalf((float)((i * 104729) % 13) / 12.0f - 0.5f);
+      work_ = nullptr;
+      error = "BNNSGraph gave no workspace for an fp16 matmul";
+      return;
     }
-    bnns_graph_argument_t args[3] = {};
-    auto bind = [&](const char *name, std::vector<uint16_t> &v) {
-      const size_t at = BNNSGraphGetArgumentPosition(graph, nullptr, name);
-      if (at >= 3)
-        return false;
-      args[at].data_ptr = v.data();
-      args[at].data_ptr_size = v.size() * sizeof(uint16_t);
-      return true;
-    };
-    int rc = BNNSGraphContextSetArgumentType(ctx, BNNSGraphArgumentTypePointer);
-    if (rc == 0 && bind("x", x) && bind("y", y) && bind("z", z))
-    {
-      const double rate = bestFlops(n, [&] {
-        rc |= BNNSGraphContextExecute(ctx, nullptr, 3, args, workBytes, (char *)work);
-      });
-      if (rc == 0)
-        flops = rate;
-    }
-    if (flops <= 0.0)
-      error = "BNNSGraph did not run an fp16 matmul";
-    else
-    {
-      // A scattered sample of the answer against a double-precision sum.
-      constexpr size_t kSamples = 256;
-      float got[kSamples];
-      double ref[kSamples];
-      for (size_t s = 0; s < kSamples; s++)
-      {
-        const uint64_t i = (s * 7907) % n, j = (s * 6101) % n;
-        double sum = 0.0;
-        for (uint64_t k = 0; k < n; k++)
-          sum += (double)xpupeak::halfToFloat(x[i * n + k]) *
-                 (double)xpupeak::halfToFloat(y[k * n + j]);
-        got[s] = xpupeak::halfToFloat(z[i * n + j]);
-        ref[s] = sum;
-      }
-      xpupeak::judgeAnswer(check, got, ref, kSamples,
-                           {"BNNSGraph's", "gemm", "the double-precision reference",
-                            "the double-precision reference"});
-      XPUPEAK_VLOG("  [bnnsgraph] fp16 N=%llu answer: %.0f ppm\n", (unsigned long long)n, check.ppm);
-    }
+    const char *names[3] = {"x", "y", "z"};
+    ready_ = BNNSGraphContextSetArgumentType(ctx_, BNNSGraphArgumentTypePointer) == 0;
+    for (int i = 0; i < 3 && ready_; i++)
+      ready_ = (at_[i] = BNNSGraphGetArgumentPosition(graph_, nullptr, names[i])) < 3;
+    if (!ready_)
+      error = "BNNSGraph did not take an fp16 matmul's arguments";
   }
-  std::free(work);
-  if (ctx.data)
-    BNNSGraphContextDestroy(ctx);
-  std::free(graph.data);
-  return flops;
+  ~GraphMatmul()
+  {
+    std::free(work_);
+    if (ctx_.data)
+      BNNSGraphContextDestroy(ctx_);
+    std::free(graph_.data);
+  }
+  GraphMatmul(const GraphMatmul &) = delete;
+  GraphMatmul &operator=(const GraphMatmul &) = delete;
+
+  bool ready() const { return ready_; }
+  bool run(uint16_t *x, uint16_t *y, uint16_t *z)
+  {
+    bnns_graph_argument_t args[3] = {};
+    uint16_t *data[3] = {x, y, z};
+    for (int i = 0; i < 3; i++)
+    {
+      args[at_[i]].data_ptr = data[i];
+      args[at_[i]].data_ptr_size = n_ * n_ * sizeof(uint16_t);
+    }
+    return BNNSGraphContextExecute(ctx_, nullptr, 3, args, workBytes_, (char *)work_) == 0;
+  }
+
+private:
+  uint64_t n_;
+  bnns_graph_t graph_;
+  bnns_graph_context_t ctx_{};
+  void *work_ = nullptr;
+  size_t workBytes_ = 0;
+  size_t at_[3] = {};
+  bool ready_ = false;
+};
+
+XPUPEAK_BNNSGRAPH_API
+Matmul16 makeGraphMatmul(uint64_t n, std::string &error)
+{
+  auto mm = std::make_shared<GraphMatmul>(n, error);
+  if (!mm->ready())
+    return nullptr;
+  return [mm](uint16_t *x, uint16_t *y, uint16_t *z) { return mm->run(x, y, z); };
 }
 
 #endif // XPUPEAK_HAVE_BNNSGRAPH
@@ -385,72 +603,109 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
          TestShape::Heterogeneous, "", Direction::FromUnit, "Accelerate",
          {{Dim::Impl, dim::Impl::Accelerate}}});
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    SweepResult sp = sweep({256, 512, 1024, 2048, 4096, 8192}, sizeof(float),
-                           info.totalMemBytes, "sgemm", [](uint64_t n) {
-      std::vector<float> a(n * n, 1.0f), b(n * n, 0.5f), c(n * n, 0.0f);
-      return bestFlops(n, [&] {
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
-                    (int)n, (int)n, (int)n,
-                    1.0f, a.data(), (int)n, b.data(), (int)n,
-                    0.0f, c.data(), (int)n);
-      });
-    });
-
+    const std::vector<SizeRate> sp = sweep({256, 512, 1024, 2048, 4096, 8192}, sizeof(float),
+                                           info.totalMemBytes, "sgemm", gemmFlops<float>);
     // fp64 sweep stops at 4096: the fp64 peak sits at small N anyway and the
     // large sizes only add multi-second runtime at a known-sagging rate.
-    SweepResult dp = sweep({256, 512, 1024, 2048, 4096}, sizeof(double),
-                           info.totalMemBytes, "dgemm", [](uint64_t n) {
-      std::vector<double> a(n * n, 1.0), b(n * n, 0.5), c(n * n, 0.0);
-      return bestFlops(n, [&] {
-        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
-                    (int)n, (int)n, (int)n,
-                    1.0, a.data(), (int)n, b.data(), (int)n,
-                    0.0, c.data(), (int)n);
-      });
-    });
-#pragma clang diagnostic pop
+    const std::vector<SizeRate> dp = sweep({256, 512, 1024, 2048, 4096}, sizeof(double),
+                                           info.totalMemBytes, "dgemm", gemmFlops<double>);
+    std::string spWhy, dpWhy;
+    const SizeRate spPeak = fastestStanding(sp, spWhy, gemmRefusal<float>);
+    const SizeRate dpPeak = fastestStanding(dp, dpWhy, gemmRefusal<double>);
 
     // Which N peaked is the AMX/SME size-cliff signature -- worth recording
     // when validating a new Apple part.
     XPUPEAK_VLOG("  [accelerate] peak sizes: sgemm N=%llu, dgemm N=%llu\n",
-                 (unsigned long long)sp.peakN, (unsigned long long)dp.peakN);
+                 (unsigned long long)spPeak.n, (unsigned long long)dpPeak.n);
 
-    const char *spNote = "Best 32-bit result over a sweep of matrix sizes; the "
-                         "coprocessor is fastest at one particular size.";
-    const char *dpNote = "Best 64-bit result over the same size sweep.";
     // Each reading's dims name its data type, and the size it was best at.  A
     // sweep's peak is named by its data type alone, since the size it peaked
     // at is the machine's (`fp32`); the large-N row by its size as well
     // (`fp32 n8192`).
-    const Dims spDims{{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, sp.peakN}};
-    const Dims dpDims{{Dim::Dtype, DType::Fp64}, {Dim::ProblemSize, dp.peakN}};
-    const Dims spFailed{{Dim::Dtype, DType::Fp32}};
-    const Dims dpFailed{{Dim::Dtype, DType::Fp64}};
-    if (sp.peakFlops > 0.0)
-      test.emit(cpuReadingId(*this, spDims, {Dim::Dtype}), (float)sp.peakFlops, spNote, spDims);
-    else
-      test.skip(cpuReadingId(*this, spFailed, {Dim::Dtype}), ResultStatus::Error,
-                "sgemm sweep failed", spNote, spFailed);
+    auto emitPeak = [&](DType type, const SizeRate &peak, const std::string &why, const char *call,
+                        const char *note) {
+      Dims d{{Dim::Dtype, type}};
+      const std::string id = cpuReadingId(*this, d, {Dim::Dtype});
+      if (peak.n)
+      {
+        d.set({Dim::ProblemSize, peak.n});
+        test.emit(id, (float)peak.flops, note, d);
+      }
+      else if (!why.empty())
+        test.skip(id, ResultStatus::Unsupported, why, note, d);
+      else
+        test.skip(id, ResultStatus::Error, std::string(call) + " sweep failed", note, d);
+    };
+    emitPeak(DType::Fp32, spPeak, spWhy, "sgemm",
+             "Best 32-bit result over a sweep of matrix sizes; the "
+             "coprocessor is fastest at one particular size.");
     // Large-N sustained row only when the 8k size actually ran (RAM-gated).
-    if (sp.largestN >= 8192)
+    if (!sp.empty() && sp.back().n >= 8192)
     {
-      const Dims large{{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, sp.largestN}};
-      test.emit(cpuReadingId(*this, large, {Dim::Dtype, Dim::ProblemSize}),
-                (float)sp.largestFlops,
-                "The 32-bit rate on 8192x8192 matrices -- what large, realistic "
-                "problems actually sustain.",
-                large);
+      const SizeRate &big = sp.back();
+      const Dims large{{Dim::Dtype, DType::Fp32}, {Dim::ProblemSize, big.n}};
+      const std::string id = cpuReadingId(*this, large, {Dim::Dtype, Dim::ProblemSize});
+      const char *note = "The 32-bit rate on 8192x8192 matrices -- what large, realistic "
+                         "problems actually sustain.";
+      const std::string why = big.n == spPeak.n ? std::string() : gemmRefusal<float>(big.n);
+      if (why.empty())
+        test.emit(id, (float)big.flops, note, large);
+      else
+        test.skip(id, ResultStatus::Unsupported, why, note, large);
     }
-    if (dp.peakFlops > 0.0)
-      test.emit(cpuReadingId(*this, dpDims, {Dim::Dtype}), (float)dp.peakFlops, dpNote, dpDims);
-    else
-      test.skip(cpuReadingId(*this, dpFailed, {Dim::Dtype}), ResultStatus::Error,
-                "dgemm sweep failed", dpNote, dpFailed);
+    emitPeak(DType::Fp64, dpPeak, dpWhy, "dgemm", "Best 64-bit result over the same size sweep.");
   }
 
-  // ---- BNNS matmul: fp16 / bf16 (+ int8 unsupported row) ----
+  // One 16-bit float row: `library`'s best rate over its sizes, and the type
+  // its products were added up in.  `missing` is the reading a skip stands for.
+  auto run16 = [&](logger::TestScope &test, DType type, const Library16 &library, const Dims &missing) {
+    const std::string operands = toString(type);
+    auto idOf = [&](const Dims &d) { return cpuReadingId(*this, d, {Dim::Dtype, Dim::Acc}); };
+    auto skip = [&](ResultStatus status, const std::string &why) {
+      test.skip(idOf(missing), status, why, operands + " operands.", missing);
+    };
+    if (xpupeak::cpuLacksArithmetic(type))
+      return skip(ResultStatus::Unsupported, xpupeak::cpuLacksReason(type));
+
+    std::string error;
+    xpupeak::AnswerCheck wrong;
+    const std::vector<SizeRate> ran = sweep(library.sizes, sizeof(uint16_t), info.totalMemBytes,
+                                            std::string(library.name) + " " + operands, [&](uint64_t n) {
+      const Matmul16 mm = library.make(n, error);
+      if (!mm)
+        return 0.0;
+      xpupeak::AnswerCheck check;
+      const double rate = matmul16Flops(mm, n, type, library.name, check);
+      if (rate > 0.0 && check.wrong())
+      {
+        wrong = check;
+        return 0.0;
+      }
+      return rate;
+    });
+    if (ran.empty() && wrong.wrong())
+      return skip(ResultStatus::Error,
+                  wrong.nonFinite ? wrong.error
+                                  : std::string(library.name) + "'s " + operands + " answer is wrong (" +
+                                        std::to_string((long long)wrong.ppm) +
+                                        " ppm against the double-precision reference)");
+    if (ran.empty())
+      return skip(library.refused,
+                  error.empty() ? std::string(library.name) + " ran no " + operands + " matmul" : error);
+
+    const SizeRate peak = *std::max_element(ran.begin(), ran.end(), [](const SizeRate &x, const SizeRate &y) {
+      return x.flops < y.flops;
+    });
+    // Which accumulator ran is the library's choice, so the answer says it:
+    // the reading is `fp16 acc_fp16` only where the total was fp16.
+    const xpupeak::TotalProof total = runningTotal(library, peak.n, type);
+    Dims d{{Dim::Dtype, type}, {Dim::ProblemSize, peak.n}};
+    if (total.narrow())
+      d.set({Dim::Acc, xpupeak::totalAcc(total, type)});
+    test.emit(idOf(d), (float)peak.flops, (xpupeak::totalClause(total, operands) + ".").c_str(), d);
+  };
+
+  // ---- BNNS matmul: fp16 / bf16, and int8 through a layer ----
   {
     auto test = currentDeviceScope->beginTest(
         {"flops",
@@ -459,98 +714,44 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
          TestShape::Heterogeneous, "data type", Direction::FromUnit, "BNNS",
          {{Dim::Impl, dim::Impl::Bnns}}});
 
-    const char *fp16Note = "16-bit float inputs, the sums kept in 32 bits.";
-    const char *bf16Note = "bfloat16 inputs, the AI-oriented 16-bit format.  On "
-                           "chips with no bf16 hardware the library emulates it, "
-                           "and the rate falls accordingly.";
-    const char *int8Note = "8-bit whole-number inputs, summed in 32-bit whole numbers.";
-
-    // Each reading is named by its data type: `fp16`, `bf16`, `int8`.
-    auto idOf = [&](const Dims &d) { return cpuReadingId(*this, d, {Dim::Dtype}); };
-    const Dims fp16Type{{Dim::Dtype, DType::Fp16}};
-    const Dims bf16Type{{Dim::Dtype, DType::Bf16}};
-
-    if (__builtin_available(macOS 13.0, iOS 16.0, *))
+    for (DType type : {DType::Fp16, DType::Bf16})
     {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-      auto runBnns = [&](BNNSDataType dt, size_t elemBytes, const char *label)
-                         -> SweepResult {
-        SweepResult r = sweep({512, 1024, 2048, 4096}, elemBytes,
-                              info.totalMemBytes, label, [&](uint64_t n) {
-          std::vector<char> a(n * n * elemBytes, 0), b(n * n * elemBytes, 0),
-                            c(n * n * elemBytes, 0);
-          auto desc = [&](void *data) {
-            BNNSNDArrayDescriptor d;
-            std::memset(&d, 0, sizeof(d));
-            d.layout    = BNNSDataLayoutRowMajorMatrix;
-            d.size[0]   = n;
-            d.size[1]   = n;
-            d.data      = data;
-            d.data_type = dt;
-            return d;
-          };
-          BNNSNDArrayDescriptor da = desc(a.data()), db = desc(b.data()),
-                                dc = desc(c.data());
-          ssize_t ws = BNNSMatMulWorkspaceSize(false, false, 1.0f,
-                                               &da, &db, &dc, nullptr);
-          std::vector<char> wk(ws > 0 ? (size_t)ws : 0);
-          void *wkp = wk.empty() ? nullptr : wk.data();
-          if (BNNSMatMul(false, false, 1.0f, &da, &db, &dc, wkp, nullptr) != 0)
-            return 0.0;
-          return bestFlops(n, [&] {
-            BNNSMatMul(false, false, 1.0f, &da, &db, &dc, wkp, nullptr);
-          });
-        });
-        return r;
-      };
-
-      const SweepResult fp16 = runBnns(BNNSDataTypeFloat16, 2, "bnns fp16");
-      if (fp16.peakFlops > 0.0)
-      {
-        const Dims d{{Dim::Dtype, DType::Fp16}, {Dim::ProblemSize, fp16.peakN}};
-        test.emit(idOf(d), (float)fp16.peakFlops, fp16Note, d);
-      }
+      const Dims missing{{Dim::Dtype, type}};
+      if (__builtin_available(macOS 13.0, iOS 16.0, *))
+        run16(test, type,
+              {"BNNSMatMul", {512, 1024, 2048, 4096},
+               [type](uint64_t n, std::string &) { return makeBnnsMatmul(n, type); },
+               ResultStatus::Unsupported},
+              missing);
       else
-        test.skip(idOf(fp16Type), ResultStatus::Unsupported, "BNNSMatMul rejected fp16 operands",
-                  fp16Note, fp16Type);
-
-      const SweepResult bf16 = runBnns(BNNSDataTypeBFloat16, 2, "bnns bf16");
-      if (bf16.peakFlops > 0.0)
-      {
-        const Dims d{{Dim::Dtype, DType::Bf16}, {Dim::ProblemSize, bf16.peakN}};
-        test.emit(idOf(d), (float)bf16.peakFlops, bf16Note, d);
-      }
-      else
-        test.skip(idOf(bf16Type), ResultStatus::Unsupported, "BNNSMatMul rejected bf16 operands",
-                  bf16Note, bf16Type);
-#pragma clang diagnostic pop
-    }
-    else
-    {
-      test.skip(idOf(fp16Type), ResultStatus::Unsupported,
-                "BNNSMatMul needs macOS 13 / iOS 16", fp16Note, fp16Type);
-      test.skip(idOf(bf16Type), ResultStatus::Unsupported,
-                "BNNSMatMul needs macOS 13 / iOS 16", bf16Note, bf16Type);
+        test.skip(cpuReadingId(*this, missing, {Dim::Dtype}), ResultStatus::Unsupported,
+                  "BNNSMatMul needs macOS 13 / iOS 16", std::string(toString(type)) + " operands.", missing);
     }
 
     // In ops, not the test's flops.
     logger::EmitOptions int8Opts;
-    int8Opts.description = int8Note;
+    int8Opts.description = "8-bit whole-number inputs.";
     int8Opts.unit        = "ops";
     int8Opts.dims        = {{Dim::Dtype, DType::Int8}};
-    const std::string int8Id = idOf(int8Opts.dims);
-    std::string error;
-    const SweepResult int8 = sweep({512, 1024, 2048, 4096}, 2, info.totalMemBytes, "bnns int8",
-                                   [&](uint64_t n) { return bnnsInt8(n, *pool, error); });
-    if (int8.peakFlops > 0.0)
+    const std::string int8Id = cpuReadingId(*this, int8Opts.dims, {Dim::Dtype});
+    // From 2048: sums of 1024 products fit an fp32 total, so an answer that
+    // size cannot show that they were added up as integers.
+    std::string error, why;
+    std::map<uint64_t, int> callers;
+    const std::vector<SizeRate> ran =
+        sweep({2048, 4096}, 2, info.totalMemBytes, "bnns int8",
+              [&](uint64_t n) { return int8Ops(n, *pool, callers[n], error); });
+    const SizeRate peak =
+        fastestStanding(ran, why, [&](uint64_t n) { return int8Refusal(n, *pool, callers[n]); });
+    if (peak.n)
     {
-      int8Opts.dims.set({Dim::ProblemSize, int8.peakN});
-      test.emit(int8Id, (float)int8.peakFlops, int8Opts);
+      int8Opts.description = "8-bit whole-number inputs, summed in 32-bit whole numbers.";
+      int8Opts.dims.set({Dim::ProblemSize, peak.n});
+      test.emit(int8Id, (float)peak.flops, int8Opts);
     }
     else
       test.skip(int8Id, ResultStatus::Unsupported,
-                error.empty() ? "BNNS ran no int8 matmul" : error, int8Opts);
+                !why.empty() ? why : !error.empty() ? error : "BNNS ran no int8 matmul", int8Opts);
   }
 
   // ---- BNNSGraph matmul: fp16 ----
@@ -562,57 +763,24 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
          TestShape::Homogeneous, "", Direction::FromUnit, "BNNSGraph",
          {{Dim::Impl, dim::Impl::Bnns}}});
 
-    const Dims wanted{{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}};
-    const char *note = "16-bit float inputs, the sums kept in 16 bits too: faster than "
-                       "32-bit sums, and less accurate.";
-    auto skip = [&](ResultStatus status, const std::string &why) {
-      test.skip(cpuReadingId(*this, wanted, {Dim::Dtype, Dim::Acc}), status, why, note, wanted);
+    const Dims missing{{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}};
+    auto skip = [&](const char *why) {
+      test.skip(cpuReadingId(*this, missing, {Dim::Dtype, Dim::Acc}), ResultStatus::Unsupported, why,
+                "fp16 operands.", missing);
     };
-
 #ifdef XPUPEAK_HAVE_BNNSGRAPH
+    // 1536 and 3072 too: the peak sits between the powers of two (M1 Pro:
+    // 1536 runs a fifth faster than 1024 or 2048).
     if (__builtin_available(macOS 15.0, iOS 18.0, *))
-    {
-      // 1536 and 3072 too: the peak sits between the powers of two (M1 Pro:
-      // 1536 runs a fifth faster than 1024 or 2048).
-      std::string error;
-      xpupeak::AnswerCheck best, wrong;
-      double bestRate = 0.0;
-      const SweepResult r = sweep({512, 1024, 1536, 2048, 3072, 4096}, sizeof(uint16_t),
-                                  info.totalMemBytes, "bnnsgraph fp16", [&](uint64_t n) {
-        xpupeak::AnswerCheck check;
-        const double rate = bnnsGraphFp16(n, check, error);
-        if (rate > 0.0 && check.wrong())
-        {
-          wrong = check;
-          return 0.0;
-        }
-        if (rate > bestRate) { bestRate = rate; best = check; }
-        return rate;
-      });
-
-      if (r.peakFlops > 0.0)
-      {
-        // Which accumulator ran is the library's choice, so the answer says
-        // it: the reading is `fp16 acc_fp16` only where the sums were fp16.
-        const bool narrow = best.ppm > kFp16SumPpm;
-        Dims d{{Dim::Dtype, DType::Fp16}, {Dim::ProblemSize, r.peakN}};
-        if (narrow)
-          d.set({Dim::Acc, DType::Fp16});
-        test.emit(cpuReadingId(*this, d, {Dim::Dtype, Dim::Acc}), (float)r.peakFlops,
-                  narrow ? note : "16-bit float inputs, the sums kept in 32 bits.", d);
-      }
-      else if (wrong.wrong())
-        skip(ResultStatus::Error, wrong.nonFinite
-                 ? wrong.error
-                 : "BNNSGraph's fp16 answer is wrong (" + std::to_string((long long)wrong.ppm) +
-                       " ppm against the double-precision reference)");
-      else
-        skip(ResultStatus::Error, error.empty() ? "BNNSGraph ran no fp16 matmul" : error);
-    }
+      run16(test, DType::Fp16,
+            {"BNNSGraph", {512, 1024, 1536, 2048, 3072, 4096},
+             [](uint64_t n, std::string &error) { return makeGraphMatmul(n, error); },
+             ResultStatus::Error},
+            missing);
     else
-      skip(ResultStatus::Unsupported, "BNNSGraph needs macOS 15 / iOS 18");
+      skip("BNNSGraph needs macOS 15 / iOS 18");
 #else
-    skip(ResultStatus::Unsupported, "built with an SDK older than macOS 15 / iOS 18, which has no BNNSGraph");
+    skip("built with an SDK older than macOS 15 / iOS 18, which has no BNNSGraph");
 #endif
   }
 
