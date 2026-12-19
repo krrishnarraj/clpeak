@@ -208,44 +208,57 @@ inline double proofRound(double v, DType t)
 }
 inline bool proofHolds(double v, DType t) { return proofSame(proofRound(v, t), v); }
 
+// Element k of each of `n` lines, from packed lines `bytes` apart into a
+// buffer where a line's elements lie `step` apart.  Across the lines first:
+// that is the direction in which such a buffer is contiguous.
+template <size_t Size, class Start, class Source>
+void proofScatter(unsigned char *out, int64_t first, int64_t n, int64_t depth, size_t step, Start start,
+                  Source source)
+{
+  for (int64_t k = 0; k < depth; k++)
+    for (int64_t i = 0; i < n; i++)
+      std::memcpy(out + Size * (start(first + i) + (size_t)k * step), source(i) + Size * (size_t)k, Size);
+}
+
 // Fill `lines` lines of `depth` elements, line l starting at start(l) and its
-// elements `step` apart.  Line l repeats line l % `distinct`, so an operand
-// with few distinct lines costs little more than copying it.
+// elements `step` apart.  Line l repeats line l % `distinct`: a few distinct
+// lines are encoded once and copied.
 template <class Start, class Value>
 void proofWrite(void *dst, DType t, int64_t lines, int64_t distinct, int64_t depth, size_t step,
                 Start start, Value value)
 {
+  constexpr int64_t kGroup = 64;
   const int bits = proofBits(t);
-  std::vector<unsigned char> line(proofBytes(t, (uint64_t)depth));
+  const size_t bytes = proofBytes(t, (uint64_t)depth);
+  const bool once = distinct <= kGroup;
+  std::vector<unsigned char> packed((size_t)std::min(lines, kGroup) * bytes);
   unsigned char *out = static_cast<unsigned char *>(dst);
-  for (int64_t d = 0; d < std::min(distinct, lines); d++)
+  for (int64_t g = 0; g < lines; g += kGroup)
   {
-    for (int64_t k = 0; k < depth; k++)
-      proofStore(line.data(), (uint64_t)k, t, value(d, k));
-    for (int64_t l = d; l < lines; l += distinct)
-    {
-      const size_t at = start(l), elem = (size_t)bits / 8;
-      if (step == 1 && bits >= 8)
-        std::memcpy(out + at * elem, line.data(), line.size());
-      else if (step == 1 && at % 2 == 0 && depth % 2 == 0)
-        std::memcpy(out + at / 2, line.data(), line.size());
-      else if (bits == 8)
-        for (int64_t k = 0; k < depth; k++)
-          out[at + (size_t)k * step] = line[(size_t)k];
-      else if (bits == 16)
-        for (int64_t k = 0; k < depth; k++)
-          std::memcpy(out + 2 * (at + (size_t)k * step), &line[2 * (size_t)k], 2);
-      else if (bits > 16)
-        for (int64_t k = 0; k < depth; k++)
-          std::memcpy(out + elem * (at + (size_t)k * step), &line[elem * (size_t)k], elem);
-      else
+    const int64_t n = std::min(kGroup, lines - g);
+    auto source = [&](int64_t i) { return &packed[(size_t)(once ? (g + i) % distinct : i) * bytes]; };
+    for (int64_t i = 0; i < (once ? (g ? 0 : std::min(distinct, n)) : n); i++)
+      for (int64_t k = 0; k < depth; k++)
+        proofStore(&packed[(size_t)i * bytes], (uint64_t)k, t, value((g + i) % distinct, k));
+    if (bits == 4)
+      for (int64_t i = 0; i < n; i++)
         for (int64_t k = 0; k < depth; k++)
         {
-          const size_t i = at + (size_t)k * step;
-          const unsigned nib = (line[(size_t)k / 2] >> (k & 1 ? 4 : 0)) & 0xfu;
-          out[i / 2] = (unsigned char)(i & 1 ? (out[i / 2] & 0x0fu) | (nib << 4) : (out[i / 2] & 0xf0u) | nib);
+          const size_t at = start(g + i) + (size_t)k * step;
+          const unsigned nib = (source(i)[k / 2] >> (k & 1 ? 4 : 0)) & 0xfu;
+          out[at / 2] = (unsigned char)(at & 1 ? (out[at / 2] & 0x0fu) | (nib << 4) : (out[at / 2] & 0xf0u) | nib);
         }
-    }
+    else if (step == 1)
+      for (int64_t i = 0; i < n; i++)
+        std::memcpy(out + start(g + i) * (size_t)(bits / 8), source(i), bytes);
+    else if (bits == 8)
+      proofScatter<1>(out, g, n, depth, step, start, source);
+    else if (bits == 16)
+      proofScatter<2>(out, g, n, depth, step, start, source);
+    else if (bits == 32)
+      proofScatter<4>(out, g, n, depth, step, start, source);
+    else if (bits == 64)
+      proofScatter<8>(out, g, n, depth, step, start, source);
   }
 }
 
@@ -441,6 +454,11 @@ struct CancelSpec
   // scale throughout.  Every block cancels by itself, so a kernel that scales
   // block by block still sums to nothing.  Nvfp4 sets 16 itself.
   int64_t block = 0;
+  // Let A span -127..127 instead of -128..127, for a kernel that rescales
+  // activations by their largest magnitude alone, with no zero point: -128
+  // would shift every code it makes.  ONNX Runtime's int8 MatMulNBits is one
+  // on an M1 Pro, though it still fails, by its +-1 targets only.
+  bool symmetricAct = false;
   // Whether the graph quantizes the product back to A's type.  False for
   // weight-only and nvfp4 graphs, whose product is a float.
   bool quantizedOut = true;
@@ -494,6 +512,8 @@ public:
           (double)s_.actScale * s_.weightScale / (kCancelGain * (fp4Out ? 64.0 : 1.0)), s_.scaleType);
     }
     aRange(s_.act, aMin_, aMax_);
+    if (s_.symmetricAct)
+      aMin_ = -aMax_;
     aRange(s_.weight, bMin_, bMax_);
     if (s_.weight == DType::Int8 || s_.weight == DType::Int4)
       bMin_ = -bMax_; // -128 and -8 are codes some weight formats leave out
