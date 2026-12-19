@@ -732,11 +732,11 @@ float dequantizedTo(float scale, float code, int dtype)
   return scale * code;
 }
 
-} // namespace
-
-std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
-                             CoremlWeight w, int64_t K, int64_t N, uint32_t seed,
-                             float magnitude, std::vector<float> *dequantized, bool transposed)
+// coremlEmitWeight for W[K, N] of any values, value(i, j): the fills, or an
+// arithmetic probe's operand, which so takes the row's own encoding.
+template <class Value>
+std::string emitWeight(CoremlProgram &p, const std::string &outName, CoremlWeight w, int64_t K, int64_t N,
+                       Value value, std::vector<float> *dequantized, bool transposed)
 {
   const int act = coremlActDtype(w);
   const CoremlDims dims = transposed ? CoremlDims{N, K} : CoremlDims{K, N};
@@ -744,7 +744,6 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
   if (dequantized)
     dequantized->assign(count, 0.0f);
 
-  auto value = [&](int64_t i, int64_t j) { return coremlWeightAt(i, j, seed) * magnitude; };
   // Where element (i, j) of W[K, N] is stored, and every element visited in
   // storage order so a large fill writes forward.  `dequantized` stays
   // W[K, N] either way.
@@ -894,15 +893,12 @@ std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
   return outName;
 }
 
-void coremlEmitProjection(CoremlProgram &p, const std::string &out,
-                          const std::string &in, int64_t M, int64_t K, int64_t N,
-                          CoremlWeight w, uint32_t seed, float magnitude,
-                          std::vector<float> *dequantized, bool transposed)
+// coremlEmitProjection around a weight already emitted as `wName`, with the
+// scales its W8A8 form quantizes the activations and the product by.
+void emitProduct(CoremlProgram &p, const std::string &out, const std::string &in, const std::string &wName,
+                 int64_t M, int64_t K, int64_t N, CoremlWeight w, float actScale, float outScale, bool transposed)
 {
   const int act = coremlActDtype(w);
-  const std::string wName =
-      coremlEmitWeight(p, out + "_w", w, K, N, seed, magnitude, dequantized, transposed);
-
   if (w != CoremlWeight::Int8Qdq)
   {
     p.op("matmul",
@@ -915,10 +911,10 @@ void coremlEmitProjection(CoremlProgram &p, const std::string &out,
 
   // W8A8: quantize the activations, dequantize into the multiply, quantize
   // the result and dequantize it back out -- the shape a quantized layer has,
-  // and the pattern Core ML's compiler fuses into an integer multiply on
-  // hardware that has one.
-  const std::string aScale = p.constFloat(out + "_as", act, coremlQdqActScale(magnitude));
-  const std::string cScale = p.constFloat(out + "_cs", act, coremlQdqOutScale(K, magnitude));
+  // and the pattern a compute unit may take as one int8 multiply.  Nothing in
+  // the graph or its plan says whether one did: CoreMLPeak::proof asks.
+  const std::string aScale = p.constFloat(out + "_as", act, actScale);
+  const std::string cScale = p.constFloat(out + "_cs", act, outScale);
   const std::string zp = p.constInt8(out + "_zp", 0);
   const std::string dt = p.constString(out + "_dt", "int8");
   p.op("quantize", {{"input", in}, {"scale", aScale}, {"zero_point", zp}, {"output_dtype", dt}},
@@ -936,6 +932,28 @@ void coremlEmitProjection(CoremlProgram &p, const std::string &out,
        {out, act, {M, N}});
 }
 
+} // namespace
+
+std::string coremlEmitWeight(CoremlProgram &p, const std::string &outName,
+                             CoremlWeight w, int64_t K, int64_t N, uint32_t seed,
+                             float magnitude, std::vector<float> *dequantized, bool transposed)
+{
+  return emitWeight(p, outName, w, K, N,
+                    [&](int64_t i, int64_t j) { return coremlWeightAt(i, j, seed) * magnitude; },
+                    dequantized, transposed);
+}
+
+void coremlEmitProjection(CoremlProgram &p, const std::string &out,
+                          const std::string &in, int64_t M, int64_t K, int64_t N,
+                          CoremlWeight w, uint32_t seed, float magnitude,
+                          std::vector<float> *dequantized, bool transposed)
+{
+  const std::string wName =
+      coremlEmitWeight(p, out + "_w", w, K, N, seed, magnitude, dequantized, transposed);
+  emitProduct(p, out, in, wName, M, K, N, w, coremlQdqActScale(magnitude), coremlQdqOutScale(K, magnitude),
+              transposed);
+}
+
 // ---------------------------------------------------------------------------
 // Recipes
 // ---------------------------------------------------------------------------
@@ -951,6 +969,23 @@ void reduceMax(CoremlProgram &p, const std::string &out, const std::string &in,
   p.op("reduce_max",
        {{"x", in}, {"axes", p.constInts(out + "_axes", axes)},
         {"keep_dims", p.constBool(out + "_kd", keepDims)}},
+       {out, dtype, outDims});
+}
+
+// out = in convolved with `weight`, at one stride both ways.  `pad` is
+// documented as custom-padding only, but the parser requires it whatever
+// `pad_type` says ("Required param 'pad' is missing"); coremltools always
+// emits the zeros.
+void emitConv(CoremlProgram &p, const std::string &out, const std::string &in, const std::string &weight,
+              int64_t stride, const char *padType, int dtype, const CoremlDims &outDims)
+{
+  p.op("conv",
+       {{"x", in}, {"weight", weight},
+        {"strides", p.constInts("strides", {(int32_t)stride, (int32_t)stride})},
+        {"pad_type", p.constString("pad_type", padType)},
+        {"pad", p.constInts("pad", {0, 0, 0, 0})},
+        {"dilations", p.constInts("dilations", {1, 1})},
+        {"groups", p.constInt("groups", 1)}},
        {out, dtype, outDims});
 }
 
@@ -1113,15 +1148,34 @@ CoremlProgram coremlPlainConv1x1Model(int spec, int64_t M, int64_t K, int64_t N,
     }
   }
   p.constTensor("Wt", dtype, {N, K, 1, 1}, wRaw);
-  p.op("conv",
-       {{"x", "x"}, {"weight", "Wt"},
-        {"strides", p.constInts("strides", {1, 1})},
-        {"pad_type", p.constString("pad_type", "valid")},
-        {"pad", p.constInts("pad", {0, 0, 0, 0})},
-        {"dilations", p.constInts("dilations", {1, 1})},
-        {"groups", p.constInt("groups", 1)}},
-       {"y", dtype, {1, N, H, W}});
+  emitConv(p, "y", "x", "Wt", 1, "valid", dtype, {1, N, H, W});
   p.output("y", dtype, {1, N, H, W});
+  return p;
+}
+
+CoremlProgram coremlProofMatMulModel(int64_t M, int64_t K, int64_t N, CoremlWeight w,
+                                     const std::vector<float> &weights, float actScale, float outScale,
+                                     bool transposed)
+{
+  CoremlProgram p(coremlSpecNeeded(w));
+  const int act = coremlActDtype(w);
+  p.input("x", act, {M, K});
+  const std::string wName = emitWeight(
+      p, "y_w", w, K, N, [&](int64_t i, int64_t j) { return weights[(size_t)(i * N + j)]; }, nullptr, transposed);
+  emitProduct(p, "y", "x", wName, M, K, N, w, actScale, outScale, transposed);
+  p.output("y", act, {M, N});
+  return p;
+}
+
+CoremlProgram coremlProofConvModel(int64_t side, int64_t K, int64_t N, int64_t kernel, int64_t stride,
+                                   const std::string &weights)
+{
+  CoremlProgram p(coremlSpecNeeded(CoremlWeight::Fp16));
+  const CoremlDims out = {1, N, side / stride, side / stride};
+  p.input("x", CML_FP16, {1, K, side, side});
+  p.constTensor("Wt", CML_FP16, {N, K, kernel, kernel}, weights);
+  emitConv(p, "y", "x", "Wt", stride, "same", CML_FP16, out);
+  p.output("y", CML_FP16, out);
   return p;
 }
 
@@ -1143,17 +1197,7 @@ CoremlProgram coremlConvModel(int spec, int64_t channels, int64_t spatial,
                                  // fp16 range: shrink the weights with the
                                  // fan-in.
                                  2.0f / std::sqrt((float)(channels * kernel * kernel))));
-  // `pad` is documented as custom-padding only, but the parser requires it
-  // whatever `pad_type` says ("Required param 'pad' is missing"); coremltools
-  // always emits the zeros.
-  p.op("conv",
-       {{"x", "X"}, {"weight", "Wt"},
-        {"strides", p.constInts("strides", {(int32_t)stride, (int32_t)stride})},
-        {"pad_type", p.constString("pad_type", "same")},
-        {"pad", p.constInts("pad", {0, 0, 0, 0})},
-        {"dilations", p.constInts("dilations", {1, 1})},
-        {"groups", p.constInt("groups", 1)}},
-       {"Y", dtype, {1, channels, outSide, outSide}});
+  emitConv(p, "Y", "X", "Wt", stride, "same", dtype, {1, channels, outSide, outSide});
   reduceMax(p, "out", "Y", {2, 3}, false, dtype, {1, channels});
   p.output("out", dtype, {1, channels});
   return p;

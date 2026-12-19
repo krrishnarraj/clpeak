@@ -4,6 +4,7 @@
 #ifdef ENABLE_COREML
 
 #include <common/answer_check.h>
+#include <common/arith_proof.h>
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
@@ -99,9 +100,30 @@ public:
   std::string wrongAnswer(const coreml_device_info_t &dev, CoremlWeight w, bool transposed,
                           bool conv1x1 = false);
 
+  // Whether the format's product on this compute unit, its weights stored
+  // `transposed`, is exact integer arithmetic (proof.cpp): int8_qdq's, and
+  // for a weight-only format whether its kernel quantized the activations
+  // and multiplied integers.  Unknown where it could not be run on the unit,
+  // and for a float format.  Built and run once, then memoised.
+  const xpupeak::ArithProof &proof(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
+  // Empty when the format claims no integer multiply (all but int8_qdq) or
+  // its answer stored `transposed` proves one; otherwise the reason its rate
+  // row is skipped with, as Unsupported.
+  std::string unprovenAnswer(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
+  // The type an fp16 matmul's products are added up in here, with its
+  // weights stored `transposed`, and an fp16 convolution's as the rows run
+  // it: what an fp16 row's `acc` and description are written from
+  // (xpupeak::totalAcc, totalClause).  Memoised too.
+  const xpupeak::TotalProof &runningTotal(const coreml_device_info_t &dev, bool transposed);
+  const xpupeak::TotalProof &convRunningTotal(const coreml_device_info_t &dev, int64_t kernel, int64_t stride);
+
 private:
   // (compute unit, GPU index, weight format, conv1x1)
   std::map<std::tuple<int, int, int, bool>, AnswerCheck> answerChecks_;
+  // (compute unit, GPU index, weight format, transposed)
+  std::map<std::tuple<int, int, int, bool>, xpupeak::ArithProof> proofs_;
+  // (compute unit, GPU index, kernel, stride); for the matmul 0 and transposed
+  std::map<std::tuple<int, int, int64_t, int64_t>, xpupeak::TotalProof> totals_;
 };
 
 // The compute devices Core ML reports on this machine, accelerators first.

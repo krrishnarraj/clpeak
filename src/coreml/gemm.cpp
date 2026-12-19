@@ -38,13 +38,16 @@
 // instead of fifteen.
 //
 // One test, `gemm`: the same chain in every arithmetic type Core ML has --
-// fp16 and fp32, bf16 where the OS takes it, and int8_qdq, which reports
-// ops, because on a Neural Engine with integer multipliers (A17 Pro, M4 and
-// later) it is the one that runs as integer arithmetic.  The weight-only
-// formats have no row: their weights are unpacked into an fp16 multiply,
-// and a compute-bound chain read them within a few percent of fp16 (the
-// Neural Engine's int8_weight 11.0 and int4_lut 11.4 against 10.5 above).
-// Where their bytes matter is the transformer block's decode.
+// fp16 and fp32, bf16 where the OS takes it, and int8_qdq, which counts ops
+// and is a row only where the unit's answer proves int8 arithmetic
+// (CoreMLPeak::proof, proof.cpp): on an M1 Pro the Neural Engine's does, and
+// the GPU's and the CPU's, which take the same graph at 4.7 and 3.8 TOPS, do
+// not.  An fp16 row is named for the type its products are added up in
+// (`acc`), by the same kind of probe.  The weight-only formats have no row:
+// their weights are unpacked into an fp16 multiply, and a compute-bound
+// chain read them within a few percent of fp16 (the Neural Engine's
+// int8_weight 11.0 and int4_lut 11.4 against 10.5 above).  Where their bytes
+// matter is the transformer block's decode.
 //
 // The compute plan is the guard.  Core ML never refuses a model for lack of
 // a Neural Engine kernel; it moves the operation to another compute unit and
@@ -110,25 +113,24 @@ uint64_t maxRungBytes() { return xpupeak::memoryBudget(8ull << 30); }
 struct Variant
 {
   CoremlWeight w;
-  const char *note;
+  const char *note;   // the operands; what was multiplied is known once it is proven
 };
 
 const Variant kVariants[] = {
-    {CoremlWeight::Fp16, "16-bit weights and arithmetic."},
+    {CoremlWeight::Fp16, "fp16 operands."},
     {CoremlWeight::Fp32, "Full 32-bit precision."},
-    {CoremlWeight::Bf16, "bfloat16 weights and arithmetic."},
-    {CoremlWeight::Int8Qdq,
-     "Full-integer int8: 8-bit activations and weights; only A17 Pro / M4 and later Neural Engines "
-     "multiply them as integers."},
+    {CoremlWeight::Bf16, "bf16 operands."},
+    {CoremlWeight::Int8Qdq, "int8 activations and weights."},
 };
 
 // A row's word on the layout of its weights (CoremlLayoutRace): the order
-// the peak was measured in, and why there was no race when there was none.
-std::string layoutNote(bool transposed, int otherRungs, bool otherWrong)
+// the peak was measured in, and why there was no race when there was none --
+// `otherOut` says what kept the other order out of it, where its answer did.
+std::string layoutNote(bool transposed, int otherRungs, const std::string &otherOut)
 {
   std::string s = ", weights stored " + std::string(coremlLayoutName(transposed));
-  if (otherWrong)
-    s += "; " + std::string(coremlLayoutName(!transposed)) + " answered wrong";
+  if (!otherOut.empty())
+    s += "; " + std::string(coremlLayoutName(!transposed)) + " " + otherOut;
   else if (otherRungs == 0)
     s += ", the only order that ran";
   return s;
@@ -159,7 +161,8 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       "Matrix-multiply rate on this compute unit, one data type per row: "
       "sixteen chained square matmuls in one prediction, swept over layer width "
       "and reported at its best in the faster of the two weight layouts.  A row "
-      "Core ML would move to another unit reports unsupported.",
+      "Core ML would move to another unit, or whose answer is not the arithmetic "
+      "it is named for, reports unsupported.",
       TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
   // 3.0.0 timed one multiply per prediction (the header says what moved).
@@ -196,19 +199,33 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       continue;
     }
 
-    // A layout whose answer is wrong leaves the race (wrongAnswer,
-    // numeric_error.cpp), and a format with no layout that answers right has
-    // no rate worth publishing.
-    std::string wrongWhy[2];
+    // A layout leaves the race where its answer is wrong (wrongAnswer,
+    // numeric_error.cpp) or is not the int8 arithmetic the row is named for
+    // (unprovenAnswer, proof.cpp), and a format with no layout left has no
+    // rate worth publishing.  The reason given is that of the layout the
+    // accuracy row reads, which answers right if either does.
+    std::string outWhy[2];
+    bool wrongLayout[2];
     for (int t = 0; t < 2; t++)
-      wrongWhy[t] = wrongAnswer(dev, v.w, t);
-    if (!wrongWhy[0].empty() && !wrongWhy[1].empty())
     {
-      const int read = answerCheck(dev, v.w).read;
-      XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[read == 1].c_str());
-      test.skip(id, ResultStatus::Error, wrongWhy[read == 1], o);
+      outWhy[t] = wrongAnswer(dev, v.w, t);
+      wrongLayout[t] = !outWhy[t].empty();
+      if (!wrongLayout[t])
+        outWhy[t] = unprovenAnswer(dev, v.w, t);
+    }
+    if (!outWhy[0].empty() && !outWhy[1].empty())
+    {
+      const int read = answerCheck(dev, v.w).read == 1;
+      XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, outWhy[read].c_str());
+      test.skip(id, wrongLayout[read] ? ResultStatus::Error : ResultStatus::Unsupported, outWhy[read], o);
       continue;
     }
+    // The type each layout left adds fp16 products up in, which the row is
+    // named for.
+    const xpupeak::TotalProof *total[2] = {};
+    for (int t = 0; t < 2; t++)
+      if (v.w == CoremlWeight::Fp16 && outWhy[t].empty())
+        total[t] = &runningTotal(dev, t);
 
     double best = 0.0;
     int64_t bestDim = 0;
@@ -224,9 +241,10 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     // width's rate is the faster one's.
     CoremlLayoutRace race;
     for (int t = 0; t < 2; t++)
-      if (!wrongWhy[t].empty())
+      if (!outWhy[t].empty())
       {
-        XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, wrongWhy[t].c_str());
+        XPUPEAK_VLOG("gemm[%s/%s]: %s %s\n", dev.displayName.c_str(), label, coremlLayoutName(t),
+                     outWhy[t].c_str());
         race.drop(t);
       }
     struct Lane
@@ -548,9 +566,19 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     if (best > 0.0)
     {
       const Lane &ln = lanes[bestTransposed];
-      o.description = std::string(v.note) + "  Fastest at " + std::to_string(bestDim) + "-wide layers" +
-                      layoutNote(bestTransposed, lanes[!bestTransposed].rungs,
-                                 !wrongWhy[!bestTransposed].empty()) +
+      const int other = !bestTransposed;
+      std::string note = v.note;
+      if (isInt)
+        note = "int8 activations and weights; the answer is exact int8 arithmetic.";
+      else if (const xpupeak::TotalProof *sum = total[bestTransposed])
+      {
+        note = xpupeak::totalClause(*sum, "fp16") + ".";
+        o.dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(*sum, xpupeak::DType::Fp16)});
+      }
+      o.description = note + "  Fastest at " + std::to_string(bestDim) + "-wide layers" +
+                      layoutNote(bestTransposed, lanes[other].rungs,
+                                 outWhy[other].empty() ? "" : wrongLayout[other] ? "answered wrong"
+                                                                                 : "was not proven int8") +
                       ln.offDeviceNote + ln.glueNote + ".";
       o.dims.set({xpupeak::Dim::ProblemSize, bestDim});
       xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(dev, v.w).layout[bestTransposed ? 1 : 0],

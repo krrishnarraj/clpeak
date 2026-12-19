@@ -72,10 +72,11 @@ struct Shape
   const char *note;
 };
 
-// A row's description is its type's note, then a sentence on which shape
+// A row's description is its type's note -- for fp16 with the type the
+// shape that won adds its products up in -- then a sentence on which shape
 // won and where it peaked.
 const DType kDTypes[] = {
-    {CML_FP16, xpupeak::DType::Fp16, "16-bit weights and arithmetic."},
+    {CML_FP16, xpupeak::DType::Fp16, "fp16 operands."},
     {CML_FP32, xpupeak::DType::Fp32, "Full 32-bit precision."},
 };
 
@@ -156,6 +157,12 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
       test.skip(row, ResultStatus::Error, wrongConv, o);
       continue;
     }
+    // The type each shape adds fp16 products up in, which the row is named
+    // for (proof.cpp): asked of the shape itself, the 3x3 included.
+    const xpupeak::TotalProof *total[2] = {};
+    if (dt.type == xpupeak::DType::Fp16)
+      for (int f = 0; f < 2; f++)
+        total[f] = &convRunningTotal(dev, kShapes[f].kernel, kShapes[f].stride);
 
     const uint64_t elemBytes = coremlElemBytes(dt.dtype, 1);
     // The two shapes climb side by side, one size at a time, and a size at
@@ -375,6 +382,11 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
     if (rowWrong.empty() && win.best > 0.0)
     {
       o.dims.set({xpupeak::Dim::Form, kShapes[w].form});
+      if (total[w])
+      {
+        o.dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(*total[w], xpupeak::DType::Fp16)});
+        o.description = xpupeak::totalClause(*total[w], "fp16") + ".";
+      }
       o.description += "  Fastest as " + std::string(kShapes[w].note) + ", at a " + std::to_string(win.bestSp) +
                        "x" + std::to_string(win.bestSp) + " feature map" + win.offDeviceNote + win.glueNote + ".";
       xpupeak::markFp32Reduced(

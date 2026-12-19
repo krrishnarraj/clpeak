@@ -28,6 +28,7 @@ measured, sit in comments beside the code.
 - Looking for the weight formats and the shared projection recipe? → `coremlEmitWeight` / `coremlEmitProjection` in `coreml_model.cpp`
 - Looking for the measurement shape every test follows? → `coreml_bench.h`
 - Looking for the matmul ladder? → `gemm.cpp`; the accuracy rows? → `numeric_error.cpp`
+- Looking for why a unit has no `int8_qdq` row, or where an fp16 row's `acc` comes from? → `proof.cpp`, and *The arithmetic is proven* below
 - Looking for the transformer block (prefill / decode)? → `block.cpp`
 - Looking for why the dispatch, transfer and memory-bandwidth tests are shaped unlike the ONNX ones? → *The planner shapes three tests* below, and each file's header
 - Looking for the fault Core ML crashes on, and its fence? → `NOTES.md` § Core ML backend
@@ -40,10 +41,11 @@ measured, sit in comments beside the code.
 | `coreml_peak.mm` | `CoreMLPeak`: `applyOptions()` (takes `--max-time-ml-gpu`), `runAll()`, `enumerate()`; `coremlDevices()` from `MLAllComputeDevices()`; `coremlSpecVersion()` (the newest model spec this OS accepts), `coremlOsMajorVersion()`; `coremlDescribe()`, each device's description; `coremlBackend()`, the registry's entry |
 | `coreml_session.{h,mm}` | `CoremlSession`: writes the `.mlpackage`, compiles it (synchronously, inside `@try`), loads it for the device's `MLModelConfiguration`, loads its `MLComputePlan`, binds inputs to session-owned buffers, times predictions.  `onDevice()` / `offDevice()` / `offDeviceCapable()` are the placement guard |
 | `coreml_internal.h` | ObjC helpers shared by the `.mm` files (`coremlKindOf`, `coremlConfigurationFor`); never included from a `.cpp` |
-| `coreml_model.{h,cpp}` | `CoremlProgram` — emits `Model.proto` wrapping a `MILSpec.Program` plus the MIL storage-format weight blob; the weight formats (`CoremlWeight`), the projection recipe, `coremlWeightDims()`, and every model recipe (`coremlMatMulChainModel`, `coremlBlockModel`, …); `coremlFloatScalar()` (the formats themselves are `include/common/float_formats.h`) |
+| `coreml_model.{h,cpp}` | `CoremlProgram` — emits `Model.proto` wrapping a `MILSpec.Program` plus the MIL storage-format weight blob; the weight formats (`CoremlWeight`), the projection recipe, `coremlWeightDims()`, and every model recipe (`coremlMatMulChainModel`, `coremlBlockModel`, the probes' `coremlProofMatMulModel` / `coremlProofConvModel`, …); `coremlFloatScalar()` (the formats themselves are `include/common/float_formats.h`) |
 | `coreml_bench.h` | `coremlMeasure()` (warmup / probe / timed), `coremlBindScalar()`, `coremlOffDeviceReason()`, `coremlNonFiniteReason()`, `CoremlLayoutRace`, `coremlHeldBytes()` |
 | `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type over a doubling width ladder; fp16, fp32, bf16 in flops, int8_qdq in ops |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error vs a double-precision host reference (Accelerate `cblas_dgemm`), in ppm: one row per gemm type and per block weight format (`int8_weight`, `int4_weight`, its blocked and table forms raced); the answer checks behind every rate row (`CoreMLPeak::answerCheck` / `wrongAnswer`) |
+| `proof.cpp` | What a unit's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `CoreMLPeak::proof()` (exact integer arithmetic, per format and weight layout), `unprovenAnswer()` (why an int8 rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type fp16 products are added up in) |
 | `conv.cpp` | `runConv` (`--convolution`) — one row per type (fp16, fp32): the 3×3 at stride 2 races the 1×1 at 256 channels, swept over feature-map size |
 | `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens (flops, `ops` for int8_qdq), `transformer-block.decode` at 2048 of context (bps); fp16's attention and int4's two encodings raced as spellings; `decodeFence` |
 | `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) — `read`: a GEMV against a resident fp16 weight on `ml_stream.h`'s plateau ladder, the two matmul layouts racing a 1x1 convolution |
@@ -119,6 +121,29 @@ double-precision host reference built from the exact scale-times-code values
 - **A check that could not be measured** includes a format the OS lacks and
   a session sent to another unit.
 
+## The arithmetic is proven
+
+Core ML names no kernel, and its plan says where a graph ran, never in what
+arithmetic.  So the gemm and convolution rows ask the unit for an answer
+that tells (`proof.cpp`), once per device, format and form, where they ask
+`wrongAnswer()` and before the ladder:
+
+- **gemm has an `int8_qdq` row only where its answer is exact int8
+  arithmetic** (`unprovenAnswer()`).  A layout that fails leaves the race;
+  with neither left the row is `Unsupported`, and so is one whose probe could
+  not be built, or ran on another unit.  Its accuracy row stays.  On an M1
+  Pro the Neural Engine passes, and the GPU and the CPU do not.
+- **An fp16 row takes `acc` from its running total** (`runningTotal()`, per
+  weight layout; `convRunningTotal()`, per convolution shape), which is
+  16-bit on an M1 Pro's CPU and wider on its GPU and Neural Engine.  Its
+  text claims the operands and the total (`xpupeak::totalClause()`), never
+  the width of the multiply.  A total that could not be read publishes the
+  row and says so.
+- **A probe is the row's own graph over other operands**
+  (`coremlProofMatMulModel`, `coremlProofConvModel`), so a change to a
+  timed operator is made to the probe's.  Its depth stays at 8192 or under:
+  a deeper 1x1 convolution hung inside the OS.
+
 ## Every weight is raced in both layouts
 
 `coremlEmitWeight` stores a weight matrix as `[in, out]`, the way it
@@ -159,10 +184,10 @@ Engine's name.  Each file's header has the design:
 
 ## Weight formats
 
-Core ML's arithmetic is fp16 or fp32 and nothing else.  Every narrow format
+A graph's `matmul` is fp16 or fp32 and nothing else.  Every narrow format
 is storage, decompressed into a float multiply by a `constexpr_*` op --
-except `int8_qdq`, whose `quantize` / `dequantize` pair is the pattern the
-compiler fuses into integer arithmetic on Neural Engines that have it.  So
+except `int8_qdq`, whose `quantize` / `dequantize` pair a unit may take as
+one int8 multiply, which its answer has to prove (above).  So
 the narrow rows report flops and only `int8_qdq` reports ops -- a block
 weight-only row would turn to ops only if its answer showed int8 rounding
 of the activations (`weightOnlyMultiply()`, as in the other two backends),
@@ -206,9 +231,11 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   weights: int8, quant: channel}`, `int4_weight` `{fp16, int4, block}` or
   `{fp16, int4, lut}` (`quant` is variant, so the two encodings share a
   key), `int8_qdq` `{dtype: int8, quant: qdq}`.
-- **`acc` is never authored**: nothing here lets a unit accumulate in fp16
+- **`acc`** is what the unit's answer shows (*The arithmetic is proven*), on
+  the fp16 rows of gemm, convolution and numeric error: `fp16 acc_fp16`
+  where the total is kept in 16 bits.  Nothing here asks for one
   (`coremlConfigurationFor()` leaves `allowLowPrecisionAccumulationOnGPU`
-  off), and the numeric-error row shows what each unit did.
+  off).
 - **gemm** adds `problem_size`, the layer width it peaked at; the layout
   race's winner stays in the description.
 - **conv**: `dtype`, and `form` -- `conv3x3s2` or `conv1x1`, the shape that
@@ -239,8 +266,9 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
 - Adding a weight format → `CoremlWeight` + `coremlEmitWeight` (+ its
   `dequantized` values, which the accuracy reference depends on),
   `coremlWeightBytes`, `coremlSpecForWeight`, `coremlWeightLabel`,
-  `coremlWeightDims`, and a variant row in `numeric_error.cpp` and, for an
-  arithmetic type, `gemm.cpp`, or, for a stored width, `block.cpp`.
+  `coremlWeightDims`, `cancelSpecFor` (`proof.cpp`) for its codes, and a
+  variant row in `numeric_error.cpp` and, for an arithmetic type,
+  `gemm.cpp`, or, for a stored width, `block.cpp`.
 - Adding a model that multiplies by weight matrices → race their layouts
   (`CoremlLayoutRace`) rather than picking one.
 - Adding an ObjC helper → declare in `coreml_internal.h`; keep

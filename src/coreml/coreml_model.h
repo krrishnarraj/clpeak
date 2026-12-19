@@ -180,11 +180,13 @@ private:
 // Weight formats and the projection recipe shared by every test
 // ---------------------------------------------------------------------------
 
-// How a matrix multiply's weight operand is stored.  Core ML's arithmetic is
+// How a matrix multiply's weight operand is stored.  A graph's `matmul` is
 // fp16 or fp32 and nothing else; every narrow format is *storage*, unpacked
-// on the way into a float multiply by the compression ops above -- except
-// the quantized-activation form, where the Neural Engine on A17 Pro / M4 and
-// later runs the multiply in 8-bit integers.
+// on the way into it by the compression ops above -- except the
+// quantized-activation form, which a compute unit may take as one int8
+// multiply.  On an M1 Pro the Neural Engine's answer is exact int8 arithmetic
+// and the GPU's and the CPU's are not, so a row asks the unit it runs on
+// (CoreMLPeak::proof).
 enum class CoremlWeight
 {
   Fp32,        // plain fp32 constant
@@ -315,6 +317,21 @@ CoremlProgram coremlPlainMatMulModel(int spec, int64_t M, int64_t K, int64_t N,
 // check (numeric_error.cpp).  `weights` receives W's values, [N, K].
 CoremlProgram coremlPlainConv1x1Model(int spec, int64_t M, int64_t K, int64_t N, int dtype,
                                       std::vector<float> *weights);
+
+// The graphs that show what a unit multiplied in (proof.cpp), over an
+// arithmetic probe's operands (include/common/arith_proof.h) instead of the
+// fills, the whole result read back.
+//
+// The accuracy matmul's graph: x[M, K] a model input, `weights` the values of
+// W[K, N], encoded in format `w` as every row's are, and the two scales the
+// W8A8 form quantizes by.
+CoremlProgram coremlProofMatMulModel(int64_t M, int64_t K, int64_t N, CoremlWeight w,
+                                     const std::vector<float> &weights, float actScale, float outScale,
+                                     bool transposed);
+// The convolution rows' operator in fp16: x[1, K, side, side] a model input,
+// `weights` the bytes of W[N, K, kernel, kernel], "same" padding.
+CoremlProgram coremlProofConvModel(int64_t side, int64_t K, int64_t N, int64_t kernel, int64_t stride,
+                                   const std::string &weights);
 
 // Throughput-shaped 2-D convolution over a resident [1, C, S, S] input and a
 // dense [C, C, k, k] weight at `stride`, "same" padding (an S / stride side

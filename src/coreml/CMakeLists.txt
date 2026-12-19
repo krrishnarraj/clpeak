@@ -23,6 +23,7 @@ add_library(peak_coreml STATIC
     coreml_model.cpp
     gemm.cpp
     numeric_error.cpp
+    proof.cpp
     conv.cpp
     block.cpp
     memory_bandwidth.cpp

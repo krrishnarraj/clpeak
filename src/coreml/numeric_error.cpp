@@ -12,11 +12,12 @@
 // sides and cancels, and what each row reports is the arithmetic plus the
 // width the answer was kept in: the part that belongs to the compute unit.
 //
-// The fp32 and fp16 rows double as a precision detector.  Core ML's GPU
-// accumulates fp16 in fp32 unless asked otherwise; whether the Neural
-// Engine does is exactly what its fp16 row against the CPU's says.  And the
-// fp32 row on the Neural Engine device reads whatever unit Core ML actually
-// sent it to, which the plan names.
+// The fp16 row reads what its running total costs, and is named for the type
+// that total is kept in, as the rate rows are (`acc`, proof.cpp): on an M1
+// Pro the CPU's 16-bit one reads some sixteen times the error of the GPU's
+// and the Neural Engine's.  The int8_qdq row stays on a unit that has no
+// int8 gemm row, because its answer was not int8 arithmetic: it says what
+// the format costs there.
 //
 // Every measurement here is also the answer check the rate rows ask before
 // they publish (CoreMLPeak::answerCheck, include/common/answer_check.h), in
@@ -81,12 +82,10 @@ struct Variant
 // whether a block scale or a table finds them, so int4_weight's two forms
 // are one row (include/common/reading_id.h).
 const Variant kVariants[] = {
-    {CoremlWeight::Fp16,
-     "16-bit weights and arithmetic; near 200 ppm means fp32 accumulation, ten times that fp16 accumulation."},
+    {CoremlWeight::Fp16, "fp16 operands."},
     {CoremlWeight::Fp32, "Full 32-bit precision; far above zero means the unit substituted a narrower type."},
-    {CoremlWeight::Bf16, "bfloat16 weights and arithmetic."},
-    {CoremlWeight::Int8Qdq,
-     "Full-integer int8: 8-bit activations and weights; keeping the answer in int8 costs about 9000 ppm."},
+    {CoremlWeight::Bf16, "bf16 operands."},
+    {CoremlWeight::Int8Qdq, "int8 activations and weights; keeping the answer in int8 costs about 9000 ppm."},
     {CoremlWeight::Int8Channel,
      "8-bit weights, one scale per output column, widened to 16 bits for the multiply."},
     {CoremlWeight::Int4Block, "4-bit weights in blocks of 32, widened to 16 bits for the multiply.",
@@ -456,17 +455,24 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
       f = right(0) ? 0 : right(1) ? 1 : answered(0) ? 0 : answered(1) ? 1 : 0;
 
     // The gemm row's coordinates and id: the format this accuracy is the
-    // price of, in the form read.
-    const Dims dims = coremlWeightDims(forms[f]);
-    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
+    // price of, in the form read, and for fp16 the type the layout read adds
+    // its products up in.
     const AnswerCheck &c = answerCheck(dev, forms[f]);
-    const char *formNote = f == 0 ? v.note : v.otherNote;
+    Dims dims = coremlWeightDims(forms[f]);
+    std::string formNote = f == 0 ? v.note : v.otherNote;
+    if (forms[f] == CoremlWeight::Fp16 && c.read >= 0)
+    {
+      const xpupeak::TotalProof &sum = runningTotal(dev, c.read == 1);
+      dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(sum, xpupeak::DType::Fp16)});
+      formNote = xpupeak::totalClause(sum, "fp16") + ".";
+    }
+    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     if (c.read < 0)
     {
-      test.skip(id, c.layout[0].status, c.layout[0].error, formNote, dims);
+      test.skip(id, c.layout[0].status, c.layout[0].error, formNote.c_str(), dims);
       continue;
     }
-    std::string note = std::string(formNote) + c.note;
+    std::string note = formNote + c.note;
     // And what the other form gave, where there is one.
     if (raced)
     {
