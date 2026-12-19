@@ -60,7 +60,7 @@ local memory, DRAM ↔ global memory.
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt16`/`Int8` (the same multiply-add on 16- and 8-bit lanes, under the GPUs' `integer-compute-short` / `-char` families so their readings meet; no int8 test on x86, which has no byte multiply, so `runAll()` does not open one there), `runComputeInt8DP`/`Int16DP` (int16 on x86 and Arm; Arm's is SVE SDOT into int64, so a NEON-only core holds a skip) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
 | `crypto.cpp` | `runCryptoAes/Sha256/Sha512/Crc32c` (sha512 is Arm-only) — `Category::Crypto` in GB/s, own `--crypto` flag |
 | `cpu_matrix.cpp` | `runCpuMatrix` — AMX / SMMLA / BFMMLA / SME under `Benchmark::MatrixCompute` (`--matrix-compute`) |
-| `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep + `BNNSMatMul` fp16/bf16. **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally |
+| `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep, `BNNSMatMul` fp16/bf16 (fp32 sums), and BNNSGraph fp16 (macOS 15 / iOS 18; `fp16 acc_fp16`, the accumulator read off its answer's error), whose model is MIL text written to a temporary file. **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally |
 | `bandwidth.cpp` | `runDramBandwidth` (STREAM read/copy/triad) + `runCacheBandwidth` (one `cache-bandwidth` test: per-level read, ST+MT, and the L1 write/copy rows that expose the store-port width, each reading naming its `op` and `level` (`read L2 MT`, `write L1 ST`); `mtSlices` sizes each MT thread for its own core) |
 | `latency.cpp` | `runMemoryLatency` — random pointer-chase per cache level, plus the `DRAM linear`, MLP (`DRAM x8`/`x32`) and TLB-miss (`page_stride`) rows |
 | `microarch.cpp` | `runAtomics`, `runBranchPenalty`, `runStoreForward` (seconds-per-op cost probes) and `runSmtScaling` (flops at 1 thread/core vs all logical threads on the one-accumulator `fp32lat` chain, found through the widest fp32 chain's ISA label; the full chain is not run, since its all-thread reading is the fp32 test's MT and SMT adds nothing to it) |
@@ -248,7 +248,8 @@ A reading's id is spelled from its dims, never typed beside them:
 the same on every machine, and the scope at both its values. One kernel's
 pair is `ST` and `MT`; divide/sqrt names `{dtype, op}` (`fp64 fdiv MT`), the
 matrix engine `{dtype, acc}` (`bf16 ST`, `int16 acc_int64 ST`), the
-libraries `{dtype}` (`fp32`, and Accelerate's large-N `fp32 n8192`), cache bandwidth `{op, level}` (`read L1
+libraries `{dtype}` (`fp32`, Accelerate's large-N `fp32 n8192`, and
+BNNSGraph's `fp16 acc_fp16`), cache bandwidth `{op, level}` (`read L1
 ST`), memory latency `{level, pattern, in_flight}` (`DRAM x8`,
 `page_stride`). A test whose kernel the host lacks holds one skip, named by
 its format (`bf16`) or, with none, its family (`aes`). The

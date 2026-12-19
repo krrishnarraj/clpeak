@@ -12,12 +12,16 @@
 //     N=2048, both sag at larger N), so the headline row is the sweep peak
 //     and an "8k" row reports the large-N sustained rate.  Per-size results
 //     go to stderr under --verbose.
-//   * BNNS matmul: fp16 / bf16 via BNNSMatMul -- Accelerate's only public
-//     reduced-precision GEMM.  BNNSMatMul is deprecated in favour of the
-//     BNNSGraph API, but BNNSGraph consumes compiled model artifacts, which
-//     a self-contained microbench can't ship; the direct call still routes
-//     to the same kernels.  int8 has NO public matmul in BNNS (quantized
-//     inference layers only) and is emitted as an Unsupported row.
+//   * BNNS matmul: fp16 / bf16 via the direct BNNSMatMul call, whose fp16
+//     keeps its sums in fp32 (an M1 Pro answers within 300 ppm).  int8 has NO
+//     direct matmul in BNNS (quantized inference layers only) and is emitted
+//     as an Unsupported row.
+//   * BNNSGraph matmul: the API that replaces BNNSMatMul (macOS 15 / iOS 18),
+//     and the fp16 path Core ML's CPU unit runs.  Its fp16 keeps its sums in
+//     fp16 (about 10000 ppm), and runs at over twice the direct call's rate:
+//     2.1 against 5.2 TFLOPS on an M1 Pro.  Two accumulators are two
+//     measurements, so the rows stand side by side (`fp16`, `fp16 acc_fp16`)
+//     and do not race.
 //
 // Accelerate threads internally, so these are single rows (no ST/MT split):
 // the number is the library/coprocessor peak, not a per-core figure.
@@ -29,13 +33,26 @@
 #include <common/common.h>
 #include "compute_common.h"
 
+#include <common/answer_check.h>
+#include <common/float_formats.h>
+
 #include <Accelerate/Accelerate.h>
+#include <Availability.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
 #include <vector>
+
+// BNNSGraph is in the SDK from macOS 15 / iOS 18.
+#if (defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000) || \
+    (defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 180000)
+#define XPUPEAK_HAVE_BNNSGRAPH 1
+#endif
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 
@@ -107,6 +124,152 @@ SweepResult sweep(const std::vector<uint64_t> &sizes, size_t elemBytes,
   }
   return res;
 }
+
+#ifdef XPUPEAK_HAVE_BNNSGRAPH
+
+#define XPUPEAK_BNNSGRAPH_API API_AVAILABLE(macos(15.0), ios(18.0))
+
+// An fp16 answer whose relative RMS error is past this kept its sums in fp16.
+// The line sits between the two accumulators: rounding an exact sum to fp16
+// once costs about 300 ppm at any size, and running the sum in fp16 cost
+// 4400 ppm at N=512, growing with N to 22000 at N=4096 (M1 Pro).
+constexpr double kFp16SumPpm = 1200.0;
+
+// The compiler's and the executor's complaints, kept for the skip reason.
+XPUPEAK_BNNSGRAPH_API
+void bnnsGraphMessage(BNNSGraphMessageLevel level, const char *msg, const char *,
+                      bnns_user_message_data_t *user)
+{
+  XPUPEAK_VLOG("  [bnnsgraph] %s\n", msg);
+  if (level == BNNSGraphMessageLevelError && user && user->data)
+    *static_cast<std::string *>(user->data) = msg;
+}
+
+// Compile an N x N fp16 matmul of two runtime operands.  BNNSGraph reads a
+// compiled Core ML model, which is a directory holding its program as text
+// (MIL); with no constant weights that text is the whole model, so it is
+// written out, compiled (a few ms, into memory) and deleted here.  The text is
+// the first MIL version, whose scalars are spelled `tensor<bool, []>`: the
+// parser refuses the newer spelling under `program(1.0)`.
+XPUPEAK_BNNSGRAPH_API
+bnns_graph_t compileFp16Matmul(uint64_t n, std::string &error)
+{
+  bnns_graph_t graph{};
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::temp_directory_path(ec) /
+                       ("xpupeak-bnns-" + std::to_string((int)getpid()) + ".mlmodelc");
+  if (!ec)
+    fs::create_directories(dir, ec);
+  std::FILE *f = ec ? nullptr : std::fopen((dir / "model.mil").c_str(), "w");
+  if (!f)
+  {
+    error = "cannot write a temporary model";
+    return graph;
+  }
+  const std::string t = "tensor<fp16, [" + std::to_string(n) + ", " + std::to_string(n) + "]>";
+  const std::string mil =
+      "program(1.0)\n{\n"
+      "  func main<ios16>(" + t + " x, " + t + " y) {\n"
+      "    tensor<bool, []> no = const()[name = tensor<string, []>(\"no\"), "
+      "val = tensor<bool, []>(false)];\n"
+      "    " + t + " z = matmul(transpose_x = no, transpose_y = no, x = x, y = y)"
+      "[name = tensor<string, []>(\"z\")];\n"
+      "  } -> (z);\n}\n";
+  const bool written = std::fwrite(mil.data(), 1, mil.size(), f) == mil.size();
+  if (std::fclose(f) == 0 && written)
+  {
+    bnns_graph_compile_options_t opts = BNNSGraphCompileOptionsMakeDefault();
+    bnns_user_message_data_t user{sizeof(error), &error};
+    BNNSGraphCompileOptionsSetMessageLogCallback(opts, bnnsGraphMessage, &user);
+    graph = BNNSGraphCompileFromFile(dir.c_str(), nullptr, opts);
+    BNNSGraphCompileOptionsDestroy(opts);
+    if (!graph.data && error.empty())
+      error = "BNNSGraph did not compile an fp16 matmul";
+  }
+  else
+    error = "cannot write a temporary model";
+  fs::remove_all(dir, ec);
+  return graph;
+}
+
+// The rate of an N x N fp16 matmul, 0 when it did not run (`error` says why),
+// and its answer measured into `check`.
+XPUPEAK_BNNSGRAPH_API
+double bnnsGraphFp16(uint64_t n, xpupeak::AnswerCheck &check, std::string &error)
+{
+  bnns_graph_t graph = compileFp16Matmul(n, error);
+  if (!graph.data)
+    return 0.0;
+  bnns_graph_context_t ctx = BNNSGraphContextMake(graph);
+  double flops = 0.0;
+  void *work = nullptr;
+  const size_t page = (size_t)getpagesize();
+  size_t workBytes = ctx.data ? BNNSGraphContextGetWorkspaceSize(ctx, nullptr) : SIZE_MAX;
+  if (workBytes != SIZE_MAX)
+    workBytes = (std::max<size_t>(workBytes, 1) + page - 1) / page * page;
+  if (workBytes == SIZE_MAX || posix_memalign(&work, page, workBytes) != 0)
+    error = "BNNSGraph gave no workspace for an fp16 matmul";
+  else
+  {
+    // Few distinct values, both signs: sums that stay small next to their
+    // terms' count, which is where an fp16 running sum shows its rounding.
+    std::vector<uint16_t> x(n * n), y(n * n), z(n * n, 0);
+    for (uint64_t i = 0; i < n * n; i++)
+    {
+      x[i] = xpupeak::floatToHalf((float)((i * 7919) % 17) / 16.0f - 0.5f);
+      y[i] = xpupeak::floatToHalf((float)((i * 104729) % 13) / 12.0f - 0.5f);
+    }
+    bnns_graph_argument_t args[3] = {};
+    auto bind = [&](const char *name, std::vector<uint16_t> &v) {
+      const size_t at = BNNSGraphGetArgumentPosition(graph, nullptr, name);
+      if (at >= 3)
+        return false;
+      args[at].data_ptr = v.data();
+      args[at].data_ptr_size = v.size() * sizeof(uint16_t);
+      return true;
+    };
+    int rc = BNNSGraphContextSetArgumentType(ctx, BNNSGraphArgumentTypePointer);
+    if (rc == 0 && bind("x", x) && bind("y", y) && bind("z", z))
+    {
+      const double rate = bestFlops(n, [&] {
+        rc |= BNNSGraphContextExecute(ctx, nullptr, 3, args, workBytes, (char *)work);
+      });
+      if (rc == 0)
+        flops = rate;
+    }
+    if (flops <= 0.0)
+      error = "BNNSGraph did not run an fp16 matmul";
+    else
+    {
+      // A scattered sample of the answer against a double-precision sum.
+      constexpr size_t kSamples = 256;
+      float got[kSamples];
+      double ref[kSamples];
+      for (size_t s = 0; s < kSamples; s++)
+      {
+        const uint64_t i = (s * 7907) % n, j = (s * 6101) % n;
+        double sum = 0.0;
+        for (uint64_t k = 0; k < n; k++)
+          sum += (double)xpupeak::halfToFloat(x[i * n + k]) *
+                 (double)xpupeak::halfToFloat(y[k * n + j]);
+        got[s] = xpupeak::halfToFloat(z[i * n + j]);
+        ref[s] = sum;
+      }
+      xpupeak::judgeAnswer(check, got, ref, kSamples,
+                           {"BNNSGraph's", "gemm", "the double-precision reference",
+                            "the double-precision reference"});
+      XPUPEAK_VLOG("  [bnnsgraph] fp16 N=%llu answer: %.0f ppm\n", (unsigned long long)n, check.ppm);
+    }
+  }
+  std::free(work);
+  if (ctx.data)
+    BNNSGraphContextDestroy(ctx);
+  std::free(graph.data);
+  return flops;
+}
+
+#endif // XPUPEAK_HAVE_BNNSGRAPH
 
 } // namespace
 
@@ -198,12 +361,12 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
   {
     auto test = currentDeviceScope->beginTest(
         {"flops",
-         "Matrix-multiply speed through Apple's BNNS library, the only public "
-         "route to reduced-precision (16-bit) matrix maths on Apple Silicon.",
+         "Matrix-multiply speed through the direct matmul call of Apple's BNNS "
+         "library, in reduced (16-bit) precision.",
          TestShape::Heterogeneous, "data type", Direction::FromUnit, "BNNS",
          {{Dim::Impl, dim::Impl::Bnns}}});
 
-    const char *fp16Note = "16-bit float inputs.";
+    const char *fp16Note = "16-bit float inputs, the sums kept in 32 bits.";
     const char *bf16Note = "bfloat16 inputs, the AI-oriented 16-bit format.  On "
                            "chips with no bf16 hardware the library emulates it, "
                            "and the rate falls accordingly.";
@@ -285,6 +448,69 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
     int8Opts.dims        = {{Dim::Dtype, DType::Int8}};
     test.skip(idOf(int8Opts.dims), ResultStatus::Unsupported,
               "BNNS exposes no int8 GEMM (quantized inference layers only)", int8Opts);
+  }
+
+  // ---- BNNSGraph matmul: fp16 ----
+  {
+    auto test = currentDeviceScope->beginTest(
+        {"flops",
+         "16-bit matrix-multiply speed through BNNSGraph, the part of Apple's "
+         "BNNS library that Core ML itself runs on the CPU.",
+         TestShape::Homogeneous, "", Direction::FromUnit, "BNNSGraph",
+         {{Dim::Impl, dim::Impl::Bnns}}});
+
+    const Dims wanted{{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}};
+    const char *note = "16-bit float inputs, the sums kept in 16 bits too: faster than "
+                       "32-bit sums, and less accurate.";
+    auto skip = [&](ResultStatus status, const std::string &why) {
+      test.skip(cpuReadingId(*this, wanted, {Dim::Dtype, Dim::Acc}), status, why, note, wanted);
+    };
+
+#ifdef XPUPEAK_HAVE_BNNSGRAPH
+    if (__builtin_available(macOS 15.0, iOS 18.0, *))
+    {
+      // 1536 and 3072 too: the peak sits between the powers of two (M1 Pro:
+      // 1536 runs a fifth faster than 1024 or 2048).
+      std::string error;
+      xpupeak::AnswerCheck best, wrong;
+      double bestRate = 0.0;
+      const SweepResult r = sweep({512, 1024, 1536, 2048, 3072, 4096}, sizeof(uint16_t),
+                                  info.totalMemBytes, "bnnsgraph fp16", [&](uint64_t n) {
+        xpupeak::AnswerCheck check;
+        const double rate = bnnsGraphFp16(n, check, error);
+        if (rate > 0.0 && check.wrong())
+        {
+          wrong = check;
+          return 0.0;
+        }
+        if (rate > bestRate) { bestRate = rate; best = check; }
+        return rate;
+      });
+
+      if (r.peakFlops > 0.0)
+      {
+        // Which accumulator ran is the library's choice, so the answer says
+        // it: the reading is `fp16 acc_fp16` only where the sums were fp16.
+        const bool narrow = best.ppm > kFp16SumPpm;
+        Dims d{{Dim::Dtype, DType::Fp16}, {Dim::ProblemSize, r.peakN}};
+        if (narrow)
+          d.set({Dim::Acc, DType::Fp16});
+        test.emit(cpuReadingId(*this, d, {Dim::Dtype, Dim::Acc}), (float)r.peakFlops,
+                  narrow ? note : "16-bit float inputs, the sums kept in 32 bits.", d);
+      }
+      else if (wrong.wrong())
+        skip(ResultStatus::Error, wrong.nonFinite
+                 ? wrong.error
+                 : "BNNSGraph's fp16 answer is wrong (" + std::to_string((long long)wrong.ppm) +
+                       " ppm against the double-precision reference)");
+      else
+        skip(ResultStatus::Error, error.empty() ? "BNNSGraph ran no fp16 matmul" : error);
+    }
+    else
+      skip(ResultStatus::Unsupported, "BNNSGraph needs macOS 15 / iOS 18");
+#else
+    skip(ResultStatus::Unsupported, "built with an SDK older than macOS 15 / iOS 18, which has no BNNSGraph");
+#endif
   }
 
   return 0;
