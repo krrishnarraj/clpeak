@@ -596,7 +596,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             race.drop(second);
             continue;
           }
-          if (++ln.strikes >= kOnnxPlateauStrikes)
+          if (ladderSizeCounts(mean_us, createUs) && ++ln.strikes >= kOnnxPlateauStrikes)
           {
             XPUPEAK_VLOG("convolution[%s]: plateau past %lldx%lld\n", tag, (long long)ln.bestSpatial,
                          (long long)ln.bestSpatial);

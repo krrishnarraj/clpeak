@@ -34,8 +34,9 @@ constexpr int64_t kChannels = 256;
 constexpr int64_t kMinSpatial = 32;
 constexpr int64_t kMaxSpatial = 4096;
 // The gemm ladder's climb (gemm.cpp): a size gains by kImproveFactor, two
-// that do not end the climb, and so does one that fell where the next size
-// would cost seconds (ladderDropEnds).
+// that do not end the climb, not counting one too short to judge by
+// (ladderSizeCounts), and so does one that fell where the next size would
+// cost seconds (ladderDropEnds).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 constexpr double kMaxIterUs = 2.0e6;
@@ -333,7 +334,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
             race.drop(second);
             continue;
           }
-          if (++ln.strikes >= kMaxStrikes)
+          if (ladderSizeCounts(m.meanUs, createUs) && ++ln.strikes >= kMaxStrikes)
           {
             race.drop(second);
             continue;

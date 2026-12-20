@@ -80,9 +80,9 @@ constexpr int kChainLayers = 16;
 constexpr int64_t kSeedWidth = 64;
 
 // A size counts as an improvement only if it beats the best so far by this
-// much; two failures in a row end the search, and so does one that fell
-// where the next size would cost seconds (ladderDropEnds,
-// include/common/ml_ladder.h).
+// much; two failures in a row end the search, not counting one too short to
+// judge by (ladderSizeCounts), and so does one that fell where the next size
+// would cost seconds (ladderDropEnds; both include/common/ml_ladder.h).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 
@@ -546,7 +546,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           bestDim = D;
           bestTransposed = t;
         }
-        const double nextUs = 8.0 * layerOps * kChainLayers * 1.0e6 / rate[t];
+        const double runUs = layerOps * kChainLayers * 1.0e6 / rate[t], nextUs = 8.0 * runUs;
         if (ladderDropEnds(rate[t], best, nextUs))
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers fell to %.0f%% of the best, and the next size "
@@ -554,7 +554,8 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                        dev.displayName.c_str(), label, (long long)D, 100.0 * rate[t] / best, nextUs / 1.0e6);
           break;
         }
-        if (++strikes >= kMaxStrikes)
+        // The width was built once for each layout still in the race.
+        if (ladderSizeCounts(runUs, createUs[0] + createUs[1]) && ++strikes >= kMaxStrikes)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: no further gain past %lld-wide layers\n",
                        dev.displayName.c_str(), label, (long long)bestDim);

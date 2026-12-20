@@ -88,9 +88,9 @@ constexpr int kChainLayers = 16;
 constexpr int64_t kSeedWidth = 64;
 
 // A size counts as an improvement only if it beats the best so far by this
-// much; two failures in a row end the search, and so does one that fell
-// where the next size would cost seconds (ladderDropEnds,
-// include/common/ml_ladder.h).
+// much; two failures in a row end the search, not counting one too short to
+// judge by (ladderSizeCounts), and so does one that fell where the next size
+// would cost seconds (ladderDropEnds; both include/common/ml_ladder.h).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 
@@ -612,7 +612,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
                          8.0 * m.meanUs / 1.0e6);
             race.drop(f);
           }
-          else if (++ln.strikes >= kMaxStrikes)
+          else if (ladderSizeCounts(m.meanUs, bu) && ++ln.strikes >= kMaxStrikes)
           {
             XPUPEAK_VLOG("gemm[%s/%s]: %s: no further gain past %lld-wide layers\n",
                          dev.displayName.c_str(), label, form.c_str(), (long long)ln.bestDim);

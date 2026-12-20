@@ -5,8 +5,9 @@
 // the caps on building a session, and the prediction of the next size's
 // build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share --
 // with the warm-up before a rung's probe (warmAndProbe), when a falling
-// ladder stops (ladderDropEnds), the cap on one run on a GPU (gpuRunCapUs)
-// and whether a matmul ladder times a scout first (mlLadderScouts).
+// ladder stops (ladderDropEnds), which sizes count against one that is not
+// gaining (ladderSizeCounts), the cap on one run on a GPU (gpuRunCapUs) and
+// whether a matmul ladder times a scout first (mlLadderScouts).
 //
 // Session creation -- writing, compiling and loading a model -- is capped,
 // not budgeted.  On a CPU or a GPU it is milliseconds of packing and shader
@@ -173,6 +174,27 @@ constexpr double kLadderDropRunUs = 8.0e6;
 inline bool ladderDropEnds(double rate, double best, double nextRunUs)
 {
   return rate < best * kLadderDropShare && nextRunUs >= kLadderDropRunUs;
+}
+
+// Whether a size that did not gain counts toward the two that end an ML
+// runtime's climb.  One whose run is shorter than kLadderShortRunUs does not:
+// what so short a run says moves from one run of the test to the next, and
+// two of them end a climb that has barely begun.  XNNPACK's int8 3x3
+// convolution on a Threadripper PRO 3955WX read 1.29, 1.22 and 1.32 TOPS at
+// 0.2, 1 and 4 ms a pass, then 1.50, 1.56 and 1.60 at 13, 49 and 193.  Over
+// eight full sweeps of it, counting every size stops at the 4 ms one in three
+// and at the 13 ms one in a fourth, 10-18% low, and the fp32 row 3-6% low in
+// three.  Counting from 10 ms, both reach their best in all eight, and int8
+// repeats within 2% where it spread over 22%.
+//
+// Such a size is climbed past only where it was also quick to build, under
+// kMlCreateGrowthFloor, so the size this adds is a cheap one: an accelerator
+// that runs in milliseconds what it compiles for a minute stops as before.
+constexpr double kLadderShortRunUs = 10.0e3;
+
+inline bool ladderSizeCounts(double runUs, double buildUs)
+{
+  return runUs >= kLadderShortRunUs || buildUs >= xpupeak::kMlCreateGrowthFloor;
 }
 
 // The longest one run of an ML runtime's graph -- an ONNX Runtime Run, a

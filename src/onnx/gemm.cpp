@@ -751,7 +751,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        8.0 * mean_us / 1.0e6);
           break;
         }
-        if (++strikes >= kOnnxPlateauStrikes)
+        if (ladderSizeCounts(mean_us, createUs) && ++strikes >= kOnnxPlateauStrikes)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld^3\n",
                        ep.providerKey.c_str(), tag, (long long)L.bestDim);
