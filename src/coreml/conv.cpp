@@ -153,13 +153,20 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
     // is wrong has no convolution rate worth publishing (wrongAnswer,
     // numeric_error.cpp): the 1x1 shape's operator, and the nearest there is
     // to the 3x3's, whose own kernel goes unchecked.
-    const std::string wrongConv =
-        wrongAnswer(dev, dt.dtype == CML_FP32 ? CoremlWeight::Fp32 : CoremlWeight::Fp16, false,
-                    /*conv1x1=*/true);
+    const CoremlWeight format = dt.dtype == CML_FP32 ? CoremlWeight::Fp32 : CoremlWeight::Fp16;
+    const std::string wrongConv = wrongAnswer(dev, format, false, /*conv1x1=*/true);
     if (!wrongConv.empty())
     {
       XPUPEAK_VLOG("convolution[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), wrongConv.c_str());
       test.skip(row, ResultStatus::Error, wrongConv, o);
+      continue;
+    }
+    // Nor has fp16 on a CPU with no arithmetic in it (unprovenAnswer,
+    // proof.cpp), whichever shape would win.
+    if (const std::string lacks = unprovenAnswer(dev, format, false, /*conv1x1=*/true); !lacks.empty())
+    {
+      XPUPEAK_VLOG("convolution[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), lacks.c_str());
+      test.skip(row, ResultStatus::Unsupported, lacks, o);
       continue;
     }
     // The type each shape adds fp16 products up in, which the row is named
@@ -396,7 +403,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
                        "x" + std::to_string(win.bestSp) + " feature map" + win.offDeviceNote + win.glueNote + ".";
       xpupeak::markFp32Reduced(
           o.dims, o.description, dt.note,
-          answerCheck(dev, dt.dtype == CML_FP32 ? CoremlWeight::Fp32 : CoremlWeight::Fp16, /*conv1x1=*/true).layout[0],
+          answerCheck(dev, format, /*conv1x1=*/true).layout[0],
           "this compute unit's");
       test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
                 (float)win.best, o);

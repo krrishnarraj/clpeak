@@ -12,6 +12,10 @@
 // same values sent as fp16.  So gemm's int8 row is published only where the
 // answer proves it, in the weight layout it was timed in.
 //
+// fp16 and bf16 rates are not published on a CPU with no arithmetic in them,
+// which an Intel Mac's is without fp16: it multiplies them in a wider type,
+// and no answer can show that.
+//
 // An fp16 row claims its operands and the type its products are added up in,
 // which is all an answer can show.  A weight-only row of the transformer block
 // is asked both: whether its kernel multiplied integers, and where it did not,
@@ -269,11 +273,19 @@ const xpupeak::ArithProof &CoreMLPeak::proof(const coreml_device_info_t &dev, Co
   return at.first->second;
 }
 
-std::string CoreMLPeak::unprovenAnswer(const coreml_device_info_t &dev, CoremlWeight w, bool transposed)
+std::string CoreMLPeak::unprovenAnswer(const coreml_device_info_t &dev, CoremlWeight w, bool transposed,
+                                       bool conv1x1)
 {
-  if (w != CoremlWeight::Int8Qdq)
+  if (w == CoremlWeight::Int8Qdq)
+    return xpupeak::unprovenReason(proof(dev, w, transposed), kWho, "int8");
+  if (dev.kind != CoremlDeviceKind::Cpu || (w != CoremlWeight::Fp16 && w != CoremlWeight::Bf16))
     return std::string();
-  return xpupeak::unprovenReason(proof(dev, w, transposed), kWho, "int8");
+  const xpupeak::DType t = w == CoremlWeight::Fp16 ? xpupeak::DType::Fp16 : xpupeak::DType::Bf16;
+  // A format Core ML refused was multiplied in nothing, and the row's own
+  // build gives its refusal: bf16's, on every unit.
+  if (!xpupeak::cpuLacksArithmetic(t) || answerCheck(dev, w, conv1x1).read < 0)
+    return std::string();
+  return xpupeak::cpuLacksReason(t);
 }
 
 const xpupeak::TotalProof &CoreMLPeak::runningTotal(const coreml_device_info_t &dev, bool transposed)
