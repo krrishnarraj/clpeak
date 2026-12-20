@@ -26,6 +26,7 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 - Looking for where the thread that runs a CPU provider's graphs is placed? → `onnx_threads.cpp`
 - Looking for how models are built without protobuf? → `onnx_model.cpp` + `onnx_model.h`
 - Looking for the probe every matmul-shaped test consults? → `onnx_probe.cpp` + `onnx_probe.h`
+- Looking for why a provider has no row of a quantized format or of fp16, or where an fp16 row's `acc` comes from? → `proof.cpp`, and *The arithmetic is proven* below
 - Looking for the MatMul benchmark? → `gemm.cpp` (+ `gemm_setup.cpp`, shared with the probe)
 - Looking for the convolution benchmark? → `conv.cpp`
 - Looking for the host-transfer benchmark? → `transfer.cpp`
@@ -49,7 +50,8 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | `onnx_winml.{h,cpp}` | Windows ML's execution-provider catalog through the flat C API of `Microsoft.Windows.AI.MachineLearning.dll`, dlopen'd: enumerate, install from the Store, read each provider's library path |
 | `onnx_model.{h,cpp}` | `OnnxGraph` -- emits ONNX protobuf directly; `reduceRows()` and `OnnxReduceView`; the model recipes (`onnxMatMulModel()`, `onnxQdqMatMulModel()`, `onnxWeightOnlyMatMulModel()`, the `onnxResident*Model()` family, `onnxBlockModel()`, `onnxTransferModel()`); `OnnxLiveShape` / `OnnxLiveSeed`; `onnxFloatScalar()` and float4 (fp16, bf16 and fp8 are `include/common/float_formats.h`); `onnxOpsetForDtype()` / `onnxMinOrtApiForOpset()`; `onnxQuantScaleFor()` |
 | `onnx_probe.{h,cpp}` | `onnxProbeGemmCache()` -- the 32³ probe: per variant, which quantization scheme fuses and which live shapes build; `onnxPrefersRank4Reduce()`, `onnxGemmReduceView()`; the streaming-width probe (`onnxStreamDtype()`, `onnxStreamBps()`, `onnxFp32Narrowed()`); the fold record (`onnxGemmFolded()`); `onnxEpViable()` |
-| `gemm_setup.{h,cpp}` | The variant table (`onnxgemm::Variant`), quantization schemes (`schemesFor()`), operand generator and resident-session builder shared by `gemm.cpp` and `onnx_probe.cpp`; `liveShapesFor()` |
+| `gemm_setup.{h,cpp}` | The variant table (`onnxgemm::Variant`), quantization schemes (`schemesFor()`), operand generator and resident-session builder shared by `gemm.cpp`, `onnx_probe.cpp` and `proof.cpp` (`makeSetup()`; over given operands, the product whole, `makeProductSetup()` / `makeConvProductSetup()`); `liveShapesFor()`, `ladderShapes()` |
+| `proof.cpp` | What a provider's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `OnnxPeak::proof()` (a quantized format's exact arithmetic, per gemm variant and live shape), `unprovenAnswer()` (why such a rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type 16-bit products are added up in), `proveArithmetic()` (all of them, as a device opens); `onnxWidenedReason()` (why a 16-bit float row is) |
 | `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`), one row per arithmetic type.  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1 and nvfp4 in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions, the faster reported (`kIntVariants` says why).  The weight-only formats are probed and have no row (`gemm_setup.h`) |
 | `conv.cpp` | `runConv` (`--convolution`) -- one row per type, fp32 and fp16: the 3×3 at stride 2 races the 1×1 (`kShapes` says why stride 2, and why no bf16), swept over feature-map size |
 | `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) -- `read`: a GEMV against a resident weight on `ml_stream.h`'s plateau ladder, fp16 and fp32 × MatMul and 1x1 convolution raced (fp32 dropped where `onnxFp32Narrowed()` says it is held at half width) |
@@ -280,7 +282,8 @@ refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
   desktop a worker that dies there is started again with the step armed, and
   the variant reads as a fenced one does, its reason saying how the process
   ended.  An unfenced fault therefore costs a worker, not the run; a fence is
-  still what keeps the graph from being sent at all.
+  still what keeps the graph from being sent at all.  The arithmetic probes
+  (`OnnxPeak::proveArithmetic()`) are steps of the same kind, right after it.
 
 ## Models
 
@@ -327,7 +330,8 @@ initializers, so a provider sees them as model weights it may pre-pack.
 - **The width check reads the kernel's input type**
   (`onnxCollectExecutedOps()`'s `opInType`, `onnxProfileTypeName()`), never
   a count of casts.  A widening shape is a second choice; where it is the
-  only one the row is measured and says the width it ran at (`ranWider`).
+  only one the variant stays `ok`, since its graph runs, and names the width
+  (`ranWider`), which gemm skips its rate for (`onnxWidenedReason()`).
 - **Folding is detected on work**: a rung's time less what the probe's own
   graph cost one run (`OnnxProbeResult::probeUs`).  Work under
   `kFoldWorkFloor` of that charge computed nothing, and eight times the
@@ -363,8 +367,43 @@ fuses everywhere, so the probe tries signed activations, then unsigned
 (`schemesFor()`), before the sweep and keeps the one that fused; the row
 names it.  The block counts instead (`quantizedMatmulsFused`): its attention
 matmuls are meant to stay float, so a single bare `MatMul` proves nothing
-there.  `numeric_error.cpp` applies the same check and schemes, so the rate
-and accuracy rows' supported sets stay symmetric.
+there.  `numeric_error.cpp` applies the same check and schemes.
+
+That is a first filter.  A graph that passes it has shown that no kernel
+admits to a float multiply, and for an opaque one nothing more.
+
+## The arithmetic is proven
+
+A provider's answer says what it multiplied (`proof.cpp`), and is asked once
+per device, format and live shape:
+
+- **gemm times a quantized row only in a live shape whose answer is the
+  format's exact arithmetic** (`unprovenAnswer()`): int8, both fp8s, fp4 and
+  `nvfp4`, each int8 spelling by itself.  A shape that fails leaves the
+  ladder's list, not the probe's cache, which the block and the accuracy
+  rows read too; with none left the row is `Unsupported`, as is one whose
+  probe could not be built or run.  Its accuracy row stays.
+- **An fp16 or bf16 rate needs its multiply at that width**
+  (`onnxWidenedReason()`): skipped where the provider is the host CPU and
+  that has no such arithmetic, and where the runtime's profile says the
+  kernel consumed a wider type.  Both are asked because neither covers the
+  other: ONNX Runtime 1.30 reports fp16 inputs on a CPU that has to widen
+  them, and 1.32 casts to fp32 on an M1 Pro that does not.
+- **An fp16 or bf16 row takes `acc` from its running total**
+  (`runningTotal()`, in the live shape gemm times; `convRunningTotal()`, per
+  convolution shape), accuracy rows included.  Its text claims the operands
+  and the total (`xpupeak::totalClause()`), never the width of the multiply.
+  A total that could not be read publishes the row and says so.
+- **A probe is the row's own graph over other operands**, the product
+  returned whole (`wholeProduct` on the `onnxResident*Model()` recipes), so
+  a change to a timed operator is made to the probe's.
+- **They run as the device opens** (`proveArithmetic()`), each a
+  `riskyStep()`, and answer from memory inside a Benchmark.  A rate test that
+  asks for a new one adds it there.
+- **What the probe cannot see**: products that cancel exactly never leave a
+  kernel's range.  The CPU provider's integer kernels on an x86 CPU without
+  VNNI add pairs of products in 16 bits, so they are proven here and still
+  saturate on full-range weights, which `int8_qdq`'s accuracy row shows.
 
 ## Ladders: what ONNX adds
 
@@ -478,11 +517,10 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
 - **The numeric-error row of a label carries its GEMM row's dims**
   (`gemmDims()` in `numeric_error.cpp`), so a reader pairs the two on
   coordinates, not on the label.
-- **Dims say what the graph asks for, not what a provider made of it.** A
-  row run wider ("run in fp32 (no fp16 kernel)") keeps its format's dims and
-  says so in its description, and `acc` is never authored: a provider picks
-  its accumulator, and the numeric-error row shows which (about 200 ppm for
-  fp16 is an fp32 running sum, ten times that an fp16 one).
+- **Dims say what the graph asks for, and `acc` what the answer shows**: the
+  fp16 and bf16 rows of gemm, convolution and numeric-error carry the type
+  their running total was read at (*The arithmetic is proven*).  A row whose
+  multiply was not its format's is skipped, never renamed.
 - **conv**: `dtype` and `form`, `conv3x3s2` or `conv1x1`, the shape that
   won.  The file's own `DType` is the table row, so `xpupeak::DType` is
   qualified there.
