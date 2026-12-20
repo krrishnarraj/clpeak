@@ -13,7 +13,9 @@
 // answer proves it, in the weight layout it was timed in.
 //
 // An fp16 row claims its operands and the type its products are added up in,
-// which is all an answer can show.
+// which is all an answer can show.  A weight-only row of the transformer block
+// is asked both: whether its kernel multiplied integers, and where it did not,
+// what its own graph's products are added up in.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
@@ -175,26 +177,44 @@ xpupeak::ArithProof measureProof(const coreml_device_info_t &dev, CoremlWeight w
   return v;
 }
 
-xpupeak::TotalProof measureTotal(const coreml_device_info_t &dev, bool transposed)
+// The type a format's graph over fp16 activations holds its weights in; false
+// for one with other activations.
+bool absorbWeightFor(CoremlWeight w, xpupeak::DType &t)
 {
+  switch (w)
+  {
+  case CoremlWeight::Fp16: t = xpupeak::DType::Fp16; return true;
+  case CoremlWeight::Int8Channel: t = xpupeak::DType::Int8; return true;
+  case CoremlWeight::Int4Block:
+  case CoremlWeight::Int4Lut: t = xpupeak::DType::Int4; return true;
+  default: return false;
+  }
+}
+
+xpupeak::TotalProof measureTotal(const coreml_device_info_t &dev, CoremlWeight w, bool transposed)
+{
+  xpupeak::AbsorbSpec spec;
+  if (!absorbWeightFor(w, spec.weight))
+    return xpupeak::unknownTotal("only a format with fp16 activations is asked for its running total");
   xpupeak::TotalProof v;
   for (int64_t side = kMinSide; side <= kMaxSide; side *= 2)
   {
-    xpupeak::AbsorbSpec spec;
     spec.rows = spec.cols = side;
     spec.depth = kDepth;
     spec.total = kTotal;
     const xpupeak::AbsorbProbe p(spec);
+    if (!p.invalid().empty())
+      return xpupeak::unknownTotal(p.invalid());
     std::vector<float> weights((size_t)(kDepth * side));
     p.writeB(weights.data(), xpupeak::DType::Fp32, 1, (size_t)side);
     const std::string key = matMulKey(side, transposed);
     const ProofRun r = runProof(
-        dev, CoremlWeight::Fp16, key,
-        coremlProofMatMulModel(side, kDepth, side, CoremlWeight::Fp16, weights, 0.0f, 0.0f, transposed),
+        dev, w, key,
+        coremlProofMatMulModel(side, kDepth, side, w, weights, 0.0f, 0.0f, transposed),
         {side, kDepth}, side * side, [&](void *x) { p.writeA(x, xpupeak::DType::Fp16, kDepth, 1); });
     v = r.y.empty() ? xpupeak::unknownTotal(r.why)
                     : p.judge(xpupeak::ProductView::rowMajor(r.y.data(), xpupeak::DType::Fp16, side, side));
-    logProof(dev, CoremlWeight::Fp16, key, r, xpupeak::proofSummary(v));
+    logProof(dev, w, key, r, xpupeak::proofSummary(v));
     if (!r.tooSmall)
       break;
   }
@@ -258,17 +278,34 @@ std::string CoreMLPeak::unprovenAnswer(const coreml_device_info_t &dev, CoremlWe
 
 const xpupeak::TotalProof &CoreMLPeak::runningTotal(const coreml_device_info_t &dev, bool transposed)
 {
+  return runningTotal(dev, CoremlWeight::Fp16, transposed);
+}
+
+const xpupeak::TotalProof &CoreMLPeak::runningTotal(const coreml_device_info_t &dev, CoremlWeight w,
+                                                    bool transposed)
+{
   const auto at = totals_.try_emplace(
-      std::make_tuple((int)dev.kind, dev.gpuIndex, (int64_t)0, (int64_t)transposed));
+      std::make_tuple((int)dev.kind, dev.gpuIndex, (int)w, (int64_t)0, (int64_t)transposed));
   if (at.second)
-    at.first->second = measureTotal(dev, transposed);
+    at.first->second = measureTotal(dev, w, transposed);
   return at.first->second;
+}
+
+xpupeak::MultiplyShown CoreMLPeak::weightOnlyKernel(const coreml_device_info_t &dev, CoremlWeight w,
+                                                    bool transposed)
+{
+  const xpupeak::ArithProof &p = proof(dev, w, transposed);
+  if (p.proven() || p.refuted())
+    return xpupeak::multiplyByProof(p);
+  const int t = transposed ? 1 : 0;
+  return xpupeak::multiplyByError(answerCheck(dev, w).layout[t], answerCheck(dev, CoremlWeight::Fp16).layout[t]);
 }
 
 const xpupeak::TotalProof &CoreMLPeak::convRunningTotal(const coreml_device_info_t &dev, int64_t kernel,
                                                         int64_t stride)
 {
-  const auto at = totals_.try_emplace(std::make_tuple((int)dev.kind, dev.gpuIndex, kernel, stride));
+  const auto at =
+      totals_.try_emplace(std::make_tuple((int)dev.kind, dev.gpuIndex, (int)CoremlWeight::Fp16, kernel, stride));
   if (at.second)
     at.first->second = measureConvTotal(dev, kernel, stride);
   return at.first->second;

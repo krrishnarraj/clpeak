@@ -233,17 +233,6 @@ inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck 
   return Multiply::Float;
 }
 
-// The clause an integer weight-only row adds to its description, after "which
-// multiplies in int8": the figures that say so, `widened` named by `what`
-// ("for fp16", "with the GPU's 8-bit kernels disallowed").
-inline std::string integerMultiplyEvidence(const AnswerCheck &answer, const AnswerCheck &widened,
-                                           const std::string &what)
-{
-  return ": its answer carries the activations' int8 rounding (" + std::to_string((long long)answer.ppm) +
-         " ppm against " + std::to_string((long long)widened.ppm) + " ppm " + what +
-         (answer.ppm < widened.ppm ? ", whose running total is kept in 16 bits" : "") + ")";
-}
-
 // Whether a device holds an fp32 graph at half width.  Several accelerators
 // run an fp32 graph in 16 bits and store its weights that way -- QNN's HTP
 // (enable_htp_fp16_precision), OpenVINO's GPU and NPU, the XDNA NPUs in bf16,

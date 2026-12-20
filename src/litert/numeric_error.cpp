@@ -18,7 +18,9 @@
 // That rounding is therefore counted for those rows, and it is the right
 // thing to count: it is what the format costs on that accelerator.  The
 // GPU's row for the same format, whose kernel unpacks the weights to half and
-// multiplies in float, reads what its running total costs instead.
+// multiplies in float, reads what its running total costs instead.  Each row
+// says which its kernel did (LitertPeak::weightOnlyKernel), and one that
+// multiplied in float is named for its total, as the block's prompt is.
 //
 // The fp32 row doubles as a precision detector: the GPU accelerator computes
 // an fp32 graph in fp16 unless told otherwise, and its fp32 row is the check
@@ -56,6 +58,8 @@ constexpr int64_t kDim = 1024;
 struct Variant
 {
   LitertFormat f;
+  // A sentence; a weight-only format's is finished with the activations' type
+  // (litertActivationWords).
   const char *note;
 };
 
@@ -68,12 +72,8 @@ const Variant kVariants[] = {
     {LitertFormat::Bf16, "bf16 operands."},
     {LitertFormat::Int8Qdq, "int8 activations and weights; keeping the answer in int8 costs about 9000 ppm."},
     {LitertFormat::Int16x8, "int16 activations over int8 weights, the answer kept in int16."},
-    {LitertFormat::Int8Weight,
-     "8-bit weights, one scale per output column, against float activations, counting the activations' "
-     "rounding where the kernel quantizes them."},
-    {LitertFormat::Int4Weight,
-     "4-bit weights in blocks of 32 against float activations, counting the activations' rounding where "
-     "the kernel quantizes them."},
+    {LitertFormat::Int8Weight, "8-bit weights, one scale per output column,"},
+    {LitertFormat::Int4Weight, "4-bit weights in blocks of 32"},
 };
 
 // (run, accelerator, format) -> the form the format's gemm race won
@@ -513,38 +513,6 @@ std::string LitertPeak::wrongAnswer(const LitertRuntime &rt, const litert_device
   return xpupeak::wrongAnswerReason(c, kWords, what);
 }
 
-// The GPU's 8-bit kernels (allow_src_quantized_fc_conv_ops) quantize a
-// weight-only graph's float activations where they take it, and the
-// accelerator's profile is what would name them -- but the WebGPU one
-// profiles nothing ("Profile is not implemented", LiteRT 2.3.0), and on an
-// RTX 5060 its int8_weight chain ran them at 54 TFLOPS-as-counted against
-// fp16's 36, the int8_qdq rate.  So the answer decides: the same form with
-// those kernels disallowed is the graph widened to float (it times as fp16
-// does, and answers as fp16 does), and an answer that carries the
-// activations' int8 rounding beyond it (3926 ppm against 1212 there) was
-// multiplied as integers.  The Metal accelerator, which has no 8-bit
-// kernels, answers alike both ways.
-xpupeak::Multiply LitertPeak::answerArithmetic(const LitertRuntime &rt, const litert_device_info_t &dev,
-                                               LitertFormat f, const LitertForm &form, std::string *evidence)
-{
-  const LitertPlan plan = litertPlanFor(f, dev.accel);
-  if (!plan.gpuInt8KernelChoice || !form.gpuInt8Kernels || plan.integerOps || !litertIntegerWeights(plan))
-    return xpupeak::Multiply::Unknown;
-  LitertForm widened = form;
-  widened.gpuInt8Kernels = false;
-  const AnswerCheck &a = answerCheck(rt, dev, f, form);
-  const AnswerCheck &w = answerCheck(rt, dev, f, widened);
-  const xpupeak::Multiply m = xpupeak::weightOnlyMultiply(a, w);
-  XPUPEAK_VLOG("numeric-error[%s/%s]: %.0f ppm with the GPU's 8-bit kernels allowed, %.0f ppm without: %s\n",
-               dev.displayName.c_str(), litertFormatLabel(f), a.ppm, w.ppm,
-               m == xpupeak::Multiply::Integer ? "integer multiplies"
-               : m == xpupeak::Multiply::Float ? "float multiplies"
-                                               : "no verdict");
-  if (m == xpupeak::Multiply::Integer && evidence)
-    *evidence = xpupeak::integerMultiplyEvidence(a, w, "with the GPU's 8-bit kernels disallowed");
-  return m;
-}
-
 int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_info_t &dev,
                                 benchmark_config_t &cfg)
 {
@@ -604,8 +572,19 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
     // products up in.
     Dims dims = litertFormatDims(v.f, plan);
     std::string note = v.note;
-    if (c.ppm >= 0.0 && !c.wrong())   // a wrong answer shows nothing of its total either
-      note = litertNameTotal(v.f, runningTotal(rt, dev, v.f, form), dims, note);
+    const bool weightOnly = litertWeightOnly(plan);
+    if (weightOnly)
+      note += std::string(" against ") + litertActivationWords(plan) + " activations.";
+    if (c.ppm >= 0.0 && !c.wrong())   // a wrong answer shows nothing of its kernel either
+    {
+      if (weightOnly)
+        note += "  " + xpupeak::nameWeightOnly(weightOnlyKernel(rt, dev, v.f, form), dims, litertActivationType(plan),
+                                               "The", [&]() -> const xpupeak::TotalProof & {
+                                                 return runningTotal(rt, dev, v.f, form);
+                                               });
+      else
+        note = litertNameTotal(v.f, runningTotal(rt, dev, v.f, form), dims, note);
+    }
     const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     if (c.ppm < 0.0 && !c.wrong())
     {

@@ -15,13 +15,20 @@
 // principle.
 //
 // Two timings per precision, one row each, and nothing restated: the prompt
-// is transformer-block.prefill (flops, or ops where the arithmetic is
-// integer) and the token transformer-block.decode (bps of the bytes the
+// is transformer-block.prefill (flops, or ops where the projections multiply
+// integers) and the token transformer-block.decode (bps of the bytes the
 // model stores, which divides by the main-memory reading).  A pass is fixed
 // work -- its description states the FLOPs and the bytes -- so a duration is
 // a division, not a row of its own.  One point each: a prompt ladder and a
 // context sweep cost a session per point, which on an ahead-of-time provider
 // is a compile, and 512 and 2048 are the points anyone quotes.
+//
+// A prompt's row is published for the arithmetic its projections' answer
+// shows (proof.cpp): int8_qdq and fp8 only where a check product proves
+// theirs, fp16 and bf16 not where the provider multiplies wider, and those two
+// and the weight-only formats named for the type their products are added up
+// in.  A token's row counts the bytes the format stores and speaks of nothing
+// else, so it stays whatever multiplied them.
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
@@ -145,7 +152,8 @@ namespace
     int64_t wBlock;   // >0: blocked weight-only, one scale per this many
     bool qdq;         // quantize the activations too
     const char *unit; // nullptr: the scope's own unit
-    const char *note;
+    const char *note;   // the prompt's: the operands, as the graph gives them
+    const char *stored; // the token's: what it reads, and no arithmetic
   };
 
   // fp16 first: it is the reference every other row is read against, and
@@ -161,40 +169,42 @@ namespace
   const Variant kVariants[] = {
       {"fp16", {{Dim::Dtype, DType::Fp16}},
        ONNX_DT_FLOAT16, ONNX_DT_FLOAT16, 0, false, nullptr,
-       "16-bit weights and arithmetic, the reference row."},
+       "16-bit weights and activations, the reference row.",
+       "16-bit weights and cache, the reference row."},
 
       {"int4_weight",
        {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Int4}, {Dim::Quant, dim::Quant::Block}},
        ONNX_DT_FLOAT16, ONNX_DT_INT4, kWeightBlock, false, nullptr,
-       "4-bit integer weights in blocks of 32 against 16-bit "
-       "activations."},
+       "4-bit weights in blocks of 32 against 16-bit activations.",
+       "4-bit weights in blocks of 32."},
 
       {"int8_weight",
        {{Dim::Dtype, DType::Fp16}, {Dim::Weights, DType::Int8}, {Dim::Quant, dim::Quant::Block}},
        ONNX_DT_FLOAT16, ONNX_DT_INT8, kWeightBlock, false, nullptr,
-       "8-bit integer weights in blocks of 32 against 16-bit "
-       "activations."},
+       "8-bit weights in blocks of 32 against 16-bit activations.",
+       "8-bit weights in blocks of 32."},
 
       {"int8_qdq", {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}},
        ONNX_DT_FLOAT16, ONNX_DT_INT8, 0, /*qdq=*/true, "ops",
-       "Full-integer int8 in the projections: 8-bit activations and "
-       "weights."},
+       "8-bit activations and weights in the projections; attention stays in floating point.",
+       "8-bit weights, in a graph that quantizes the projections' activations too."},
 
       // A control: an fp16 row that fails to beat it is not running
       // half-precision hardware.
       {"fp32", {{Dim::Dtype, DType::Fp32}},
        ONNX_DT_FLOAT, ONNX_DT_FLOAT, 0, false, nullptr,
-       "Full 32-bit precision throughout the layer."},
+       "Full 32-bit precision.", "32-bit weights and cache."},
 
       // A layer needs bf16 kernels for every operation in it, so a refusal
       // here beside a working gemm bf16 row is that gap.
       {"bf16", {{Dim::Dtype, DType::Bf16}},
        ONNX_DT_BFLOAT16, ONNX_DT_BFLOAT16, 0, false, nullptr,
-       "bfloat16 weights and arithmetic throughout the layer."},
+       "bfloat16 weights and activations.", "bfloat16 weights and cache."},
 
       {"fp8_e4m3", {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Quant, dim::Quant::Qdq}},
        ONNX_DT_FLOAT16, ONNX_DT_FLOAT8E4M3FN, 0, /*qdq=*/true, nullptr,
-       "fp8 e4m3 projections, quantized in and out."},
+       "fp8 e4m3 activations and weights in the projections; attention stays in floating point.",
+       "fp8 e4m3 weights, in a graph that quantizes the projections' activations too."},
   };
 
   // One reading's dims: its format's, its phase, and its context -- the
@@ -318,18 +328,20 @@ namespace
     return opset;
   }
 
-  // Multiply-accumulates x2, over every matmul in the block.
+  // Multiplies and adds of the seven projections, which are what a format
+  // quantizes: an ops row counts these alone.
+  double projectionFlops(int64_t seq)
+  {
+    const double S = (double)seq, d = (double)kDModel, ffn = (double)kFfnHidden;
+    return 4.0 * 2.0 * S * d * d + 3.0 * 2.0 * S * d * ffn;
+  }
+
+  // And of every matmul in the block, the attention scores and context with
+  // them, floating point in every format.
   double blockFlops(int64_t seq, int64_t ctx)
   {
-    const double S = (double)seq, C = (double)ctx;
-    const double d = (double)kDModel, ffn = (double)kFfnHidden;
-    const double H = (double)kHeads, Dh = (double)kHeadDim;
-
-    const double qkv = 3.0 * 2.0 * S * d * d;
-    const double attn = 2.0 * 2.0 * H * S * C * Dh; // scores + context
-    const double proj = 2.0 * S * d * d;
-    const double ff = 2.0 * 2.0 * S * d * ffn + 2.0 * S * ffn * d;
-    return qkv + attn + proj + ff;
+    const double attn = 2.0 * 2.0 * (double)kHeads * (double)seq * (double)ctx * (double)kHeadDim;
+    return projectionFlops(seq) + attn;
   }
 
   // The matmuls a quantized block quantizes: the query, key, value and output
@@ -753,6 +765,10 @@ namespace
     const char *schemeName = "";
     std::string ranAs; // the fused kernel, quantized rows only
     bool castedActs = false;
+    // Why the format's prompt has no row where its token has one: its answer
+    // is not the format's arithmetic (unprovenAnswer), or this provider
+    // multiplies it wider (onnxWidenedReason).
+    std::string promptWhy;
 
     // The 512-token prompt and the 2048-context token, each once timed or
     // skipped with its reason.
@@ -891,6 +907,31 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     return rate;
   };
 
+  // What the projections' answer shows of the kernel, as the prompt row's last
+  // sentence, with its `acc` into `dims`; true where they multiplied integers.
+  auto nameKernel = [&](const Variant &v, Dims &dims, std::string &says) -> bool
+  {
+    if (v.qdq)
+    {
+      says = xpupeak::provenKernel(v.wDtype == ONNX_DT_INT8 ? "int8" : "fp8_e4m3");
+      return v.wDtype == ONNX_DT_INT8;
+    }
+    if (v.wBlock > 0)
+    {
+      const xpupeak::MultiplyShown shown = weightOnlyKernel(rt, ep, v.label);
+      says = xpupeak::nameWeightOnly(shown, dims, DType::Fp16, "The projections'",
+                                     [&]() -> const xpupeak::TotalProof & { return runningTotal(rt, ep, v.label); });
+      return shown.integer();
+    }
+    if (v.actDtype != ONNX_DT_FLOAT)
+    {
+      const xpupeak::TotalProof &sum = runningTotal(rt, ep, v.label);
+      dims.set({Dim::Acc, xpupeak::totalAcc(sum, v.actDtype == ONNX_DT_FLOAT16 ? DType::Fp16 : DType::Bf16)});
+      says = xpupeak::floatKernel(sum, v.label);
+    }
+    return false;
+  };
+
   // The prompt row's provenance: the fp16 form's, or -- where the layer's
   // floating-point parts ran in fp32 because that was faster -- the fp32
   // form's, naming that winner.
@@ -918,31 +959,23 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
     if (!vr.prefillDone)
       return; // cancelled before it was reached
-    // A weight-only format's graph is fp16 arithmetic over narrow weights,
-    // counted in flops -- unless the provider's kernel quantizes the
-    // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits
-    // does at the accuracy level its DQ-MatMul fusion defaults to (4: 3760
-    // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
-    // it counts ops.  The provider names no kernel's arithmetic, so its
-    // answer for the format against its fp16 one decides
-    // (xpupeak::weightOnlyMultiply, answer_check.h).
-    if (v.wBlock > 0 && !v.qdq && vr.prefill.us > 0.0)
-    {
-      const AnswerCheck &a = answerCheck(rt, ep, v.label);
-      const AnswerCheck &w = answerCheck(rt, ep, "fp16");
-      if (xpupeak::weightOnlyMultiply(a, w) == xpupeak::Multiply::Integer)
-      {
-        o.unit = "ops";
-        o.description = std::string(v.note) + "  A " + std::to_string(kPrefillSeq) + "-token prompt" +
-                        prefillProvenance(v, vr) + ", which multiplies in int8" +
-                        xpupeak::integerMultiplyEvidence(a, w, "for fp16") + ".";
-      }
-    }
     if (vr.prefill.us > 0.0)
     {
+      // A weight-only format's graph is fp16 arithmetic over narrow weights,
+      // counted in flops -- unless the provider's kernel quantizes the
+      // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits
+      // does at the accuracy level its DQ-MatMul fusion defaults to (4: 3760
+      // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
+      // it counts ops.
+      std::string says;
+      const bool integer = nameKernel(v, o.dims, says);
+      if (!says.empty())
+        o.description += "  " + says;
+      if (integer)
+        o.unit = "ops";
       xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's");
-      test.emit(pointId(o.dims),
-                (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / vr.prefill.us), o);
+      const double count = integer ? projectionFlops(kPrefillSeq) : blockFlops(kPrefillSeq, kPrefillSeq);
+      test.emit(pointId(o.dims), (float)(count * 1.0e6 / vr.prefill.us), o);
     }
     else
       test.skip(metric, vr.prefill.status, vr.prefill.error, o);
@@ -972,7 +1005,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
     // Gemm's 32^3 probe already knows if this dtype is unsupported here, and
     // answering from it costs nothing where the block's 50M-weight model
-    // would cost a compile.
+    // would cost a compile.  It knows too whether a 16-bit multiply ran wider.
     {
       const auto &probe = onnxProbeGemmCache(rt, ep);
       auto it = probe.find(v.label);
@@ -981,6 +1014,8 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         vr.skipReason = it->second.reason;
         return false;
       }
+      if (!v.qdq && v.wBlock == 0)
+        vr.promptWhy = onnxWidenedReason(ep, v.wDtype, it == probe.end() ? std::string() : it->second.ranWider);
     }
 
     // Naming the datatype that raised the opset turns "IR version 9 is not
@@ -1076,13 +1111,24 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        fused, expected);
         if (fused == expected)
         {
-          vr.qActDtype = qAct;
-          vr.schemeName = v.qdq ? schemes[si].name : "";
-          if (!v.qdq)
-            vr.castedActs = onnxCountOp(ops, "Cast") > 0;
-          const std::string named = onnxQuantizedKernelName(ops);
-          vr.ranAs = named.empty() ? "a kernel it compiled itself" : named;
-          break;
+          // The projections' answer in the gemm probe's graph, which is theirs:
+          // the runtime scalar ahead of the quantize, in this scheme.  A
+          // scheme it proves is taken over one it does not; with none proven
+          // the first that fused runs the token, and the prompt has no row.
+          const std::string why =
+              v.qdq ? unprovenAnswer(rt, ep, v.label, OnnxLiveShape::OperandScaled, qAct) : std::string();
+          if (why.empty() || vr.ranAs.empty())
+          {
+            vr.qActDtype = qAct;
+            vr.schemeName = v.qdq ? schemes[si].name : "";
+            if (!v.qdq)
+              vr.castedActs = onnxCountOp(ops, "Cast") > 0;
+            const std::string named = onnxQuantizedKernelName(ops);
+            vr.ranAs = named.empty() ? "a kernel it compiled itself" : named;
+            vr.promptWhy = why;
+          }
+          if (why.empty())
+            break;
         }
         if (!ops.empty())
         {
@@ -1124,6 +1170,13 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       return;
     vr.prefillDone = true;
     Point &pt = vr.prefill;
+    if (!vr.promptWhy.empty())
+    {
+      // Only the prompt's row is withheld: the token still runs.
+      pt.status = ResultStatus::Unsupported;
+      pt.error = vr.promptWhy;
+      return;
+    }
     const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
     if (std::string slow = tooSlow(flops, firstPromptRate(v, vr), runCapUs, "one pass");
         !slow.empty())
@@ -1146,15 +1199,17 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // Both prompt units are one test, so they say the same thing.  A pass is
   // fixed work, so the description states it: a duration is the count over
   // the rate.
-  char passOps[32];
+  char passOps[32], projectionOps[32];
   std::snprintf(passOps, sizeof passOps, "%.1f",
                 blockFlops(kPrefillSeq, kPrefillSeq) / 1.0e9);
+  std::snprintf(projectionOps, sizeof projectionOps, "%.1f", projectionFlops(kPrefillSeq) / 1.0e9);
   const std::string prefillDescription =
       "Prompt processing through one 2048-wide, 16-head decoder block "
       "(SwiGLU feed-forward, 50.6M parameters) at each precision a model "
       "ships in -- what sets time to the first token.  One pass over a " +
       std::to_string(kPrefillSeq) + "-token prompt is " + passOps +
-      " billion operations, every matmul's multiplies and adds.";
+      " billion operations, every matmul's multiplies and adds; a row in OPS counts the " + projectionOps +
+      " billion of its integer projections, as attention stays in floating point.";
   // Revision 2 (3.0.1) for both prompt units: a prompt longer than the seed
   // enters through a 64-wide seed widened by one uncounted multiply, where
   // 3.0.0 scaled the whole input.
@@ -1164,21 +1219,24 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // left to the scheduler, the fp32 512-token prompt went from 0.67-0.69 to
   // 1.22 TFLOPS (its pass from 78-81 to 44 ms) and the int8 decode from 34
   // to 38 GB/s.
+  // Revision 3 (4.0.0) for both prompt units: an ops row counts its integer
+  // projections alone, 4% under the whole layer, whose attention is floating
+  // point.
   logger::TestSpec prefillFlopsSpec = {"flops",
       prefillDescription,
       TestShape::Heterogeneous, "data type"};
-  prefillFlopsSpec.revision = 2;
+  prefillFlopsSpec.revision = 3;
   prefillFlopsSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec prefillOpsSpec = {"ops",
       prefillDescription,
       TestShape::Heterogeneous, "data type"};
-  prefillOpsSpec.revision = 2;
+  prefillOpsSpec.revision = 3;
   prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec decodeSpec = {"bps",
-      "Weight-streaming rate of the same block generating one token at 2048 "
-      "context, counting the bytes each format actually moves.  A "
-      "narrow-weight row far below fp16 means this provider unpacks the "
-      "weights to full width first.",
+      "Weight-streaming rate of the same block generating one token at 2048 context, counting "
+      "the bytes each format's weights and cache are stored in.  A row is named for that storage "
+      "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
+      "provider unpacks the weights to full width first.",
       TestShape::Heterogeneous, "data type"};
   decodeSpec.revision = 2;
   decodeSpec.facet = xpupeak::TestFacet::Decode;
@@ -1257,7 +1315,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           Variant v32 = v;
           v32.actDtype = ONNX_DT_FLOAT;
           VariantResult vr32;
-          if (validateVariant(v32, vr32))
+          if (validateVariant(v32, vr32) && vr32.promptWhy.empty())
           {
             Point pt32;
             // Its build is predicted by the fp16 form's, as its run is.
@@ -1283,7 +1341,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: "
                          "%s\n",
                          ep.providerKey.c_str(), v.label,
-                         vr32.skipReason.c_str());
+                         (vr32.usable ? vr32.promptWhy : vr32.skipReason).c_str());
         }
       }
       emitPrefillTo(testOps, v, vr);
@@ -1314,7 +1372,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const double bytes = (double)(wBytes + kvB);
       // The row's second sentence, built up as clauses: what one token
       // reads, then what the run found.
-      std::string desc = std::string(v.note) + "  One token at 2048 context: " +
+      std::string desc = std::string(v.stored) + "  One token at 2048 context: " +
                          std::to_string((unsigned long long)(wBytes >> 20)) +
                          " MB of weights, " +
                          std::to_string((unsigned long long)(kvB >> 20)) +
@@ -1408,7 +1466,8 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         refDecodeUs = pt.us;
         refDecodeBytes = bytes;
       }
-      xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's");
+      xpupeak::markFp32Reduced(o.dims, o.description, std::string(), answerCheck(rt, ep, v.label),
+                               "this provider's");
       test.emit(pointId(o.dims), (float)bps, o);
     }
     test.end();

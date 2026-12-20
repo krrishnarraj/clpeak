@@ -8,6 +8,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
+#include <common/ml_block.h>
 #include <common/ml_build.h>
 #include <common/ml_ladder.h>
 #include <common/peak.h>
@@ -219,20 +220,28 @@ public:
   // shape a row would time, is that format's exact arithmetic (proof.cpp).
   // `label` is a gemm variant's: the int8 chain's two spellings are asked
   // apart, and so is each live shape, since a provider may take one as an
-  // integer multiply and another as floats.  Unknown where the graph was
-  // refused, fenced or could not be run, and for every other format.  Built
-  // and run once, then memoised.
+  // integer multiply and another as floats.  So is each scheme of the
+  // activations, `actDtype`: 0 is the one gemm's probe settled on, and the
+  // transformer block, whose own probe may settle on another, names its own.
+  // Unknown where the graph was refused, fenced or could not be run, and for
+  // every other format.  Built and run once, then memoised.
   const xpupeak::ArithProof &proof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                                   const std::string &label, OnnxLiveShape shape);
+                                   const std::string &label, OnnxLiveShape shape, int actDtype = 0);
   // Empty when `label` claims no quantized multiply or its answer in `shape`
   // proves one; otherwise the reason its rate row is skipped with, as
   // Unsupported.
   std::string unprovenAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                             const std::string &label, OnnxLiveShape shape);
-  // The type the products of a 16-bit float matmul ("fp16", "bf16") are added
-  // up in here, in the graph shape its row times, and an fp16 convolution's as
-  // the rows run it: what `acc` and the description of those rows are written
-  // from (xpupeak::totalAcc, totalClause).  Memoised too.
+                             const std::string &label, OnnxLiveShape shape, int actDtype = 0);
+  // What a weight-only format's kernel multiplied in, by the size of its
+  // answer's error: what ONNX Runtime's MatMulNBits leaves to go by
+  // (multiplyByError, include/common/ml_block.h).
+  xpupeak::MultiplyShown weightOnlyKernel(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                          const std::string &label);
+  // The type the products of a 16-bit float matmul ("fp16", "bf16") or a
+  // weight-only one are added up in here, in the graph shape its row times,
+  // and an fp16 convolution's as the rows run it: what `acc` and the
+  // description of those rows are written from (xpupeak::totalAcc,
+  // totalClause, nameWeightOnly).  Memoised too.
   const xpupeak::TotalProof &runningTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                           const std::string &label);
   const xpupeak::TotalProof &convRunningTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
@@ -246,7 +255,7 @@ public:
 private:
   // (provider, device, label)
   std::map<std::string, AnswerCheck> answerChecks_;
-  // (provider, device, label, live shape)
+  // (provider, device, label, live shape), and a scheme that is not gemm's
   std::map<std::string, xpupeak::ArithProof> proofs_;
   // (provider, device, label), or a convolution's kernel and stride
   std::map<std::string, xpupeak::TotalProof> totals_;

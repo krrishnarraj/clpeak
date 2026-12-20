@@ -202,50 +202,8 @@ std::string litertProfiledKernel(const LitertRuntime &rt, const litert_device_in
   return kernel;
 }
 
-// What a profiled kernel tag says a weight-only format's multiplies were, if
-// anything.  A name is no proof -- the GPU accelerator's
-// `fully_connected_int8` multiplies in fp16 -- so a full-integer format asks
-// its answer instead (LitertPeak::proof).
-// XNNPACK names an operator by the types it packed, its input's first after
-// the layout: `Fully Connected (NC, QD8, F32, QC8W)` multiplies int8
-// activations it quantizes as it goes, where `(NC, F32, QC8W)` would unpack
-// int8 weights into float multiplies -- integer weights alone say nothing.
-// The GPU accelerator computes in float unless a kernel's own name, the part
-// before the first arrow, says int8 or int4: Mali's `convolution_int8(
-// conv_generic) -> dequantize_to_float16` quantizes its source as it goes
-// (what allow_src_quantized_fc_conv_ops is documented to allow), while
-// Metal's `convolution1x1(conv_wave_matrix) -> quantize_and_dequantize` is a
-// float kernel between quantize and dequantize passes, so a tail proves
-// nothing.  Elsewhere only such a pass says float: the interpreter's own
-// reference kernels are plain op names ("FULLY_CONNECTED").  Where no name
-// says, a weight-only row on a GPU asks its answer (LitertPeak::
-// answerArithmetic): the WebGPU accelerator profiles nothing.
-using LitertArithmetic = xpupeak::Multiply;
-
-inline LitertArithmetic litertKernelArithmetic(const std::string &kernel, LitertAccel accel)
-{
-  if (kernel.empty())
-    return LitertArithmetic::Unknown;
-  std::string l = kernel;
-  std::transform(l.begin(), l.end(), l.begin(), ::tolower);
-  const size_t arrow = l.find(" -> ");
-  const std::string head = arrow == std::string::npos ? l : l.substr(0, arrow);
-  // XNNPACK's "<operator> (<layout>, <input type>, ...)": QS8, QD8, QP8 and
-  // the rest are integer, F32, F16, BF16 and PF32 float.
-  const size_t open = head.find(" (");
-  const size_t comma = open == std::string::npos ? std::string::npos : head.find(", ", open);
-  if (comma != std::string::npos && comma > open + 2 && head.find_first_not_of("nchwd", open + 2) == comma)
-    return head.compare(comma + 2, 1, "q") == 0 ? LitertArithmetic::Integer : LitertArithmetic::Float;
-  for (const char *mark : {"int8", "int4", "int16", "quantized"})
-    if (head.find(mark) != std::string::npos)
-      return LitertArithmetic::Integer;
-  if (accel == LitertAccel::Gpu || l.find("quantize") != std::string::npos)
-    return LitertArithmetic::Float;
-  return LitertArithmetic::Unknown;
-}
-
 // Whether a plan's weights are integer, which a kernel may multiply as
-// integers or unpack to float: the formats whose kernel a row has to name.
+// integers or unpack to float: the formats whose kernel the block names.
 inline bool litertIntegerWeights(const LitertPlan &p)
 {
   using xpupeak_tflite::TfType;
@@ -253,31 +211,37 @@ inline bool litertIntegerWeights(const LitertPlan &p)
          p.weight == TfType::U4;
 }
 
-// The unit a rate row counts in.  A full-integer format
-// (LitertPlan::integerOps) counts ops; that they are integer ones is for its
-// answer to prove (LitertPeak::unprovenAnswer), never for its kernel's name.
-// A weight-only format's graph is float arithmetic over compressed weights,
-// counted in flops -- unless its kernel quantizes the activations and
-// multiplies int8, as XNNPACK's and a GPU's 8-bit kernels do, and then it
-// counts ops.  `a` is what the multiplies were, by the kernel's name
-// (litertKernelArithmetic) or, where it names none, by the answer
-// (LitertPeak::answerArithmetic).
-inline const char *litertRateUnit(const LitertPlan &p, LitertArithmetic a)
+// A float graph over integer weights, which a kernel may run as it is or
+// quantize the activations for: its answer says which
+// (LitertPeak::weightOnlyKernel), and with it whether a rate counts flops or
+// ops.  A name is no proof: the GPU accelerator's `fully_connected_int8`
+// multiplies in fp16.
+inline bool litertWeightOnly(const LitertPlan &p)
 {
-  if (p.integerOps)
-    return "ops";
-  return litertIntegerWeights(p) && a == LitertArithmetic::Integer ? "ops" : "flops";
+  return !p.integerOps && litertIntegerWeights(p);
 }
 
-// The clause a weight-only row's kernel gets (appended to "..., as
-// `kernel`") when it quantizes the activations as it goes and multiplies
-// integers, where the format's graph asks for float arithmetic
-// (litertRateUnit).
-inline std::string litertKernelNote(const LitertPlan &p, LitertArithmetic a)
+// Whether an accelerator holds a plan's float tensors at 16 bits: a
+// half-typed graph's, and on a GPU those of an fp32 graph under any policy but
+// the fp32 one.  Its default is the fp16 policy: on Metal and WebGPU the
+// weight-only graphs answer the same bytes under either (LiteRT 2.4.1).
+inline bool litertHeldInHalf(const LitertPlan &p, LitertAccel accel)
 {
-  if (!p.integerOps && litertIntegerWeights(p) && a == LitertArithmetic::Integer)
-    return ", which multiplies in int8";
-  return std::string();
+  return p.act == xpupeak_tflite::TfType::F16 || p.act == xpupeak_tflite::TfType::BF16 ||
+         (accel == LitertAccel::Gpu && p.gpuPrecision != kLiteRtDelegatePrecisionFp32);
+}
+
+// The type a weight-only plan's activations are in: fp16 where the GPU is
+// asked for its fp16 policy, as its dims say (litertFormatDims).
+inline xpupeak::DType litertActivationType(const LitertPlan &p)
+{
+  return p.gpuPrecision == kLiteRtDelegatePrecisionFp16 ? xpupeak::DType::Fp16 : xpupeak::DType::Fp32;
+}
+
+// And in a row's words, the transformer block's in all three ML backends.
+inline const char *litertActivationWords(const LitertPlan &p)
+{
+  return litertActivationType(p) == xpupeak::DType::Fp16 ? "16-bit" : "32-bit";
 }
 
 // The 16-bit float type a format's operands are in; false, and `t` as it

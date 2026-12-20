@@ -446,6 +446,10 @@ static void finishSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 // pattern no integer operator carries.
 static const Drive kNvfp4Drive = {ONNX_DT_FLOAT, ONNX_DT_FLOAT, 0, 0, /*keepQdqUnfused=*/true};
 
+// The weight-only formats' (onnxResidentWeightOnlyMatMulModel): fp16 at both
+// ends.
+static const Drive kWeightOnlyDrive = {ONNX_DT_FLOAT16, ONNX_DT_FLOAT16};
+
 GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                     const Variant &v, int64_t D, bool profile,
                     int actDtype, bool reduceInFloat, int wgtDtype,
@@ -533,9 +537,7 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     std::string().swap(wScales);
     std::vector<std::pair<std::string, std::string>>().swap(chain);
     seed = OnnxLiveSeed();
-    Drive d;
-    d.sDtype = d.outDtype = ONNX_DT_FLOAT16;
-    finishSetup(rt, ep, g, modelBytes, d, outDims, profile, verifyPlacement);
+    finishSetup(rt, ep, g, modelBytes, kWeightOnlyDrive, outDims, profile, verifyPlacement);
     return g;
   }
 
@@ -611,13 +613,19 @@ GemmSetup makeProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                        ops.cScale, actDtype, wgtDtype, shape, OnnxReduceView::Rows,
                                        /*chain=*/nullptr, /*chainWScale=*/0.0f, /*seed=*/nullptr,
                                        v.conv1x1, /*wholeProduct=*/true);
+  else if (isWeightOnly(v))
+    model = onnxResidentWeightOnlyMatMulModel(ops.M, ops.K, ops.N, v.dtype, v.blockSize, ops.a, ops.b,
+                                              ops.bScales, shape, OnnxReduceView::Rows, /*chain=*/nullptr,
+                                              /*seed=*/nullptr, /*wholeProduct=*/true);
   else
     model = onnxResidentMatMulModel(ops.M, ops.K, ops.N, v.dtype, ops.a, ops.b, shape, reduceInFloat,
                                     OnnxReduceView::Rows, /*chain=*/nullptr, /*seed=*/nullptr,
                                     /*wholeProduct=*/true);
   GemmSetup g;
   finishSetup(rt, ep, g, model,
-              v.nvfp4 ? kNvfp4Drive : driveFor(v, actDtype, reduceInFloat, wgtDtype, shape),
+              v.nvfp4           ? kNvfp4Drive
+              : isWeightOnly(v) ? kWeightOnlyDrive
+                                : driveFor(v, actDtype, reduceInFloat, wgtDtype, shape),
               onnxActivationDims(ops.M, ops.N, v.conv1x1), /*profile=*/true, /*verifyPlacement=*/true);
   return g;
 }

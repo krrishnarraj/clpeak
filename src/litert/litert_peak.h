@@ -8,6 +8,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
+#include <common/ml_block.h>
 #include <common/ml_build.h>
 #include <common/ml_ladder.h>
 #include <common/peak.h>
@@ -138,14 +139,6 @@ public:
   // format's are float already, and `form` comes back as it went in.
   LitertForm resolveIo(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                        LitertForm form);
-  // What a weight-only format's kernel multiplied in `form` where no kernel
-  // name says (litertKernelArithmetic): on a GPU with its 8-bit kernels
-  // allowed, the format's answer against the same form with them disallowed
-  // (xpupeak::weightOnlyMultiply, answer_check.h); Unknown in every other
-  // case.  An integer verdict puts its figures in `evidence`, the clause
-  // after "which multiplies in int8".
-  xpupeak::Multiply answerArithmetic(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
-                                     const LitertForm &form, std::string *evidence = nullptr);
 
   // What an answer shows of the arithmetic behind it (proof.cpp), each graph
   // built and run once, then memoised.  They ask the form's own operator,
@@ -158,10 +151,16 @@ public:
   // could not be run on the accelerator, and for a float format.
   const xpupeak::ArithProof &proof(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                    const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
-  // The type an fp16 or bf16 format's products are added up in, which its
-  // rows' `acc` and text are written from (litertNameTotal).
+  // The type an fp16, bf16 or weight-only format's products are added up in,
+  // which its rows' `acc` and text are written from (litertNameTotal,
+  // xpupeak::nameWeightOnly).
   const xpupeak::TotalProof &runningTotal(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                           const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
+  // What a weight-only format's kernel multiplied in, in `form`: proof()'s
+  // verdict, or where that is Unknown the size of the answer's error
+  // (include/common/ml_block.h).
+  xpupeak::MultiplyShown weightOnlyKernel(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                                          const LitertForm &form);
   // Why a rate in that form would not be the format's, the reason its row is
   // skipped with, as Unsupported: a full-integer format whose answer is not
   // proven integer arithmetic, or fp16 or bf16 on a host CPU that has no

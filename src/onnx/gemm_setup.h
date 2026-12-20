@@ -59,7 +59,7 @@ struct Variant
 // rate, which gemm's int8_qdq row already measures.  The transformer block
 // takes their verdict, and with it the fences the probe applies, and
 // numeric_error.cpp checks them for the block's rows, whose answer also says
-// which of the two the kernel did (block.cpp, xpupeak::weightOnlyMultiply).
+// which of the two the kernel did (OnnxPeak::weightOnlyKernel).
 extern const Variant kFpVariants[];
 extern const size_t  kFpVariantCount;
 extern const Variant kIntVariants[];
@@ -208,15 +208,16 @@ struct ProductOperands
 {
   int64_t M = 0, K = 0, N = 0;
   std::string a, b;
-  std::string aScales, bScales; // NVFP4: an E4M3 scale per block
+  // A scale per block: NVFP4's are E4M3, and a weight-only format's weights
+  // have fp16 ones.
+  std::string aScales, bScales;
   // QDQ: the graph's three scales.  NVFP4: aScale is the global one.
   float aScale = 1.0f, bScale = 1.0f, cScale = 1.0f;
 };
 
 // A variant's multiply as its rate row runs it -- the graph makeSetup() builds
 // for one layer in `shape`, with the same session options -- over a probe's
-// operands, the whole product handed back (proof.cpp).  Not for the
-// weight-only variants.
+// operands, the whole product handed back (proof.cpp).
 GemmSetup makeProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                            const Variant &v, const ProductOperands &ops,
                            int actDtype, bool reduceInFloat, int wgtDtype,

@@ -9,7 +9,8 @@
 // was matched, never what was multiplied.  The gemm probe's fusion check
 // (onnxOpsRanQuantizedMatMul) only turns away the graphs whose kernels say
 // they were not.  So a gemm row quantized on both sides is published only
-// where the answer proves its arithmetic, in the live shape it is timed in.
+// where the answer proves its arithmetic, in the live shape it is timed in,
+// and a transformer block's prompt only where its projections' does.
 //
 // The probe matmul sums products that cancel exactly, so it proves the kernel
 // adds exact products and not what one does past the ends of its range: the
@@ -20,6 +21,12 @@
 // An fp16 or bf16 row claims its operands and the type its products are added
 // up in, which is all an answer can show.  That the multiply itself ran wider
 // is the profile's to say, or the CPU's (onnxWidenedReason).
+//
+// A weight-only format claims neither: its row says what the kernel did.  The
+// check product cannot ask it -- MatMulNBits quantizes the activations block
+// by block, in scales of its own -- so the size of its answer's error says
+// whether it multiplied integers (weightOnlyKernel), and where it did not, the
+// same probe as fp16's says what its products are added up in.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -63,6 +70,7 @@ xpupeak::DType probeType(int dtype)
   case ONNX_DT_BFLOAT16: return xpupeak::DType::Bf16;
   case ONNX_DT_INT8: return xpupeak::DType::Int8;
   case ONNX_DT_UINT8: return xpupeak::DType::Uint8;
+  case ONNX_DT_INT4: return xpupeak::DType::Int4;
   case ONNX_DT_FLOAT8E4M3FN: return xpupeak::DType::Fp8E4m3;
   case ONNX_DT_FLOAT8E5M2: return xpupeak::DType::Fp8E5m2;
   case ONNX_DT_FLOAT4E2M1: return xpupeak::DType::Fp4E2m1;
@@ -168,6 +176,13 @@ std::string matMulKey(OnnxLiveShape shape, int64_t side)
          "x" + std::to_string(side);
 }
 
+// Names the activations' scheme where it is not the gemm probe's.
+std::string schemeWords(const OnnxProbeResult &pr, int actDtype)
+{
+  return actDtype == pr.actDtype ? std::string()
+                                 : std::string(" on ") + xpupeak::toString(probeType(actDtype)) + " activations";
+}
+
 xpupeak::ProductView viewOf(const ProofRun &r, int64_t rows, int64_t cols, bool conv)
 {
   return conv ? xpupeak::ProductView::colMajor(r.y.data(), probeType(r.dtype), rows, cols)
@@ -175,7 +190,7 @@ xpupeak::ProductView viewOf(const ProofRun &r, int64_t rows, int64_t cols, bool 
 }
 
 xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v,
-                                 const OnnxProbeResult &pr, OnnxLiveShape shape)
+                                 const OnnxProbeResult &pr, OnnxLiveShape shape, int actDtype)
 {
   xpupeak::ArithProof verdict;
   int64_t side = kMinSide;
@@ -189,7 +204,7 @@ xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (!p.invalid().empty())
       return xpupeak::unproven(xpupeak::Probe::Cancel, p.invalid());
     ProductOperands ops = v.nvfp4 ? operandsOf(p, spec.act, spec.weight, false)
-                                  : operandsOf(p, probeType(pr.actDtype), probeType(pr.wgtDtype), v.conv1x1);
+                                  : operandsOf(p, probeType(actDtype), probeType(pr.wgtDtype), v.conv1x1);
     ops.aScale = p.actScale();
     ops.bScale = p.weightScale();
     ops.cScale = p.outScale();
@@ -200,9 +215,9 @@ xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       ops.bScales.assign((size_t)(side * kDepth / v.blockSize),
                          (char)xpupeak::floatToFp8E4M3(xpupeak::kNvfp4BlockScaleB));
     }
-    const std::string key = matMulKey(shape, side);
+    const std::string key = matMulKey(shape, side) + schemeWords(pr, actDtype);
     const ProofRun r = runProof(rt, ep, v.label, key, [&] {
-      return makeProductSetup(rt, ep, v, ops, pr.actDtype, pr.reduceInFloat, pr.wgtDtype, shape);
+      return makeProductSetup(rt, ep, v, ops, actDtype, pr.reduceInFloat, pr.wgtDtype, shape);
     });
     verdict = r.y.empty() ? xpupeak::unproven(xpupeak::Probe::Cancel, r.why)
                           : p.judge(viewOf(r, side, side, v.conv1x1));
@@ -222,12 +237,20 @@ xpupeak::TotalProof measureTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   for (int size = 0; size < kOnnxOffDevicePatience; size++, side *= 2)
   {
     xpupeak::AbsorbSpec spec;
-    spec.act = spec.weight = probeType(v.dtype);
+    spec.weight = probeType(v.dtype);
+    spec.act = isWeightOnly(v) ? xpupeak::DType::Fp16 : spec.weight;
     spec.rows = spec.cols = side;
     spec.depth = kDepth;
     spec.total = kTotal;
     const xpupeak::AbsorbProbe p(spec);
-    const ProductOperands ops = operandsOf(p, spec.act, spec.weight, false);
+    ProductOperands ops = operandsOf(p, spec.act, spec.weight, false);
+    if (isWeightOnly(v))
+    {
+      // The probe's codes are its weights: every block at a scale of 1.
+      const uint16_t one = xpupeak::floatToHalf(1.0f);
+      for (int64_t i = 0; i < side * kDepth / v.blockSize; i++)
+        ops.bScales.append(reinterpret_cast<const char *>(&one), sizeof one);
+    }
     const std::string key = matMulKey(shape, side);
     const ProofRun r = runProof(rt, ep, v.label, key, [&] {
       return makeProductSetup(rt, ep, v, ops, pr.actDtype, pr.reduceInFloat, pr.wgtDtype, shape);
@@ -305,9 +328,13 @@ const char *const kSkipped = "what that answer shows left unestablished";
 } // namespace
 
 const xpupeak::ArithProof &OnnxPeak::proof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                                           const std::string &label, OnnxLiveShape shape)
+                                           const std::string &label, OnnxLiveShape shape, int actDtype)
 {
-  const std::string form = label + " " + onnxLiveShapeName(shape);
+  std::string form = label + " " + onnxLiveShapeName(shape);
+  const OnnxProbeCache &cache = onnxProbeGemmCache(rt, ep);
+  const auto probed = cache.find(label);
+  if (probed != cache.end() && probed->second.ok && actDtype)
+    form += schemeWords(probed->second, actDtype);
   const auto at = proofs_.try_emplace(onnxDeviceKey(ep) + '\x1f' + form);
   xpupeak::ArithProof &verdict = at.first->second;
   if (!at.second)
@@ -318,19 +345,28 @@ const xpupeak::ArithProof &OnnxPeak::proof(const OrtRuntime &rt, const onnx_ep_i
   if (const std::string why = notAsked(rt, ep, label); !why.empty())
     return verdict = xpupeak::unproven(xpupeak::Probe::Cancel, why);
   if (auto step = riskyStep("checking the arithmetic of " + form, kSkipped))
-    verdict = measureProof(rt, ep, *v, onnxProbeGemmCache(rt, ep).at(label), shape);
+    verdict = measureProof(rt, ep, *v, probed->second, shape, actDtype ? actDtype : probed->second.actDtype);
   else
     verdict = xpupeak::unproven(xpupeak::Probe::Cancel, endedThere(step));
   return verdict;
 }
 
 std::string OnnxPeak::unprovenAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const std::string &label,
-                                     OnnxLiveShape shape)
+                                     OnnxLiveShape shape, int actDtype)
 {
   const Variant *v = findVariant(label);
   if (!v || !claimsProof(*v))
     return std::string();
-  return xpupeak::unprovenReason(proof(rt, ep, label, shape), kWho, xpupeak::toString(formatOf(*v)));
+  return xpupeak::unprovenReason(proof(rt, ep, label, shape, actDtype), kWho, xpupeak::toString(formatOf(*v)));
+}
+
+xpupeak::MultiplyShown OnnxPeak::weightOnlyKernel(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                                  const std::string &label)
+{
+  const Variant *v = findVariant(label);
+  if (!v || !isWeightOnly(*v))
+    return {};
+  return xpupeak::multiplyByError(answerCheck(rt, ep, label), answerCheck(rt, ep, "fp16"));
 }
 
 const xpupeak::TotalProof &OnnxPeak::runningTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
@@ -341,8 +377,8 @@ const xpupeak::TotalProof &OnnxPeak::runningTotal(const OrtRuntime &rt, const on
   if (!at.second)
     return verdict;
   const Variant *v = findVariant(label);
-  if (!v || (v->dtype != ONNX_DT_FLOAT16 && v->dtype != ONNX_DT_BFLOAT16))
-    return verdict = xpupeak::unknownTotal(label + " is no 16-bit float matmul");
+  if (!v || (v->dtype != ONNX_DT_FLOAT16 && v->dtype != ONNX_DT_BFLOAT16 && !isWeightOnly(*v)))
+    return verdict = xpupeak::unknownTotal(label + " takes no 16-bit float activations");
   if (const std::string why = notAsked(rt, ep, label); !why.empty())
     return verdict = xpupeak::unknownTotal(why);
   if (auto step = riskyStep("checking the running total of " + label, kSkipped))
@@ -372,16 +408,26 @@ const xpupeak::TotalProof &OnnxPeak::convRunningTotal(const OrtRuntime &rt, cons
 
 void OnnxPeak::proveArithmetic(const OrtRuntime &rt, const onnx_ep_info_t &ep)
 {
-  const bool rates = isAllowed(Benchmark::Gemm), errors = isAllowed(Benchmark::NumericError);
+  const bool rates = isAllowed(Benchmark::Gemm), errors = isAllowed(Benchmark::NumericError),
+             block = isAllowed(Benchmark::TransformerBlock);
   auto stop = [&] { return xpupeak::cancelRequested() || deviceGone(ep); };
   const OnnxProbeCache &cache = onnxProbeGemmCache(rt, ep);
   auto ask = [&](const Variant &v) {
     const auto at = cache.find(v.label);
-    if (at == cache.end() || !at->second.ok || isWeightOnly(v))
+    if (at == cache.end() || !at->second.ok)
       return;
     const OnnxProbeResult &pr = at->second;
-    if (claimsProof(v))
+    if (isWeightOnly(v))
     {
+      // The block's and its accuracy row's: gemm has none.
+      if ((errors || block) && !stop())
+        (void)runningTotal(rt, ep, v.label);
+    }
+    else if (claimsProof(v))
+    {
+      // The transformer block's formats, in its projections' one shape.
+      if (block && !stop() && (v.label == std::string("int8_qdq") || v.label == std::string("fp8_e4m3")))
+        (void)proof(rt, ep, v.label, OnnxLiveShape::OperandScaled);
       // In the ladder's order, up to the shape it will time.
       if (rates)
         for (OnnxLiveShape shape : ladderShapes(v, pr.shapes))
@@ -390,10 +436,10 @@ void OnnxPeak::proveArithmetic(const OrtRuntime &rt, const onnx_ep_info_t &ep)
     }
     // An accuracy row names its total whether or not the rate row stands.
     else if (v.dtype != ONNX_DT_FLOAT && !stop() &&
-             (errors || (rates && onnxWidenedReason(ep, v.dtype, pr.ranWider).empty())))
+             (errors || ((rates || block) && onnxWidenedReason(ep, v.dtype, pr.ranWider).empty())))
       (void)runningTotal(rt, ep, v.label);
   };
-  if (rates || errors)
+  if (rates || errors || block)
   {
     for (size_t i = 0; i < kFpVariantCount; i++)
       ask(kFpVariants[i]);

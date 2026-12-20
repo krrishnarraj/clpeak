@@ -18,6 +18,7 @@
 #include <common/answer_check.h>
 #include <common/form_race.h>
 #include "coreml_peak.h"
+#include "coreml_model.h"
 #include "coreml_session.h"
 
 #include <chrono>
@@ -117,6 +118,13 @@ inline std::string coremlGlueNote(const CoremlSession &s)
 inline double coremlCreateUs(const CoremlSession &s)
 {
   return s.compileUs + s.loadUs + s.planUs;
+}
+
+// Narrow weights in a 16-bit float graph: a unit may widen them or quantize
+// the activations as it goes (CoreMLPeak::weightOnlyKernel).
+inline bool coremlWeightOnly(CoremlWeight w)
+{
+  return w == CoremlWeight::Int8Channel || w == CoremlWeight::Int4Block || w == CoremlWeight::Int4Lut;
 }
 
 // The two orders a model can store a weight in (coremlEmitWeight): W[K, N]

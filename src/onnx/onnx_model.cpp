@@ -584,7 +584,7 @@ std::string onnxResidentWeightOnlyMatMulModel(
     const std::string &aRaw, const std::string &wPacked,
     const std::string &wScalesRaw, OnnxLiveShape shape, OnnxReduceView view,
     const std::vector<std::pair<std::string, std::string>> *chain,
-    const OnnxLiveSeed *seed)
+    const OnnxLiveSeed *seed, bool wholeProduct)
 {
   OnnxGraph g;
   uint64_t bytes = aRaw.size() + wPacked.size() + wScalesRaw.size();
@@ -630,8 +630,16 @@ std::string onnxResidentWeightOnlyMatMulModel(
   // model groups on.  No zero point -- the quantization is symmetric.
   g.node("DequantizeLinear", {"B_q", "b_scale"}, {"B_f"},
          {OnnxAttr::num("axis", 0), OnnxAttr::num("block_size", blockSize)});
-  g.node("MatMul", {"A", "B_f"}, {"C"});
-  std::string product = "C";
+  // A live product that leaves whole is the graph's output as it stands.
+  std::string product = wholeProduct && live ? "Y" : "C";
+  g.node("MatMul", {"A", "B_f"}, {product});
+  if (wholeProduct)
+  {
+    if (!live)
+      g.node("Mul", {product, "S"}, {"Y"});
+    g.output("Y", ONNX_DT_FLOAT16, {M, N});
+    return g.build();
+  }
   if (chain)
     for (size_t l = 0; l < chain->size(); l++)
     {

@@ -51,7 +51,7 @@ differs; the reasons, and what was measured, sit in comments beside the code.
 | `onnx_model.{h,cpp}` | `OnnxGraph` -- emits ONNX protobuf directly; `reduceRows()` and `OnnxReduceView`; the model recipes (`onnxMatMulModel()`, `onnxQdqMatMulModel()`, `onnxWeightOnlyMatMulModel()`, the `onnxResident*Model()` family, `onnxBlockModel()`, `onnxTransferModel()`); `OnnxLiveShape` / `OnnxLiveSeed`; `onnxFloatScalar()` and float4 (fp16, bf16 and fp8 are `include/common/float_formats.h`); `onnxOpsetForDtype()` / `onnxMinOrtApiForOpset()`; `onnxQuantScaleFor()` |
 | `onnx_probe.{h,cpp}` | `onnxProbeGemmCache()` -- the 32³ probe: per variant, which quantization scheme fuses and which live shapes build; `onnxPrefersRank4Reduce()`, `onnxGemmReduceView()`; the streaming-width probe (`onnxStreamDtype()`, `onnxStreamBps()`, `onnxFp32Narrowed()`); the fold record (`onnxGemmFolded()`); `onnxEpViable()` |
 | `gemm_setup.{h,cpp}` | The variant table (`onnxgemm::Variant`), quantization schemes (`schemesFor()`), operand generator and resident-session builder shared by `gemm.cpp`, `onnx_probe.cpp` and `proof.cpp` (`makeSetup()`; over given operands, the product whole, `makeProductSetup()` / `makeConvProductSetup()`); `liveShapesFor()`, `ladderShapes()` |
-| `proof.cpp` | What a provider's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `OnnxPeak::proof()` (a quantized format's exact arithmetic, per gemm variant and live shape), `unprovenAnswer()` (why such a rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type 16-bit products are added up in), `proveArithmetic()` (all of them, as a device opens); `onnxWidenedReason()` (why a 16-bit float row is) |
+| `proof.cpp` | What a provider's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `OnnxPeak::proof()` (a quantized format's exact arithmetic, per gemm variant and live shape), `unprovenAnswer()` (why such a rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type the products of 16-bit activations are added up in), `weightOnlyKernel()` (whether a weight-only kernel multiplied integers), `proveArithmetic()` (all of them, as a device opens); `onnxWidenedReason()` (why a 16-bit float row is) |
 | `gemm.cpp` | `runGemm` (`--gemm`) -- `gemm`: the sixteen-layer chain over a doubling width ladder (NVFP4 alone a single multiply), then tall rungs where the square ladder fell off (`kTallCliffShare`), one row per arithmetic type.  fp32, fp16, bf16, fp8 e4m3/e5m2, fp4 e2m1 and nvfp4 in flops; int8 QDQ in `ops`, as MatMul layers and as 1x1 convolutions, the faster reported (`kIntVariants` says why).  The weight-only formats are probed and have no row (`gemm_setup.h`) |
 | `conv.cpp` | `runConv` (`--convolution`) -- one row per type, fp32 and fp16: the 3×3 at stride 2 races the 1×1 (`kShapes` says why stride 2, and why no bf16), swept over feature-map size |
 | `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) -- `read`: a GEMV against a resident weight on `ml_stream.h`'s plateau ladder, fp16 and fp32 × MatMul and 1x1 convolution raced (fp32 dropped where `onnxFp32Narrowed()` says it is held at half width) |
@@ -393,6 +393,17 @@ per device, format and live shape:
   (`runningTotal()`, in the live shape gemm times; `convRunningTotal()`, per
   convolution shape), accuracy rows included.  Its text claims the operands
   and the total (`xpupeak::totalClause()`), never the width of the multiply.
+- **The block's prompt follows the same rules**: `int8_qdq` and `fp8_e4m3`
+  only where their projections' graph is proven -- `OperandScaled`, in the
+  scheme its own probe fused, a proven one taken over another -- and fp16 and
+  bf16 not where `onnxWidenedReason()` gives one.  The token beside it makes
+  no claim of arithmetic: it counts the bytes its format stores, is worded
+  for that (`Variant::stored`), and stays.
+- **A weight-only prompt and its accuracy row say what the kernel did**
+  (`weightOnlyKernel()`, `xpupeak::nameWeightOnly()`).  No check product asks
+  it of MatMulNBits, which scales the activations block by block, so the size
+  of its answer's error against fp16's does.  One that multiplied floats takes
+  the `acc` of its own graph.
   A total that could not be read publishes the row and says so.
 - **A probe is the row's own graph over other operands**, the product
   returned whole (`wholeProduct` on the `onnxResident*Model()` recipes), so
@@ -466,7 +477,7 @@ lambda: plain MatMul, blocked weight-only dequantize, canonical QDQ.
 
 | scope | unit | point |
 |---|---|---|
-| `transformer-block.prefill` | flops (`ops` for `int8_qdq`, and for a weight-only row whose answer shows its kernel quantized the activations: the CPU provider's MatMulNBits) | a 512-token prompt |
+| `transformer-block.prefill` | flops over every matmul; `ops`, over the projections alone (`projectionFlops()`), for `int8_qdq`, and for a weight-only row whose answer shows its kernel quantized the activations: the CPU provider's MatMulNBits | a 512-token prompt |
 | `transformer-block.decode` | bps | one token at 2048 of context |
 
 A scope carries one unit.  The fusion probe and the GPU scout run at 64
@@ -518,7 +529,8 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   (`gemmDims()` in `numeric_error.cpp`), so a reader pairs the two on
   coordinates, not on the label.
 - **Dims say what the graph asks for, and `acc` what the answer shows**: the
-  fp16 and bf16 rows of gemm, convolution and numeric-error carry the type
+  fp16 and bf16 rows of gemm, convolution, the block's prompt and
+  numeric-error, and the weight-only rows of the last two, carry the type
   their running total was read at (*The arithmetic is proven*).  A row whose
   multiply was not its format's is skipped, never renamed.
 - **conv**: `dtype` and `form`, `conv3x3s2` or `conv1x1`, the shape that
@@ -530,14 +542,15 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
 - **The rest**: memory `{op: read, form}` (the form names the width and the
   operator, `fp16 matmul`), transfer `direction`, dispatch `{op: roundtrip,
   form: trivial_op | small_matmul}`.
-- **`revision` is 2** for `gemm` (the sixteen-layer chain),
-  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` (the
-  prompt through a seed), all since 3.0.1, for `transformer-block.decode`
-  and `kernel-launch-latency` since 4.0.0 (the CPU provider's caller on a
-  core of its own, which moved the 3.0.1 ones too), and for
-  `numeric-error` since 4.0.0 (fp16 and fp8 rounded to nearest even);
-  1 elsewhere.  The rule is the GPU backends': 2 where a release after the
-  test first shipped changed its method in a way that moved its numbers.
+- **`revision` is 2** for `gemm` (the sixteen-layer chain) and
+  `convolution` (the 3x3 at stride 2), both since 3.0.1, for
+  `transformer-block.decode` and `kernel-launch-latency` since 4.0.0 (the CPU
+  provider's caller on a core of its own, which moved the 3.0.1 ones too),
+  and for `numeric-error` since 4.0.0 (fp16 and fp8 rounded to nearest even);
+  3 for `transformer-block.prefill` since 4.0.0 (ops rows count the
+  projections alone; 2 was the prompt through a seed); 1 elsewhere.  The rule
+  is the GPU backends': one more where a release after the test first shipped
+  changed its method in a way that moved its numbers.
   The reason sits beside each line that sets it.
 
 ## When You Change This Directory

@@ -27,6 +27,12 @@
 // the prompt and the cache race separately, since a unit can take the wide
 // multiply and the one-row one in opposite layouts.
 //
+// A prompt's row is published for the arithmetic its projections' answer
+// shows (proof.cpp): int8_qdq only in a weight layout proven exact, fp16 and
+// the weight-only formats named for the type their products are added up in.
+// A token's row counts the bytes the format stores and speaks of nothing else,
+// so it stays whatever multiplied them.
+//
 // The block is where the Neural Engine's real answer on compressed weights
 // lives.  A single matmul with resident activations can be decompressed at
 // load time and run as fp16; a layer's activations are live, and whether
@@ -88,7 +94,8 @@ struct Variant
   const char *label;
   CoremlWeight w;     // the weights' encoding, the first spelling's
   const char *unit;   // nullptr: the scope's own unit
-  const char *note;
+  const char *note;   // the prompt's: the operands, as the graph gives them
+  const char *stored; // the token's: what it reads, and no arithmetic
   // A second encoding of the same stored width, raced against `w`; `w`
   // again where there is none.
   CoremlWeight altW;
@@ -105,18 +112,20 @@ struct Variant
 // would move int8's bytes and differ only by their dequantize kernel; an
 // 8-bit cache saves 7% of decode's bytes at 2048 of context.
 const Variant kVariants[] = {
-    {"fp16", CoremlWeight::Fp16, nullptr, "16-bit weights and arithmetic, the reference row.",
-     CoremlWeight::Fp16, /*raceAttention=*/true},
-    {"int4_weight", CoremlWeight::Int4Block, nullptr, "4-bit weights, widened to 16 bits for the multiply.",
+    {"fp16", CoremlWeight::Fp16, nullptr, "16-bit weights and activations, the reference row.",
+     "16-bit weights and cache, the reference row.", CoremlWeight::Fp16, /*raceAttention=*/true},
+    {"int4_weight", CoremlWeight::Int4Block, nullptr, "4-bit weights against 16-bit activations.", "4-bit weights.",
      CoremlWeight::Int4Lut, false},
     {"int8_weight", CoremlWeight::Int8Channel, nullptr,
-     "8-bit weights, one scale per output column, widened to 16 bits for the multiply.", CoremlWeight::Int8Channel,
-     false},
+     "8-bit weights, one scale per output column, against 16-bit activations.",
+     "8-bit weights, one scale per output column.", CoremlWeight::Int8Channel, false},
     {"int8_qdq", CoremlWeight::Int8Qdq, "ops",
-     "Full-integer int8 projections: 8-bit activations and weights; attention stays 16-bit.", CoremlWeight::Int8Qdq,
+     "8-bit activations and weights in the projections; attention stays in floating point.",
+     "8-bit weights, in a graph that quantizes the projections' activations too.", CoremlWeight::Int8Qdq, false},
+    {"fp32", CoremlWeight::Fp32, nullptr, "Full 32-bit precision.", "32-bit weights and cache.", CoremlWeight::Fp32,
      false},
-    {"fp32", CoremlWeight::Fp32, nullptr, "Full 32-bit precision.", CoremlWeight::Fp32, false},
-    {"bf16", CoremlWeight::Bf16, nullptr, "bfloat16 weights and arithmetic.", CoremlWeight::Bf16, false},
+    {"bf16", CoremlWeight::Bf16, nullptr, "bfloat16 weights and activations.", "bfloat16 weights and cache.",
+     CoremlWeight::Bf16, false},
 };
 
 // A variant's spellings on an OS that accepts model specification `spec`,
@@ -147,16 +156,20 @@ uint64_t kvBytes(CoremlWeight w, int64_t kv)
   return 2ull * (uint64_t)kHeads * (uint64_t)kv * (uint64_t)kHeadDim * coremlElemBytes(coremlActDtype(w), 1);
 }
 
+// Multiplies and adds of the seven projections, which are what a format
+// quantizes: an ops row counts these alone.
+double projectionFlops(int64_t seq)
+{
+  const double S = (double)seq, d = (double)kDModel, ffn = (double)kFfnHidden;
+  return 4.0 * 2.0 * S * d * d + 3.0 * 2.0 * S * d * ffn;
+}
+
+// And of every matmul in the block, the attention scores and context with
+// them, floating point in every format.
 double blockFlops(int64_t seq, int64_t ctx)
 {
-  const double S = (double)seq, C = (double)ctx;
-  const double d = (double)kDModel, ffn = (double)kFfnHidden;
-  const double H = (double)kHeads, Dh = (double)kHeadDim;
-  const double qkv = 3.0 * 2.0 * S * d * d;
-  const double attn = 2.0 * 2.0 * H * S * C * Dh;
-  const double proj = 2.0 * S * d * d;
-  const double ff = 2.0 * 2.0 * S * d * ffn + 2.0 * S * ffn * d;
-  return qkv + attn + proj + ff;
+  const double attn = 2.0 * 2.0 * (double)kHeads * (double)seq * (double)ctx * (double)kHeadDim;
+  return projectionFlops(seq) + attn;
 }
 
 struct Point
@@ -203,6 +216,10 @@ struct SpellingState
   // runs, and what the rows say of them.
   bool wrongLayout[2] = {false, false};
   std::string wrongNote;
+  // Why the prompt does not run this spelling, its answer proving int8 in
+  // neither layout (unprovenAnswer), and what its row says of one layout left
+  // out for that.  The token runs either.
+  std::string unproven, unprovenNote;
   // The unit refused this spelling at the prompt, not for its size: the
   // token, which needs the same operations, does not ask again.
   bool refused = false;
@@ -429,7 +446,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     for (size_t i = 0; i < n; i++)
     {
       SpellingState &ss = vr.spellings[i];
-      if (!ss.usable || (decode && ss.refused) || xpupeak::cancelRequested())
+      if (!ss.usable || (decode ? ss.refused : !ss.unproven.empty()) || xpupeak::cancelRequested())
         continue;
       CoremlLayoutRace scratch = ss.prefillRace;
       CoremlLayoutRace &race = scout ? scratch : decode ? decodeRace(ss) : ss.prefillRace;
@@ -556,6 +573,20 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
               ss.prefillRace.drop(t);
               ss.wrongNote = std::string("; ") + coremlLayoutName(t) + " answered wrong";
             }
+        // And the prompt runs only the layouts whose answer is the format's
+        // arithmetic, where it claims one.
+        std::string why[2];
+        for (int t = 0; ss.usable && t < 2; t++)
+          if (!ss.wrongLayout[t])
+            why[t] = unprovenAnswer(dev, sp.w, t);
+        for (int t = 0; t < 2; t++)
+          if (!why[t].empty())
+          {
+            ss.prefillRace.drop(t);
+            ss.unprovenNote = std::string("; ") + coremlLayoutName(t) + " was not proven int8";
+            if (!ss.prefillRace.runs(!t))
+              ss.unproven = why[0].empty() ? why[1] : why[0];
+          }
       }
       vr.spellings.push_back(ss);
     }
@@ -582,6 +613,22 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     }
     vr.usable = true;
     return true;
+  };
+
+  // Why no spelling of the variant may stand for its format's prompt, or
+  // empty while one may.
+  auto promptUnproven = [](const VariantResult &vr) -> std::string
+  {
+    std::string why;
+    for (const SpellingState &ss : vr.spellings)
+      if (ss.usable)
+      {
+        if (ss.unproven.empty())
+          return std::string();
+        if (why.empty())
+          why = ss.unproven;
+      }
+    return why;
   };
 
   double refPrefillRate = 0.0, refDecodeRate = 0.0;
@@ -653,6 +700,13 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       return;
     vr.prefillDone = true;
     Point &pt = vr.prefill;
+    if (const std::string why = promptUnproven(vr); !why.empty())
+    {
+      // Only the prompt's row is withheld: the token still runs.
+      pt.status = ResultStatus::Unsupported;
+      pt.error = why;
+      return;
+    }
     const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
     Point refused;
     const double rate = promptRate(v, vr, refused);
@@ -765,9 +819,9 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
 
   // An fp32 row the unit multiplied in something narrower says so, by the
   // answer in the layout that ran (xpupeak::markFp32Reduced).
-  auto markReduced = [&](logger::EmitOptions &o, const Variant &v, const Point &pt) {
+  auto markReduced = [&](logger::EmitOptions &o, const Variant &v, const Point &pt, const std::string &note) {
     if (v.w == CoremlWeight::Fp32)
-      xpupeak::markFp32Reduced(o.dims, o.description, v.note,
+      xpupeak::markFp32Reduced(o.dims, o.description, note,
                                answerCheck(dev, CoremlWeight::Fp32).layout[pt.transposed ? 1 : 0],
                                "this compute unit's");
   };
@@ -791,35 +845,34 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       return; // cancelled before it was reached
     if (pt->us > 0.0)
     {
-      o.description = prompt + formNote(vr, *pt) + pt->glue + ".";
-      // A weight-only format counts flops while the unit widens the weights
-      // for a 16-bit multiply, and ops if its kernel quantizes the
-      // activations instead.  Core ML names no kernel, so the format's answer
-      // in the layout the point ran against fp16's in it decides
-      // (xpupeak::weightOnlyMultiply, answer_check.h) -- the rule the LiteRT
-      // and ONNX blocks follow.  No Apple unit has done so yet: every weight
-      // format's error is fp16's on the Neural Engine, the GPU and the CPU.
       const SpellingState *ss = spellingOf(vr, *pt);
       const CoremlWeight w = ss ? ss->sp.w : v.w;
-      if (w == CoremlWeight::Int8Channel || w == CoremlWeight::Int4Block || w == CoremlWeight::Int4Lut)
+      o.description = prompt + formNote(vr, *pt) + (ss ? ss->unprovenNote : std::string()) + pt->glue + ".";
+      // What the projections' answer shows of the kernel, in the layout the
+      // point ran.
+      bool integer = v.unit != nullptr;
+      if (w == CoremlWeight::Int8Qdq)
+        o.description += "  " + xpupeak::provenKernel("int8");
+      else if (w == CoremlWeight::Fp16)
       {
-        const int t = pt->transposed ? 1 : 0;
-        const xpupeak::AnswerCheck &a = answerCheck(dev, w).layout[t];
-        const xpupeak::AnswerCheck &f = answerCheck(dev, CoremlWeight::Fp16).layout[t];
-        if (xpupeak::weightOnlyMultiply(a, f) == xpupeak::Multiply::Integer)
-        {
-          std::string note = v.note;
-          const std::string widened = ", widened to 16 bits for the multiply";
-          if (const size_t at = note.find(widened); at != std::string::npos)
-            note.erase(at, widened.size());
-          o.unit = "ops";
-          o.description = note + "  A " + std::to_string(kPrefillSeq) + "-token prompt" + formNote(vr, *pt) +
-                          pt->glue + ", which multiplies in int8" +
-                          xpupeak::integerMultiplyEvidence(a, f, "for fp16") + ".";
-        }
+        const xpupeak::TotalProof &sum = runningTotal(dev, pt->transposed);
+        o.dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(sum, xpupeak::DType::Fp16)});
+        o.description += "  " + xpupeak::floatKernel(sum, "fp16");
       }
-      markReduced(o, v, *pt);
-      test.emit(pointId(o.dims), (float)(blockFlops(kPrefillSeq, kPrefillSeq) * 1.0e6 / pt->us), o);
+      else if (coremlWeightOnly(w))
+      {
+        const xpupeak::MultiplyShown shown = weightOnlyKernel(dev, w, pt->transposed);
+        integer = shown.integer();
+        o.description += "  " + xpupeak::nameWeightOnly(shown, o.dims, xpupeak::DType::Fp16, "The projections'",
+                                                        [&]() -> const xpupeak::TotalProof & {
+                                                          return runningTotal(dev, w, pt->transposed);
+                                                        });
+      }
+      if (integer)
+        o.unit = "ops";
+      markReduced(o, v, *pt, v.note);
+      const double count = integer ? projectionFlops(kPrefillSeq) : blockFlops(kPrefillSeq, kPrefillSeq);
+      test.emit(pointId(o.dims), (float)(count * 1.0e6 / pt->us), o);
     }
     else
       test.skip(metric, pt->status, pt->error, o);
@@ -827,33 +880,38 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
 
   // Revision 2 (3.0.1) for the prompt test: a prompt longer than the seed
   // enters through a 64-wide seed widened by one uncounted multiply, where
-  // 3.0.0 scaled the whole input.  Decode's one row never had a seed.  A
-  // pass is fixed work, so the description states it: a duration is the
+  // 3.0.0 scaled the whole input.  Decode's one row never had a seed.
+  // Revision 3 (4.0.0): an ops row counts its integer projections alone, 4%
+  // under the whole layer, whose attention is floating point.
+  // A pass is fixed work, so the description states it: a duration is the
   // count over the rate.
-  char passOps[32];
+  char passOps[32], projectionOps[32];
   std::snprintf(passOps, sizeof passOps, "%.1f", blockFlops(kPrefillSeq, kPrefillSeq) / 1.0e9);
+  std::snprintf(projectionOps, sizeof projectionOps, "%.1f", projectionFlops(kPrefillSeq) / 1.0e9);
   logger::TestSpec prefillSpec = {"flops",
       std::string("Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
                   "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
                   "sets time to the first token.  One pass over a ") +
           std::to_string(kPrefillSeq) + "-token prompt is " + passOps +
-          " billion operations, every matmul's multiplies and adds.  " +
+          " billion operations, every matmul's multiplies and adds; a row in OPS counts the " + projectionOps +
+          " billion of its integer projections, as attention stays in floating point.  " +
           (spec >= 9 ? "Attention is Core ML's fused op, raced in fp16 against attention spelled out"
                      : "Attention is explicit matmul, softmax and matmul") +
           ", and the compute plan confirms the block ran on this unit.",
       TestShape::Heterogeneous, "data type"};
-  prefillSpec.revision = 2;
+  prefillSpec.revision = 3;
   prefillSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec prefillOpsSpec = {"ops",
       prefillSpec.description, TestShape::Heterogeneous, "data type"};
-  prefillOpsSpec.revision = 2;
+  prefillOpsSpec.revision = 3;
   prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
   // Revision 2 (3.0.1): every point races the two weight layouts
   // (CoremlLayoutRace), where 3.0.0 stored one per unit -- the M1 Pro GPU's
   // blockwise int4 decode went from 18.7 GB/s to 48.6.
   logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 context, counting "
-      "the bytes each format actually moves.  A narrow-weight row far below fp16 means this "
+      "the bytes each format's weights and cache are stored in.  A row is named for that storage "
+      "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
       "compute unit unpacks the weights to full width first.",
       TestShape::Heterogeneous, "data type"};
   decodeSpec.revision = 2;
@@ -921,7 +979,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
           narrowed = xpupeak::fp32HeldNarrowEvidence(width, "this compute unit");
         }
       }
-      const std::string token = std::string(v.note) + "  One token at 2048 context: " +
+      const std::string token = std::string(v.stored) + "  One token at 2048 context: " +
                                 std::to_string((unsigned long long)(wBytes >> 20)) + " MB of weights, " +
                                 std::to_string((unsigned long long)(kvB >> 20)) + " MB of cache";
       logger::EmitOptions o;
@@ -938,7 +996,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       if (pt->us > 0.0)
       {
         o.description = token + formNote(vr, *pt) + pt->glue + narrowed + ".";
-        markReduced(o, v, *pt);
+        markReduced(o, v, *pt, std::string());
         test.emit(pointId(o.dims), (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
       }
       else

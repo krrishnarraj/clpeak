@@ -8,6 +8,7 @@
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
+#include <common/ml_block.h>
 #include <common/ml_build.h>
 #include <common/ml_ladder.h>
 #include <common/peak.h>
@@ -114,16 +115,24 @@ public:
   // weights stored `transposed`, and an fp16 convolution's as the rows run
   // it: what an fp16 row's `acc` and description are written from
   // (xpupeak::totalAcc, totalClause).  Memoised too.
+  // With `w` a weight-only format's, whose graph a unit may run through
+  // another kernel than fp16's: the CPU does blocked int4 stored [in, out].
   const xpupeak::TotalProof &runningTotal(const coreml_device_info_t &dev, bool transposed);
+  const xpupeak::TotalProof &runningTotal(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
   const xpupeak::TotalProof &convRunningTotal(const coreml_device_info_t &dev, int64_t kernel, int64_t stride);
+  // What a weight-only format's kernel multiplied in, its weights stored
+  // `transposed`: proof()'s verdict, or where that is Unknown the size of the
+  // answer's error (include/common/ml_block.h).
+  xpupeak::MultiplyShown weightOnlyKernel(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
 
 private:
   // (compute unit, GPU index, weight format, conv1x1)
   std::map<std::tuple<int, int, int, bool>, AnswerCheck> answerChecks_;
   // (compute unit, GPU index, weight format, transposed)
   std::map<std::tuple<int, int, int, bool>, xpupeak::ArithProof> proofs_;
-  // (compute unit, GPU index, kernel, stride); for the matmul 0 and transposed
-  std::map<std::tuple<int, int, int64_t, int64_t>, xpupeak::TotalProof> totals_;
+  // (compute unit, GPU index, weight format, kernel, stride); for the matmul
+  // 0 and transposed
+  std::map<std::tuple<int, int, int, int64_t, int64_t>, xpupeak::TotalProof> totals_;
 };
 
 // The compute devices Core ML reports on this machine, accelerators first.
