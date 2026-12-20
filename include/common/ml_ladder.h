@@ -41,10 +41,22 @@ namespace xpupeak
 // the provider, the more of the ladder lands in this regime, so an RTX 5060
 // under TensorRT spends more of its run here than a phone does.
 //
-// 500 leaves the search's own tolerance (3%) far above the sampling noise at
-// every rung measured, and it binds only where a rung is already fast enough
-// for the count to be meaningless.  Slow rungs never reach it and are
-// governed by the time budget exactly as before.
+// It binds only where a run takes under a 500th of the budget; slow rungs
+// never reach it and are governed by the budget.  At the capped sizes that
+// win a convolution row on an M1 Pro -- on its Neural Engine, GPU and CPU, at
+// 1.3 to 2.7 ms a run -- 500 runs read within 1.2% of about two seconds.
+//
+// Where a short rung does not repeat, the cap is not why.  LiteRT's CPU
+// accelerator leaves its threads where the system puts them, and on a
+// Threadripper PRO 3955WX the rate of a map that fits the caches follows how
+// many of the sixteen cores they land on.  In 39 sessions the fp32 3x3 over a
+// 32x32 map read 0.68-1.15 TFLOPS for 500 runs and 0.72-1.21 for two seconds,
+// where the 512x512 map reads 1.10-1.15, and one run in three published the
+// small map.  Its high readings are no noise to filter out: with each thread
+// held to a CPU of its own the same program's row reads 1.54-1.61, at the
+// 128x128 map.  Nor can a size be timed again once the ladder has passed it:
+// after a 512x512 map LiteRT's WebGPU accelerator ran the 256x256 one on an
+// RTX 5060 at an eighth of its rate.
 //
 // The dispatch-latency tests are the deliberate exception: there the
 // per-submission overhead *is* the measurement, one submission is
