@@ -216,11 +216,11 @@ constexpr double kActivationRoundingPpm = 1000.0;
 // 4539 against 4690, Core ML's CPU int4 3218 against 3320).
 constexpr double kWiderTotalPpm = 1750.0;
 
-// What a weight-only format's kernel multiplied in, by its answer: `answer`
-// is the format's, `widened` the same product in the 16-bit arithmetic a
-// kernel that widens the weights computes in -- the 16-bit format's answer,
-// or the format's own in a form known to be float.  Unknown when either
-// could not be measured or is wrong.
+// What a weight-only format's kernel multiplied in, by the size of its
+// answer's error: `answer` is the format's, `widened` the 16-bit format's, the
+// arithmetic a kernel that widens the weights computes in.  Unknown when
+// either could not be measured or is wrong.  For a kernel no check product
+// settles (multiplyByError, ml_block.h).
 inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck &widened)
 {
   if (answer.ppm < 0.0 || widened.ppm < 0.0 || answer.wrong() || widened.wrong())
