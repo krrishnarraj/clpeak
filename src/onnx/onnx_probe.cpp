@@ -387,6 +387,12 @@ const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt, const onnx_ep_inf
   return res.first->second;
 }
 
+const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+{
+  static const OnnxProbeStep unguarded;
+  return onnxProbeGemmCache(rt, ep, unguarded);
+}
+
 // ---------------------------------------------------------------------------
 // Streaming width
 // ---------------------------------------------------------------------------

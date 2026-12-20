@@ -72,12 +72,13 @@ using OnnxProbeStep = std::function<Peak::RiskyStep(const char *label)>;
 // plugin, the library it was registered from, since a plugin can serve the
 // device a built-in provider of the same name does -- for the lifetime of
 // the process; subsequent calls for the same provider return the same map
-// without rebuilding.  `step`, when given, guards each variant's builds;
-// only the call that builds the cache -- runAll()'s, as each device opens --
-// passes one.
+// without rebuilding.  `step` guards each variant's builds; only the call
+// that builds the cache -- runAll()'s, as each device opens -- passes one.
 const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
                                          const onnx_ep_info_t &ep,
-                                         const OnnxProbeStep &step = {});
+                                         const OnnxProbeStep &step);
+const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
+                                         const onnx_ep_info_t &ep);
 
 // Build fresh cache (no memoization) - used by the global probe once
 // per EP before all tests.  Exposed for testing.
