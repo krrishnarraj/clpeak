@@ -13,7 +13,9 @@
 // (src/onnx/conv.cpp, whose kShapes says why the 3x3's stride is 2: at 1,
 // the GPU accelerator runs it as `convolution_winograd_3x3`, about a quarter
 // of the multiplies counted), so the rows divide row for row; the int8 row
-// is this backend's own, because TFLite is where int8 convolution ships.
+// is this backend's own, because TFLite is where int8 convolution ships, and
+// is there only for a shape whose answer is exact int8 arithmetic
+// (proof.cpp).
 
 #include <common/form_race.h>
 #include "litert_peak.h"
@@ -24,7 +26,6 @@
 #include <common/reading_id.h>
 
 #include <algorithm>
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -74,12 +75,13 @@ struct Shape
   const char *note;
 };
 
-// A row's first sentence is its format's, the second which form won and
-// where it peaked.
+// A row's first sentence is its format's -- once it is known, with what the
+// winner's answer shows was multiplied (proof.cpp) -- the second which form
+// won and where it peaked.
 const Format kFormats[] = {
     {LitertFormat::Fp32, "Full 32-bit precision."},
-    {LitertFormat::Fp16, "16-bit weights and arithmetic."},
-    {LitertFormat::Int8Qdq, "Full-integer int8 with per-channel weights."},
+    {LitertFormat::Fp16, "fp16 operands."},
+    {LitertFormat::Int8Qdq, "int8 activations and per-channel int8 weights."},
 };
 
 const Shape kShapes[2] = {
@@ -128,7 +130,8 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
       "2-D convolution rate on this accelerator at 256 channels: a stride-2 3x3 "
       "raced against a 1x1 over feature-map size, the faster reported at its "
       "best.  Set against the matmul rows, it shows how well this accelerator "
-      "handles convolution.",
+      "handles convolution.  A format whose answer is not the arithmetic it is "
+      "named for reports unsupported.",
       TestShape::Heterogeneous, "format"};
   // Revision 2 (3.0.1): the dense 3x3 at stride 2, where 3.0.0 ran it at
   // stride 1 and the GPU read 12.8 TFLOPS of Winograd on a 5.3 TFLOPS M1 Pro
@@ -176,14 +179,6 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
       }
     }
     const size_t ng = gpuForms.size();
-    size_t wrongCount = 0;
-    for (const std::string &w : wrong)
-      wrongCount += !w.empty();
-    if (wrongCount == ng)
-    {
-      test.skip(row, ResultStatus::Error, wrong[0], o);
-      continue;
-    }
 
     // The race is over every shape through every GPU choice: form f is shape
     // f / ng through choice f % ng, the shapes' order outermost, so within a
@@ -194,13 +189,44 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
     // (FormRace::dropTrailing).
     const size_t nf = kShapeCount * ng;
     xpupeak::MultiFormRace race(nf);
-    for (size_t f = 0; f < nf; f++)
-      if (!wrong[f % ng].empty())
-        race.drop(f);
     std::vector<ConvLane> lanes(nf);
     auto shapeOf = [&](size_t f) -> const Shape & { return kShapes[f / ng]; };
     auto gpuWords = [&](size_t f) { return ng > 1 ? litertGpuFormWords(plan, gpuForms[f % ng]) : std::string(); };
     auto what = [&](size_t f) { return " " + std::string(shapeOf(f).form) + gpuWords(f); };
+    // A form's graph as the checks and the probes spell it: the 1x1 as the
+    // matmul's, which it is.
+    auto checked = [&](size_t f) {
+      LitertForm form = gpuForms[f % ng];
+      form.conv1x1 = shapeOf(f).kernel == 1;
+      return form;
+    };
+    // What the row is named for is asked of each shape itself (unprovenAnswer,
+    // proof.cpp), since one kernel may be integer and the other not: an RTX
+    // 5060 runs the 1x1 through LiteRT's 8-bit kernels exactly, and the 3x3 in
+    // float.  A shape that is not the format's arithmetic leaves the race.
+    std::vector<std::string> unproven(nf);
+    size_t out = 0, told = nf;   // `told`: the first form that answers right
+    for (size_t f = 0; f < nf; f++)
+    {
+      if (wrong[f % ng].empty())
+      {
+        unproven[f] = unprovenAnswer(rt, dev, fmt.f, checked(f), shapeOf(f).kernel, shapeOf(f).stride);
+        told = std::min(told, f);
+      }
+      const std::string &why = wrong[f % ng].empty() ? unproven[f] : wrong[f % ng];
+      if (why.empty())
+        continue;
+      XPUPEAK_VLOG("convolution[%s/%s]:%s: %s\n", dev.displayName.c_str(), row.c_str(), what(f).c_str(),
+                   why.c_str());
+      race.drop(f);
+      out++;
+    }
+    if (out == nf)
+    {
+      test.skip(row, told == nf ? ResultStatus::Error : ResultStatus::Unsupported,
+                told == nf ? wrong[0] : unproven[told], o);
+      continue;
+    }
     bool rowWrong = false;   // a non-finite read-back, which withholds the row
 
     for (int64_t sp = kMinSpatial; sp <= kMaxSpatial && !race.done() && !rowWrong; sp *= 2)
@@ -459,15 +485,19 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
     const ConvLane &win = lanes[w];
     if (win.best > 0.0)
     {
-      // In the unit litertRateUnit gives the format and the kernel that ran
-      // it; the row names its winning shape in `form`, and a GPU's choices
-      // in its words (gpuWords).
+      // The row names its winning shape in `form`, a GPU's choices in its
+      // words (gpuWords), and the arithmetic that shape's answer shows.
       o.dims.set({xpupeak::Dim::Form, shapeOf(w).form});
-      o.unit = std::strcmp(litertRateUnit(plan, win.kernel, dev.accel), "ops") == 0 ? "ops" : "";
+      o.description =
+          plan.integerOps
+              ? "int8 activations and per-channel int8 weights; the answer is exact int8 arithmetic."
+              : litertNameTotal(fmt.f,
+                                runningTotal(rt, dev, fmt.f, checked(w), shapeOf(w).kernel, shapeOf(w).stride),
+                                o.dims, fmt.note);
       o.description += "  Fastest as " + std::string(shapeOf(w).note) + ", at a " + std::to_string(win.bestSp) +
                        "x" + std::to_string(win.bestSp) + " feature map" + gpuWords(w);
       if (!win.kernel.empty())
-        o.description += ", as `" + win.kernel + "`" + litertKernelNote(plan, win.kernel, dev.accel);
+        o.description += ", as `" + win.kernel + "`";
       if (gpuForms[w % ng].floatIo)
         o.description += ", with float inputs and outputs";
       o.description += ".";

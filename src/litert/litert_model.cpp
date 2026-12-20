@@ -37,6 +37,7 @@ Dims litertFormatDims(LitertFormat f, const LitertPlan &p)
   using xpupeak::Dim;
   using xpupeak::DType;
   namespace dim = xpupeak::dim;
+  const DType act = p.gpuPrecision == kLiteRtDelegatePrecisionFp16 ? DType::Fp16 : DType::Fp32;
   Dims d;
   switch (f)
   {
@@ -50,21 +51,22 @@ Dims litertFormatDims(LitertFormat f, const LitertPlan &p)
   case LitertFormat::Int16x8:
     d = {{Dim::Dtype, DType::Int16}, {Dim::Weights, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}};
     break;
-  // Dynamic-range quantization: the graph's activations are fp32, which a
-  // kernel may quantize as it goes (XNNPACK's QD8) -- the rate's unit and
-  // the kernel's name say when it did.
+  // Dynamic-range quantization: the graph's activations are fp32, or fp16
+  // where the GPU is asked for its fp16 policy, and a kernel may quantize
+  // them as it goes (XNNPACK's QD8) -- the rate's unit says when it did.
   case LitertFormat::Int8Weight:
-    d = {{Dim::Dtype, DType::Fp32}, {Dim::Weights, DType::Int8}, {Dim::Quant, dim::Quant::Channel}};
+    d = {{Dim::Dtype, act}, {Dim::Weights, DType::Int8}, {Dim::Quant, dim::Quant::Channel}};
     break;
   case LitertFormat::Int4Weight:
-    d = {{Dim::Dtype, DType::Fp32}, {Dim::Weights, DType::Int4}, {Dim::Quant, dim::Quant::Block}};
+    d = {{Dim::Dtype, act}, {Dim::Weights, DType::Int4}, {Dim::Quant, dim::Quant::Block}};
     break;
   }
-  // The GPU's fp16 policy keeps the running sums in fp16 too: on an M1 Pro
-  // and a Pixel 7a its fp16 row reads 4690 ppm where fp16_acc32's reads 388.
-  if (p.gpuPrecision == kLiteRtDelegatePrecisionFp16)
+  // What the fp16 rows' policy asks of the running total; the answer says
+  // what it got (litertNameTotal), and this is the row's word only where that
+  // could not be read.
+  if (f == LitertFormat::Fp16 && p.gpuPrecision == kLiteRtDelegatePrecisionFp16)
     d.set({Dim::Acc, DType::Fp16});
-  else if (p.gpuPrecision == kLiteRtDelegatePrecisionFp16WithFp32Accum)
+  else if (f == LitertFormat::Fp16Acc32)
     d.set({Dim::Acc, DType::Fp32});
   return d;
 }
@@ -170,6 +172,10 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     p.dynamicQuant = true;
     p.gpuInt8KernelChoice = accel == LitertAccel::Gpu;
     p.gpuShareConstants = true;
+    // Asked for rather than left to the accelerator's default, so that the
+    // row can name it.
+    if (accel == LitertAccel::Gpu)
+      p.gpuPrecision = kLiteRtDelegatePrecisionFp16;
     break;
   case LitertFormat::Int4Weight:
     // Blockwise int4 is the one format the GPU accelerator gets memory-
@@ -194,6 +200,8 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     p.weight = TfType::I4;
     p.weightBlock = 32;
     p.dynamicQuant = true;
+    if (accel == LitertAccel::Gpu)
+      p.gpuPrecision = kLiteRtDelegatePrecisionFp16;   // as int8_weight's
     break;
   }
   return p;
@@ -275,6 +283,14 @@ LitertPlan litertFormPlan(const LitertPlan &p, const LitertForm &form)
   LitertPlan fp = p;
   fp.floatIo = form.floatIo;
   return fp;
+}
+
+LitertForm litertDistinctForm(const LitertPlan &p, LitertForm form)
+{
+  form.gpuInt8Kernels = form.gpuInt8Kernels && p.gpuInt8KernelChoice;
+  form.floatIo = form.floatIo && litertIoType(litertFormPlan(p, form)) != p.act;
+  form.gpuIrModel = form.gpuIrModel && p.gpuPipelineChoice;
+  return form;
 }
 
 size_t litertElemBytes(TfType t, int64_t count)
@@ -568,7 +584,10 @@ struct Recipe
   int floatWeight(const LitertPlan &p, const std::vector<int32_t> &shape, const std::string &name,
                   int64_t rows, int64_t cols, uint32_t seed, float magnitude)
   {
-    const int buf = constant(rows, cols, p.weight, seed, magnitude);
+    return storedFloatWeight(p, shape, name, constant(rows, cols, p.weight, seed, magnitude));
+  }
+  int storedFloatWeight(const LitertPlan &p, const std::vector<int32_t> &shape, const std::string &name, int buf)
+  {
     if (p.weight == TfType::F16 && p.act == TfType::F32)
       return dequantized(shape, name, buf, TfQuant());
     return m.addTensor(0, shape, p.weight, name, buf);
@@ -587,45 +606,54 @@ TfQuant actQuant(const LitertPlan &p, float scale)
   return q;
 }
 
-// W [N, K] in the plan's weight format -- or, for a 1x1 CONV_2D, the same
-// values as a [N, 1, 1, K] filter; returns the tensor index and, when asked,
-// the fill so a reference can recover the stored values.
+// W, its first dimension N, over a buffer that holds it in the plan's weight
+// format; `scale` is the one scale all its integer codes are stored at.
+int storedWeight(Recipe &r, const LitertPlan &p, const std::vector<int32_t> &shape, int64_t N, int64_t K, int buf,
+                 float scale)
+{
+  const TfType wt = p.weight;
+  if (wt == TfType::F32 || wt == TfType::F16 || wt == TfType::BF16)
+    return r.storedFloatWeight(p, shape, "W", buf);
+  TfQuant q;
+  if (p.weightBlock > 0)
+  {
+    // Blockwise: one fp16 scale per block of `weightBlock` along K, in a
+    // tensor of its own that the weight's quantization names by index.
+    const int64_t nb = K / p.weightBlock;
+    const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), xpupeak::floatToHalf(scale)));
+    const int st = r.m.addTensor(0, {(int32_t)N, (int32_t)nb}, TfType::F16, "W_scales", sbuf);
+    q.blockSize = p.weightBlock;
+    q.scalesTensor = st;
+    q.quantizedDim = 0;
+  }
+  else
+  {
+    q.scale.assign((size_t)N, scale);
+    q.zeroPoint.assign((size_t)N, 0);
+    q.quantizedDim = 0;
+  }
+  return r.m.addTensor(0, shape, wt, "W", buf, q);
+}
+
+// The shape of W [N, K] -- or, for a 1x1 CONV_2D, of the same values as a
+// [N, 1, 1, K] filter.
+std::vector<int32_t> weightShape(int64_t N, int64_t K, bool filter)
+{
+  return filter ? std::vector<int32_t>{(int32_t)N, 1, 1, (int32_t)K}
+                : std::vector<int32_t>{(int32_t)N, (int32_t)K};
+}
+
+// W [N, K] in the plan's weight format, or the filter of the same values;
+// returns the tensor index and, when asked, the fill so a reference can
+// recover the stored values.
 int addWeight(Recipe &r, const LitertPlan &p, int64_t N, int64_t K, uint32_t seed, const Fill **fill,
               bool filter = false)
 {
-  const TfType wt = p.weight;
-  const std::vector<int32_t> shape = filter ? std::vector<int32_t>{(int32_t)N, 1, 1, (int32_t)K}
-                                            : std::vector<int32_t>{(int32_t)N, (int32_t)K};
-  int tensor;
-  if (wt == TfType::F32 || wt == TfType::F16 || wt == TfType::BF16)
-    tensor = r.floatWeight(p, shape, "W", N, K, seed, 1.0f);
-  else
-  {
-    const float scale = litertWeightScale(bitsOf(wt));
-    const int buf = r.constant(N, K, wt, seed, 1.0f, scale, qmaxOf(wt));
-    TfQuant q;
-    if (p.weightBlock > 0)
-    {
-      // Blockwise: one fp16 scale per block of `weightBlock` along K, in a
-      // tensor of its own that the weight's quantization names by index.
-      const int64_t nb = K / p.weightBlock;
-      const int sbuf = r.halves(std::vector<uint16_t>((size_t)(N * nb), xpupeak::floatToHalf(scale)));
-      const int st = r.m.addTensor(0, {(int32_t)N, (int32_t)nb}, TfType::F16, "W_scales", sbuf);
-      q.blockSize = p.weightBlock;
-      q.scalesTensor = st;
-      q.quantizedDim = 0;
-    }
-    else
-    {
-      q.scale.assign((size_t)N, scale);
-      q.zeroPoint.assign((size_t)N, 0);
-      q.quantizedDim = 0;
-    }
-    tensor = r.m.addTensor(0, shape, wt, "W", buf, q);
-  }
+  const float scale = isInteger(p.weight) ? litertWeightScale(bitsOf(p.weight)) : 1.0f;
+  const int buf = r.constant(N, K, p.weight, seed, 1.0f, scale, isInteger(p.weight) ? qmaxOf(p.weight) : 0);
   if (fill)
     *fill = r.fills.back().get();
-  return tensor;
+  return storedWeight(r, p, weightShape(N, K, filter), N, K, buf, scale);
 }
 
 // Whether a plan's FULLY_CONNECTED carries a bias: the full-integer int8
@@ -815,6 +843,16 @@ TfOptions conv1x1Options()
   return o;
 }
 
+// The convolution rows' own: SAME padding at `stride`.
+TfOptions convOptions(int64_t stride)
+{
+  TfOptions o;
+  o.kind = TfOptions::Kind::Conv2d;
+  o.padding = TfPadding::Same;
+  o.strideW = o.strideH = (int32_t)stride;
+  return o;
+}
+
 std::string describe(const LitertPlan &p, const char *what)
 {
   return std::string("XpuPeak ") + what + " " + tfliteTypeName(p.act) + "/" + tfliteTypeName(p.weight) +
@@ -954,23 +992,24 @@ TfliteBytes litertMatMulChainModel(const LitertPlan &p, int64_t D, int layers, i
   return r.m.build(describe(p, conv1x1 ? "conv1x1 chain" : "matmul chain"));
 }
 
-TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t M, int64_t K, int64_t N,
-                                   std::vector<float> *weights, uint32_t seedW, bool conv1x1)
+namespace
 {
-  Recipe r;
-  r.halfRounded = p.halfRounded;
-  const int abits = bitsOf(p.act);
-  const float aScale = isInteger(p.act) ? litertActScale(abits) : 1.0f;
-  const float wScale = isInteger(p.weight) ? litertWeightScale(bitsOf(p.weight)) : 1.0f;
+
+// y [1, M, N] = x [1, M, K] (the model's input) * W, the one operator and the
+// whole result its output: `addW` adds the weight, and the scales are what an
+// integer plan's activations, weight and product are quantized at.
+template <class AddW>
+void plainMatMul(Recipe &r, const LitertPlan &p, int64_t M, int64_t K, int64_t N, float aScale, float wScale,
+                 float yScale, bool conv1x1, AddW addW)
+{
   const TfQuant aq = actQuant(p, aScale);
   int xIn;
   const int x = addInput(r, p, conv1x1 ? convGrid(M, K) : std::vector<int32_t>{1, (int32_t)M, (int32_t)K}, "x",
                          aq, xIn);
-  const Fill *wf = nullptr;
-  const int w = addWeight(r, p, N, K, seedW, &wf, conv1x1);
+  const int w = addW();
   const bool bias = fcHasBias(p);
   const int b = conv1x1 || bias ? addZeroBias(r, p, N, aScale, wScale) : -1;
-  const TfQuant yq = actQuant(p, isInteger(p.act) ? litertOutScale(K, abits) : 1.0f);
+  const TfQuant yq = actQuant(p, yScale);
   const std::vector<int32_t> yShape =
       conv1x1 ? convGrid(M, N) : std::vector<int32_t>{1, (int32_t)M, (int32_t)N};
   const int y = r.m.addTensor(0, yShape, p.act, "y", 0, yq);
@@ -980,6 +1019,21 @@ TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t M, int64_t K, in
     r.m.addOp(0, TfOp::FullyConnected, litertFcVersion(p, bias), {x, w, b}, {y}, fcOptions(p));
   r.m.setInputs(0, {xIn});
   r.m.setOutputs(0, {addOutput(r, p, y, yShape, "y")});
+}
+
+} // namespace
+
+TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t M, int64_t K, int64_t N,
+                                   std::vector<float> *weights, uint32_t seedW, bool conv1x1)
+{
+  Recipe r;
+  r.halfRounded = p.halfRounded;
+  const int abits = bitsOf(p.act);
+  const Fill *wf = nullptr;
+  plainMatMul(r, p, M, K, N, isInteger(p.act) ? litertActScale(abits) : 1.0f,
+              isInteger(p.weight) ? litertWeightScale(bitsOf(p.weight)) : 1.0f,
+              isInteger(p.act) ? litertOutScale(K, abits) : 1.0f, conv1x1,
+              [&] { return addWeight(r, p, N, K, seedW, &wf, conv1x1); });
   if (weights && wf)
   {
     weights->resize((size_t)(N * K));
@@ -988,6 +1042,35 @@ TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t M, int64_t K, in
         (*weights)[(size_t)(n * K + k)] = storedValue(*wf, n, k);
   }
   return r.m.build(describe(p, "plain matmul"));
+}
+
+TfliteBytes litertProofMatMulModel(const LitertPlan &p, int64_t M, int64_t K, int64_t N,
+                                   const LitertProofWeights &w, bool conv1x1)
+{
+  Recipe r;
+  plainMatMul(r, p, M, K, N, w.actScale, w.weightScale, w.outScale, conv1x1, [&] {
+    return storedWeight(r, p, weightShape(N, K, conv1x1), N, K, r.m.addBuffer(w.bytes.data(), w.bytes.size()),
+                        w.weightScale);
+  });
+  return r.m.build(describe(p, "arithmetic probe"));
+}
+
+TfliteBytes litertProofConvModel(const LitertPlan &p, int64_t side, int64_t K, int64_t N, int64_t kernel,
+                                 int64_t stride, const LitertProofWeights &w)
+{
+  Recipe r;
+  int xIn;
+  const int x = addInput(r, p, {1, (int32_t)side, (int32_t)side, (int32_t)K}, "x", actQuant(p, w.actScale), xIn);
+  const int f = storedWeight(r, p, {(int32_t)N, (int32_t)kernel, (int32_t)kernel, (int32_t)K}, N, K,
+                             r.m.addBuffer(w.bytes.data(), w.bytes.size()), w.weightScale);
+  const int b = addZeroBias(r, p, N, w.actScale, w.weightScale);
+  const int32_t outSide = (int32_t)(side / stride);
+  const std::vector<int32_t> yShape = {1, outSide, outSide, (int32_t)N};
+  const int y = r.m.addTensor(0, yShape, p.act, "y", 0, actQuant(p, w.outScale));
+  r.m.addOp(0, TfOp::Conv2d, convVersion(p), {x, f, b}, {y}, convOptions(stride));
+  r.m.setInputs(0, {xIn});
+  r.m.setOutputs(0, {addOutput(r, p, y, yShape, "y")});
+  return r.m.build(describe(p, "arithmetic probe"));
 }
 
 TfliteBytes litertGemvModel(const LitertPlan &p, int64_t K, int64_t N, uint32_t seedW)
@@ -1121,11 +1204,7 @@ TfliteBytes litertConvModel(const LitertPlan &p, int64_t channels, int64_t spati
   const TfQuant yq = actQuant(p, aScale);
   const int32_t outSide = (int32_t)(spatial / stride);
   const int y = r.m.addTensor(0, {1, outSide, outSide, (int32_t)channels}, p.act, "Y", 0, yq);
-  TfOptions co;
-  co.kind = TfOptions::Kind::Conv2d;
-  co.padding = TfPadding::Same;
-  co.strideW = co.strideH = (int32_t)stride;
-  r.m.addOp(0, TfOp::Conv2d, convVersion(p), {x, w, bias}, {y}, co);
+  r.m.addOp(0, TfOp::Conv2d, convVersion(p), {x, w, bias}, {y}, convOptions(stride));
 
   const int ax = r.m.addTensor(0, {2}, TfType::I32, "axes", r.ints({1, 2}));
   const int out = r.m.addTensor(0, {1, 1, 1, (int32_t)channels}, p.act, "out", 0, yq);
