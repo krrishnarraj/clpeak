@@ -104,8 +104,8 @@ const Variant kVariants[] = {
   {"fp16", ONNX_DT_FLOAT16, Kind::Plain, false, "fp16", "fp16",
    "fp16 operands and answer."},
   {"bf16", ONNX_DT_BFLOAT16, Kind::Plain, false, "bf16", "bf16",
-   "bf16 operands and answer.  It has three fewer mantissa bits than fp16, so "
-   "a larger error on in-range values like these."},
+   "bf16 operands and answer.  bf16 has three fewer mantissa bits than fp16, "
+   "so a larger error on in-range values like these."},
   {"fp8_e4m3", ONNX_DT_FLOAT8E4M3FN, Kind::Qdq, false, "fp8_e4m3", "fp8_e4m3",
    "fp8 e4m3, quantized in and out.  Uniform values like these favour int8, "
    "since they never use the range float8 spends its bits on."},
