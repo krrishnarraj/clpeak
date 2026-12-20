@@ -262,7 +262,9 @@ namespace
     // picks the kernel, so what a row claims is read from the product of
     // operands that other arithmetic gets wrong:
     //   fp32, fp64, tf32   whether the operands kept their width
-    //   int8, int4         whether the sum is the exact integer one
+    //   int8, int4         whether the sum is the exact integer one, which must
+    //                      be shown: a check that could not be made refuses the
+    //                      row too
     //   every other        what type the products were added up in
     // Only the first two can refuse a row: a total that is not the one asked
     // for is named by `acc` instead.
@@ -360,7 +362,7 @@ namespace
             const auto view = xpupeak::ProductView::colMajor(product, productType(type), m_, n_);
             return sum_ ? read(sum_->judge(view)) : width_ ? read(width_->judge(view)) : read(total_->judge(view));
         }
-        // For a probe that did not run, which refuses nothing.
+        // For a probe that did not run.
         Answer unknown(const std::string &why) const
         {
             return total_ ? read(xpupeak::unknownTotal(why))
@@ -372,7 +374,9 @@ namespace
         {
             Answer a;
             a.dims = dims_;
-            a.refusal = xpupeak::refutedReason(p, "cuBLASLt's", xpupeak::toString(a_));
+            const std::string name = xpupeak::toString(a_);
+            a.refusal = sum_ ? xpupeak::unprovenReason(p, "cuBLASLt's", name)
+                             : xpupeak::refutedReason(p, "cuBLASLt's", name);
             a.summary = xpupeak::proofSummary(p);
             a.known = p.proven() || p.refuted();
             a.claim = operands_ + " operands";
@@ -550,12 +554,12 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     };
 
     // Run the row's probe once with each algorithm of `order`, the fastest
-    // first, until one's answer is not refuted, and leave that one at the front
+    // first, until one's answer is not refused, and leave that one at the front
     // of `order`; with none left `order` is empty and the answer is the
     // fastest's.  The operands are the row's own size and go in the row's own
     // buffers, so the device holds nothing more for it; the host holds one
     // buffer, for A, B and the product in turn.  A probe that could not run
-    // refuses nothing: these are a library's documented claims.
+    // refuses an integer row, whose sum must be shown, and no float one.
     auto checkAnswer = [&](const RowProbe &probe, const Matmul &mm, const std::string &label,
                            const cublasLtMatmulHeuristicResult_t *heurs, std::vector<int> &order) -> Answer
     {
@@ -621,7 +625,12 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                 answer = got;
             if (stands)
                 break;
-            order.erase(order.begin());
+            // What kept one algorithm's check from running keeps the others'
+            // from it.
+            if (!got.known)
+                order.clear();
+            else
+                order.erase(order.begin());
         }
 
         if (touched)

@@ -110,11 +110,11 @@ timed fill back before the row is timed.
 | row | question | if the answer says otherwise |
 |---|---|---|
 | `fp32`, `fp64`, `tf32` | were the operands held at that width | the next fastest algorithm; none left, skipped as Unsupported |
-| `int8`, `int4` | is it the exact integer sum | the same |
+| `int8`, `int4` | is it the exact integer sum | the same, and also where the check could not be made |
 | `fp16`, `bf16`, fp8, `nvfp4`, `mxfp4` | what were the products added up in | `acc` and the text name what it shows |
 
-- A probe that could not run (no host memory, an error) refuses nothing: the
-  row is published as asked for, and the run's log says why it is unknown.
+- A check that could not be made (no host memory, an error) leaves a float row
+  as it was asked for, and the run's log says why it is unknown.
 - Copy to the device on `dev.stream` and wait: it is non-blocking, so it does
   not wait for a plain `cuMemcpyHtoD` to land.
 - The block scales' layout, which cuBLASLt's header does not give, is at
