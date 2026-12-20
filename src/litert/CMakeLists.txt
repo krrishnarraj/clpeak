@@ -13,6 +13,7 @@ add_library(peak_litert STATIC
     gemm.cpp
     conv.cpp
     numeric_error.cpp
+    proof.cpp
     block.cpp
     memory_bandwidth.cpp
     transfer.cpp

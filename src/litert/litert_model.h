@@ -10,9 +10,11 @@
 // int8 arithmetic on dynamically quantized activations (its QD8/QB4W
 // kernel), the GPU accelerator unpacks the same weights to fp16 and
 // multiplies in float, an NPU compiler does whatever its silicon has.  The
-// rate row says how fast, the numeric-error row says how accurately, and the
-// profiled kernel name says which of those it was.  That is the point of
-// keeping one graph per format rather than one per accelerator.
+// rate row says how fast, the numeric-error row says how accurately, and an
+// answer over operands made for it says which of those it was (proof.cpp):
+// a full-integer format has a rate row only where that answer is integer
+// arithmetic's.  That is the point of keeping one graph per format rather
+// than one per accelerator.
 //
 // Every activation tensor carries a leading batch dimension of one
 // ([1, M, K] rather than [M, K]).  The GPU accelerator maps a 2-D tensor's
@@ -35,9 +37,9 @@
 // is the same one, so a block reading here divides by a GEMM reading there.
 enum class LitertFormat
 {
-  Fp32,        // fp32 storage and arithmetic
-  Fp16,        // fp16 storage and arithmetic (the GPU: fp16 constants in an fp32 graph under its fp16 policy)
-  Fp16Acc32,   // GPU only: fp16 storage, fp32 accumulation in the matmul-class operators
+  Fp32,        // fp32 operands
+  Fp16,        // fp16 operands (the GPU: fp16 constants in an fp32 graph under its fp16 policy)
+  Fp16Acc32,   // GPU only: the same under its policy of fp32 accumulation in the matmul-class operators
   Bf16,        // bfloat16 tensors: in the schema; whether any kernel takes them is the row
   Int8Qdq,     // full-integer: int8 activations, int8 per-channel weights, int8 result
   Int16x8,     // int16 activations over int8 per-channel weights, int16 result
@@ -61,6 +63,8 @@ struct LitertPlan
   int32_t weightBlock = 0;        // > 0: blockwise weight scales
   bool dynamicQuant = false;      // FULLY_CONNECTED.asymmetric_quantize_inputs
   bool integerOps = false;        // counts in ops rather than flops
+  // GPU: the precision asked for.  The default is whatever the accelerator
+  // chooses, so a format whose row names a float type asks for it.
   LiteRtDelegatePrecision gpuPrecision = kLiteRtDelegatePrecisionDefault;
   // The GPU accelerator has 8-bit FULLY_CONNECTED and convolution kernels
   // for this format, which it uses only when allowed
@@ -106,11 +110,12 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel);
 
 // The same format in the vocabulary's words, for a reading's dims
 // (docs/format-v4.md), as `p` -- the format's plan on one accelerator --
-// expresses it: the type the graph computes in, the stored weights' where
-// they are narrower, how those are scaled (one scale per output column, per
-// block of 32, or a full-integer graph's quantized activations), and the
-// accumulator where the GPU's precision policy names one -- its fp16 policy
-// computes in fp16 throughout, its third policy accumulates in fp32.
+// expresses it: the type the graph computes in -- a weight-only format's is
+// fp16 on the GPU, whose fp16 policy it asks for -- the stored weights' where
+// they are narrower, and how those are scaled (one scale per output column,
+// per block of 32, or a full-integer graph's quantized activations).  The
+// accumulator of the GPU's two fp16 policies is the one asked for, until the
+// row's answer says which it got (litertNameTotal, litert_bench.h).
 // Every test that walks formats takes its readings' dims from here, so a
 // gemm row and its numeric-error row carry the same coordinates.
 Dims litertFormatDims(LitertFormat f, const LitertPlan &p);
@@ -127,6 +132,10 @@ xpupeak_tflite::TfType litertIoType(const LitertPlan &p);
 // The plan one form's graph is written in (LitertForm::floatIo); the rest of
 // a form is the session's (litertConfigFor).
 LitertPlan litertFormPlan(const LitertPlan &p, const LitertForm &form);
+
+// `form` with the choices the plan does not have taken out, so that one graph
+// in one session is one form whichever way it was asked for.
+LitertForm litertDistinctForm(const LitertPlan &p, LitertForm form);
 
 // The version number a converted model would carry for FULLY_CONNECTED in
 // this plan (tflite/converter/tools/versioning/op_version.cc), with or
@@ -185,6 +194,23 @@ xpupeak_tflite::TfliteBytes litertMatMulChainModel(const LitertPlan &p, int64_t 
 xpupeak_tflite::TfliteBytes litertPlainMatMulModel(const LitertPlan &p, int64_t M, int64_t K, int64_t N,
                                                    std::vector<float> *weights,
                                                    uint32_t seedW = 0x85a308d3u, bool conv1x1 = false);
+
+// The graphs that show what an accelerator multiplied in (proof.cpp): the
+// accuracy matmul's, and the convolution rows' operator, over an arithmetic
+// probe's operands (include/common/arith_proof.h) instead of the fills, the
+// whole result read back.  `bytes` are the weights as the plan stores them,
+// [N, K] or [N, kernel, kernel, K], and must outlive the call; the scales are
+// an integer plan's, one weight scale throughout.
+struct LitertProofWeights
+{
+  std::string bytes;
+  float actScale = 1.0f, weightScale = 1.0f, outScale = 1.0f;
+};
+xpupeak_tflite::TfliteBytes litertProofMatMulModel(const LitertPlan &p, int64_t M, int64_t K, int64_t N,
+                                                   const LitertProofWeights &w, bool conv1x1);
+// x [1, side, side, K], SAME padding.
+xpupeak_tflite::TfliteBytes litertProofConvModel(const LitertPlan &p, int64_t side, int64_t K, int64_t N,
+                                                 int64_t kernel, int64_t stride, const LitertProofWeights &w);
 
 // y [1, 1, N] = x [1, 1, K] (input) * W [N, K]: the streaming shape.
 xpupeak_tflite::TfliteBytes litertGemvModel(const LitertPlan &p, int64_t K, int64_t N, uint32_t seedW);

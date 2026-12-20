@@ -28,7 +28,12 @@
 // bf16, int8 and int16x8.  Each accelerator runs a format as it can and the
 // row says which kernel that was: XNNPACK names its GEMM by the types it
 // packed, the GPU accelerator names the shader
-// ("convolution1x1(conv_wave_matrix)" is a simdgroup-matrix kernel).
+// ("convolution1x1(conv_wave_matrix)" is a simdgroup-matrix kernel).  What it
+// multiplied in is not for a name to say: the int8 and int16x8 rows are there
+// only where the accelerator's answer is exactly that arithmetic's, and an
+// fp16 row is named for the type its answer shows the products added up in
+// (proof.cpp).  On an M1 Pro the GPU takes the int8 chain at 4.7 TOPS and its
+// answer is not int8's.
 // The weight-only formats have no row: a compute-bound chain spends its
 // time on the multiply whatever the weights are stored in, and where their
 // bytes matter is the transformer block's decode, which measures them.
@@ -68,7 +73,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -133,16 +137,16 @@ uint64_t rungBytes(const LitertPlan &p, int64_t D)
 struct Variant
 {
   LitertFormat f;
-  const char *note;
+  const char *note;   // the operands; what was multiplied is known once it is proven
 };
 
 const Variant kVariants[] = {
     {LitertFormat::Fp32, "Full 32-bit precision, unless the numeric-error row says otherwise."},
-    {LitertFormat::Fp16, "16-bit weights and arithmetic."},
+    {LitertFormat::Fp16, "fp16 operands."},
     {LitertFormat::Fp16Acc32, "The GPU's fp16 policy with fp32 accumulation."},
-    {LitertFormat::Bf16, "bfloat16 weights and arithmetic."},
-    {LitertFormat::Int8Qdq, "Full-integer int8: 8-bit activations and weights."},
-    {LitertFormat::Int16x8, "Full-integer int16x8: 16-bit activations over 8-bit weights."},
+    {LitertFormat::Bf16, "bf16 operands."},
+    {LitertFormat::Int8Qdq, "int8 activations and weights."},
+    {LitertFormat::Int16x8, "int16 activations over int8 weights."},
 };
 
 // The forms a format's chain is raced in on this accelerator (LitertForm):
@@ -237,7 +241,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       "Matrix-multiply rate on this accelerator, one data type per row: "
       "sixteen chained square matmuls in one dispatch, swept over layer width "
       "and reported at its best.  Each row names the kernel that ran, and a "
-      "format LiteRT hands back to the CPU reports unsupported.",
+      "format LiteRT hands back to the CPU, or whose answer is not the arithmetic "
+      "it is named for, reports unsupported.",
       TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
   // 3.0.0 timed one multiply per dispatch (the header says what moved).
@@ -269,12 +274,12 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   {
     if (xpupeak::cancelRequested())
       break;
-    // fp32 accumulation is a setting of the GPU's fp16 policy, not a format:
-    // elsewhere there is nothing to choose, and fp16's row is the reading.
-    if (v.f == LitertFormat::Fp16Acc32 && dev.accel != LitertAccel::Gpu)
-      continue;
     const char *label = litertFormatLabel(v.f);
     const LitertPlan plan = litertPlanFor(v.f, dev.accel);
+    // fp32 accumulation is a setting of the GPU's fp16 policy, not a format:
+    // where there is nothing to choose, fp16's row is the reading.
+    if (v.f == LitertFormat::Fp16Acc32 && acc32IsFp16(rt, dev, formsFor(v.f, plan)))
+      continue;
 
     logger::EmitOptions o;
     o.description = v.note;
@@ -298,23 +303,33 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       form = resolveIo(rt, dev, v.f, form);
     xpupeak::MultiFormRace race(nf);
 
-    // A form whose answer is wrong has no rate worth publishing, and leaves
-    // the race rather than withholding the row: a broken convolution kernel
-    // cannot take a FULLY_CONNECTED row with it.
-    std::vector<std::string> wrongForm(nf);
-    size_t wrongCount = 0;
+    // A form whose answer is wrong (wrongAnswer, numeric_error.cpp), or is not
+    // the arithmetic the row is named for (unprovenAnswer, proof.cpp), has no
+    // rate worth publishing, and leaves the race rather than withholding the
+    // row: a broken convolution kernel cannot take a FULLY_CONNECTED row with
+    // it.
+    std::vector<std::string> outWhy(nf);
+    std::vector<bool> wrongForm(nf, false);
+    size_t out = 0, told = nf;   // `told`: the first form that answers right
     for (size_t f = 0; f < nf; f++)
     {
-      wrongForm[f] = wrongAnswer(rt, dev, v.f, forms[f]);
-      if (!wrongForm[f].empty())
+      outWhy[f] = wrongAnswer(rt, dev, v.f, forms[f]);
+      wrongForm[f] = !outWhy[f].empty();
+      if (!wrongForm[f])
       {
-        race.drop(f);
-        wrongCount++;
+        outWhy[f] = unprovenAnswer(rt, dev, v.f, forms[f]);
+        told = std::min(told, f);
       }
+      if (outWhy[f].empty())
+        continue;
+      XPUPEAK_VLOG("gemm[%s/%s]: %s: %s\n", dev.displayName.c_str(), label, formName(forms[f], plan).c_str(),
+                   outWhy[f].c_str());
+      race.drop(f);
+      out++;
     }
-    if (wrongCount == nf)
+    if (out == nf)
     {
-      test.skip(id, ResultStatus::Error, wrongForm[0], o);
+      test.skip(id, told == nf ? ResultStatus::Error : ResultStatus::Unsupported, outWhy[told == nf ? 0 : told], o);
       continue;
     }
 
@@ -674,13 +689,16 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
     const Lane &win = lanes[w];
     if (wrongRow.empty() && win.best > 0.0)
     {
-      // In the unit litertRateUnit gives the format and the winner's kernel.
-      o.unit = std::strcmp(litertRateUnit(plan, win.kernel, dev.accel), "ops") == 0 ? "ops" : "";
+      if (plan.integerOps)
+        o.description = v.f == LitertFormat::Int16x8
+                            ? "int16 activations over int8 weights; the answer is exact int16x8 arithmetic."
+                            : "int8 activations and weights; the answer is exact int8 arithmetic.";
+      else
+        o.description = litertNameTotal(v.f, runningTotal(rt, dev, v.f, forms[w]), o.dims, v.note);
       const std::string winner = raced ? winnerWords(forms, plan, w) : std::string();
       o.description += "  Fastest at " + std::to_string(win.bestDim) + "-wide layers" + winner;
       if (!win.kernel.empty())
-        o.description += std::string(winner.empty() ? ", as `" : ", run as `") + win.kernel + "`" +
-                         litertKernelNote(plan, win.kernel, dev.accel);
+        o.description += std::string(winner.empty() ? ", as `" : ", run as `") + win.kernel + "`";
       // What its own int8 or int16 inputs and outputs did is the accuracy row's to say.
       if (forms[w].floatIo)
         o.description += ", with float inputs and outputs";
@@ -705,7 +723,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       // others'.
       std::string why = wrongRow;
       for (size_t f = 0; f < nf && why.empty(); f++)
-        why = wrongForm[f];
+        if (wrongForm[f])
+          why = outWhy[f];
       ResultStatus status = ResultStatus::Error;
       if (why.empty())
       {

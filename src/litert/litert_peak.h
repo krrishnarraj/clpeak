@@ -4,6 +4,7 @@
 #ifdef ENABLE_LITERT
 
 #include <common/answer_check.h>
+#include <common/arith_proof.h>
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
@@ -146,9 +147,40 @@ public:
   xpupeak::Multiply answerArithmetic(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                      const LitertForm &form, std::string *evidence = nullptr);
 
+  // What an answer shows of the arithmetic behind it (proof.cpp), each graph
+  // built and run once, then memoised.  They ask the form's own operator,
+  // FULLY_CONNECTED or a 1x1 CONV_2D, or with `kernel` 3 the convolution
+  // rows' 3x3 at `stride`, for which the form's conv1x1 means nothing.
+  //
+  // Whether the format's product in that form is exact integer arithmetic:
+  // a full-integer format's, and for a weight-only one whether its kernel
+  // quantized the activations and multiplied integers.  Unknown where it
+  // could not be run on the accelerator, and for a float format.
+  const xpupeak::ArithProof &proof(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                                   const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
+  // The type an fp16 or bf16 format's products are added up in, which its
+  // rows' `acc` and text are written from (litertNameTotal).
+  const xpupeak::TotalProof &runningTotal(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                                          const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
+  // Why a rate in that form would not be the format's, the reason its row is
+  // skipped with, as Unsupported: a full-integer format whose answer is not
+  // proven integer arithmetic, or fp16 or bf16 on a host CPU that has no
+  // arithmetic in it.  Empty for every other.  Asked after wrongAnswer().
+  std::string unprovenAnswer(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                             const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
+  // Whether fp16_acc32 is only fp16 again: off the GPU, which alone has the
+  // policy, and on one whose answers show both policies adding products up
+  // in the same type in every form of `forms`.  It then has no row.
+  bool acc32IsFp16(const LitertRuntime &rt, const litert_device_info_t &dev, const std::vector<LitertForm> &forms);
+
 private:
   // (accelerator, format, conv1x1, gpuInt8Kernels, floatIo, gpuIrModel)
-  std::map<std::tuple<int, int, bool, bool, bool, bool>, AnswerCheck> answerChecks_;
+  using FormKey = std::tuple<int, int, bool, bool, bool, bool>;
+  static FormKey formKey(const litert_device_info_t &dev, LitertFormat f, const LitertForm &form);
+  std::map<FormKey, AnswerCheck> answerChecks_;
+  // ... and the kernel and stride asked of.
+  std::map<std::tuple<FormKey, int64_t, int64_t>, xpupeak::ArithProof> proofs_;
+  std::map<std::tuple<FormKey, int64_t, int64_t>, xpupeak::TotalProof> totals_;
 };
 
 // The accelerators this machine can actually run, accelerators first and the

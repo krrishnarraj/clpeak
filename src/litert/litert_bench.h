@@ -23,6 +23,7 @@
 // for the launch-latency row, where a result read back is the unit of work.
 
 #include <common/answer_check.h>
+#include <common/arith_proof.h>
 #include "litert_peak.h"
 #include "litert_model.h"
 #include "litert_session.h"
@@ -201,7 +202,10 @@ std::string litertProfiledKernel(const LitertRuntime &rt, const litert_device_in
   return kernel;
 }
 
-// What a profiled kernel tag says its multiplies were, if anything.
+// What a profiled kernel tag says a weight-only format's multiplies were, if
+// anything.  A name is no proof -- the GPU accelerator's
+// `fully_connected_int8` multiplies in fp16 -- so a full-integer format asks
+// its answer instead (LitertPeak::proof).
 // XNNPACK names an operator by the types it packed, its input's first after
 // the layout: `Fully Connected (NC, QD8, F32, QC8W)` multiplies int8
 // activations it quantizes as it goes, where `(NC, F32, QC8W)` would unpack
@@ -250,15 +254,14 @@ inline bool litertIntegerWeights(const LitertPlan &p)
 }
 
 // The unit a rate row counts in.  A full-integer format
-// (LitertPlan::integerOps) counts ops whatever ran it: its graph is integer
-// arithmetic, which a GPU without integer kernels carries out in float
-// between quantize and dequantize passes, and the row says so
-// (litertKernelNote).  A weight-only format's graph is float arithmetic over
-// compressed weights, counted in flops -- unless its kernel quantizes the
-// activations and multiplies int8, as XNNPACK's and a GPU's 8-bit kernels
-// do, and then it counts ops.  `a` is what the multiplies were, by the
-// kernel's name (litertKernelArithmetic) or, where it names none, by the
-// answer (LitertPeak::answerArithmetic).
+// (LitertPlan::integerOps) counts ops; that they are integer ones is for its
+// answer to prove (LitertPeak::unprovenAnswer), never for its kernel's name.
+// A weight-only format's graph is float arithmetic over compressed weights,
+// counted in flops -- unless its kernel quantizes the activations and
+// multiplies int8, as XNNPACK's and a GPU's 8-bit kernels do, and then it
+// counts ops.  `a` is what the multiplies were, by the kernel's name
+// (litertKernelArithmetic) or, where it names none, by the answer
+// (LitertPeak::answerArithmetic).
 inline const char *litertRateUnit(const LitertPlan &p, LitertArithmetic a)
 {
   if (p.integerOps)
@@ -266,29 +269,45 @@ inline const char *litertRateUnit(const LitertPlan &p, LitertArithmetic a)
   return litertIntegerWeights(p) && a == LitertArithmetic::Integer ? "ops" : "flops";
 }
 
-inline const char *litertRateUnit(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
-{
-  return litertRateUnit(p, litertKernelArithmetic(kernel, accel));
-}
-
-// The clause a row's kernel gets (appended to "..., as `kernel`") when it
-// ran other arithmetic than its format's graph asks for.  A full-integer
-// row on a float kernel -- one between quantize and dequantize passes -- is
-// the accelerator's float rate with the format's traffic savings, still
-// counted in ops; a weight-only row's int8 kernel quantizes the activations
-// as it goes (litertRateUnit).
+// The clause a weight-only row's kernel gets (appended to "..., as
+// `kernel`") when it quantizes the activations as it goes and multiplies
+// integers, where the format's graph asks for float arithmetic
+// (litertRateUnit).
 inline std::string litertKernelNote(const LitertPlan &p, LitertArithmetic a)
 {
-  if (p.integerOps && a == LitertArithmetic::Float)
-    return ", a float kernel";
   if (!p.integerOps && litertIntegerWeights(p) && a == LitertArithmetic::Integer)
     return ", which multiplies in int8";
   return std::string();
 }
 
-inline std::string litertKernelNote(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+// The 16-bit float type a format's operands are in; false, and `t` as it
+// was, for a format with none, which has no running total to ask for.
+inline bool litertHalfType(LitertFormat f, xpupeak::DType &t)
 {
-  return litertKernelNote(p, litertKernelArithmetic(kernel, accel));
+  if (f == LitertFormat::Fp16 || f == LitertFormat::Fp16Acc32)
+    t = xpupeak::DType::Fp16;
+  else if (f == LitertFormat::Bf16)
+    t = xpupeak::DType::Bf16;
+  else
+    return false;
+  return true;
+}
+
+// Name an fp16 or bf16 row for what its answer shows of its running total
+// (LitertPeak::runningTotal): `acc` goes into `dims`, and the row's first
+// sentence comes back.  One whose total could not be read keeps the `acc`
+// its policy asks for (litertFormatDims), and says so.  Any other format's
+// row is left as it is, and its sentence is `note`.
+inline std::string litertNameTotal(LitertFormat f, const xpupeak::TotalProof &total, Dims &dims,
+                                   const std::string &note)
+{
+  xpupeak::DType t;
+  if (!litertHalfType(f, t))
+    return note;
+  if (total.total != xpupeak::Total::Unknown)
+    dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(total, t)});
+  return (f == LitertFormat::Fp16Acc32 ? "The GPU's fp16 policy with fp32 accumulation: " : std::string()) +
+         xpupeak::totalClause(total, xpupeak::toString(t)) + ".";
 }
 
 // The session config a plan asks for on a device, in one form (its GPU

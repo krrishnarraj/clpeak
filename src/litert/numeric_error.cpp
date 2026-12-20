@@ -16,13 +16,17 @@
 // formats (int8_weight, int4_weight) by quantizing the float activations to
 // int8 on the fly, inside the kernel, where no reference can see the codes.
 // That rounding is therefore counted for those rows, and it is the right
-// thing to count: it is what the format costs on that accelerator, and the
-// GPU's row for the same format -- which unpacks the weights to half and
-// multiplies in float -- reads an order of magnitude lower beside it.
+// thing to count: it is what the format costs on that accelerator.  The
+// GPU's row for the same format, whose kernel unpacks the weights to half and
+// multiplies in float, reads what its running total costs instead.
 //
-// The fp32 and fp16 rows double as a precision detector: the GPU accelerator
-// computes an fp32 graph in fp16 unless told otherwise, and its fp32 row is
-// the check that asking worked.
+// The fp32 row doubles as a precision detector: the GPU accelerator computes
+// an fp32 graph in fp16 unless told otherwise, and its fp32 row is the check
+// that asking worked.  The fp16 rows read what their running total costs, and
+// are named for the type it is kept in, as the rate rows are (`acc`,
+// proof.cpp).  The int8_qdq row stays on an accelerator that has no int8 rate
+// row, because its answer was not int8 arithmetic: it says what the format
+// costs there.
 
 #include "litert_peak.h"
 #include "litert_bench.h"
@@ -59,15 +63,11 @@ struct Variant
 // transformer block's stored widths.
 const Variant kVariants[] = {
     {LitertFormat::Fp32, "Full 32-bit precision: hundreds of ppm would mean a narrower type was used."},
-    {LitertFormat::Fp16,
-     "16-bit weights and arithmetic: about 200 ppm is fp32 accumulation, ten times that is fp16 "
-     "accumulation."},
+    {LitertFormat::Fp16, "fp16 operands."},
     {LitertFormat::Fp16Acc32, "The GPU's fp16 policy with fp32 accumulation."},
-    {LitertFormat::Bf16, "bfloat16 weights and arithmetic."},
-    {LitertFormat::Int8Qdq,
-     "Full-integer int8 with the answer kept in 8 bits: about 9000 ppm on this data."},
-    {LitertFormat::Int16x8,
-     "Full-integer int16x8: 16-bit activations over 8-bit weights, the answer kept in 16 bits."},
+    {LitertFormat::Bf16, "bf16 operands."},
+    {LitertFormat::Int8Qdq, "int8 activations and weights; keeping the answer in int8 costs about 9000 ppm."},
+    {LitertFormat::Int16x8, "int16 activations over int8 weights, the answer kept in int16."},
     {LitertFormat::Int8Weight,
      "8-bit weights, one scale per output column, against float activations, counting the activations' "
      "rounding where the kernel quantizes them."},
@@ -276,18 +276,18 @@ void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, Lit
   g_raceWinners[std::make_tuple(peak, (int)dev.accel, (int)f)] = form;
 }
 
+LitertPeak::FormKey LitertPeak::formKey(const litert_device_info_t &dev, LitertFormat f, const LitertForm &k)
+{
+  return std::make_tuple((int)dev.accel, (int)f, k.conv1x1, k.gpuInt8Kernels, k.floatIo, k.gpuIrModel);
+}
+
 const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, const litert_device_info_t &dev,
                                                        LitertFormat f, const LitertForm &form)
 {
   using xpupeak_tflite::TfType;
   const LitertPlan base = litertPlanFor(f, dev.accel);
-  // A choice the plan does not have is the form it does have, so one graph
-  // and one session is checked once whichever way it is asked for.
-  LitertForm k = form;
-  k.gpuInt8Kernels = k.gpuInt8Kernels && base.gpuInt8KernelChoice;
-  k.floatIo = k.floatIo && litertIoType(litertFormPlan(base, k)) != base.act;
-  k.gpuIrModel = k.gpuIrModel && base.gpuPipelineChoice;
-  const auto key = std::make_tuple((int)dev.accel, (int)f, k.conv1x1, k.gpuInt8Kernels, k.floatIo, k.gpuIrModel);
+  const LitertForm k = litertDistinctForm(base, form);
+  const FormKey key = formKey(dev, f, k);
   auto found = answerChecks_.find(key);
   if (found != answerChecks_.end())
     return found->second;
@@ -583,15 +583,11 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
   {
     if (xpupeak::cancelRequested())
       break;
-    // As in gemm.cpp: off the GPU, fp32 accumulation is no choice, and has
-    // no row of its own beside fp16's.
-    if (v.f == LitertFormat::Fp16Acc32 && dev.accel != LitertAccel::Gpu)
-      continue;
     const LitertPlan plan = litertPlanFor(v.f, dev.accel);
-    // The gemm row's coordinates and id: the format this accuracy is the
-    // price of.
-    Dims dims = litertFormatDims(v.f, plan);
-    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
+    // As in gemm.cpp: where fp32 accumulation is no choice, it has no row of
+    // its own beside fp16's.
+    if (v.f == LitertFormat::Fp16Acc32 && acc32IsFp16(rt, dev, litertWithPipelines({LitertForm()}, plan)))
+      continue;
     // The row reads the form the format's rate row raced fastest in this
     // run (gemm.cpp), or with no race to go by, FULLY_CONNECTED with the
     // GPU's 8-bit kernels disallowed -- either in the inputs and outputs the
@@ -603,7 +599,14 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
     asked.floatIo = false;
     const LitertForm form = resolveIo(rt, dev, v.f, asked);
     const AnswerCheck &c = answerCheck(rt, dev, v.f, form);
+    // The gemm row's coordinates and id: the format this accuracy is the
+    // price of, and for a 16-bit float the type the form read adds its
+    // products up in.
+    Dims dims = litertFormatDims(v.f, plan);
     std::string note = v.note;
+    if (c.ppm >= 0.0 && !c.wrong())   // a wrong answer shows nothing of its total either
+      note = litertNameTotal(v.f, runningTotal(rt, dev, v.f, form), dims, note);
+    const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
     if (c.ppm < 0.0 && !c.wrong())
     {
       test.skip(id, c.status, c.error, note, dims);

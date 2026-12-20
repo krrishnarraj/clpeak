@@ -30,6 +30,7 @@ measured, sit in comments beside the code.
 - Looking for the formats, per-accelerator plans and model recipes? → `litert_model.cpp` + `litert_model.h`
 - Looking for the measurement shape every test follows? → `litert_bench.h`
 - Looking for the matmul ladder? → `gemm.cpp`; the accuracy rows? → `numeric_error.cpp`
+- Looking for why an accelerator has no `int8_qdq` rate row, or where an fp16 row's `acc` comes from? → `proof.cpp`, and *The arithmetic is proven* below
 - Looking for convolution? → `conv.cpp`; the transformer block? → `block.cpp`
 - Looking for the faults an accelerator crashes on, and their fences? → `NOTES.md` § LiteRT backend
 - Looking for the vendored C headers? → `third_party/litert/`
@@ -43,10 +44,11 @@ measured, sit in comments beside the code.
 | `litert_runtime.{h,cpp}` | `litertRuntime()` — dlopens libLiteRt and resolves every entry point by name into `LitertApi` (one X-macro, required and optional lists), and reads the library's own ABI from what it exports (`abiVersion`, `abi11`); `litertSetLibraryOverride()` / `litertPendingLibrary()`, `litertSetNpuDirOverride()`, `litertLoadDiagnostic()` |
 | `litert_session.{h,cpp}` | `LitertSession`: one environment per accelerator, the options payloads, model load + compile, tensor buffers, `run()` / `sync()` / `timeRuns()`, the sink logger and console capture, the profiler; `litertResetEnvironment()`, `litertCreateFloorUs()`, `litertProfilesNameKernels()` |
 | `tflite_model.{h,cpp}` | A minimal back-to-front FlatBuffer builder and `TfliteModel`, which serializes tensors, buffers, operators and their options tables to the `.tflite` wire format |
-| `litert_model.{h,cpp}` | `LitertFormat` / `LitertPlan` / `litertPlanFor()` (what a format is on each accelerator), `litertFormatDims()`, `litertScalarBytes()` (the formats themselves are `include/common/float_formats.h`), the operand generator and quantization scales, and every recipe: matmul, matmul chain, plain matmul, GEMV, transfer, trivial, conv, transformer block |
-| `litert_bench.h` | `litertMeasure()` (warmup / probe / timed), `litertBindScalar()`, `litertConfigFor()`, `litertFailureStatus()`, `litertNonFiniteReason()`, `litertHeldBytes()`, `litertProfiledKernel()` / `litertKernelArithmetic()` / `litertKernelNote()`, `litertRateUnit()` |
-| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type (fp32, fp16, `fp16_acc32` on a GPU, bf16, int8_qdq, int16x8) over a doubling width ladder, in flops or ops, naming the kernel that ran; the int8 layers raced as FULLY_CONNECTED and 1x1 CONV_2D, and on a GPU the 8-bit kernels and both graph pipelines (`xpupeak::MultiFormRace`) |
+| `litert_model.{h,cpp}` | `LitertFormat` / `LitertPlan` / `litertPlanFor()` (what a format is on each accelerator), `litertFormatDims()`, `litertScalarBytes()` (the formats themselves are `include/common/float_formats.h`), `litertDistinctForm()`, the operand generator and quantization scales, and every recipe: matmul, matmul chain, plain matmul, the probes' two (`litertProofMatMulModel`, `litertProofConvModel`), GEMV, transfer, trivial, conv, transformer block |
+| `litert_bench.h` | `litertMeasure()` (warmup / probe / timed), `litertBindScalar()`, `litertConfigFor()`, `litertFailureStatus()`, `litertNonFiniteReason()`, `litertHeldBytes()`, `litertProfiledKernel()` / `litertKernelArithmetic()` / `litertKernelNote()`, `litertRateUnit()`, `litertNameTotal()` (an fp16 row's `acc` and first sentence) |
+| `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type (fp32, fp16, `fp16_acc32` on a GPU, bf16, int8_qdq, int16x8) over a doubling width ladder, in flops or ops, naming the kernel that ran; a form whose answer is not the row's arithmetic leaves the race; the int8 layers raced as FULLY_CONNECTED and 1x1 CONV_2D, and on a GPU the 8-bit kernels and both graph pipelines (`xpupeak::MultiFormRace`) |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error vs a double-precision host reference, in ppm: one row per gemm type and per block weight format (`int8_weight`, `int4_weight`), reading the form gemm's race won; the answer checks behind every rate row (`LitertPeak::answerCheck` per form, with the never-written marker; `resolveIo`; `wrongAnswer`) |
+| `proof.cpp` | What an accelerator's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `LitertPeak::proof()` (exact integer arithmetic, per format, form and convolution shape), `runningTotal()` (the type fp16 and bf16 products are added up in), `unprovenAnswer()` (why a rate row is skipped), `acc32IsFp16()` |
 | `conv.cpp` | `runConv` (`--convolution`) — one row per format (fp32, fp16, full-integer int8): the 3×3 at stride 2 races the 1×1 at 256 channels, swept over feature-map size; on a GPU the shape is one more choice in its `MultiFormRace` |
 | `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens, `transformer-block.decode` at 2048 of context; fp16's attention raced explicit against the composite, and a GPU's choices as gemm's are; `decodeFence`, `variantFence` |
 | `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) — `read`: a GEMV against a resident fp16 weight on `ml_stream.h`'s plateau ladder, FULLY_CONNECTED racing a 1x1 CONV_2D |
@@ -174,21 +176,23 @@ quantization -- and `litertPlanFor()` says how one accelerator expresses it:
 the graph's tensor types plus the accelerator policy that goes with them.
 A row's id is the ONNX and Core ML backends' where the format is the same;
 `int16x8` is this backend's own.  `fp16_acc32` asks the GPU's third policy:
-there its rows read `fp16` against the fp16 policy's `fp16 acc_fp16`, and
-off the GPU their dims, and so their ids, equal `fp16`'s.
+there its rows read `fp16` against the fp16 policy's `fp16 acc_fp16`.  Off
+the GPU, and on one whose answers show both policies adding up in the same
+type, it would be `fp16`'s row again and writes none
+(`LitertPeak::acc32IsFp16()`).
 
 - **The GPU computes an fp32 graph in fp16 unless told otherwise**, so
   `fp32` asks for its fp32 policy, `fp16` is its fp16 policy over an fp32
   graph with fp16 constants (it refuses half-typed activations), and
-  `fp16_acc32` its third policy, which applies nowhere else.
-- **The kernel's own name says what the arithmetic was**
-  (`litertKernelArithmetic()`): XNNPACK names its GEMM by the types it
-  packed, a GPU kernel by its shader.  A full-integer row counts ops on
-  every accelerator; a weight-only row counts flops unless its kernel
-  multiplied int8 (`litertRateUnit()`), and a float kernel under an integer
-  row says so (`litertKernelNote()`).  Where no tag names it -- the WebGPU
-  accelerator profiles nothing -- a weight-only row on a GPU with its 8-bit
-  kernels allowed asks its answer against the same form with them
+  `fp16_acc32` its third policy, which applies nowhere else.  The
+  weight-only formats ask for the fp16 policy too, so their rows can say
+  fp16.
+- **A row names the kernel that ran, and rests nothing on the name**:
+  XNNPACK names its GEMM by the types it packed, a GPU kernel by its shader.
+  The one exception is the unit of the block's weight-only prompts: flops
+  unless the kernel multiplied int8 (`litertRateUnit()`), by its name
+  (`litertKernelArithmetic()`) or, where a profile names none, on a GPU with
+  its 8-bit kernels allowed, by its answer against the same form with them
   disallowed (`LitertPeak::answerArithmetic()`); elsewhere (an NPU's) the
   format's unit stands.
 - **Forms are raced** (`LitertForm`, `xpupeak::MultiFormRace`): the int8
@@ -222,6 +226,34 @@ off the GPU their dims, and so their ids, equal `fp16`'s.
   `sdpaAttributes()`), raced after the explicit forms; what an accelerator
   makes of it decides the race.  `variantFence` and `decodeFence` withhold
   the form, not the row, and the row says so.
+
+## The arithmetic is proven
+
+LiteRT says where a graph ran, never in what arithmetic, and a kernel's name
+is no proof (`proof.cpp` has the case).  So gemm and convolution ask the
+accelerator for an answer that tells, once per device, format and form,
+where they ask `wrongAnswer()` and before the ladder:
+
+- **`int8_qdq` and `int16x8` have a rate row only where the answer is exactly
+  that arithmetic's** (`unprovenAnswer()`).  Every `LitertForm` is asked for
+  itself -- the operator, the GPU's 8-bit kernels, its pipelines and the
+  float boundary each change the verdict -- and convolution asks each shape
+  too, the 3x3 as a 3x3.  A form that fails leaves the race; with none left
+  the row is `Unsupported`, as is one whose probe could not run.  Its
+  accuracy row stays.  On an M1 Pro the CPU passes in every form and the GPU
+  in none; on an RTX 5060 only FULLY_CONNECTED and the 1x1 convolution with
+  the GPU's 8-bit kernels do.
+- **fp16 and bf16 have no rate row on a host CPU without that arithmetic**
+  (`xpupeak::cpuLacksArithmetic()`), whatever the runtime ran instead.
+- **An fp16 row takes `acc` from its running total** (`runningTotal()`, of
+  the form and shape that won), which is 16-bit on an M1 Pro's CPU and under
+  its GPU's fp16 policy.  Its text claims the operands and the total
+  (`litertNameTotal()`), never the width of the multiply.  A total that could
+  not be read publishes the row with the `acc` its policy asks for, and says
+  so.
+- **A probe is the row's own operator over other operands**
+  (`litertProofMatMulModel`, `litertProofConvModel`), through the emitters the
+  timed graphs use, at gemm's first rung: small layers get other kernels.
 
 ## What the runtime says reaches the row
 
@@ -283,16 +315,16 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
 - **`litertFormatDims(format, plan)`** (`litert_model.cpp`, beside
   `litertPlanFor()`) is every format's dims on one accelerator, for gemm,
   conv, numeric error and the block.  The weight-only formats are
-  dynamic-range quantization, whose graph's activations are fp32:
-  `int8_weight` is `{dtype: fp32, weights: int8, quant: channel}`,
-  `int4_weight` `{fp32, int4, block}`.  The full-integer ones are `quant:
-  qdq` -- `int8_qdq` `{int8}`,
-  `int16x8` `{int16, weights: int8}` -- like the ONNX rows of that name.
-- **`acc` comes from the GPU's precision policy and nothing else**: its fp16
-  policy computes in fp16 throughout, so the GPU's `fp16` rows are
-  `{acc: fp16}`, and `fp16_acc32` is `{acc: fp32}`.  XNNPACK's fp16 is left
-  at the default: the kernel chose its accumulator, nothing asked, and the
-  numeric-error row shows it.  Off the GPU `fp16_acc32` writes no row.
+  dynamic-range quantization, whose graph's activations are fp32, or fp16
+  under the GPU's fp16 policy: `int8_weight` is `{dtype: fp32, weights: int8,
+  quant: channel}`, or `{fp16, int8, channel}` on the GPU, and `int4_weight`
+  the same with `{int4, block}`.  The full-integer ones are `quant: qdq` --
+  `int8_qdq` `{int8}`, `int16x8` `{int16, weights: int8}` -- like the ONNX
+  rows of that name.
+- **`acc`** is what the answer shows (*The arithmetic is proven*), on the
+  fp16 and bf16 rows of gemm, convolution and numeric error: `fp16 acc_fp16`
+  where the total is kept in 16 bits.  The block's rows take the GPU policy's
+  word (`litertFormatDims()`), and a weight-only row carries none.
 - **gemm** adds `problem_size`, and `form` (`matmul` or `conv1x1`) where
   the int8 layers' spelling was raced.  The GPU's other raced choices (its
   8-bit kernels, its graph pipeline) stay in the description.
@@ -316,7 +348,8 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   row in Key Files.  Reuse an existing value when the measurement has a name
   on another backend (`include/common/benchmark_enums.h`).
 - A new format: a `LitertFormat` value, its plan in `litertPlanFor()` (with
-  any GPU fence), its dims in `litertFormatDims()`, a row in
+  any GPU fence), its dims in `litertFormatDims()`, its codes in
+  `cancelSpecFor()` (`proof.cpp`) or its type in `litertHalfType()`, a row in
   `numeric_error.cpp`'s table and in `gemm.cpp`'s (an arithmetic type) or
   `block.cpp`'s (a stored width), a `storedValue` case if it stores codes.
 - A new entry point: the X-macro in `litert_runtime.h`, checked against
