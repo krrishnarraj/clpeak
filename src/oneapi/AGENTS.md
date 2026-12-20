@@ -36,7 +36,7 @@ build time and the SYCL runtime JITs it on first launch.
 | `joint_matrix.cpp` | `runJointMatrix` — XMX matrix engine via `sycl::ext::oneapi::matrix` (gated by `XPUPEAK_ONEAPI_HAS_JOINT_MATRIX`). The row list is **derived from the device's `matrix_combinations` table**, not hardcoded: one row per advertised (A, B, accumulator) type triple and tile shape. `XPUPEAK_JM_SHAPES` is the compiled (M,N) set — joint_matrix needs the tile at compile time — and an advertised shape outside it records an `Unsupported` row naming the shape. A row's id is spelled from its dims (`finalizeTiles()`): the data type and an accumulator off its usual one (`bf16`, `int8`) for the first tile of each, the tile added for any further one (`bf16 32x32x16`); a mixed-sign int8 pair, whose dims are int8's, keeps `jmBaseName()`'s stem (`s8u8`, `u8s8`, `u8u8`). Each tile is timed as its one-mad-a-trip chain on filled tiles and on spread ones (`runJmVariant`'s `SPREAD`), and as sixteen-product blocks (`joint_matrix_block.cpp`) on one accumulator and, where four fit `JM_FOUR_ACC_BYTES_PER_LANE`, on four; the fastest is reported and named in the note |
 | `joint_matrix_block.cpp` | `runJmBlock` — one tile as Vulkan coopmat's sixteen-product block (four A × four B tiles a trip) on one accumulator or four, the shapes `runJointMatrix` races against its chain. A file of its own so its kernels build as a device image apart from the chain's, and a driver that cannot build them cannot take the chain's reading down too — see its header comment |
 | `joint_matrix_spread.h` | `jmSpread()` — the per-lane refill every joint_matrix kernel runs its A/B tiles through, behind a `spread` kernel argument the host leaves 0, so IGC cannot hold a tile as one value and re-copy it before every DPAS — see its header comment |
-| `onemkl.cpp` | `runOnemkl` — oneMKL GEMM peak; fp32/fp64/fp16/bf16/int8 (fp32/fp64/fp16/bf16 flops, int8 ops). Gated by `XPUPEAK_ONEAPI_HAS_ONEMKL`. Each dtype runs in its **own private context + queue + buffers** so one that faults the driver (fp64 → sticky `CL_OUT_OF_RESOURCES`) can't poison the others or the shared `dev.stream`; each reports its own pass/fail. fp16, bf16 and int8 race **forms** — overload × layout (NN, NT, TN, TT): fp16 out vs fp32 out, `gemm_bias` s8×u8 vs `gemm` s8×s8 — on a short probe each, after an untimed warm-up that builds the kernel, and time the fastest over the 5 s budget, naming it in the reading's note |
+| `onemkl.cpp` | `runOnemkl` — oneMKL GEMM peak; fp32/fp64/fp16/bf16/int8 (fp32/fp64/fp16/bf16 flops, int8 ops). Gated by `XPUPEAK_ONEAPI_HAS_ONEMKL`. Each dtype runs in its **own private context + queue + buffers** so one that faults the driver (fp64 → sticky `CL_OUT_OF_RESOURCES`) can't poison the others or the shared `dev.stream`; each reports its own pass/fail. fp16, bf16 and int8 race **forms** — overload × layout (NN, NT, TN, TT): fp16 out vs fp32 out, `gemm_bias` s8×u8 vs `gemm` s8×s8 — on a short probe each, after an untimed warm-up that builds the kernel, and time the fastest over the 5 s budget, naming it in the reading's note. `RowProbe` is each row's answer check (*oneMKL's answers*) |
 | `global_bandwidth.cpp` | `runGlobalBandwidth` (fp32 widths `x1`/`x2`/`x4`) |
 | `local_bandwidth.cpp` | `runLocalBandwidth` (fp32 widths `x1`/`x2`/`x4` via `local_accessor`) |
 | `image_bandwidth.cpp` | `runImageBandwidth` (`rgba32f` via `sycl::image<2>`) |
@@ -155,9 +155,33 @@ See `include/common/AGENTS.md` § Test documentation.  oneAPI specifics:
   and tile shape, so a row documents the shape it actually ran.  All of them
   land in ONE test (`matrix-compute@joint_matrix`); integer rows carry their own `ops` unit.  The readings are discovered from what the device
   advertises, so the set of them is itself a description of the hardware.
-- `onemkl.cpp` threads a `note` next to each row's id (spelled from its
-  dims) through `measure()`, likewise
-  into one `gemm@oneMKL`.
+- `onemkl.cpp` writes a row's text in `rowOpts()`, on every emit and skip,
+  likewise into one `gemm@oneMKL`: it names the operands, and what it says of
+  the accumulator comes from the row's check alone, so a skipped row names
+  none.
+
+## oneMKL's answers
+
+oneMKL picks the kernel, so a GEMM row's data type is checked against its
+product (`include/common/arith_proof.h`).  Once a dtype's fastest form is
+timed, `checkAnswer()` runs it once on the probe's operands, at the row's own
+size, in its own layout and private context, and reads the product back.
+
+| row | question | if the answer says otherwise |
+|---|---|---|
+| `fp32`, `fp64` | were the operands held at that width | skipped as Unsupported |
+| `int8` | is it the exact integer sum | the next fastest form; none left, skipped as Unsupported. A check that could not be made skips it too |
+| `fp16`, `bf16` | what were the products added up in | `acc` and the text name what it shows |
+
+- The check comes after the timing, so one that faults the context costs a
+  float row nothing: it is published as asked for, and the run's log says why
+  its total is unknown.
+- A CPU device is the host CPU, so one without fp16 or bf16 arithmetic
+  (`cpuLacksArithmetic()`) has no row for it: oneMKL multiplies it in a wider
+  type there.
+- An x86 int8 kernel without VNNI saturates on full-range values.  One that is
+  exact on 7-bit values is integer arithmetic all the same: its row stays and
+  says so.
 
 ## Reading dims
 

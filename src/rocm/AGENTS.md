@@ -38,8 +38,8 @@ ROCm headers. Built as `peak_rocm` static library.
 | `wmma.cpp` | `runWmma` — native RDNA3/4 (gfx11/gfx12) WMMA matrix-core peak (fp16/bf16/fp8 e4m3+e5m2/int8) via `__builtin_amdgcn_wmma_*`; wave32, arch-gated, degrades to Unsupported on missing builtin (fp8 is gfx12-only) |
 | `rocwmma.cpp` | `runRocwmma` — raw rocWMMA matrix-engine benchmark (library path) |
 | `mfma.cpp` | `runMfma` — raw MFMA matrix-core peak (CDNA, fp16/bf16/int8/fp8/mxfp4) via `__builtin_amdgcn_mfma_*`, and its 2:4 structured-sparse rows (fp16/bf16/int8/fp8) via `__builtin_amdgcn_smfmac_*` |
-| `rocblas.cpp` | `runRocblas` — rocBLAS GEMM peak; FP category fp32/fp64/fp16/bf16 (flops), INT category int8 (ops) |
-| `hipblaslt_gemm.cpp` | `runHipblasLt` — hipBLASLt GEMM peak: fp8 e4m3/e5m2 fnuz + mxfp4 (block-scaled, gated by `XPUPEAK_HIPBLASLT_HAS_FP4`) |
+| `rocblas.cpp` | `runRocblas` — rocBLAS GEMM peak; FP category fp32/fp64/fp16/bf16 (flops), INT category int8 (ops); `RowProbe`, each row's answer check (*The libraries' answers*) |
+| `hipblaslt_gemm.cpp` | `runHipblasLt` — hipBLASLt GEMM peak: fp8 e4m3/e5m2 fnuz + mxfp4 (block-scaled, gated by `XPUPEAK_HIPBLASLT_HAS_FP4`); its own `RowProbe` |
 | `global_bandwidth.cpp` | `runGlobalBandwidth` |
 | `local_bandwidth.cpp` | `runLocalBandwidth` |
 | `image_bandwidth.cpp` | `runImageBandwidth` via HIP texture object |
@@ -103,8 +103,33 @@ See `include/common/AGENTS.md` § Test documentation.  ROCm specifics:
 - **The int8 dot product's `x1`/`x2`/`x4`/`x8` are NOT widths** — one, two,
   four and eight *independent chains*.  They carry their own notes.
 - `gemm@rocBLAS` and `matrix-compute@rocWMMA` are each one test, with the integer reading carrying its own unit.
-- `rocblas.cpp` and `hipblaslt_gemm.cpp` thread a `note` next to each
-  row's id (spelled from its dims) through `runTimed` / `runVariant`.
+- `rocblas.cpp` and `hipblaslt_gemm.cpp` write a row's text in `rowOpts()`,
+  on every emit and skip: it names the operands, and what it says of the
+  accumulator comes from the row's check alone, so a skipped row names none.
+
+## The libraries' answers
+
+rocBLAS and hipBLASLt pick the kernel, so a GEMM row's data type is checked
+against its product (`include/common/arith_proof.h`).  Once a row is timed,
+`checkAnswer()` runs its matmul once on the probe's operands, at the row's own
+size and in its own buffers, reads the product back, and puts the timed fill
+back for the next row.
+
+| row | question | if the answer says otherwise |
+|---|---|---|
+| `fp32`, `fp64` | were the operands held at that width | skipped as Unsupported |
+| `int8` | is it the exact integer sum | the same, and also where the check could not be made |
+| `fp16`, `bf16`, fp8, `mxfp4` | what were the products added up in | `acc` and the text name what it shows |
+
+- A check that could not be made (no host memory, an error) leaves a float row
+  as it was asked for, and the run's log says why it is unknown.
+- Copy to the device on `dev.stream` and wait: it is non-blocking, so it does
+  not wait for a copy made outside it.
+- hipBLASLt offers several algorithms for a call: each is launched once
+  untimed, which loads its kernel, then raced, and the fastest is the row's.
+  rocBLAS has one kernel for a call.
+- The order in which `mxfp4`'s block scales lie is hipblaslt.h's, untried on a
+  card: were it another, the row's total would read unknown.
 
 ## Reading dims
 
@@ -122,7 +147,8 @@ See `include/common/AGENTS.md` § `dims`.  ROCm specifics:
   on gfx950 and RDNA4.
 - `matrix-compute@rocWMMA` is `impl` rocwmma: a way to the same matrix-compute rows.
 - `gemm@rocBLAS` (`impl` rocblas) and `gemm@hipBLASLt` (`impl` hipblaslt)
-  keep each row's dims beside its note.  hipBLASLt asks for FNUZ fp8 on
+  keep each row's dims at the top of their runners, and every `acc` published
+  is the one the answer shows.  hipBLASLt asks for FNUZ fp8 on
   every arch, so its rows say `fp8_e4m3fnuz`, and `fp8_e5m2` is
   `{dtype: fp8_e5m2fnuz, weights: fp8_e4m3fnuz}`.
 - Bandwidth and latency as CUDA's.
