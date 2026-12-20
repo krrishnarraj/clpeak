@@ -530,14 +530,14 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
 - **The rest**: memory `{op: read, form}` (the form names the width and the
   operator, `fp16 matmul`), transfer `direction`, dispatch `{op: roundtrip,
   form: trivial_op | small_matmul}`.
-- **`revision` is 2** for `gemm` (the sixteen-layer chain),
-  `convolution` (the 3x3 at stride 2), and `transformer-block.prefill` (the
-  prompt through a seed), all since 3.0.1, for `transformer-block.decode`
-  and `kernel-launch-latency` since 4.0.0 (the CPU provider's caller on a
-  core of its own, which moved the 3.0.1 ones too), and for
-  `numeric-error` since 4.0.0 (fp16 and fp8 rounded to nearest even);
-  1 elsewhere.  The rule is the GPU backends': 2 where a release after the
-  test first shipped changed its method in a way that moved its numbers.
+- **`revision`**: 3 for `gemm` and `convolution` since 4.0.0 (a cheap size
+  does not end the climb; 2 was the sixteen-layer chain and the 3x3 at stride
+  2, 3.0.1); 2 for `transformer-block.prefill` (the prompt through a seed)
+  since 3.0.1, for `transformer-block.decode` and `kernel-launch-latency`
+  since 4.0.0 (the CPU provider's caller on a core of its own, which moved
+  the 3.0.1 ones too), and for `numeric-error` since 4.0.0 (fp16 and fp8
+  rounded to nearest even); 1 elsewhere.  The rule is the GPU backends': one
+  more where a change of method moved the numbers.
   The reason sits beside each line that sets it.
 
 ## When You Change This Directory

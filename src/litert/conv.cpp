@@ -36,9 +36,9 @@ constexpr int64_t kChannels = 256;
 constexpr int64_t kMinSpatial = 32;
 constexpr int64_t kMaxSpatial = 4096;
 // The gemm ladder's climb (gemm.cpp): a size gains by kImproveFactor, two
-// that do not end the climb, not counting one too short to judge by
-// (ladderSizeCounts), and so does one that fell where the next size would
-// cost seconds (ladderDropEnds).
+// that do not end the climb, not counting a cheap one (LadderPlateau), and
+// so does one that fell where the next size would cost seconds
+// (ladderDropEnds).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 constexpr double kMaxIterUs = 2.0e6;
@@ -107,7 +107,8 @@ struct ConvLane
   std::string firstErr, kernel;
   ResultStatus errStatus = ResultStatus::Unsupported;
   double lastRate = 0.0, prevCreateUs = 0.0;
-  int strikes = 0, rungs = 0;
+  int rungs = 0;
+  LadderPlateau plateau;
 
   void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
   {
@@ -138,9 +139,9 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
   // stride 1 and the GPU read 12.8 TFLOPS of Winograd on a 5.3 TFLOPS M1 Pro
   // (src/onnx/conv.cpp, kShapes).  The race of the two shapes (4.0.0) needs
   // no revision: a row without `layer` is a key of its own.
-  // Revision 3 (4.0.0): a map too short to judge by no longer counts toward
-  // the end of the sweep (ladderSizeCounts).  Counting it read the CPU's rows
-  // up to 18% low in some runs and not in others.
+  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
+  // the climb (LadderPlateau, include/common/ml_ladder.h).  Counting it read
+  // the CPU's rows up to 18% low in some runs and not in others.
   testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
@@ -387,7 +388,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
 
         if (r > ln.best * kImproveFactor)
         {
-          ln.strikes = 0;
+          ln.plateau.gained();
           ln.best = r;
           ln.bestSp = sp;
         }
@@ -406,7 +407,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
                          4.0 * m.meanUs / 1.0e6);
             race.drop(f);
           }
-          else if (ladderSizeCounts(m.meanUs, bu) && ++ln.strikes >= kMaxStrikes)
+          else if (ln.plateau.ends(m.meanUs, bu, kMaxStrikes))
             race.drop(f);
         }
         if (race.runs(f) && m.probeUs > kMaxIterUs)

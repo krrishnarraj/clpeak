@@ -334,12 +334,12 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   format's word alone (`fp16 acc_fp16` on a GPU).
 - **The rest**: memory `{op: read, form}`, transfer `direction`, dispatch
   `{op: roundtrip, form: trivial_op | small_matmul}`.
-- **`revision`**: 3 for `convolution` (a map too short to judge by does not
-  end the sweep, 4.0.0; 2 was the 3x3 at stride 2, 3.0.1), 2 for `gemm` (the
-  sixteen-layer chain) and `transformer-block.prefill` (the prompt through a
-  seed), both since 3.0.1, `numeric-error` (fp8 codes round ties to even,
-  4.0.0) and `transformer-block.decode` (fp32 held at half width counted at
-  two bytes, 4.0.0); 1 elsewhere, with the reason beside each line.
+- **`revision`**: 3 for `gemm` and `convolution` (a cheap size does not end
+  the climb, 4.0.0; 2 was the sixteen-layer chain and the 3x3 at stride 2,
+  3.0.1), 2 for `transformer-block.prefill` (the prompt through a seed,
+  3.0.1), `numeric-error` (fp8 codes round ties to even, 4.0.0) and
+  `transformer-block.decode` (fp32 held at half width counted at two bytes,
+  4.0.0); 1 elsewhere, with the reason beside each line.
 
 ## When You Change This Directory
 

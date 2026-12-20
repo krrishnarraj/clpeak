@@ -285,7 +285,7 @@ namespace
     double lastRate = 0.0;
     double firstUs = 0.0;   // the mean pass at its first size: what asking costs
     double prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
-    int strikes = 0;
+    LadderPlateau plateau;
     int rungs = 0;
     std::string firstErr;
     ResultStatus errStatus = ResultStatus::Unsupported;
@@ -327,7 +327,10 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // PRO 3955WX the dense 3x3 and 1x1 rows read 1.2-1.4x what they did with
   // that thread sharing a core with a pool thread.  The race of the two
   // (4.0.0) needs no revision: a row without `layer` is a key of its own.
-  spec.revision = 2;
+  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
+  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
+  // peak lies past two flat sizes now reaches it.
+  spec.revision = 3;
   auto test = currentDeviceScope->beginTest(spec);
 
   for (const DType &dt : kDTypes)
@@ -454,7 +457,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                 xpupeak::mlConvSize(row + " " + v.form, (double)kChannels, (double)sp,
                                                     (double)v.kernel, (double)v.stride)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
-                                                              /*confirming=*/ln.strikes > 0,
+                                                              /*confirming=*/ln.plateau.flat > 0,
                                                               kOnnxMaxCreateUs));
         if (build.refused())
         {
@@ -577,7 +580,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // Climb to the plateau (kOnnxPlateauGain, one grace size).
         if (r > ln.best * kOnnxPlateauGain)
         {
-          ln.strikes = 0;
+          ln.plateau.gained();
           ln.best = r;
           ln.bestSpatial = sp;
         }
@@ -596,7 +599,7 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             race.drop(second);
             continue;
           }
-          if (ladderSizeCounts(mean_us, createUs) && ++ln.strikes >= kOnnxPlateauStrikes)
+          if (ln.plateau.ends(mean_us, createUs, kOnnxPlateauStrikes))
           {
             XPUPEAK_VLOG("convolution[%s]: plateau past %lldx%lld\n", tag, (long long)ln.bestSpatial,
                          (long long)ln.bestSpatial);

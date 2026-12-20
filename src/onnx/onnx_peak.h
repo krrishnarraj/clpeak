@@ -37,9 +37,9 @@ enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
 // and ONNX Runtime's CPU EP 1.01, 1.02, 1.27, 1.49 across 1024..8192 -- and a
 // ladder stopped at the first flat step reports a third of the device.  The
 // grace is withheld only from a size that fell where the next one would cost
-// seconds a run (ladderDropEnds, include/common/ml_ladder.h), and a size too
-// short to judge by does not use it up (ladderSizeCounts, same file).  A slow
-// device plateaus early and pays for fewer compiles.
+// seconds a run (ladderDropEnds, include/common/ml_ladder.h), and a size that
+// was cheap to run and build does not use it up (LadderPlateau, same file).  A
+// slow device plateaus early and pays for fewer compiles.
 constexpr double kOnnxPlateauGain = 1.10;
 constexpr int kOnnxPlateauStrikes = 2;
 

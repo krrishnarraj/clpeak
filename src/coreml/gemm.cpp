@@ -80,9 +80,9 @@ constexpr int kChainLayers = 16;
 constexpr int64_t kSeedWidth = 64;
 
 // A size counts as an improvement only if it beats the best so far by this
-// much; two failures in a row end the search, not counting one too short to
-// judge by (ladderSizeCounts), and so does one that fell where the next size
-// would cost seconds (ladderDropEnds; both include/common/ml_ladder.h).
+// much; two failures in a row end the search, not counting a cheap one
+// (LadderPlateau), and so does one that fell where the next size would cost
+// seconds (ladderDropEnds; both include/common/ml_ladder.h).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 
@@ -170,7 +170,10 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
   // so fp8_weight's block scales at 4096-wide layers and wider, which fall
   // under 2^-14, are stored; they were flushed to zero, and every layer after
   // the first multiplied zero (or NaN) weights.
-  testSpec.revision = 3;
+  // Revision 4 (4.0.0): a size that was cheap to run and build no longer ends
+  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
+  // peak lies past two flat sizes now reaches it.
+  testSpec.revision = 4;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const Variant &v : kVariants)
@@ -232,7 +235,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     bool bestTransposed = false;
     std::string firstErr;
     ResultStatus errStatus = ResultStatus::Unsupported;
-    int strikes = 0;
+    LadderPlateau plateau;
     bool wrong = false;
 
     // The two weight layouts climb together, one race per row
@@ -366,7 +369,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
             {"gemm", label, std::to_string(D) + "-wide x" + std::to_string(kChainLayers) + " " + layout,
              xpupeak::mlChainSize(std::string(label) + " " + layout, (double)D, (double)D, kChainLayers)},
             ln.prevCreateUs > 0.0
-                ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, strikes > 0,
+                ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, plateau.flat > 0,
                                                  xpupeak::kMlMaxChainCreateUs)
                 : xpupeak::MlBuildPlan::predicted(
                       D == kScoutDim ? ln.scoutCreateUs : xpupeak::mlPredictCreateUs(ln.scoutCreateUs, 0.0, false),
@@ -533,7 +536,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
 
       if (rate[t] > best * kImproveFactor)
       {
-        strikes = 0;
+        plateau.gained();
         best = rate[t];
         bestDim = D;
         bestTransposed = t;
@@ -555,7 +558,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           break;
         }
         // The width was built once for each layout still in the race.
-        if (ladderSizeCounts(runUs, createUs[0] + createUs[1]) && ++strikes >= kMaxStrikes)
+        if (plateau.ends(runUs, createUs[0] + createUs[1], kMaxStrikes))
         {
           XPUPEAK_VLOG("gemm[%s/%s]: no further gain past %lld-wide layers\n",
                        dev.displayName.c_str(), label, (long long)bestDim);

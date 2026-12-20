@@ -88,9 +88,9 @@ constexpr int kChainLayers = 16;
 constexpr int64_t kSeedWidth = 64;
 
 // A size counts as an improvement only if it beats the best so far by this
-// much; two failures in a row end the search, not counting one too short to
-// judge by (ladderSizeCounts), and so does one that fell where the next size
-// would cost seconds (ladderDropEnds; both include/common/ml_ladder.h).
+// much; two failures in a row end the search, not counting a cheap one
+// (LadderPlateau), and so does one that fell where the next size would cost
+// seconds (ladderDropEnds; both include/common/ml_ladder.h).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 
@@ -178,7 +178,8 @@ struct Lane
 {
   std::string kernel;
   int64_t startDim = kMinDim;   // kScoutDim when the scout says kMinDim is too slow
-  int rungs = 0, strikes = 0;
+  int rungs = 0;
+  LadderPlateau plateau;
   double best = 0.0;
   int64_t bestDim = 0;
   double lastRate = 0.0, prevCreateUs = 0.0, prevPrevCreateUs = 0.0, prevUs = 0.0;
@@ -246,7 +247,10 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
   // 3.0.0 timed one multiply per dispatch (the header says what moved).
-  testSpec.revision = 2;
+  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
+  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
+  // peak lies past two flat sizes now reaches it.
+  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The cost of asking, measured once: a 64^3 multiply whose arithmetic is
@@ -457,7 +461,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         const std::string key = std::to_string(D) + "-wide x" + std::to_string(kChainLayers) + " " + form;
         const xpupeak::MlBuildPlan buildPlan =
             ln.prevCreateUs > 0.0
-                ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, ln.strikes > 0,
+                ? xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs, ln.plateau.flat > 0,
                                                  xpupeak::kMlMaxChainCreateUs)
                 : xpupeak::MlBuildPlan::predicted(
                       D == kScoutDim ? ln.scoutCreateUs : xpupeak::mlPredictCreateUs(ln.scoutCreateUs, 0.0, false),
@@ -593,7 +597,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
 
         if (r > ln.best * kImproveFactor)
         {
-          ln.strikes = 0;
+          ln.plateau.gained();
           ln.best = r;
           ln.bestDim = D;
         }
@@ -612,7 +616,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
                          8.0 * m.meanUs / 1.0e6);
             race.drop(f);
           }
-          else if (ladderSizeCounts(m.meanUs, bu) && ++ln.strikes >= kMaxStrikes)
+          else if (ln.plateau.ends(m.meanUs, bu, kMaxStrikes))
           {
             XPUPEAK_VLOG("gemm[%s/%s]: %s: no further gain past %lld-wide layers\n",
                          dev.displayName.c_str(), label, form.c_str(), (long long)ln.bestDim);
