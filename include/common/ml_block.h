@@ -17,6 +17,7 @@
 #include <common/answer_check.h>
 #include <common/arith_proof.h>
 
+#include <cmath>
 #include <string>
 
 namespace xpupeak
@@ -51,8 +52,8 @@ inline MultiplyShown multiplyByError(const AnswerCheck &answer, const AnswerChec
   const Multiply m = weightOnlyMultiply(answer, fp16);
   if (m == Multiply::Unknown)
     return {};
-  const std::string figures = std::to_string((long long)answer.ppm) + " ppm against " +
-                              std::to_string((long long)fp16.ppm) + " ppm for fp16";
+  const std::string figures = std::to_string(std::llround(answer.ppm)) + " ppm against " +
+                              std::to_string(std::llround(fp16.ppm)) + " ppm for fp16";
   if (m == Multiply::Float)
     return {m, "its answer carries no int8 rounding of the activations (" + figures + ")"};
   return {m, "its answer carries the activations' int8 rounding (" + figures +
@@ -80,10 +81,14 @@ std::string nameWeightOnly(const MultiplyShown &m, Dims &dims, DType act, const 
 }
 
 // A prompt's sentence for a format quantized on both sides, whose row stands
-// only where its answer was proven: `type` is the format's ("int8").
+// only where its answer was proven: `type` is the format's ("int8").  Not that
+// the kernel is exact, which the check product does not ask past the ends of
+// its range: an x86 CPU without VNNI saturates there (its accuracy row says
+// by how much).
 inline std::string provenKernel(const std::string &type)
 {
-  return "The projections' kernel is exact: a check product came back as " + type + " arithmetic gives it.";
+  return "The projections' kernel multiplies " + type + ": a check product came back exactly as " + type +
+         " arithmetic gives it.";
 }
 
 // And for an fp16 or bf16 one: the operands and the total, `type` the former's.

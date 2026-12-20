@@ -859,14 +859,18 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
     const int64_t count = M * aCols;
     std::string af((size_t)count * 4, '\0');
     float *f = reinterpret_cast<float *>(&af[0]);
-    const bool unsigned8 = (actDtype == ONNX_DT_UINT8);
+    // What a stored code dequantizes to, before the scale.
+    auto valueOf = [actDtype](uint8_t code) -> float {
+      switch (actDtype)
+      {
+      case ONNX_DT_UINT8: return (float)((int)code - 128);
+      case ONNX_DT_FLOAT8E4M3FN: return xpupeak::fp8E4M3ToFloat(code);
+      case ONNX_DT_FLOAT8E5M2: return xpupeak::fp8E5M2ToFloat(code);
+      default: return (float)(int8_t)code;
+      }
+    };
     for (int64_t i = 0; i < count; i++)
-    {
-      const int code = unsigned8
-          ? (int)(unsigned char)aRaw[(size_t)i] - 128
-          : (int)(signed char)aRaw[(size_t)i];
-      f[i] = (float)code * aScale;
-    }
+      f[i] = valueOf((uint8_t)aRaw[(size_t)i]) * aScale;
     g.initializer("A_f0", ONNX_DT_FLOAT, form.act(aCols), af);
     g.node("Mul",            {"A_f0", "S"},               {"A_fs"});
     g.node("QuantizeLinear", {"A_fs", "a_scale", "a_zp"}, {liveCodes});
