@@ -262,11 +262,13 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   operator and the layout, `fp16 matmul [out, in]`), transfer `direction`,
   dispatch `{op: roundtrip, form: trivial_op | small_matmul}`, with the
   `problem_size` the planner first sent the unit when the matmul won.
-- **`revision`**: 3 for `gemm` and `numeric-error` (subnormals kept, 4.0.0;
-  2 was the chain and the layout race, 3.0.1) and for
-  `transformer-block.prefill` (ops rows count the projections alone, 4.0.0;
-  2 was the prompt through a seed), 2 for `convolution` (the 3x3 at stride 2)
-  and `transformer-block.decode` (the layout race), 1 elsewhere, with the
+- **`revision`**: 4 for `gemm` and 3 for `convolution` (a cheap size does not
+  end the climb, 4.0.0; gemm's 3 was subnormals kept, 4.0.0, and 2 the chain
+  and the layout race, 3.0.1; convolution's 2 was the 3x3 at stride 2), 3 for
+  `numeric-error` (subnormals kept, 4.0.0; 2 was the layout race, 3.0.1) and
+  for `transformer-block.prefill` (ops rows count the projections alone,
+  4.0.0; 2 was the prompt through a seed), 2 for
+  `transformer-block.decode` (the layout race), 1 elsewhere, with the
   reason beside each line.
 
 ## When You Change This Directory

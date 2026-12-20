@@ -224,7 +224,10 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // scheduler on a Threadripper PRO 3955WX it shared a core with a pool
   // thread in most runs, and fp32 read 0.69-1.65 TFLOPS from run to run,
   // where it now reads 1.64-1.66.
-  spec.revision = 2;
+  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
+  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
+  // peak lies past two flat sizes now reaches it.
+  spec.revision = 3;
   auto test = currentDeviceScope->beginTest(spec);
 
   // runAll also clears per EP before dispatching; this entry clear keeps
@@ -309,7 +312,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     double prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
     double prevUs = 0.0;
     int64_t prevD = 0;
-    int strikes = 0;
+    LadderPlateau plateau;
     // Every measured rung, for the tall rungs after the loop: whether the
     // ladder fell off past its best, and what the best one took to build.
     struct Rung
@@ -449,7 +452,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       const xpupeak::MlBuildPlan plan =
           prevCreateUs > 0.0
               ? xpupeak::MlBuildPlan::doubling(prevCreateUs, prevPrevCreateUs,
-                                               /*confirming=*/strikes > 0, kOnnxMaxCreateUs)
+                                               /*confirming=*/plateau.flat > 0, kOnnxMaxCreateUs)
               : xpupeak::MlBuildPlan::predicted(
                     D == kScoutDim ? scoutBuildUs : xpupeak::mlPredictCreateUs(scoutBuildUs, 0.0, false),
                     kOnnxMaxCreateUs);
@@ -732,7 +735,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // Climb to the plateau (kOnnxPlateauGain, one grace size).
       if (rate > L.best * kOnnxPlateauGain)
       {
-        strikes = 0;
+        plateau.gained();
         L.best = rate;
         L.bestDim = D;
       }
@@ -751,7 +754,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        8.0 * mean_us / 1.0e6);
           break;
         }
-        if (++strikes >= kOnnxPlateauStrikes)
+        if (plateau.ends(mean_us, createUs, kOnnxPlateauStrikes))
         {
           XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld^3\n",
                        ep.providerKey.c_str(), tag, (long long)L.bestDim);

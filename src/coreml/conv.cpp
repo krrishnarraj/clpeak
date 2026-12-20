@@ -34,8 +34,9 @@ constexpr int64_t kChannels = 256;
 constexpr int64_t kMinSpatial = 32;
 constexpr int64_t kMaxSpatial = 4096;
 // The gemm ladder's climb (gemm.cpp): a size gains by kImproveFactor, two
-// that do not end the climb, and so does one that fell where the next size
-// would cost seconds (ladderDropEnds).
+// that do not end the climb, not counting a cheap one (LadderPlateau), and
+// so does one that fell where the next size would cost seconds
+// (ladderDropEnds).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 constexpr double kMaxIterUs = 2.0e6;
@@ -100,7 +101,8 @@ struct ConvLane
   std::string firstErr;
   ResultStatus errStatus = ResultStatus::Unsupported;
   double lastRate = 0.0, prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
-  int strikes = 0, rungs = 0;
+  int rungs = 0;
+  LadderPlateau plateau;
   std::string offDeviceNote, glueNote;
 
   void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
@@ -132,7 +134,10 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
   // stride 1 -- the GPU then read 6.0 TFLOPS against a 5.3 peak (above).
   // The race of the two (4.0.0) needs no revision: a row without `layer` is
   // a key of its own.
-  testSpec.revision = 2;
+  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
+  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
+  // peak lies past two flat sizes now reaches it.
+  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const DType &dt : kDTypes)
@@ -227,7 +232,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
                                 xpupeak::mlConvSize(row + " " + v.form, (double)kChannels, (double)sp, (double)v.kernel,
                                                     (double)v.stride)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
-                                                              /*confirming=*/ln.strikes > 0,
+                                                              /*confirming=*/ln.plateau.flat > 0,
                                                               xpupeak::kMlMaxCreateUs));
         if (build.refused())
         {
@@ -314,7 +319,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
 
         if (r > ln.best * kImproveFactor)
         {
-          ln.strikes = 0;
+          ln.plateau.gained();
           ln.best = r;
           ln.bestSp = sp;
         }
@@ -333,7 +338,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
             race.drop(second);
             continue;
           }
-          if (++ln.strikes >= kMaxStrikes)
+          if (ln.plateau.ends(m.meanUs, createUs, kMaxStrikes))
           {
             race.drop(second);
             continue;

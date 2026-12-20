@@ -5,8 +5,9 @@
 // the caps on building a session, and the prediction of the next size's
 // build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share --
 // with the warm-up before a rung's probe (warmAndProbe), when a falling
-// ladder stops (ladderDropEnds), the cap on one run on a GPU (gpuRunCapUs)
-// and whether a matmul ladder times a scout first (mlLadderScouts).
+// ladder stops (ladderDropEnds) and one that no longer gains (LadderPlateau),
+// the cap on one run on a GPU (gpuRunCapUs) and whether a matmul ladder times
+// a scout first (mlLadderScouts).
 //
 // Session creation -- writing, compiling and loading a model -- is capped,
 // not budgeted.  On a CPU or a GPU it is milliseconds of packing and shader
@@ -174,6 +175,46 @@ inline bool ladderDropEnds(double rate, double best, double nextRunUs)
 {
   return rate < best * kLadderDropShare && nextRunUs >= kLadderDropRunUs;
 }
+
+// When an ML runtime's ladder stops climbing at sizes that do not gain:
+// after `strikes` of them in a row, not counting one that was cheap -- run in
+// under kLadderShortRunUs and built in under kMlCreateGrowthFloor.  A flat
+// size is weak evidence of a peak: XNNPACK's int8 3x3 convolution on a
+// Threadripper PRO 3955WX read 1.29, 1.22 and 1.32 TOPS over its first three
+// maps, then 1.50, 1.56 and 1.60, and two flat sizes ended that row 10-18%
+// low in four sweeps of eight.  Where the next size is cheap, climbing on
+// costs less than being wrong.
+//
+// The line is a cost, not a noise level, so it is the same on every device.
+// The next size runs four (convolution) or eight times (gemm) as long as this
+// one, and is run four times before its timed batch: from a size under 100 ms
+// that is at most 1.6 or 3.2 s, about what the batch itself takes.  The line
+// must not be drawn where one machine's readings settle.  Full sweeps of an
+// M1 Pro, the 3955WX and an RTX 5060 have no reading more than 3% low from a
+// 5 ms line up, but the same sweeps replayed 2.5x slower have them again at
+// 10 ms; at 100 ms they have none from 20x faster to 40x slower.
+constexpr double kLadderShortRunUs = 100.0e3;
+
+// One form's sizes in a row without a gain.
+struct LadderPlateau
+{
+  int flat = 0;    // every one of them
+  int counted = 0; // those that were not cheap
+
+  void gained() { flat = counted = 0; }
+
+  // Whether the climb ends at this size, which did not gain.  One that took
+  // long to build ends it whatever the sizes before it cost: on QNN's HTP the
+  // next build has taken 18 to 67 times as long again (mlPredictCreateUs).
+  bool ends(double runUs, double buildUs, int strikes)
+  {
+    const bool slowBuild = buildUs >= xpupeak::kMlCreateGrowthFloor;
+    flat++;
+    if (slowBuild || runUs >= kLadderShortRunUs)
+      counted++;
+    return counted >= strikes || (slowBuild && flat >= strikes);
+  }
+};
 
 // The longest one run of an ML runtime's graph -- an ONNX Runtime Run, a
 // LiteRT invoke, a Core ML prediction -- may be predicted to take on a device
