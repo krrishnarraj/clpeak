@@ -65,6 +65,12 @@ static const EpTableEntry kEpTable[] = {
   {"CPUExecutionProvider",        "ONNX Runtime CPU",             "CPU", DeviceType::Cpu},
 };
 
+std::string onnxDeviceKey(const onnx_ep_info_t &ep)
+{
+  return ep.providerKey + '\x1f' + ep.epDevice + '\x1f' +
+         std::to_string((uintptr_t)(const void *)ep.epDevicePtr);
+}
+
 static const EpTableEntry *epLookup(const std::string &key)
 {
   for (const auto &e : kEpTable)
@@ -717,6 +723,11 @@ int OnnxPeak::runAll()
     // step with.  runGemm clears again and repopulates when it runs.
     if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::NumericError))
       onnxClearGemmFolded(ep);
+
+    // What arithmetic the answers show, which the rows below are published
+    // and named by (proof.cpp): here for the probe's reason, so that one
+    // which ends the process costs a row and not a Benchmark.
+    proveArithmetic(*rt, ep);
 
     // Only a provider with a device of its own can lose one, and the latch is
     // process-wide: ORT's device-lost callback can still fire for the GPU that

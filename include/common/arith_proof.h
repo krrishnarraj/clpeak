@@ -322,6 +322,8 @@ enum class Total
 struct TotalProof
 {
   Total total = Total::Unknown;
+  // The outputs that tell the totals apart: every one but the control
+  // column's (AbsorbProbe::control).
   uint64_t outputs = 0, kept = 0, lost = 0;
   // Where along K the surviving tiny terms sat; -1 when none did.
   int64_t firstKept = -1, lastKept = -1;
@@ -461,7 +463,8 @@ struct CancelSpec
   // would shift every code it makes.
   bool symmetricAct = false;
   // Whether the graph quantizes the product back to A's type.  False for
-  // weight-only and nvfp4 graphs, whose product is a float.
+  // weight-only graphs, whose product is a float, as nvfp4's is: Nvfp4 sets it
+  // itself.
   bool quantizedOut = true;
   // The type the graph holds its scales in, which rounds them.
   DType scaleType = DType::Fp32;
@@ -495,7 +498,10 @@ public:
   explicit CancelProbe(const CancelSpec &spec) : s_(spec)
   {
     if (s_.act == DType::Nvfp4)
+    {
       s_.block = 16;
+      s_.quantizedOut = false;
+    }
     span_ = s_.block > 0 ? s_.block : s_.depth;
     quarter_ = (span_ - kTail) / 8;
     const bool fp4Out = s_.quantizedOut && s_.act == DType::Fp4E2m1;
@@ -799,6 +805,10 @@ struct AbsorbSpec
 // at both ends and one tiny term in between, at a position of its own, spread
 // evenly over K.  Each output is +total, +tiny, -total: exactly the tiny term,
 // or 0 where a 16-bit total absorbed it.
+//
+// One column, control(), has no large value at its ends, so no total of any
+// width loses its tiny term.  A product of zeros, or one never written, is
+// wrong there, and without it would read as a 16-bit total's.
 class AbsorbProbe
 {
 public:
@@ -820,6 +830,10 @@ public:
   const AbsorbSpec &spec() const { return s_; }
   // What every output is when nothing is lost.
   double tiny() const { return tiny_; }
+  // The column every total answers with the tiny term: the last, whose
+  // position along K another column has too where there are more columns than
+  // positions.
+  int64_t control() const { return s_.cols - 1; }
   // Where column `col`'s tiny term sits along K.
   int64_t position(int64_t col) const
   {
@@ -839,7 +853,7 @@ public:
   double b(int64_t col, int64_t k) const
   {
     if (end(k))
-      return block_ ? 4.0 : b_;
+      return col == control() ? 0.0 : block_ ? 4.0 : b_;
     return k == position(col) ? (block_ ? 0.5 : tiny_) : 0.0;
   }
   // A block-scaled type's scales, all powers of two: one per blockSize()
@@ -869,15 +883,22 @@ public:
   }
 
   // Judge the product, or its maximum over rows.  An output that is neither
-  // the tiny term nor 0 says nothing about the total, and neither then does
-  // the verdict.
+  // the tiny term nor 0, or a control output that is not the tiny term, says
+  // the product is not this matmul's, and then nothing is known of its total.
   TotalProof judge(const ProductView &got) const
   {
     TotalProof p;
     p.why = !invalid_.empty() ? invalid_ : detail::viewGap(got, s_.cols);
     if (!p.why.empty())
       return p;
+    uint64_t controls = 0, broken = 0;
     detail::eachOutput(got, [&](int64_t col, double v) {
+      if (col == control())
+      {
+        controls++;
+        broken += !detail::proofSame(v, tiny_);
+        return;
+      }
       p.outputs++;
       p.lost += detail::proofSame(v, 0.0);
       if (!detail::proofSame(v, tiny_))
@@ -887,7 +908,10 @@ public:
       p.firstKept = p.firstKept < 0 ? at : std::min(p.firstKept, at);
       p.lastKept = std::max(p.lastKept, at);
     });
-    if (p.kept + p.lost != p.outputs)
+    if (broken)
+      p.why = std::to_string(broken) + " of " + std::to_string(controls) +
+              " outputs that no running total can lose came back wrong";
+    else if (p.kept + p.lost != p.outputs)
       p.why = std::to_string(p.outputs - p.kept - p.lost) + " of " + std::to_string(p.outputs) +
               " outputs are neither the small term nor 0";
     else
@@ -903,7 +927,9 @@ private:
   {
     if (tiny_ <= 0.0)
       return "the large value and its spread must be powers of two";
-    if (s_.rows < 1 || s_.cols < 1 || s_.depth <= 2 * s_.spread)
+    if (s_.rows < 1 || s_.cols < 2)
+      return "the probe needs at least 2 output columns";
+    if (s_.depth <= 2 * s_.spread)
       return "a depth of " + std::to_string(s_.depth) + " leaves no room between the two large values";
     if (block_ != blockOf(s_.weight))
       return "only one operand is block-scaled";
@@ -1253,9 +1279,9 @@ inline std::string totalClause(const TotalProof &p, const std::string &operands)
   switch (p.total)
   {
   case Total::Wide:
-    return head + "a wider type";
+    return head + "more than 16 bits";
   case Total::Rounded:
-    return head + "a wider type, with partial sums rounded to 16 bits on the way (" +
+    return head + "more than 16 bits, with partial sums rounded to 16 bits on the way (" +
            outputShare(p.lost, p.outputs) + " lose a small term)";
   case Total::Narrow:
     return head + "16 bits";

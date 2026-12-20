@@ -387,6 +387,23 @@ struct LayerForm
 };
 } // namespace
 
+OnnxDims onnxActivationDims(int64_t M, int64_t cols, bool conv1x1)
+{
+  return LayerForm(M, conv1x1).act(cols);
+}
+
+const char *onnxLiveShapeName(OnnxLiveShape s)
+{
+  switch (s)
+  {
+  case OnnxLiveShape::ResultScaled:  return "result-scaled";
+  case OnnxLiveShape::OperandScaled: return "operand-scaled";
+  case OnnxLiveShape::Add0:          return "add-0";
+  case OnnxLiveShape::QdqAdd0:       return "qdq-add-0";
+  }
+  return "?";
+}
+
 std::string onnxMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
                             const std::string &weightRaw, bool conv1x1)
 {
@@ -446,6 +463,11 @@ static std::string quantZeroPoint(int dtype)
   if (dtype == ONNX_DT_UINT8)
     return std::string(1, (char)(unsigned char)128);
   return std::string(1, '\0');
+}
+
+uint8_t onnxLiveZero(int actDtype, OnnxLiveShape shape)
+{
+  return shape == OnnxLiveShape::QdqAdd0 ? (uint8_t)quantZeroPoint(actDtype)[0] : (uint8_t)0;
 }
 
 std::string onnxQdqMatMulModel(int64_t M, int64_t K, int64_t N,
@@ -637,7 +659,7 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
                                      bool reduceInFloat,
                                      OnnxReduceView view,
                                      const std::vector<std::string> *chain,
-                                     const OnnxLiveSeed *seed)
+                                     const OnnxLiveSeed *seed, bool wholeProduct)
 {
   OnnxGraph g;
   uint64_t bytes = aRaw.size() + bRaw.size() + (seed ? seed->proj.size() : 0);
@@ -684,8 +706,10 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
   // summed rows of A, a rewrite an optimiser is free to make and which would
   // quietly turn this matrix multiply into a matrix-vector one.  Max does not
   // distribute over the product, so the full result has to be computed.
-  g.node("MatMul", {"A", "B"}, {"C"});
-  std::string product = "C";
+  //
+  // A live product that leaves whole is the graph's output as it stands.
+  std::string product = wholeProduct && live && !reduceInFloat ? "Y" : "C";
+  g.node("MatMul", {"A", "B"}, {product});
   if (chain)
     for (size_t l = 0; l < chain->size(); l++)
     {
@@ -701,8 +725,15 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
   std::string reduceIn = product;
   if (reduceInFloat)
   {
-    g.node("Cast", {product}, {"Cf"}, {OnnxAttr::num("to", ONNX_DT_FLOAT)});
-    reduceIn = "Cf";
+    reduceIn = wholeProduct && live ? "Y" : "Cf";
+    g.node("Cast", {product}, {reduceIn}, {OnnxAttr::num("to", ONNX_DT_FLOAT)});
+  }
+  if (wholeProduct)
+  {
+    if (!live)
+      g.node("Mul", {reduceIn, "S"}, {"Y"});
+    g.output("Y", tailDtype, {M, N});
+    return g.build();
   }
   g.reduceRows(reduceIn, live ? "Y" : "R", M, N, view);
   if (!live)
@@ -719,7 +750,8 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
                                        OnnxReduceView view,
                                        const std::vector<std::string> *chain,
                                        float chainWScale,
-                                       const OnnxLiveSeed *seed, bool conv1x1)
+                                       const OnnxLiveSeed *seed, bool conv1x1,
+                                       bool wholeProduct)
 {
   // Signed activations are symmetric (zero point 0); unsigned ones centre on
   // 128.  TensorRT accepts only the former, x86 MLAS only fuses the latter.
@@ -792,8 +824,9 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
     break;
 
   case OnnxLiveShape::QdqAdd0:
-    // The same zero, added as a quantized op: both operands dequantized by
-    // the activation scale, the sum requantized by it.  Requantizing a+0
+    // A zero added as a quantized op: both operands dequantized by the
+    // activation scale, the sum requantized by it.  ZA holds the code that
+    // dequantizes to zero, the zero point (onnxLiveZero).  Requantizing a+0
     // with the scale a was quantized by returns a's own code, so the values
     // are still bit-identical, and this is the shape a quantized model uses
     // for an elementwise op -- ORT fuses it to QLinearAdd on the CPU and a
@@ -876,6 +909,14 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
   // outright: "Node n4 cannot be quantized by n3.  You might want to add a DQ
   // node before n4."  The standard pattern costs one full-width pass, about a
   // fifth of the measured rate, and is what real quantized layers do anyway.
+  if (wholeProduct)
+  {
+    g.node("DequantizeLinear", {codes, "c_scale", "c_zp"}, {resultScaled ? "C_d" : "Y"});
+    if (resultScaled)
+      g.node("Mul", {"C_d", "S"}, {"Y"});
+    g.output("Y", ONNX_DT_FLOAT, form.act(N));
+    return g.build();
+  }
   g.node("DequantizeLinear", {codes, "c_scale", "c_zp"}, {"C_d"});
   // The result-scaled form needs the tail multiply to depend on S; the live
   // forms already do (through the operand, or through ZA) and reduce
@@ -891,7 +932,7 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
 std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
                                   int64_t kernel, int64_t stride,
                                   int dtype, const std::string &xRaw,
-                                  const std::string &wRaw)
+                                  const std::string &wRaw, bool wholeProduct)
 {
   const int64_t pad = (kernel - 1) / 2;   // an output side of spatial / stride
 
@@ -913,6 +954,11 @@ std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
   // Down to one value per output channel: the result is otherwise as large as
   // the input and would be measured crossing the host boundary rather than
   // being computed.
+  if (wholeProduct)
+  {
+    g.output("Y", dtype, {1, channels, spatial / stride, spatial / stride});
+    return g.build();
+  }
   g.reduceMax("Y", "R", {0, 2, 3});
   g.output("R", dtype, {channels});
   return g.build();

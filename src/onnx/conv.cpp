@@ -63,7 +63,8 @@ namespace
   // 2.25 times the rate.  LiteRT's conv.cpp gates its races the same way.
   constexpr double kRaceWorkFactor = 8.0;
 
-  // A row's description is its DType::note and then a sentence on which
+  // A row's description is its DType::note -- for fp16 with the type the
+  // shape that won adds its products up in -- and then a sentence on which
   // shape won and where it peaked.  Each carries its reading's dims beside
   // its label.  xpupeak::DType is qualified, never used: this file's own
   // DType is the table row.
@@ -95,7 +96,7 @@ namespace
   // bfloat16 among its types at opset 14, which is why gemm keeps its row.
   const DType kDTypes[] = {
       {ONNX_DT_FLOAT, "fp32", xpupeak::DType::Fp32, "Full 32-bit precision."},
-      {ONNX_DT_FLOAT16, "fp16", xpupeak::DType::Fp16, "16-bit weights and arithmetic."},
+      {ONNX_DT_FLOAT16, "fp16", xpupeak::DType::Fp16, "fp16 operands."},
   };
 
   // The dense 3x3 runs at stride 2 because a FLOPS row has to count
@@ -281,7 +282,6 @@ namespace
   {
     double best = 0.0;
     int64_t bestSpatial = 0;
-    std::string ranWider;   // set when the provider widened the arithmetic
     double lastRate = 0.0;
     double firstUs = 0.0;   // the mean pass at its first size: what asking costs
     double prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
@@ -361,6 +361,15 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     {
       XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(), row.c_str(), wrong.c_str());
       test.skip(row, ResultStatus::Error, wrong, desc, dims);
+      continue;
+    }
+
+    // Nor has an fp16 row on a CPU without fp16 arithmetic, whatever the
+    // provider's profile says it ran (onnxWidenedReason).
+    if (const std::string wider = onnxWidenedReason(ep, dt.dtype, ""); !wider.empty())
+    {
+      XPUPEAK_VLOG("convolution[%s/%s]: %s\n", ep.providerKey.c_str(), row.c_str(), wider.c_str());
+      test.skip(row, ResultStatus::Unsupported, wider, desc, dims);
       continue;
     }
 
@@ -458,10 +467,9 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
         // The first size that runs is profiled: one run tells us the width
         // the Conv kernel actually consumed.  A provider without an fp16
-        // convolution runs the fp16 row in fp32 behind an inserted cast and
-        // the two precision rows then land on each other -- the CPU EP's do,
-        // to three figures -- which is worth saying rather than leaving to be
-        // noticed.
+        // convolution runs the fp16 graph in fp32 behind an inserted cast --
+        // the CPU EP does, and the two precision rows land on each other to
+        // three figures -- and a shape it does that to is out of the race.
         const bool profileThis = (ln.rungs == 0);
         ConvSetup c;
         build.run([&] {
@@ -497,11 +505,13 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         {
           std::string ranIn;
           (void)onnxCollectExecutedOps(rt, c.session, &ranIn, "Conv");
-          const char *want = onnxProfileTypeName(dt.dtype);
-          if (want[0] && !ranIn.empty() && ranIn != want)
+          if (const std::string wider = onnxWidenedReason(ep, dt.dtype, ranIn); !wider.empty())
           {
-            XPUPEAK_VLOG("convolution[%s]: ran in %s, not %s\n", tag, ranIn.c_str(), want);
-            ln.ranWider = ranIn;
+            XPUPEAK_VLOG("convolution[%s]: %s\n", tag, wider.c_str());
+            ln.fail(wider, ResultStatus::Unsupported);
+            destroySetup(rt, c);
+            race.drop(second);
+            continue;
           }
         }
         if (per_iter_us <= 0.0)
@@ -652,9 +662,16 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       o.dims = dims;
       o.dims.set({xpupeak::Dim::Form, kShapes[w].form});
       const std::string side = std::to_string(win.bestSpatial);
-      o.description = desc + "  Fastest as " + kShapes[w].note + ", at a " + side + "x" + side + " feature map";
-      if (!win.ranWider.empty())
-        o.description += ", run in " + win.ranWider + " (no " + std::string(dt.label) + " kernel)";
+      o.description = desc;
+      if (dt.dtype == ONNX_DT_FLOAT16)
+      {
+        // The type the winning shape adds its products up in (proof.cpp).
+        const xpupeak::TotalProof &sum = convRunningTotal(rt, ep, kShapes[w].kernel, kShapes[w].stride);
+        o.dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(sum, dt.type)});
+        o.description = xpupeak::totalClause(sum, dt.label) + ".";
+      }
+      o.description += "  Fastest as " + std::string(kShapes[w].note) + ", at a " + side + "x" + side +
+                       " feature map";
       if (win.offDeviceBelow > 0 && win.offDeviceAbove > 0)
         o.description += "; maps below " + std::to_string(win.firstSpatial) + " and from " +
                          std::to_string(win.offDeviceAbove) + " square ran on another unit";

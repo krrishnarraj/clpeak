@@ -19,6 +19,7 @@ add_library(peak_onnx STATIC
     conv.cpp
     transfer.cpp
     numeric_error.cpp
+    proof.cpp
     block.cpp
     memory_bandwidth.cpp
     dispatch_latency.cpp

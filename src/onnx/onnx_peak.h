@@ -4,6 +4,7 @@
 #ifdef ENABLE_ONNX
 
 #include <common/answer_check.h>
+#include <common/arith_proof.h>
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
@@ -20,6 +21,7 @@ class JsonWriter;
 struct CliOptions;
 struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
+enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
 
 // How the doubling ladders (onnx-gemm, onnx-conv) decide to stop.
 //
@@ -130,6 +132,11 @@ struct onnx_ep_info_t
   uint64_t deviceMemoryBytes = 0;
 };
 
+// Which of a run's devices `ep` is, for the records a run keeps per device:
+// OpenVINO's targets share a providerKey and a plugin's devices a library, so
+// the device each names is part of it.
+std::string onnxDeviceKey(const onnx_ep_info_t &ep);
+
 // The set of plugin libraries onnxSetEpLibraries() last gave
 // (include/onnx/onnx_backend.h).
 const std::vector<OnnxEpLibrary> &onnxEpLibraries();
@@ -208,10 +215,52 @@ public:
   std::string wrongAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                           const std::string &label);
 
+  // Whether the answer of a gemm format quantized on both sides, in the graph
+  // shape a row would time, is that format's exact arithmetic (proof.cpp).
+  // `label` is a gemm variant's: the int8 chain's two spellings are asked
+  // apart, and so is each live shape, since a provider may take one as an
+  // integer multiply and another as floats.  Unknown where the graph was
+  // refused, fenced or could not be run, and for every other format.  Built
+  // and run once, then memoised.
+  const xpupeak::ArithProof &proof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                   const std::string &label, OnnxLiveShape shape);
+  // Empty when `label` claims no quantized multiply or its answer in `shape`
+  // proves one; otherwise the reason its rate row is skipped with, as
+  // Unsupported.
+  std::string unprovenAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                             const std::string &label, OnnxLiveShape shape);
+  // The type the products of a 16-bit float matmul ("fp16", "bf16") are added
+  // up in here, in the graph shape its row times, and an fp16 convolution's as
+  // the rows run it: what `acc` and the description of those rows are written
+  // from (xpupeak::totalAcc, totalClause).  Memoised too.
+  const xpupeak::TotalProof &runningTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                          const std::string &label);
+  const xpupeak::TotalProof &convRunningTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                              int64_t kernel, int64_t stride);
+  // Ask all of the above that the Benchmarks this run allows will, before the
+  // first is admitted: each is a step of its own there (riskyStep), so a
+  // provider that ends the process on one costs that form, where inside a
+  // Benchmark it would cost the Benchmark.
+  void proveArithmetic(const OrtRuntime &rt, const onnx_ep_info_t &ep);
+
 private:
   // (provider, device, label)
   std::map<std::string, AnswerCheck> answerChecks_;
+  // (provider, device, label, live shape)
+  std::map<std::string, xpupeak::ArithProof> proofs_;
+  // (provider, device, label), or a convolution's kernel and stride
+  std::map<std::string, xpupeak::TotalProof> totals_;
 };
+
+// Why a 16-bit float row cannot have been multiplied at its own width on
+// `ep`, as the reason its rate is skipped with: the provider is the host CPU
+// and that has no such arithmetic, or the runtime's own profile says the
+// kernel consumed `ranIn`, the name it gives another type ("float"; empty
+// when the profile named none).  Either alone is not enough: ONNX Runtime
+// 1.30 runs fp16 kernels on a Zen 2, which widens inside them, and reports
+// fp16 inputs, while on an M1 Pro, which has the arithmetic, 1.32 casts the
+// operands to fp32.  Empty for every other type.
+std::string onnxWidenedReason(const onnx_ep_info_t &ep, int dtype, const std::string &ranIn);
 
 // List the loaded runtime's execution providers in benchmark order
 // (accelerators first, CPU last).  Shared by enumerate() and runAll().

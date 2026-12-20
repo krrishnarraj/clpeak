@@ -114,7 +114,10 @@ size_t onnxCountOp(const std::vector<std::string> &ops, const char *name);
 // the verbose log.
 std::string onnxJoinOps(const std::vector<std::string> &ops);
 
-// Did the provider actually multiply in integers?
+// Do the kernels say the provider did not take the quantized pattern?  A
+// first filter, never the proof: it turns away a graph whose own profile
+// shows a float multiply, and picks the scheme and shapes worth asking.  What
+// was multiplied only the answer says (OnnxPeak::proof, proof.cpp).
 //
 // Evidence comes in two shapes.  A provider that executes ONNX operators one
 // at a time names each kernel, and a fused quantized matmul shows up as
@@ -126,9 +129,9 @@ std::string onnxJoinOps(const std::vector<std::string> &ops);
 // So the test looks for the *failure* rather than the success: a bare
 // floating-point MatMul (or Conv, for the row spelled as convolutions)
 // sitting beside the dequantize nodes, which is exactly what a provider that
-// declined to fuse leaves behind.  Anything else ran as
-// the provider's own quantized kernel, and it cannot have quietly run on the
-// CPU instead, because the fallback guard would have failed the session.
+// declined to fuse leaves behind.  Anything else passes, and it cannot have
+// quietly run on the CPU instead, because the fallback guard would have
+// failed the session.
 bool onnxOpsRanQuantizedMatMul(const std::vector<std::string> &ops);
 
 // The recognisable quantized kernel among `ops`, or an empty string when the

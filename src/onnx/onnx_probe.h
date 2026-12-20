@@ -33,7 +33,8 @@ struct OnnxProbeResult
   // width, and this is the width the provider used instead ("float").  That
   // is a fact about the provider, not about the shape -- ONNX Runtime's x86
   // CPU EP has no fp16 MatMul at all on some versions and casts in every
-  // shape -- so the row is measured and says so, rather than refused.
+  // shape.  The graph still runs, so `ok` stands and the accuracy row reads
+  // it; its rate is not the format's, and gemm skips it (onnxWidenedReason).
   std::string ranWider;
   // What one run of the 32^3 probe cost.  At that size the multiply is 65
   // kFLOP -- nothing -- so this is very nearly the provider's per-submission
@@ -71,12 +72,13 @@ using OnnxProbeStep = std::function<Peak::RiskyStep(const char *label)>;
 // plugin, the library it was registered from, since a plugin can serve the
 // device a built-in provider of the same name does -- for the lifetime of
 // the process; subsequent calls for the same provider return the same map
-// without rebuilding.  `step`, when given, guards each variant's builds;
-// only the call that builds the cache -- runAll()'s, as each device opens --
-// passes one.
+// without rebuilding.  `step` guards each variant's builds; only the call
+// that builds the cache -- runAll()'s, as each device opens -- passes one.
 const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
                                          const onnx_ep_info_t &ep,
-                                         const OnnxProbeStep &step = {});
+                                         const OnnxProbeStep &step);
+const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
+                                         const onnx_ep_info_t &ep);
 
 // Build fresh cache (no memoization) - used by the global probe once
 // per EP before all tests.  Exposed for testing.

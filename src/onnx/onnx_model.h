@@ -189,6 +189,11 @@ private:
   int         m_opset     = 17;
 };
 
+// The shape an [M, cols] activation or product has in a graph whose layers
+// are MatMuls, or 1x1 convolutions: [M, cols], or [1, cols, H, W] with
+// H * W = M.
+OnnxDims onnxActivationDims(int64_t M, int64_t cols, bool conv1x1);
+
 // C[M,N] = MatMul(A[M,K], B[K,N]) in `dtype`.  A is a graph input; B is an
 // embedded initializer, so the EP sees it as constant weights it may
 // pre-pack -- the weight-stationary GEMM inference is built from.
@@ -283,6 +288,14 @@ enum class OnnxLiveShape
   // the shape a quantized model actually uses for an elementwise op.
   QdqAdd0,
 };
+
+// The shape's name in the verbose log.
+const char *onnxLiveShapeName(OnnxLiveShape s);
+
+// The code an Add form is fed as ZA, the runtime zero.  Add0 adds it to the
+// codes, so it is 0 whatever they mean; QdqAdd0 dequantizes it first, so it is
+// the activations' zero point, 128 for unsigned ones.
+uint8_t onnxLiveZero(int actDtype, OnnxLiveShape shape);
 
 // A chain's narrow way in, for the live shapes.  The pass that makes a graph
 // live is elementwise over whatever it is handed, and handed the first
@@ -391,6 +404,10 @@ std::string onnxResidentWeightOnlyMatMulModel(
 //
 // `seed` (all three forms, live shapes only): `aRaw` is then the [M, width]
 // seed rather than A itself; see OnnxLiveSeed.
+//
+// `wholeProduct` (this and the QDQ form, without a chain) returns the whole
+// [M, N] product instead of its reduced row: the same graph up to the
+// multiply, for a probe that judges every output (proof.cpp).
 std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
                                      const std::string &aRaw,
                                      const std::string &bRaw,
@@ -398,7 +415,8 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
                                      bool reduceInFloat = false,
                                      OnnxReduceView view = OnnxReduceView::Rows,
                                      const std::vector<std::string> *chain = nullptr,
-                                     const OnnxLiveSeed *seed = nullptr);
+                                     const OnnxLiveSeed *seed = nullptr,
+                                     bool wholeProduct = false);
 
 // Same idea in QDQ form.  The DequantizeLinear/MatMul/QuantizeLinear pattern
 // is left untouched -- inserting anything between the dequantize and the
@@ -408,7 +426,7 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
 // OnnxLiveShape forms the caller asks for:
 //
 //   ResultScaled   S scales the reduced result; foldable, guarded by timing.
-//   Add0           ZA (a runtime int8 zero) is added to the codes.
+//   Add0           ZA (a runtime zero, onnxLiveZero) is added to the codes.
 //   QdqAdd0        the same, as DQ -> Add -> Q around the codes.
 //   OperandScaled  A is held as fp32 values, scaled by S and quantized on
 //                  device -- the transformer block's projection shape.
@@ -446,17 +464,20 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
                                        const std::vector<std::string> *chain = nullptr,
                                        float chainWScale = 0.0f,
                                        const OnnxLiveSeed *seed = nullptr,
-                                       bool conv1x1 = false);
+                                       bool conv1x1 = false,
+                                       bool wholeProduct = false);
 
 // Throughput-shaped 2-D convolution, built like the resident GEMM above:
 // input and weights are constants, the result is reduced to one value per
 // output channel, and a runtime scalar keeps the graph live.  NCHW layout,
 // padding chosen so the output's side is the input's divided by `stride`.
 // A dense convolution: every output channel reads every input channel.
+// `wholeProduct` returns the whole [1, channels, H, W] result as `Y`.
 std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
                                   int64_t kernel, int64_t stride,
                                   int dtype, const std::string &xRaw,
-                                  const std::string &wRaw);
+                                  const std::string &wRaw,
+                                  bool wholeProduct = false);
 
 // A resident [rows, cols] constant of `dtype` (fp16 or fp32), scaled by a
 // runtime scalar and reduced to a single row in `view` -- the graph the
