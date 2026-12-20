@@ -810,6 +810,40 @@ of its own. The **usual accumulator** of a type is `fp64` for fp64, `fp32`
 for every other float, `int64` for the 64-bit integers and `int32` for the
 rest.
 
+**A rate's data type is a claim about its answer**: `int8` means the result
+is what int8 arithmetic gives, never which circuit gave it. A kernel of
+XpuPeak's own is named for the type it is written in. A vendor's library and
+an ML runtime pick the kernel themselves, so XpuPeak has them multiply
+operands whose product tells the arithmetics apart, and publishes by the
+answer:
+
+- **An integer type, and any format an ML runtime takes quantized on both
+  sides** (`int8_qdq`, `int16x8`, its fp8 and fp4 rows, `nvfp4`), has a rate
+  only where that answer is exactly the format's. Where it is not, or could
+  not be checked, the reading is `unsupported` and its `reason` says which.
+  An x86 CPU without VNNI adds pairs of int8 products in 16 bits, which
+  saturates on full-range values: that is integer arithmetic, and its rate
+  stays.
+- **Any other float type** has a rate unless XpuPeak finds it refuted: by an
+  answer that shows operands of another width, by a host CPU with no
+  arithmetic in the type, or by the runtime's own profile saying the multiply
+  ran wider. An ML runtime's fp32 multiplied in something narrower is kept,
+  as `precision: reduced`.
+- **What no answer shows is not claimed.** Under an fp32 total, operands in
+  fp16 or bf16, and a library's in fp8 or `mxfp4`, give the same bits whether
+  they were multiplied at their own width or widened first. Such a reading
+  claims its operands and its running total (`acc`), and its description says
+  no more.
+- **A weight-only format** (`int8_weight`, `int4_weight`) asks for float
+  arithmetic over narrow weights, and a kernel may run it in integers. The
+  quantity of its `transformer-block.prefill` says which: `ops` where the
+  kernel was shown to multiply integers, else `flops`.
+
+Two readings make no such claim. A format's `numeric-error` is what asking
+for the format costs, whatever ran, and stands where its rate was not proven. A
+`transformer-block.decode` is named for the format its bytes are stored in,
+whatever multiplied them.
+
 A dot product's or a matrix multiply's 8-bit integer inputs are `int8`
 whatever their signs, and so is their 32-bit accumulator: x86's VPDPBUSD
 (unsigned × signed), Arm's SDOT (signed × signed), a GPU's DP4a and a matrix
@@ -822,9 +856,9 @@ a 64-bit integer divide.
 
 | key | class | value | default | meaning |
 |---|---|---|---|---|
-| `dtype` | identity | a data type | the family's (below) | the type the operation computes on: its inputs' |
+| `dtype` | identity | a data type | the family's (below) | the type the operation computes on: its inputs' (*Data types* says what a reading claims by it) |
 | `weights` | identity | a data type | the reading's `dtype` | the stored weights' type, where it is not the activations' |
-| `acc` | identity | a data type | the family's rule (below) | the accumulator's type |
+| `acc` | identity | a data type | the family's rule (below) | the type the running total is carried in, not one a partial sum was rounded to on the way. Where a library or an ML runtime picks the kernel it is what the answer shows, a total kept in 16 bits being `fp16`, or `bf16` for bf16 operands; one that could not be read stays as it was asked for, and the description says so |
 | `sparsity` | identity | `dense`, `2:4` | `dense` | structured sparsity |
 | `scope` | identity | `core`, `device` | `device` | how much of the processor ran it: one thread on one core, or all of it |
 | `threads_per_core` | identity | a number | — | threads per core, where SMT is what is measured |
@@ -859,7 +893,10 @@ OpenCL's integer-compute `x8` → `{width: 8}` on an int32 test;
 `{dtype: fp8_e4m3, sparsity: "2:4"}`; `nvfp4` → `{dtype: nvfp4}`;
 `int8_weight` → `{dtype: fp16, weights: int8, quant: block}` (ONNX's
 blocks of 32; Core ML's is `quant: channel`, and LiteRT's, dynamic-range
-quantization, `{dtype: fp32, weights: int8, quant: channel}`); Core ML's
+quantization, `{dtype: fp32, weights: int8, quant: channel}`, or `dtype:
+fp16` on a GPU it runs in fp16); `int8_weight acc_fp16` → the same with `acc:
+fp16`, where the kernel multiplied floats and kept their total in 16 bits;
+Core ML's
 lookup-table weights → `int4_weight` `{dtype: fp16, weights: int4, quant:
 lut}`, the same key as its blocked int4; `int8_qdq` → `{dtype: int8,
 quant: qdq}`; `int16x8` → `{dtype: int16, weights: int8, quant: qdq}`;
@@ -932,7 +969,9 @@ after a comma in the title. The transformer block is the one family with
 facets: `transformer-block.prefill` (FLOPS and OPS) and `.decode` (B/s) —
 "Transformer block, prefill" and "…, decode". A prefill pass and a decode
 token are fixed work, which the test's description states, so a presenter
-that wants a duration divides.
+that wants a duration divides. A prefill row in FLOPS counts every matmul's
+multiplies and adds; one in OPS counts its integer projections alone, since
+attention stays in floating point in every format.
 Two tests of one family that measure the same quantity through two
 mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 
@@ -1546,7 +1585,8 @@ identity. The defaults matter only for a file edited by hand.
   `{scope: core}`: `DRAM x8` `{level: dram, in_flight: 8}` is
   `memory-latency|seconds|in_flight=8|level=dram|scope=core`.
 - `int8_qdq`, in OPS, `{dtype: int8, quant: qdq}`: `gemm|ops|dtype=int8` —
-  the key of a native int8 gemm, which is the same arithmetic.
+  the key of a native int8 gemm, which is the same arithmetic: the reading
+  is there only where its answer showed it (*Data types*).
 - The decode test's `fp16` `{dtype: fp16, phase: decode, context: 2048}`:
   `transformer-block|bytes_per_second|context=2048|dtype=fp16|phase=decode`.
 - An ML runtime's main-memory reading `read` `{op: read, form: fp16

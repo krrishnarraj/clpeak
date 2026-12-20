@@ -328,16 +328,17 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   `int8_qdq` `{int8}`, `int16x8` `{int16, weights: int8}` -- like the ONNX
   rows of that name.
 - **`acc`** is what the answer shows (*The arithmetic is proven*), on the
-  fp16 and bf16 rows of gemm, convolution and numeric error: `fp16 acc_fp16`
-  where the total is kept in 16 bits.  The block's rows take the GPU policy's
-  word (`litertFormatDims()`), and a weight-only row carries none.
+  fp16 and bf16 rows of gemm, convolution, the block's prompt and numeric
+  error, and the weight-only rows of the last two whose kernel was not shown
+  to multiply integers: `fp16 acc_fp16` where the total is kept in 16 bits.
+  The block's token carries none.
 - **gemm** adds `problem_size`, and `form` (`matmul` or `conv1x1`) where
   the int8 layers' spelling was raced.  The GPU's other raced choices (its
   8-bit kernels, its graph pipeline) stay in the description.
 - **conv**: the format's dims and `form`, `conv3x3s2` or `conv1x1`.
   **The block**: the format's dims, `phase`, `context` and `form` --
   `explicit`, or `sdpa` where the composite won (`pointDims`); the id is the
-  format's word alone (`fp16 acc_fp16` on a GPU).
+  format's word, with the prompt's `acc` where it has one.
 - **The rest**: memory `{op: read, form}`, transfer `direction`, dispatch
   `{op: roundtrip, form: trivial_op | small_matmul}`.
 - **`revision`**: 3 for `gemm` and `convolution` (a cheap size does not end
@@ -346,7 +347,8 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   alone, 4.0.0; 2 was the prompt through a seed, 3.0.1) and for
   `transformer-block.decode` (a GPU's fp16 cache counted at two bytes, 4.0.0;
   2 was fp32 held at half width, 4.0.0), 2 for `numeric-error` (fp8 codes
-  round ties to even, 4.0.0); 1 elsewhere, with the reason beside each line.
+  round ties to even, 4.0.0) and `global-memory-bandwidth` (one reduction
+  depth at every rung, 4.0.0); 1 elsewhere, with the reason beside each line.
 
 ## When You Change This Directory
 

@@ -268,8 +268,9 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   `numeric-error` (subnormals kept, 4.0.0; 2 was the layout race, 3.0.1) and
   for `transformer-block.prefill` (ops rows count the projections alone,
   4.0.0; 2 was the prompt through a seed), 2 for
-  `transformer-block.decode` (the layout race), 1 elsewhere, with the
-  reason beside each line.
+  `transformer-block.decode` (the layout race) and
+  `global-memory-bandwidth` (one reduction depth at every rung, 4.0.0), 1
+  elsewhere, with the reason beside each line.
 
 ## When You Change This Directory
 

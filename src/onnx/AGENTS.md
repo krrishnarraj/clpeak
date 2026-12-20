@@ -548,8 +548,9 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
   the projections alone; 2 was the prompt through a seed); 2 for
   `transformer-block.decode` and `kernel-launch-latency` since 4.0.0 (the CPU
   provider's caller on a core of its own, which moved the 3.0.1 ones too),
-  and for `numeric-error` since 4.0.0 (fp16 and fp8 rounded to nearest even);
-  1 elsewhere.  The rule is the GPU backends': one more where a change of
+  for `numeric-error` since 4.0.0 (fp16 and fp8 rounded to nearest even) and
+  for `global-memory-bandwidth` since 4.0.0 (one reduction depth at every
+  rung); 1 elsewhere.  The rule is the GPU backends': one more where a change of
   method moved the numbers.
   The reason sits beside each line that sets it.
 
