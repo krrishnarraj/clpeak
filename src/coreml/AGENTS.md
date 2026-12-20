@@ -28,7 +28,7 @@ measured, sit in comments beside the code.
 - Looking for the weight formats and the shared projection recipe? → `coremlEmitWeight` / `coremlEmitProjection` in `coreml_model.cpp`
 - Looking for the measurement shape every test follows? → `coreml_bench.h`
 - Looking for the matmul ladder? → `gemm.cpp`; the accuracy rows? → `numeric_error.cpp`
-- Looking for why a unit has no `int8_qdq` row, or where an fp16 row's `acc` comes from? → `proof.cpp`, and *The arithmetic is proven* below
+- Looking for why a unit has no `int8_qdq` or fp16 rate, or where an fp16 row's `acc` comes from? → `proof.cpp`, and *The arithmetic is proven* below
 - Looking for the transformer block (prefill / decode)? → `block.cpp`
 - Looking for why the dispatch, transfer and memory-bandwidth tests are shaped unlike the ONNX ones? → *The planner shapes three tests* below, and each file's header
 - Looking for the fault Core ML crashes on, and its fence? → `NOTES.md` § Core ML backend
@@ -45,7 +45,7 @@ measured, sit in comments beside the code.
 | `coreml_bench.h` | `coremlMeasure()` (warmup / probe / timed), `coremlBindScalar()`, `coremlOffDeviceReason()`, `coremlNonFiniteReason()`, `CoremlLayoutRace`, `coremlHeldBytes()`, `coremlWeightOnly()` |
 | `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type over a doubling width ladder; fp16, fp32, bf16 in flops, int8_qdq in ops |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error vs a double-precision host reference (Accelerate `cblas_dgemm`), in ppm: one row per gemm type and per block weight format (`int8_weight`, `int4_weight`, its blocked and table forms raced); the answer checks behind every rate row (`CoreMLPeak::answerCheck` / `wrongAnswer`) |
-| `proof.cpp` | What a unit's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `CoreMLPeak::proof()` (exact integer arithmetic, per format and weight layout), `unprovenAnswer()` (why an int8 rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type the products of fp16 activations are added up in), `weightOnlyKernel()` (whether a weight-only kernel multiplied integers) |
+| `proof.cpp` | What a unit's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `CoreMLPeak::proof()` (exact integer arithmetic, per format and weight layout), `unprovenAnswer()` (why an int8 or 16-bit float rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type the products of fp16 activations are added up in), `weightOnlyKernel()` (whether a weight-only kernel multiplied integers) |
 | `conv.cpp` | `runConv` (`--convolution`) — one row per type (fp16, fp32): the 3×3 at stride 2 races the 1×1 at 256 channels, swept over feature-map size |
 | `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens (flops, `ops` for int8_qdq, whose projections have to be proven), `transformer-block.decode` at 2048 of context (bps); fp16's attention and int4's two encodings raced as spellings; `decodeFence` |
 | `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) — `read`: a GEMV against a resident fp16 weight on `ml_stream.h`'s plateau ladder, the two matmul layouts racing a 1x1 convolution |
@@ -133,15 +133,19 @@ form, where they ask `wrongAnswer()` and before the first timed point:
   with neither left the row is `Unsupported`, and so is one whose probe could
   not be built, or ran on another unit.  Its accuracy row stays.  On an M1
   Pro the Neural Engine passes, and the GPU and the CPU do not.
+- **fp16 and bf16 have no rate row on a host CPU without that arithmetic**
+  (`xpupeak::cpuLacksArithmetic()`): an Intel Mac's, whose fp16 `matmul`
+  multiplies in a wider type.  A format Core ML refuses keeps its refusal as
+  the reason, which is bf16's on every unit.
 - **An fp16 row takes `acc` from its running total** (`runningTotal()`, per
   weight layout; `convRunningTotal()`, per convolution shape), which is
   16-bit on an M1 Pro's CPU and wider on its GPU and Neural Engine.  Its
   text claims the operands and the total (`xpupeak::totalClause()`), never
   the width of the multiply.  A total that could not be read publishes the
   row and says so.
-- **The block's `int8_qdq` prompt runs only in a weight layout proven
-  exact**, and is `Unsupported` with neither.  Its fp16 prompt takes `acc` as
-  gemm's row does.
+- **The block's prompt follows the same rules**: `int8_qdq` only in a weight
+  layout proven exact, and `Unsupported` with neither; fp16 and bf16 not on a
+  host CPU without them.  Its fp16 prompt takes `acc` as gemm's row does.
 - **A weight-only prompt and its accuracy row say what the kernel did**
   (`weightOnlyKernel()`, `xpupeak::nameWeightOnly()`): ops if a check product
   came back as integers, else flops, with the `acc` of their own graph in the

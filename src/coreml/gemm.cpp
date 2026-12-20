@@ -203,7 +203,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     }
 
     // A layout leaves the race where its answer is wrong (wrongAnswer,
-    // numeric_error.cpp) or is not the int8 arithmetic the row is named for
+    // numeric_error.cpp) or is not the arithmetic the row is named for
     // (unprovenAnswer, proof.cpp), and a format with no layout left has no
     // rate worth publishing.  The reason given is that of the layout the
     // accuracy row reads, which answers right if either does.

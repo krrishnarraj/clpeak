@@ -29,7 +29,8 @@
 //
 // A prompt's row is published for the arithmetic its projections' answer
 // shows (proof.cpp): int8_qdq only in a weight layout proven exact, fp16 and
-// the weight-only formats named for the type their products are added up in.
+// the weight-only formats named for the type their products are added up in,
+// and fp16 and bf16 not at all on a CPU with no arithmetic in them.
 // A token's row counts the bytes the format stores and speaks of nothing else,
 // so it stays whatever multiplied them.
 //
@@ -216,9 +217,10 @@ struct SpellingState
   // runs, and what the rows say of them.
   bool wrongLayout[2] = {false, false};
   std::string wrongNote;
-  // Why the prompt does not run this spelling, its answer proving int8 in
-  // neither layout (unprovenAnswer), and what its row says of one layout left
-  // out for that.  The token runs either.
+  // Why the prompt does not run this spelling (unprovenAnswer) -- its answer
+  // proves int8 in neither layout, or the unit is a CPU with no arithmetic in
+  // its type -- and what its row says of one layout left out for the former.
+  // The token runs either.
   std::string unproven, unprovenNote;
   // The unit refused this spelling at the prompt, not for its size: the
   // token, which needs the same operations, does not ask again.

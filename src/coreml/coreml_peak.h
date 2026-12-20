@@ -107,10 +107,14 @@ public:
   // and multiplied integers.  Unknown where it could not be run on the unit,
   // and for a float format.  Built and run once, then memoised.
   const xpupeak::ArithProof &proof(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
-  // Empty when the format claims no integer multiply (all but int8_qdq) or
-  // its answer stored `transposed` proves one; otherwise the reason its rate
-  // row is skipped with, as Unsupported.
-  std::string unprovenAnswer(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
+  // Empty when the format may have a rate here; otherwise the reason its rate
+  // row is skipped with, as Unsupported.  int8_qdq may where its answer stored
+  // `transposed` proves an integer multiply, and fp16 and bf16 on any unit but
+  // a CPU with no arithmetic in them.  The other formats claim neither, the
+  // weight-only ones over fp16 activations included: their rows say what
+  // multiplied (weightOnlyKernel, runningTotal).  `conv1x1` as wrongAnswer's.
+  std::string unprovenAnswer(const coreml_device_info_t &dev, CoremlWeight w, bool transposed,
+                             bool conv1x1 = false);
   // The type an fp16 matmul's products are added up in here, with its
   // weights stored `transposed`, and an fp16 convolution's as the rows run
   // it: what an fp16 row's `acc` and description are written from

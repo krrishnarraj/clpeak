@@ -305,8 +305,7 @@ built as it is; `docs/format-v4.md` § Data types is what a reader is told.
   integer arithmetic: its row stays and says so.
 - **fp16 and bf16 are skipped on a host CPU with no arithmetic in them**
   (`cpuLacksArithmetic()`), and where a runtime's profile says the multiply
-  ran wider (`ranWiderReason()`, ONNX Runtime's).  The Core ML backend asks
-  neither.
+  ran wider (`ranWiderReason()`, ONNX Runtime's).
 - **Ask the form that is timed**: a library at the row's own size, an ML
   runtime in the row's own operator.
 - **A verdict has no threshold**, and nothing else stands in for one: not a
