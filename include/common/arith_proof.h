@@ -15,8 +15,9 @@
 //                      products cancel in pairs, which codes do exactly and
 //                      scaled values do not
 //   AbsorbProbe        which type the running total is kept in (fp16, bf16,
-//                      fp8 and block-scaled fp4 operands): a large value, a
-//                      tiny one, minus the large one
+//                      fp8 and block-scaled fp4 operands, and a weight-only
+//                      graph's): a large value, a tiny one, minus the large
+//                      one
 //   OperandWidthProbe  whether operands were held at fp32's or fp64's width,
 //                      or at tf32's
 //   ExactSumProbe      raw integer codes into int32: the exact sum, past what
@@ -785,7 +786,9 @@ private:
 struct AbsorbSpec
 {
   // The operands' types: Fp16, Bf16, an fp8 type, or Nvfp4 / Mxfp4, which need
-  // their block scales (aScale, bScale).
+  // their block scales (aScale, bScale).  A weight-only graph's weights are
+  // Int8 or Int4 codes at a scale of 1 throughout, and `act` is the float type
+  // of its activations.
   DType act = DType::Fp16;
   DType weight = DType::Fp16;
   int64_t rows = 256, depth = 4096, cols = 256;
@@ -806,6 +809,17 @@ struct AbsorbSpec
 // evenly over K.  Each output is +total, +tiny, -total: exactly the tiny term,
 // or 0 where a 16-bit total absorbed it.
 //
+// Integer weights have no range to put a tiny term in, so there the range is
+// the activations': a, then a tiny value, then -a, against weights of one code
+// or 0.  A recipe that scales each column, block or table of weights by its
+// largest magnitude has to come to this probe's scale of 1, so that magnitude
+// is the type's largest code: int4's one code is its largest, and int8's, 64,
+// leaves 127 to a position where every activation is 0 (range()), since 64
+// products of 127 are no exact fp16 sum.  A kernel that quantizes the
+// activations rounds the tiny value to 0 in every column, the control's too,
+// and reads Unknown: its total is an integer one, which is CancelProbe's to
+// show.
+//
 // One column, control(), has no large value at its ends, so no total of any
 // width loses its tiny term.  A product of zeros, or one never written, is
 // wrong there, and without it would read as a 16-bit total's.
@@ -819,9 +833,22 @@ public:
     const double each = s_.spread > 0 ? s_.total / (double)s_.spread : 0.0;
     if (each >= 1.0 && std::frexp(each, &e) == 0.5 && (s_.spread & (s_.spread - 1)) == 0)
     {
-      a_ = std::ldexp(1.0, e / 2); // 2^ceil(log2(each) / 2)
-      b_ = each / a_;
-      tiny_ = std::ldexp(each, -12); // a quarter of fp16's last place at `each`
+      if (isInteger(s_.weight))
+      {
+        // The tiny product is 2^-13 of the large one where the float form's
+        // is 2^-12: int4's large ones are 7/8 of `each`, below which fp16's
+        // last place is half as large.
+        b_ = bTiny_ = s_.weight == DType::Int4 ? 7.0 : 64.0;
+        a_ = each / (s_.weight == DType::Int4 ? 8.0 : 64.0);
+        aTiny_ = std::ldexp(a_, -13);
+        tiny_ = b_ * aTiny_;
+      }
+      else
+      {
+        a_ = std::ldexp(1.0, e / 2); // 2^ceil(log2(each) / 2)
+        b_ = each / a_;
+        bTiny_ = tiny_ = std::ldexp(each, -12); // a quarter of fp16's last place at `each`
+      }
     }
     invalid_ = gap();
   }
@@ -837,24 +864,32 @@ public:
   // Where column `col`'s tiny term sits along K.
   int64_t position(int64_t col) const
   {
-    const int64_t n = s_.depth - 2 * s_.spread;
+    const int64_t n = s_.depth - 2 * s_.spread - (s_.weight == DType::Int8 ? 1 : 0);
     if (s_.cols >= n)
       return s_.spread + col % n;
     const int64_t lo = col * n / s_.cols, hi = (col + 1) * n / s_.cols;
     return s_.spread + lo + (int64_t)(hash32((uint32_t)col) % (uint32_t)(hi - lo));
   }
 
+  // Where int8 weights hold 127 and every activation is 0: the last position
+  // before the closing large value.  -1 for every other type.
+  int64_t range() const { return s_.weight == DType::Int8 ? s_.depth - s_.spread - 1 : -1; }
+
   // Values, or for a block-scaled type the codes its block scales multiply.
   double a(int64_t, int64_t k) const
   {
-    const double v = end(k) ? (block_ ? 4.0 : a_) : 1.0;
+    if (k == range())
+      return 0.0;
+    const double v = end(k) ? (block_ ? 4.0 : a_) : aTiny_;
     return k >= s_.depth - s_.spread ? -v : v;
   }
   double b(int64_t col, int64_t k) const
   {
     if (end(k))
       return col == control() ? 0.0 : block_ ? 4.0 : b_;
-    return k == position(col) ? (block_ ? 0.5 : tiny_) : 0.0;
+    if (k == range())
+      return 127.0;
+    return k == position(col) ? (block_ ? 0.5 : bTiny_) : 0.0;
   }
   // A block-scaled type's scales, all powers of two: one per blockSize()
   // elements along K, for every row of A the same.
@@ -935,22 +970,28 @@ private:
       return "only one operand is block-scaled";
     if (block_)
       return s_.depth % block_ || s_.spread % block_ ? "the depth does not hold whole blocks" : std::string();
-    for (double v : {a_, b_, 1.0, tiny_})
-      if (detail::proofBits(s_.act) == 0 || detail::proofBits(s_.weight) == 0 || isInteger(s_.act) ||
-          isInteger(s_.weight) || !detail::proofHolds(v, s_.act) || !detail::proofHolds(v, s_.weight))
+    // Integer weights are held as the activations' type once they are widened.
+    const bool codes = s_.weight == DType::Int8 || s_.weight == DType::Int4;
+    const DType weight = codes ? s_.act : s_.weight;
+    for (double v : {a_, aTiny_, b_, bTiny_, tiny_})
+      if (detail::proofBits(s_.act) == 0 || detail::proofBits(weight) == 0 || isInteger(s_.act) ||
+          isInteger(weight) || !detail::proofHolds(v, s_.act) || !detail::proofHolds(v, weight))
         return std::string(toString(s_.act)) + " x " + toString(s_.weight) + " cannot hold the probe's values";
     return std::string();
   }
 
   AbsorbSpec s_;
   int64_t block_ = 0;
-  double a_ = 0.0, b_ = 0.0, tiny_ = 0.0;
+  double a_ = 0.0, b_ = 0.0;             // the large product's two factors
+  double aTiny_ = 1.0, bTiny_ = 0.0;     // and the tiny one's
+  double tiny_ = 0.0;
   std::string invalid_;
 };
 
 // The accumulator a row of `operand` is keyed by (Dim::Acc): its own 16-bit
 // type where the total is narrow -- fp16 for fp8 and fp4 operands -- and
-// otherwise the usual one, which is also what an absent key means.
+// otherwise the usual one, which is also what an absent key means.  A
+// weight-only row's `operand` is its activations' type.
 inline DType totalAcc(const TotalProof &p, DType operand)
 {
   if (!p.narrow())
@@ -1271,24 +1312,31 @@ inline std::string ranWiderReason(const std::string &runtime, const std::string 
          what + "'s";
 }
 
+// How a total was kept, after "their products": "added up in 16 bits".
+inline std::string totalWords(const TotalProof &p)
+{
+  switch (p.total)
+  {
+  case Total::Wide:
+    return "added up in more than 16 bits";
+  case Total::Rounded:
+    return "added up in more than 16 bits, with partial sums rounded to 16 bits on the way (" +
+           outputShare(p.lost, p.outputs) + " lose a small term)";
+  case Total::Narrow:
+    return "added up in 16 bits";
+  case Total::Unknown:
+    break;
+  }
+  return "added up in a type that could not be established";
+}
+
 // What a float row's description says of its arithmetic: the operands and the
 // total, which is all an answer can show.  `operands` is the type's name.
 inline std::string totalClause(const TotalProof &p, const std::string &operands)
 {
-  const std::string head = operands + " operands, their products added up in ";
-  switch (p.total)
-  {
-  case Total::Wide:
-    return head + "more than 16 bits";
-  case Total::Rounded:
-    return head + "more than 16 bits, with partial sums rounded to 16 bits on the way (" +
-           outputShare(p.lost, p.outputs) + " lose a small term)";
-  case Total::Narrow:
-    return head + "16 bits";
-  case Total::Unknown:
-    break;
-  }
-  return operands + " operands; the type their products are added up in could not be established";
+  if (p.total == Total::Unknown)
+    return operands + " operands; the type their products are added up in could not be established";
+  return operands + " operands, their products " + totalWords(p);
 }
 
 // A verdict for the log: "refuted, 99.9% of outputs differ, by up to 192".
