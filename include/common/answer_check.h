@@ -216,11 +216,11 @@ constexpr double kActivationRoundingPpm = 1000.0;
 // 4539 against 4690, Core ML's CPU int4 3218 against 3320).
 constexpr double kWiderTotalPpm = 1750.0;
 
-// What a weight-only format's kernel multiplied in, by its answer: `answer`
-// is the format's, `widened` the same product in the 16-bit arithmetic a
-// kernel that widens the weights computes in -- the 16-bit format's answer,
-// or the format's own in a form known to be float.  Unknown when either
-// could not be measured or is wrong.
+// What a weight-only format's kernel multiplied in, by the size of its
+// answer's error: `answer` is the format's, `widened` the 16-bit format's, the
+// arithmetic a kernel that widens the weights computes in.  Unknown when
+// either could not be measured or is wrong.  For a kernel no check product
+// settles (multiplyByError, ml_block.h).
 inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck &widened)
 {
   if (answer.ppm < 0.0 || widened.ppm < 0.0 || answer.wrong() || widened.wrong())
@@ -231,17 +231,6 @@ inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck 
   if (answer.ppm >= kActivationRoundingPpm && -excess2 >= kWiderTotalPpm * kWiderTotalPpm)
     return Multiply::Integer;
   return Multiply::Float;
-}
-
-// The clause an integer weight-only row adds to its description, after "which
-// multiplies in int8": the figures that say so, `widened` named by `what`
-// ("for fp16", "with the GPU's 8-bit kernels disallowed").
-inline std::string integerMultiplyEvidence(const AnswerCheck &answer, const AnswerCheck &widened,
-                                           const std::string &what)
-{
-  return ": its answer carries the activations' int8 rounding (" + std::to_string((long long)answer.ppm) +
-         " ppm against " + std::to_string((long long)widened.ppm) + " ppm " + what +
-         (answer.ppm < widened.ppm ? ", whose running total is kept in 16 bits" : "") + ")";
 }
 
 // Whether a device holds an fp32 graph at half width.  Several accelerators

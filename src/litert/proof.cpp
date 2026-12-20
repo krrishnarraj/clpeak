@@ -16,7 +16,9 @@
 // of the form it was timed in.
 //
 // An fp16 row claims its operands and the type its products are added up in,
-// which is all an answer can show.
+// which is all an answer can show.  A weight-only row of the transformer block
+// is asked both: whether its kernel multiplied integers, and where it did not,
+// what its own graph's products are added up in.
 
 #include "litert_peak.h"
 #include "litert_bench.h"
@@ -237,11 +239,17 @@ xpupeak::TotalProof measureTotal(const LitertRuntime &rt, const litert_device_in
                                  const LitertPlan &plan, const LitertForm &form, const ProbeShape &sh)
 {
   xpupeak::AbsorbSpec spec;
-  if (!litertHalfType(f, spec.act))
-    return xpupeak::unknownTotal("only a 16-bit float format is asked for its running total");
+  if (litertWeightOnly(plan))
+  {
+    spec.act = litertActivationType(plan);
+    spec.weight = elementType(plan.weight);
+  }
+  else if (litertHalfType(f, spec.act))
+    spec.weight = spec.act;
+  else
+    return xpupeak::unknownTotal("only a 16-bit float or weight-only format is asked for its running total");
   if (!plan.applies)
     return xpupeak::unknownTotal(plan.whyNot);
-  spec.weight = spec.act;
   spec.rows = sh.rows;
   spec.depth = sh.depth;
   spec.cols = sh.cols;
@@ -288,6 +296,15 @@ const xpupeak::TotalProof &LitertPeak::runningTotal(const LitertRuntime &rt, con
   if (at.second)
     at.first->second = measureTotal(rt, dev, f, litertFormPlan(base, k), k, ProbeShape(kernel, stride));
   return at.first->second;
+}
+
+xpupeak::MultiplyShown LitertPeak::weightOnlyKernel(const LitertRuntime &rt, const litert_device_info_t &dev,
+                                                    LitertFormat f, const LitertForm &form)
+{
+  const xpupeak::ArithProof &p = proof(rt, dev, f, form);
+  if (p.proven() || p.refuted())
+    return xpupeak::multiplyByProof(p);
+  return xpupeak::multiplyByError(answerCheck(rt, dev, f, form), answerCheck(rt, dev, LitertFormat::Fp16, form));
 }
 
 std::string LitertPeak::unprovenAnswer(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,

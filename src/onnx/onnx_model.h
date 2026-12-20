@@ -389,7 +389,7 @@ std::string onnxResidentWeightOnlyMatMulModel(
     const std::string &wScalesRaw, OnnxLiveShape shape,
     OnnxReduceView view = OnnxReduceView::Rows,
     const std::vector<std::pair<std::string, std::string>> *chain = nullptr,
-    const OnnxLiveSeed *seed = nullptr);
+    const OnnxLiveSeed *seed = nullptr, bool wholeProduct = false);
 
 // `chain` (the weight-only form above, the plain and QDQ forms below):
 // further [N, N] weight matrices the product passes through, in order, before
@@ -405,7 +405,7 @@ std::string onnxResidentWeightOnlyMatMulModel(
 // `seed` (all three forms, live shapes only): `aRaw` is then the [M, width]
 // seed rather than A itself; see OnnxLiveSeed.
 //
-// `wholeProduct` (this and the QDQ form, without a chain) returns the whole
+// `wholeProduct` (all three forms, without a chain) returns the whole
 // [M, N] product instead of its reduced row: the same graph up to the
 // multiply, for a probe that judges every output (proof.cpp).
 std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,

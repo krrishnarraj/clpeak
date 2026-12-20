@@ -584,7 +584,7 @@ std::string onnxResidentWeightOnlyMatMulModel(
     const std::string &aRaw, const std::string &wPacked,
     const std::string &wScalesRaw, OnnxLiveShape shape, OnnxReduceView view,
     const std::vector<std::pair<std::string, std::string>> *chain,
-    const OnnxLiveSeed *seed)
+    const OnnxLiveSeed *seed, bool wholeProduct)
 {
   OnnxGraph g;
   uint64_t bytes = aRaw.size() + wPacked.size() + wScalesRaw.size();
@@ -630,8 +630,16 @@ std::string onnxResidentWeightOnlyMatMulModel(
   // model groups on.  No zero point -- the quantization is symmetric.
   g.node("DequantizeLinear", {"B_q", "b_scale"}, {"B_f"},
          {OnnxAttr::num("axis", 0), OnnxAttr::num("block_size", blockSize)});
-  g.node("MatMul", {"A", "B_f"}, {"C"});
-  std::string product = "C";
+  // A live product that leaves whole is the graph's output as it stands.
+  std::string product = wholeProduct && live ? "Y" : "C";
+  g.node("MatMul", {"A", "B_f"}, {product});
+  if (wholeProduct)
+  {
+    if (!live)
+      g.node("Mul", {product, "S"}, {"Y"});
+    g.output("Y", ONNX_DT_FLOAT16, {M, N});
+    return g.build();
+  }
   if (chain)
     for (size_t l = 0; l < chain->size(); l++)
     {
@@ -851,14 +859,18 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
     const int64_t count = M * aCols;
     std::string af((size_t)count * 4, '\0');
     float *f = reinterpret_cast<float *>(&af[0]);
-    const bool unsigned8 = (actDtype == ONNX_DT_UINT8);
+    // What a stored code dequantizes to, before the scale.
+    auto valueOf = [actDtype](uint8_t code) -> float {
+      switch (actDtype)
+      {
+      case ONNX_DT_UINT8: return (float)((int)code - 128);
+      case ONNX_DT_FLOAT8E4M3FN: return xpupeak::fp8E4M3ToFloat(code);
+      case ONNX_DT_FLOAT8E5M2: return xpupeak::fp8E5M2ToFloat(code);
+      default: return (float)(int8_t)code;
+      }
+    };
     for (int64_t i = 0; i < count; i++)
-    {
-      const int code = unsigned8
-          ? (int)(unsigned char)aRaw[(size_t)i] - 128
-          : (int)(signed char)aRaw[(size_t)i];
-      f[i] = (float)code * aScale;
-    }
+      f[i] = valueOf((uint8_t)aRaw[(size_t)i]) * aScale;
     g.initializer("A_f0", ONNX_DT_FLOAT, form.act(aCols), af);
     g.node("Mul",            {"A_f0", "S"},               {"A_fs"});
     g.node("QuantizeLinear", {"A_fs", "a_scale", "a_zp"}, {liveCodes});

@@ -19,7 +19,10 @@
 // though this test's non-resident graph would still run.
 //
 // The fp16 and bf16 rows read what their running total costs, and are named
-// for the type it is kept in, as the rate rows are (`acc`, proof.cpp).
+// for the type it is kept in, as the rate rows are (`acc`, proof.cpp).  A
+// weight-only row says whether its kernel multiplied integers or floats, and
+// is named for the total of one that multiplied floats, as the transformer
+// block's prompt is.
 //
 // The fp32 row does a second job.  XpuPeak's CPU-fallback guard works at
 // ORT's partitioning level, so it cannot see an EP that accepts a node and
@@ -130,13 +133,9 @@ const Variant kVariants[] = {
   // values, so what is left is the kernel's cost, which no rate row shows.
   // gemm has no weight-only rows (gemm_setup.h); these are the block's.
   {"int8_weight", ONNX_DT_INT8, Kind::WeightOnly, false, "int8_weight", "int8_weight",
-   "8-bit integer weights in blocks of 32 against 16-bit activations.  Near "
-   "the fp16 row means a 16-bit multiply; far above it, activations "
-   "quantized to integers."},
+   "8-bit weights in blocks of 32 against 16-bit activations."},
   {"int4_weight", ONNX_DT_INT4, Kind::WeightOnly, false, "int4_weight", "int4_weight",
-   "4-bit integer weights in blocks of 32 against 16-bit activations.  Near "
-   "the fp16 row means a 16-bit multiply; far above it, activations "
-   "quantized to integers."},
+   "4-bit weights in blocks of 32 against 16-bit activations."},
   // The convolution rows' checks (conv.cpp): each precision's product as a
   // 1x1 convolution, the conv1x1 row's operator and the nearest one to the
   // other shapes'.
@@ -900,6 +899,12 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       o.description.replace(0, std::strlen(v.label) + std::strlen(" operands and answer"),
                             xpupeak::totalClause(sum, v.label));
     }
+    else if (v.kind == Kind::WeightOnly)
+      o.description += "  " + xpupeak::nameWeightOnly(weightOnlyKernel(rt, ep, v.label), o.dims,
+                                                      xpupeak::DType::Fp16, "The",
+                                                      [&]() -> const xpupeak::TotalProof & {
+                                                        return runningTotal(rt, ep, v.label);
+                                                      });
     // fp32 the provider multiplied in something narrower takes the dim its
     // rate rows do, so the pair still meets.
     if (xpupeak::markFp32Reduced(o.dims, o.description, v.note, c, kWords.who))

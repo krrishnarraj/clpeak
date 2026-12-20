@@ -42,12 +42,12 @@ measured, sit in comments beside the code.
 | `coreml_session.{h,mm}` | `CoremlSession`: writes the `.mlpackage`, compiles it (synchronously, inside `@try`), loads it for the device's `MLModelConfiguration`, loads its `MLComputePlan`, binds inputs to session-owned buffers, times predictions.  `onDevice()` / `offDevice()` / `offDeviceCapable()` are the placement guard |
 | `coreml_internal.h` | ObjC helpers shared by the `.mm` files (`coremlKindOf`, `coremlConfigurationFor`); never included from a `.cpp` |
 | `coreml_model.{h,cpp}` | `CoremlProgram` — emits `Model.proto` wrapping a `MILSpec.Program` plus the MIL storage-format weight blob; the weight formats (`CoremlWeight`), the projection recipe, `coremlWeightDims()`, and every model recipe (`coremlMatMulChainModel`, `coremlBlockModel`, the probes' `coremlProofMatMulModel` / `coremlProofConvModel`, …); `coremlFloatScalar()` (the formats themselves are `include/common/float_formats.h`) |
-| `coreml_bench.h` | `coremlMeasure()` (warmup / probe / timed), `coremlBindScalar()`, `coremlOffDeviceReason()`, `coremlNonFiniteReason()`, `CoremlLayoutRace`, `coremlHeldBytes()` |
+| `coreml_bench.h` | `coremlMeasure()` (warmup / probe / timed), `coremlBindScalar()`, `coremlOffDeviceReason()`, `coremlNonFiniteReason()`, `CoremlLayoutRace`, `coremlHeldBytes()`, `coremlWeightOnly()` |
 | `gemm.cpp` | `runGemm` (`--gemm`) — `gemm`: the sixteen-layer chain per arithmetic type over a doubling width ladder; fp16, fp32, bf16 in flops, int8_qdq in ops |
 | `numeric_error.cpp` | `runNumericError` (`--numeric-error`) — relative RMS error vs a double-precision host reference (Accelerate `cblas_dgemm`), in ppm: one row per gemm type and per block weight format (`int8_weight`, `int4_weight`, its blocked and table forms raced); the answer checks behind every rate row (`CoreMLPeak::answerCheck` / `wrongAnswer`) |
-| `proof.cpp` | What a unit's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `CoreMLPeak::proof()` (exact integer arithmetic, per format and weight layout), `unprovenAnswer()` (why an int8 rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type fp16 products are added up in) |
+| `proof.cpp` | What a unit's answer shows of its arithmetic, by the probes of `include/common/arith_proof.h`: `CoreMLPeak::proof()` (exact integer arithmetic, per format and weight layout), `unprovenAnswer()` (why an int8 rate row is skipped), `runningTotal()` / `convRunningTotal()` (the type the products of fp16 activations are added up in), `weightOnlyKernel()` (whether a weight-only kernel multiplied integers) |
 | `conv.cpp` | `runConv` (`--convolution`) — one row per type (fp16, fp32): the 3×3 at stride 2 races the 1×1 at 256 channels, swept over feature-map size |
-| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens (flops, `ops` for int8_qdq), `transformer-block.decode` at 2048 of context (bps); fp16's attention and int4's two encodings raced as spellings; `decodeFence` |
+| `block.cpp` | `runBlock` (`--transformer-block`) — the shared decoder block, one row per format: `transformer-block.prefill` at 512 tokens (flops, `ops` for int8_qdq, whose projections have to be proven), `transformer-block.decode` at 2048 of context (bps); fp16's attention and int4's two encodings raced as spellings; `decodeFence` |
 | `memory_bandwidth.cpp` | `runMemoryBandwidth` (`--global-memory-bandwidth`) — `read`: a GEMV against a resident fp16 weight on `ml_stream.h`'s plateau ladder, the two matmul layouts racing a 1x1 convolution |
 | `transfer.cpp` | `runTransferBandwidth` (`--transfer-bandwidth`) — h2d / d2h / round trip as differences between three spellings of one matmul |
 | `dispatch_latency.cpp` | `runDispatchLatency` (`--kernel-launch-latency`) — `roundtrip`: the smallest multiply and the smallest matmul the planner sends to the unit, raced |
@@ -124,9 +124,9 @@ double-precision host reference built from the exact scale-times-code values
 ## The arithmetic is proven
 
 Core ML names no kernel, and its plan says where a graph ran, never in what
-arithmetic.  So the gemm and convolution rows ask the unit for an answer
-that tells (`proof.cpp`), once per device, format and form, where they ask
-`wrongAnswer()` and before the ladder:
+arithmetic.  So the gemm, convolution and transformer-block rows ask the
+unit for an answer that tells (`proof.cpp`), once per device, format and
+form, where they ask `wrongAnswer()` and before the first timed point:
 
 - **gemm has an `int8_qdq` row only where its answer is exact int8
   arithmetic** (`unprovenAnswer()`).  A layout that fails leaves the race;
@@ -139,6 +139,18 @@ that tells (`proof.cpp`), once per device, format and form, where they ask
   text claims the operands and the total (`xpupeak::totalClause()`), never
   the width of the multiply.  A total that could not be read publishes the
   row and says so.
+- **The block's `int8_qdq` prompt runs only in a weight layout proven
+  exact**, and is `Unsupported` with neither.  Its fp16 prompt takes `acc` as
+  gemm's row does.
+- **A weight-only prompt and its accuracy row say what the kernel did**
+  (`weightOnlyKernel()`, `xpupeak::nameWeightOnly()`): ops if a check product
+  came back as integers, else flops, with the `acc` of their own graph in the
+  layout they ran -- an M1 Pro's CPU adds `int8_weight` up in 16 bits, and
+  blocked `int4_weight` in 16 or more by the layout it is stored in.  No
+  Apple unit has multiplied one in integers.
+- **A token row makes no claim of arithmetic**: it counts the bytes its
+  format stores, is worded for that (`Variant::stored`), and is measured
+  whether or not the prompt stands.
 - **A probe is the row's own graph over other operands**
   (`coremlProofMatMulModel`, `coremlProofConvModel`), so a change to a
   timed operator is made to the probe's.  Its depth stays at 8192 or under:
@@ -189,9 +201,9 @@ is storage, decompressed into a float multiply by a `constexpr_*` op --
 except `int8_qdq`, whose `quantize` / `dequantize` pair a unit may take as
 one int8 multiply, which its answer has to prove (above).  So
 the narrow rows report flops and only `int8_qdq` reports ops -- a block
-weight-only row would turn to ops only if its answer showed int8 rounding
-of the activations (`weightOnlyMultiply()`, as in the other two backends),
-which no Apple unit's has.
+weight-only row would turn to ops only if its answer were integer
+arithmetic's (above).  An ops row of the block counts its projections alone
+(`projectionFlops()`), as attention stays in floating point.
 
 | label | stored as | decompression | needs |
 |---|---|---|---|
@@ -232,8 +244,9 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   `{fp16, int4, lut}` (`quant` is variant, so the two encodings share a
   key), `int8_qdq` `{dtype: int8, quant: qdq}`.
 - **`acc`** is what the unit's answer shows (*The arithmetic is proven*), on
-  the fp16 rows of gemm, convolution and numeric error: `fp16 acc_fp16`
-  where the total is kept in 16 bits.  Nothing here asks for one
+  the fp16 rows of gemm, convolution, the block's prompt and numeric error,
+  and the weight-only rows of the last two: `fp16 acc_fp16` where the total
+  is kept in 16 bits.  Nothing here asks for one
   (`coremlConfigurationFor()` leaves `allowLowPrecisionAccumulationOnGPU`
   off).
 - **gemm** adds `problem_size`, the layer width it peaked at; the layout
@@ -250,9 +263,10 @@ See `include/common/AGENTS.md` § `dims`.  Core ML specifics:
   dispatch `{op: roundtrip, form: trivial_op | small_matmul}`, with the
   `problem_size` the planner first sent the unit when the matmul won.
 - **`revision`**: 3 for `gemm` and `numeric-error` (subnormals kept, 4.0.0;
-  2 was the chain and the layout race, 3.0.1), 2 for `convolution` (the 3x3
-  at stride 2), `transformer-block.prefill` (the prompt through a seed) and
-  `transformer-block.decode` (the layout race), 1 elsewhere, with the
+  2 was the chain and the layout race, 3.0.1) and for
+  `transformer-block.prefill` (ops rows count the projections alone, 4.0.0;
+  2 was the prompt through a seed), 2 for `convolution` (the 3x3 at stride 2)
+  and `transformer-block.decode` (the layout race), 1 elsewhere, with the
   reason beside each line.
 
 ## When You Change This Directory
