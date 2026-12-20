@@ -336,7 +336,8 @@ private:
         {
             uint64_t outside = 0;
             for (int64_t col = 0; col < s.cols; col++)
-                outside += probe.position(col) < t.firstKept || probe.position(col) > t.lastKept;
+                outside += col != probe.control() &&
+                           (probe.position(col) < t.firstKept || probe.position(col) > t.lastKept);
             if (outside * (uint64_t)s.rows == t.lost)
                 group = t.firstKept;
         }
