@@ -370,8 +370,9 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
 
     // Run `form` once on `probe`'s operands.  They are the row's own size and go
     // in its own buffers, so the device holds nothing more for it; the host
-    // holds one buffer, for A, B and the product in turn.
-    auto ask = [&](const RowProbe &probe, const GemmForm &form) -> Answer {
+    // holds one buffer, for A, B and the product in turn.  `with` is what the
+    // log says of the operands.
+    auto ask = [&](const RowProbe &probe, const GemmForm &form, const char *with = "") -> Answer {
       const size_t hostBytes = std::max(probe.operandBytes(), probe.bytes(form.product));
       std::unique_ptr<unsigned char[]> host;
       std::string why = probe.invalid();
@@ -399,9 +400,9 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
       }
       const Answer a = why.empty() ? probe.judge(host.get(), form.product, form.b) : probe.unknown(why);
       if (a.known && a.refusal.empty())
-        XPUPEAK_VLOG("oneMKL %s as %s: %s\n", label, form.name.c_str(), a.summary.c_str());
+        XPUPEAK_VLOG("oneMKL %s as %s%s: %s\n", label, form.name.c_str(), with, a.summary.c_str());
       else
-        XPUPEAK_LOG(Info, "oneMKL %s as %s: %s", label, form.name.c_str(), a.summary.c_str());
+        XPUPEAK_LOG(Info, "oneMKL %s as %s%s: %s", label, form.name.c_str(), with, a.summary.c_str());
       return a;
     };
     auto checkAnswer = [&](const GemmForm &form) -> Answer {
@@ -412,7 +413,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
       // saturate on full-range codes.  With A's within 7 bits they cannot, so
       // an answer that is exact there is integer arithmetic, and the row says
       // what becomes of it beyond.
-      Answer narrow = ask(RowProbe(type, dims, dim, 63), form);
+      Answer narrow = ask(RowProbe(type, dims, dim, 63), form, ", A within 7 bits");
       if (!narrow.refusal.empty())
         return full;
       narrow.claim += "; full-range values saturate sums on the way (" + full.share + " differ)";
