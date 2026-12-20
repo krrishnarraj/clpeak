@@ -63,18 +63,6 @@ double elapsedUs(std::chrono::steady_clock::time_point t0)
       .count();
 }
 
-const char *shapeName(OnnxLiveShape s)
-{
-  switch (s)
-  {
-  case OnnxLiveShape::ResultScaled:  return "result-scaled";
-  case OnnxLiveShape::OperandScaled: return "operand-scaled";
-  case OnnxLiveShape::Add0:          return "add-0";
-  case OnnxLiveShape::QdqAdd0:       return "qdq-add-0";
-  }
-  return "?";
-}
-
 // One profiled 32^3 build: session, one run, the kernels that executed.
 struct Build
 {
@@ -160,10 +148,11 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
   // the operand-scaled one, and picking the wrong one there reports the fp32
   // rate under the fp16 label.  But where *no* shape keeps the width the
   // cause is the provider rather than the shape: ONNX Runtime 1.17's x86 CPU
-  // EP has no fp16 MatMul at all and casts in every shape.  Refusing there
-  // would delete the fp16 row and, through this cache, every fp16 row in conv
-  // and the transformer block.  So widening shapes are kept as a second
-  // choice and the row reports the width it actually ran at.
+  // EP has no fp16 MatMul at all and casts in every shape.  gemm has no fp16
+  // rate there (onnxWidenedReason), but refusing here would say the graph does
+  // not run, which the accuracy row, the convolutions and the transformer
+  // block ask this cache too.  So widening shapes are kept as a second choice,
+  // and the width they ran at with them.
   //
   // The plain-float rows have a bare MatMul to read the type from; the
   // quantized ones dequantize to float by design and the weight-only ones
@@ -268,7 +257,7 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
         {
           if (rif == 1 && needsFusion)
             break;
-          const std::string what = std::string(qs.name) + " " + shapeName(shape) +
+          const std::string what = std::string(qs.name) + " " + onnxLiveShapeName(shape) +
                                    ((reduceInFloat || rif == 1) ? " fp32-reduce " : " ") +
                                    std::to_string(kProbeDim) + "^3";
           b = probeBuild(rt, ep, v, qs.actDtype, reduceInFloat || rif == 1,
@@ -295,7 +284,7 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
         if (widened)
         {
           XPUPEAK_VLOG("onnx-probe[%s/%s]: %s ran the multiply in %s, not %s\n",
-                       ep.providerKey.c_str(), v.label, shapeName(shape),
+                       ep.providerKey.c_str(), v.label, onnxLiveShapeName(shape),
                        b.matmulInType.c_str(), want);
           wide.push_back({shape, reduceInFloat, b.createUs, b.runUs,
                           b.matmulInType});
@@ -327,8 +316,7 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
     }
 
     // Nothing kept the width, but something ran: this provider has no kernel
-    // for the row's datatype and computed it wider.  Report that rather than
-    // dropping the row.
+    // for the row's datatype and computed it wider.  Keep the graph and say so.
     if (!r.ok && !wide.empty())
     {
       const Widened &w = wide.front();
@@ -340,14 +328,14 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
       for (const Widened &x : wide)
         r.shapes.push_back(x.shape);
       XPUPEAK_VLOG("onnx-probe[%s/%s]: no shape keeps %s; the provider computes "
-                   "it in %s, measuring that\n",
+                   "it in %s\n",
                    ep.providerKey.c_str(), v.label, want, w.ranAs.c_str());
     }
 
     if (r.ok)
       XPUPEAK_VLOG("onnx-probe[%s/%s]: shapes %zu (first %s)%s\n",
                    ep.providerKey.c_str(), v.label, r.shapes.size(),
-                   shapeName(r.shapes.front()),
+                   onnxLiveShapeName(r.shapes.front()),
                    r.reduceInFloat ? ", product cast to fp32" : "");
 
     if (r.ok && r.createUs > kOnnxTinyMaxCreateUs)

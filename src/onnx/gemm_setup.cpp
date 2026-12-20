@@ -23,9 +23,9 @@ const Variant kFpVariants[] = {
      "Full 32-bit precision, unless the numeric-error row says otherwise.",
      0, false},
     {ONNX_DT_FLOAT16, false, "fp16", {{Dim::Dtype, DType::Fp16}},
-     "16-bit weights and arithmetic.", 0, false},
+     "fp16 operands.", 0, false},
     {ONNX_DT_BFLOAT16, false, "bf16", {{Dim::Dtype, DType::Bf16}},
-     "bfloat16 weights and arithmetic.", 0, false},
+     "bf16 operands.", 0, false},
     {ONNX_DT_FLOAT8E4M3FN, true, "fp8_e4m3",
      {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Quant, dim::Quant::Qdq}},
      "fp8 e4m3 activations and weights, quantized in and out.",
@@ -40,9 +40,8 @@ const Variant kFpVariants[] = {
      "and out.",
      0, false},
     // An E4M3 scale for every 16 values along the reduction axis and one for
-    // the tensor; the one row whose arithmetic is genuinely four-bit rather
-    // than four bits unpacked into something wider.  gemm.cpp says why it is
-    // not chained.
+    // the tensor; the one row with four-bit values in blocks on both sides of
+    // the multiply.  gemm.cpp says why it is not chained.
     {ONNX_DT_FLOAT4E2M1, false, "nvfp4", {{Dim::Dtype, DType::Nvfp4}},
      "NVFP4 on both operands, 4-bit values with an fp8 scale per 16; one "
      "multiply per dispatch, not a chain.",
@@ -84,15 +83,25 @@ const size_t kFpVariantCount = sizeof(kFpVariants) / sizeof(kFpVariants[0]);
 const Variant kIntVariants[] = {
     {ONNX_DT_INT8, true, "int8_qdq",
      {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}, {Dim::Form, "matmul"}},
-     "Full-integer int8: 8-bit activations and weights, the layers MatMuls.",
+     "int8 activations and weights, the layers MatMuls.",
      0, false},
     {ONNX_DT_INT8, true, "int8_qdq_conv1x1",
      {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}, {Dim::Form, "conv1x1"}},
-     "Full-integer int8: 8-bit activations and weights, the layers 1x1 "
-     "convolutions.",
+     "int8 activations and weights, the layers 1x1 convolutions.",
      0, false, /*conv1x1=*/true},
 };
 const size_t kIntVariantCount = sizeof(kIntVariants) / sizeof(kIntVariants[0]);
+
+const Variant *findVariant(const std::string &label)
+{
+  for (size_t i = 0; i < kFpVariantCount; i++)
+    if (label == kFpVariants[i].label)
+      return &kFpVariants[i];
+  for (size_t i = 0; i < kIntVariantCount; i++)
+    if (label == kIntVariants[i].label)
+      return &kIntVariants[i];
+  return nullptr;
+}
 
 // int8 has two spellings and no provider takes both.  The float8 formats have
 // one: activations and weights share the type, and there is no signed/unsigned
@@ -126,16 +135,13 @@ size_t schemesFor(const Variant &v, QuantScheme out[2])
   return 1;
 }
 
-// (run, provider, device, format) -> the winning variant's label.  OpenVINO's
-// targets share a providerKey and a plugin's devices a library, so the device
-// each names is part of the provider, as in the answer checks' key.
+// (run, provider's device, format) -> the winning variant's label.
 static std::mutex g_winnerMutex;
 static std::map<std::string, std::string> g_winners;
 
 static std::string winnerKey(const void *peak, const onnx_ep_info_t &ep, const std::string &format)
 {
-  return std::to_string((uintptr_t)peak) + '\x1f' + ep.providerKey + '\x1f' + ep.epDevice + '\x1f' +
-         std::to_string((uintptr_t)(const void *)ep.epDevicePtr) + '\x1f' + format;
+  return std::to_string((uintptr_t)peak) + '\x1f' + onnxDeviceKey(ep) + '\x1f' + format;
 }
 
 void noteRaceWinner(const void *peak, const onnx_ep_info_t &ep, const std::string &format,
@@ -179,6 +185,14 @@ std::vector<OnnxLiveShape> liveShapesFor(const Variant &v)
   // Plain floats and the weight-only formats: scale the fp operand as the
   // fallback.
   return {OnnxLiveShape::ResultScaled, OnnxLiveShape::OperandScaled};
+}
+
+std::vector<OnnxLiveShape> ladderShapes(const Variant &v, std::vector<OnnxLiveShape> kept)
+{
+  if (!v.nvfp4)
+    std::stable_partition(kept.begin(), kept.end(),
+                          [](OnnxLiveShape s) { return s != OnnxLiveShape::ResultScaled; });
+  return kept;
 }
 
 uint64_t operandBytes(const Variant &v, int64_t D, OnnxLiveShape shape,
@@ -315,24 +329,62 @@ void destroySetup(const OrtRuntime &rt, GemmSetup &g)
   // and then report its message.
 }
 
-// Create the session and bind the runtime scalar(s) and the reduced output.
-// Shared by every model shape here: they differ in what they compute and
-// agree entirely on how they are driven.  `sDtype` is the scalar's element
-// type, `ioDtype` the output's and `outCount` its length (onnxReducedDims),
-// and `zaDtype` is nonzero only for the Add forms, whose activations take a
-// stored-zero second input.
+// How a model is driven once built.  Shared by every model shape here: they
+// differ in what they compute and agree entirely on this.
+struct Drive
+{
+  int sDtype = ONNX_DT_FLOAT;   // the runtime scalar's element type
+  int outDtype = ONNX_DT_FLOAT; // the output's
+  // Nonzero only for the Add forms, whose activations take a second runtime
+  // input: the type of that zero, and the code it is (onnxLiveZero).
+  int zaDtype = 0;
+  uint8_t zero = 0;
+  bool keepQdqUnfused = false; // onnxCreateSession's
+};
+
+// The plain and QDQ models' (onnxResidentMatMulModel,
+// onnxResidentQdqMatMulModel).
+static Drive driveFor(const Variant &v, int actDtype, bool reduceInFloat,
+                      int wgtDtype, OnnxLiveShape shape)
+{
+  Drive d;
+  // Anything QLinearMatMul cannot carry must not be fused into it.
+  d.keepQdqUnfused = v.qdq && (!onnxQdqFusionIsLegal(actDtype) ||
+                               !onnxQdqFusionIsLegal(wgtDtype));
+  // The QDQ graph reduces in float, and so does a plain one whose reduction
+  // had to be cast; otherwise the tail keeps the matmul's dtype.  The scalar
+  // follows the operand it scales: the matmul's own dtype when it scales
+  // the operand, the tail's when it scales the result.
+  d.outDtype = (v.qdq || reduceInFloat) ? ONNX_DT_FLOAT : v.dtype;
+  d.sDtype = v.qdq ? ONNX_DT_FLOAT
+             : (shape == OnnxLiveShape::OperandScaled) ? v.dtype
+                                                       : d.outDtype;
+  // Second input exists exactly when the QDQ model builds an Add form.
+  if (v.qdq && (shape == OnnxLiveShape::Add0 || shape == OnnxLiveShape::QdqAdd0))
+  {
+    d.zaDtype = actDtype;
+    d.zero = onnxLiveZero(actDtype, shape);
+  }
+  return d;
+}
+
+// Create the session and bind the runtime scalar(s) and the output, of
+// `outDims` (a rate graph's reduced row: onnxReducedDims).
 static void finishSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                         GemmSetup &g, const std::string &modelBytes,
-                        int sDtype, int ioDtype, int64_t outCount, bool profile,
-                        bool keepQdqUnfused, int zaDtype, bool verifyPlacement)
+                        const Drive &d, const OnnxDims &outDims, bool profile,
+                        bool verifyPlacement)
 {
+  int64_t outCount = 1;
+  for (int64_t n : outDims)
+    outCount *= n;
   // Every model here holds its operands as constants and needs ORT's own
   // folding held off: the result-scaled form is otherwise evaluated once at
   // load time, and the live forms still carry a constant weight dequantize
   // that would be baked into full-width weights.
   auto ses = onnxCreateSession(rt, ep, modelBytes,
                                /*keepConstantsUnfolded=*/true, profile,
-                               keepQdqUnfused, verifyPlacement);
+                               d.keepQdqUnfused, verifyPlacement);
   if (!ses.session)
   {
     g.error = ses.error;
@@ -347,11 +399,11 @@ static void finishSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // form's; where it scales the result it exists only so the graph
     // depends on something supplied at run time.  A compiler cannot know
     // the value, so it cannot fold on it.
-    std::string one = onnxFloatScalar(1.0f, sDtype);
+    std::string one = onnxFloatScalar(1.0f, d.sDtype);
     g.inBuf.assign(one.begin(), one.end());
   }
-  g.outBuf.assign((size_t)outCount * dtypeSize(ioDtype), 0);
-  g.outDtype = ioDtype;
+  g.outBuf.assign((size_t)outCount * dtypeSize(d.outDtype), 0);
+  g.outDtype = d.outDtype;
   g.outCount = outCount;
 
   OrtMemoryInfo *mi = nullptr;
@@ -364,25 +416,24 @@ static void finishSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     return;
   }
 
-  if (zaDtype)
+  if (d.zaDtype)
   {
-    // Literal zero bytes: adding them is bit-identical in every dtype here
-    // (0 for int, +0.0 for float), so the values -- and the fusion pattern
-    // -- are unchanged, and only the load-time folding becomes impossible.
-    g.zaBuf.assign((size_t)onnxElemBytes(zaDtype, 1), 0);
+    // The code that adds nothing: the activations come back bit-identical,
+    // so the values -- and the fusion pattern -- are unchanged, and only the
+    // load-time folding becomes impossible.
+    g.zaBuf.assign(1, d.zero);
     st = rt.api->CreateTensorWithDataAsOrtValue(
         mi, g.zaBuf.data(), g.zaBuf.size(), nullptr, 0,
-        (ONNXTensorElementDataType)zaDtype, &g.zaVal);
+        (ONNXTensorElementDataType)d.zaDtype, &g.zaVal);
   }
-  const int64_t outShape[1] = {outCount};
   if (!st)
     st = rt.api->CreateTensorWithDataAsOrtValue(
         mi, g.inBuf.data(), g.inBuf.size(), nullptr, 0,
-        (ONNXTensorElementDataType)sDtype, &g.inVal);
+        (ONNXTensorElementDataType)d.sDtype, &g.inVal);
   if (!st)
     st = rt.api->CreateTensorWithDataAsOrtValue(
-        mi, g.outBuf.data(), g.outBuf.size(), outShape, 1,
-        (ONNXTensorElementDataType)ioDtype, &g.outVal);
+        mi, g.outBuf.data(), g.outBuf.size(), outDims.data(), outDims.size(),
+        (ONNXTensorElementDataType)d.outDtype, &g.outVal);
   rt.api->ReleaseMemoryInfo(mi);
   if (st)
   {
@@ -390,6 +441,10 @@ static void finishSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     destroySetup(rt, g);
   }
 }
+
+// NVFP4's (onnxResidentNvfp4MatMulModel): fp32 at both ends, and a Q/DQ
+// pattern no integer operator carries.
+static const Drive kNvfp4Drive = {ONNX_DT_FLOAT, ONNX_DT_FLOAT, 0, 0, /*keepQdqUnfused=*/true};
 
 GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                     const Variant &v, int64_t D, bool profile,
@@ -401,7 +456,7 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   std::string modelBytes;
   // What leaves: one value per output column, or TwoStep's one in all.  A
   // convolution reduces its 4-D product in no view.
-  const int64_t outCount = v.conv1x1 ? D : onnxReducedDims(view, D)[0];
+  const OnnxDims outDims = v.conv1x1 ? OnnxDims{D} : onnxReducedDims(view, D);
 
   if (v.nvfp4)
   {
@@ -418,8 +473,7 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     std::string().swap(aScales);
     std::string().swap(bPacked);
     std::string().swap(bScales);
-    finishSetup(rt, ep, g, modelBytes, ONNX_DT_FLOAT, ONNX_DT_FLOAT, outCount,
-                profile, /*keepQdqUnfused=*/true, /*zaDtype=*/0, verifyPlacement);
+    finishSetup(rt, ep, g, modelBytes, kNvfp4Drive, outDims, profile, verifyPlacement);
     return g;
   }
 
@@ -479,8 +533,9 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     std::string().swap(wScales);
     std::vector<std::pair<std::string, std::string>>().swap(chain);
     seed = OnnxLiveSeed();
-    finishSetup(rt, ep, g, modelBytes, ONNX_DT_FLOAT16, ONNX_DT_FLOAT16, outCount,
-                profile, /*keepQdqUnfused=*/false, /*zaDtype=*/0, verifyPlacement);
+    Drive d;
+    d.sDtype = d.outDtype = ONNX_DT_FLOAT16;
+    finishSetup(rt, ep, g, modelBytes, d, outDims, profile, verifyPlacement);
     return g;
   }
 
@@ -536,23 +591,47 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   std::vector<std::string>().swap(chain);
   seed = OnnxLiveSeed();
 
-  // Anything QLinearMatMul cannot carry must not be fused into it.
-  const bool unfusable = v.qdq && (!onnxQdqFusionIsLegal(actDtype) ||
-                                   !onnxQdqFusionIsLegal(wDtype));
-  // The QDQ graph reduces in float, and so does a plain one whose reduction
-  // had to be cast; otherwise the tail keeps the matmul's dtype.  The scalar
-  // follows the operand it scales: the matmul's own dtype when it scales
-  // the operand, the tail's when it scales the result.
-  const int ioDtype = (v.qdq || reduceInFloat) ? ONNX_DT_FLOAT : v.dtype;
-  const int sDtype = v.qdq ? ONNX_DT_FLOAT
-                     : (shape == OnnxLiveShape::OperandScaled) ? v.dtype
-                                                                : ioDtype;
-  // Second input exists exactly when the QDQ model builds an Add form.
-  const bool addForm = v.qdq && (shape == OnnxLiveShape::Add0 ||
-                                 shape == OnnxLiveShape::QdqAdd0);
-  finishSetup(rt, ep, g, modelBytes, sDtype, ioDtype, outCount, profile,
-              /*keepQdqUnfused=*/unfusable, addForm ? actDtype : 0,
-              verifyPlacement);
+  finishSetup(rt, ep, g, modelBytes, driveFor(v, actDtype, reduceInFloat, wDtype, shape),
+              outDims, profile, verifyPlacement);
+  return g;
+}
+
+GemmSetup makeProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                           const Variant &v, const ProductOperands &ops,
+                           int actDtype, bool reduceInFloat, int wgtDtype,
+                           OnnxLiveShape shape)
+{
+  std::string model;
+  if (v.nvfp4)
+    model = onnxResidentNvfp4MatMulModel(ops.M, ops.K, ops.N, v.blockSize, ops.a, ops.aScales,
+                                         ops.b, ops.bScales, ops.aScale, OnnxReduceView::Rows,
+                                         /*wholeProduct=*/true);
+  else if (v.qdq)
+    model = onnxResidentQdqMatMulModel(ops.M, ops.K, ops.N, ops.a, ops.b, ops.aScale, ops.bScale,
+                                       ops.cScale, actDtype, wgtDtype, shape, OnnxReduceView::Rows,
+                                       /*chain=*/nullptr, /*chainWScale=*/0.0f, /*seed=*/nullptr,
+                                       v.conv1x1, /*wholeProduct=*/true);
+  else
+    model = onnxResidentMatMulModel(ops.M, ops.K, ops.N, v.dtype, ops.a, ops.b, shape, reduceInFloat,
+                                    OnnxReduceView::Rows, /*chain=*/nullptr, /*seed=*/nullptr,
+                                    /*wholeProduct=*/true);
+  GemmSetup g;
+  finishSetup(rt, ep, g, model,
+              v.nvfp4 ? kNvfp4Drive : driveFor(v, actDtype, reduceInFloat, wgtDtype, shape),
+              onnxActivationDims(ops.M, ops.N, v.conv1x1), /*profile=*/true, /*verifyPlacement=*/true);
+  return g;
+}
+
+GemmSetup makeConvProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                               int dtype, int64_t channels, int64_t side,
+                               int64_t kernel, int64_t stride,
+                               const std::string &x, const std::string &w)
+{
+  Drive d;
+  d.sDtype = d.outDtype = dtype;
+  GemmSetup g;
+  finishSetup(rt, ep, g, onnxResidentConvModel(channels, side, kernel, stride, dtype, x, w, /*wholeProduct=*/true),
+              d, {1, channels, side / stride, side / stride}, /*profile=*/true, /*verifyPlacement=*/true);
   return g;
 }
 

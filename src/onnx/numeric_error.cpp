@@ -7,16 +7,19 @@
 // A TOPS figure without this is half a number: int8 is fast because it threw
 // precision away, and how much it threw away is not visible from the speed.
 //
-// The int8 row carries a second fact of its own: whether the provider fused a
-// quantized matmul at all.  A provider that declined dequantizes the operands
-// and multiplies in floating point, and the error that comes back is then the
-// quantization scheme's rather than the integer unit's -- the same distinction
-// gemm refuses to publish a rate without.  Both tests now gate on the
-// same fusion check and try the same signed→unsigned schemes, so their
-// supported sets stay symmetric.  They also stay in step on folding: when
+// The quantized rows try the same signed→unsigned schemes as gemm behind the
+// same first filter: a provider whose own kernels say it dequantized the
+// operands and multiplied in floating point has no row, since the error would
+// be the quantization scheme's alone.  gemm then asks for proof of the
+// arithmetic (proof.cpp) and this test does not: where the answer is not the
+// format's arithmetic its rate is skipped and this row stays, saying what the
+// format costs on this provider.  The two stay in step on folding: when
 // gemm's resident ladder proves the provider folded the operands, the rate is
 // refused and this row is suppressed with it (see onnxGemmFolded), even
 // though this test's non-resident graph would still run.
+//
+// The fp16 and bf16 rows read what their running total costs, and are named
+// for the type it is kept in, as the rate rows are (`acc`, proof.cpp).
 //
 // The fp32 row does a second job.  XpuPeak's CPU-fallback guard works at
 // ORT's partitioning level, so it cannot see an EP that accepts a node and
@@ -99,11 +102,10 @@ const Variant kVariants[] = {
    "fp32 against fp32, so near zero; well above single digits means the "
    "provider quietly computes it narrower."},
   {"fp16", ONNX_DT_FLOAT16, Kind::Plain, false, "fp16", "fp16",
-   "fp16 operands and answer.  A provider that also keeps the running total "
-   "at 16 bits adds error of its own."},
+   "fp16 operands and answer."},
   {"bf16", ONNX_DT_BFLOAT16, Kind::Plain, false, "bf16", "bf16",
-   "bfloat16 operands and answer: three fewer mantissa bits than fp16, so a "
-   "larger error on in-range values like these."},
+   "bf16 operands and answer.  It has three fewer mantissa bits than fp16, so "
+   "a larger error on in-range values like these."},
   {"fp8_e4m3", ONNX_DT_FLOAT8E4M3FN, Kind::Qdq, false, "fp8_e4m3", "fp8_e4m3",
    "fp8 e4m3, quantized in and out.  Uniform values like these favour int8, "
    "since they never use the range float8 spends its bits on."},
@@ -122,8 +124,7 @@ const Variant kVariants[] = {
   // reports the faster (gemm_setup.cpp, kIntVariants), so the format has one
   // row, which reads the spelling that won.
   {"int8_qdq", ONNX_DT_INT8, Kind::Qdq, false, "int8_qdq", "int8_qdq",
-   "Full-integer int8: 8-bit activations and weights, the answer kept in 8 "
-   "bits."},
+   "int8 activations and weights, the answer kept in 8 bits."},
   {"int8_qdq_conv1x1", ONNX_DT_INT8, Kind::Qdq, true, "int8_qdq_conv1x1", "int8_qdq", nullptr},
   // Weight-only: the reference takes the same codes at their exact scaled
   // values, so what is left is the kernel's cost, which no rate row shows.
@@ -735,10 +736,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
 const OnnxPeak::AnswerCheck &OnnxPeak::answerCheck(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                                    const std::string &label)
 {
-  // OpenVINO's targets share a providerKey and a plugin's devices a library,
-  // so the device each names is part of the provider.
-  const std::string key = ep.providerKey + '\x1f' + ep.epDevice + '\x1f' +
-                          std::to_string((uintptr_t)(const void *)ep.epDevicePtr) + '\x1f' + label;
+  const std::string key = onnxDeviceKey(ep) + '\x1f' + label;
   auto found = answerChecks_.find(key);
   if (found != answerChecks_.end())
     return found->second;
@@ -891,12 +889,23 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       test.skip(id, c.status, c.error, o);
       continue;
     }
+    // A 16-bit float row takes the type its products are added up in, as its
+    // rate row does, in place of the note's "<type> operands and answer."
+    if (v.kind == Kind::Plain && v.dtype != ONNX_DT_FLOAT)
+    {
+      const xpupeak::TotalProof &sum = runningTotal(rt, ep, v.label);
+      o.dims.set({xpupeak::Dim::Acc,
+                  xpupeak::totalAcc(sum, v.dtype == ONNX_DT_FLOAT16 ? xpupeak::DType::Fp16
+                                                                    : xpupeak::DType::Bf16)});
+      o.description.replace(0, std::strlen(v.label) + std::strlen(" operands and answer"),
+                            xpupeak::totalClause(sum, v.label));
+    }
     // fp32 the provider multiplied in something narrower takes the dim its
     // rate rows do, so the pair still meets.
     if (xpupeak::markFp32Reduced(o.dims, o.description, v.note, c, kWords.who))
       test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}), (float)c.ppm, o);
     else
-      test.emit(id, (float)c.ppm, o);
+      test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc}), (float)c.ppm, o);
   }
 
   test.end();

@@ -40,6 +40,13 @@
 // readings are the int8 ones is the expected shape, not a gap.  The
 // weight-only formats have no row here (gemm_setup.h): their arithmetic is
 // fp16's, and where their bytes matter is the transformer block's decode.
+//
+// Accepting a type is not multiplying in it, and a timing cannot tell.  So a
+// row quantized on both sides is timed only in a live shape whose answer
+// proves the format's arithmetic (OnnxPeak::proof, proof.cpp), an fp16 or
+// bf16 one only where nothing says the multiply ran wider
+// (onnxWidenedReason), and its `acc` names the type its products were added
+// up in.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -179,18 +186,6 @@ namespace
   constexpr int64_t kMinTallDim = 512;       // the narrowest tall layer
   constexpr int64_t kMaxTallRowsPerDim = 16; // rows up to 16x the best width
 
-  const char *shapeNameFor(OnnxLiveShape s)
-  {
-    switch (s)
-    {
-    case OnnxLiveShape::ResultScaled:  return "result-scaled";
-    case OnnxLiveShape::OperandScaled: return "operand-scaled";
-    case OnnxLiveShape::Add0:          return "add-0";
-    case OnnxLiveShape::QdqAdd0:       return "qdq-add-0";
-    }
-    return "?";
-  }
-
   // How a reduction view reads in this test's messages.
   const char *viewNameFor(OnnxReduceView v)
   {
@@ -217,8 +212,9 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       "chained matmuls in one dispatch, swept over layer width -- and, where "
       "wider square layers fell off, over taller activations against "
       "narrower layers -- and reported at its best.  int8 runs a second time "
-      "as 1x1 convolutions and reports the faster, and a model the provider cannot run entirely on "
-      "its device reports unsupported.",
+      "as 1x1 convolutions and reports the faster.  A model the provider cannot "
+      "run entirely on its device, or does not run in the arithmetic its row is "
+      "named for, reports unsupported.",
       TestShape::Heterogeneous, "data type"};
   // Revision 2 (3.0.1): sixteen chained multiplies from a live seed, where
   // 3.0.0 timed one multiply per dispatch -- QNN's HTP read a single int8
@@ -644,7 +640,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d, %s: %s\n",
                      ep.providerKey.c_str(), tag, (long long)D, layers,
-                     shapeNameFor(shape), wrong.c_str());
+                     onnxLiveShapeName(shape), wrong.c_str());
         L.best = 0.0;
         L.err = wrong;
         L.errStatus = ResultStatus::Error;
@@ -976,7 +972,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s x%d, %s: %s\n",
                        ep.providerKey.c_str(), tag, size.c_str(), layers,
-                       shapeNameFor(shape), wrong.c_str());
+                       onnxLiveShapeName(shape), wrong.c_str());
           L.best = 0.0;
           L.bestRows = 0;
           L.err = wrong;
@@ -1071,6 +1067,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     ResultStatus status = ResultStatus::Ok;
     std::string reason;
     double value = 0.0;
+    bool unproven = false; // refused because no shape's answer was the format's
   };
   auto measure = [&](const Variant &v) -> Row {
     Row row;
@@ -1120,27 +1117,23 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wrong.c_str());
       return refuse(ResultStatus::Error, wrong);
     }
+    // Nor does a 16-bit float row whose multiply ran wider say anything of its
+    // format.
+    if (const std::string wider = onnxWidenedReason(ep, v.dtype, pr.ranWider); !wider.empty())
+    {
+      XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wider.c_str());
+      return refuse(ResultStatus::Unsupported, wider);
+    }
 
-    // The probe left one or more viable shapes, result-scaled first.  A
-    // single multiply takes them in that order: result-scaled is the fastest
-    // shape wherever it does not fold, and the fold check drops to the next
-    // where it does.  A chain takes its live shapes first: result-scaled
-    // would be sixteen constant multiplies for a folding compiler to work
-    // through before the check could catch it -- minutes on QNN -- while the
-    // live pass is spread across the sixteen.  Result-scaled stays in the
-    // list as the last resort, for the rows no live shape builds.
-    std::vector<OnnxLiveShape> shapes = pr.shapes;
-    if (chained)
-      std::stable_partition(shapes.begin(), shapes.end(),
-                            [](OnnxLiveShape s) {
-                              return s != OnnxLiveShape::ResultScaled;
-                            });
-    else if (providerFolds && shapes.size() > 1 &&
-             shapes.front() == OnnxLiveShape::ResultScaled)
+    // The shapes the probe left, in the order this row takes them; where the
+    // fold check catches one, the next.
+    std::vector<OnnxLiveShape> shapes = ladderShapes(v, pr.shapes);
+    if (providerFolds && shapes.size() > 1 &&
+        shapes.front() == OnnxLiveShape::ResultScaled)
     {
       XPUPEAK_VLOG("gemm[%s/%s]: this provider folded an earlier row's "
                    "resident product; starting at %s\n",
-                   ep.providerKey.c_str(), v.label, shapeNameFor(shapes[1]));
+                   ep.providerKey.c_str(), v.label, onnxLiveShapeName(shapes[1]));
       shapes.erase(shapes.begin());
     }
 
@@ -1155,8 +1148,24 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                                     : OnnxReduceView::Rows)
                   : onnxGemmReduceView(rt, ep, reducedDtype);
     Ladder L;
+    // A quantized shape whose answer is not the format's arithmetic is never
+    // timed (unprovenAnswer): a provider may take one shape as an integer
+    // multiply and another as floats.  A refutation says more than an answer
+    // that could not be checked, so it is the reason kept.
+    std::string unproven;
+    bool refuted = false;
     for (size_t shi = 0; shi < shapes.size(); shi++)
     {
+      if (const std::string why = unprovenAnswer(rt, ep, v.label, shapes[shi]); !why.empty())
+      {
+        XPUPEAK_VLOG("gemm[%s/%s]: %s: %s\n", ep.providerKey.c_str(), v.label,
+                     onnxLiveShapeName(shapes[shi]), why.c_str());
+        const bool says = proof(rt, ep, v.label, shapes[shi]).refuted();
+        if (unproven.empty() || (says && !refuted))
+          unproven = why;
+        refuted = refuted || says;
+        continue;
+      }
       L = ladder(v, pr, shapes[shi], layers, view);
       if (L.folded)
         providerFolds = true;
@@ -1167,10 +1176,18 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %s folded, retrying %s\n",
                      ep.providerKey.c_str(), v.label,
-                     shapeNameFor(shapes[shi]), shapeNameFor(shapes[shi + 1]));
+                     onnxLiveShapeName(shapes[shi]), onnxLiveShapeName(shapes[shi + 1]));
         continue;
       }
       break; // settled: this shape produced the row (measurement or error)
+    }
+
+    // No shape left with a proven answer.  The accuracy row stays: it says
+    // what the format costs here.
+    if (!unproven.empty() && L.best <= 0.0 && (L.folded || L.err.empty()))
+    {
+      row.unproven = true;
+      return refuse(ResultStatus::Unsupported, unproven);
     }
 
     if (L.best <= 0.0)
@@ -1180,6 +1197,21 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       return refuse(onnxFailureStatus(L.err, L.errStatus),
                     L.err.empty() ? "no supported datatype" : L.err);
     }
+
+    // What the answer showed of the arithmetic: a 16-bit float row's total,
+    // which is part of its name, and that a quantized row's is the format's.
+    if (v.dtype == ONNX_DT_FLOAT16 || v.dtype == ONNX_DT_BFLOAT16)
+    {
+      const xpupeak::DType type = v.dtype == ONNX_DT_FLOAT16 ? xpupeak::DType::Fp16 : xpupeak::DType::Bf16;
+      const xpupeak::TotalProof &sum = runningTotal(rt, ep, v.label);
+      o.dims.set({Dim::Acc, xpupeak::totalAcc(sum, type)});
+      o.description = xpupeak::totalClause(sum, xpupeak::toString(type)) + ".";
+      row.id = xpupeak::readingId(o.dims, {Dim::Dtype, Dim::Acc});
+    }
+    else if (v.qdq || v.nvfp4)
+      o.description += "  A check product came back exactly as " +
+                       std::string(v.dims.find(toString(Dim::Dtype))->str()) +
+                       " arithmetic gives it.";
 
     // The format's sentence, then one about this run: the size it peaked
     // at, the kernel that ran and what it had to work around.  The live pass
@@ -1199,9 +1231,6 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
     if (pr.castedActs)
       o.description += ", activations cast first";
-    if (!pr.ranWider.empty())
-      o.description += ", run in " + pr.ranWider + " (no " +
-                       std::string(v.label) + " kernel)";
     if (pr.reduceInFloat)
       o.description += ", product cast to fp32 before the reduction";
     if (L.rank4From > 0)
@@ -1252,14 +1281,19 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         win = i;
     Row &best = spellings[win];
     for (size_t i = 0; i < spellings.size(); i++)
-      if (i != win && best.status == ResultStatus::Ok &&
-          spellings[i].status == ResultStatus::Ok)
-      {
-        const int less = (int)std::lround(100.0 * (1.0 - spellings[i].value / best.value));
-        best.o.description += std::string(kIntVariants[i].conv1x1 ? "  As 1x1 convolutions"
-                                                                  : "  As MatMuls") +
-                              " it read " + std::to_string(less) + "% less.";
-      }
+    {
+      const Row &other = spellings[i];
+      if (i == win || best.status != ResultStatus::Ok ||
+          (other.status != ResultStatus::Ok && !other.unproven))
+        continue;
+      best.o.description += kIntVariants[i].conv1x1 ? "  As 1x1 convolutions" : "  As MatMuls";
+      if (other.unproven)
+        best.o.description += " it was not proven int8.";
+      else
+        best.o.description += " it read " +
+                              std::to_string((int)std::lround(100.0 * (1.0 - other.value / best.value))) +
+                              "% less.";
+    }
     // The format's accuracy row reads the spelling that won
     // (numeric_error.cpp); the first spelling's label is the format's.
     if (best.status == ResultStatus::Ok)

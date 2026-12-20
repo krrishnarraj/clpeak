@@ -77,6 +77,9 @@ inline bool isWeightOnly(const Variant &v)
   return v.blockSize > 0 && !v.nvfp4;
 }
 
+// The variant of `label`, or null.
+const Variant *findVariant(const std::string &label);
+
 // The spelling a format's gemm race picked on a provider -- the int8 chain
 // as MatMuls against 1x1 convolutions -- as the winning variant's label,
 // recorded by gemm.cpp for numeric_error.cpp, whose one row of the format
@@ -106,6 +109,16 @@ size_t schemesFor(const Variant &v, QuantScheme out[2]);
 // probe walks this list and keeps the first that builds, runs in the width
 // it was given and -- for the quantized rows -- fuses.
 std::vector<OnnxLiveShape> liveShapesFor(const Variant &v);
+
+// The shapes the probe kept (OnnxProbeResult::shapes) in the order the row's
+// ladder takes them.  A single multiply (NVFP4) takes them as they are:
+// result-scaled is the fastest shape wherever it does not fold.  A chain
+// takes its live shapes first: result-scaled would be sixteen constant
+// multiplies for a folding compiler to work through before the ladder's check
+// could catch it -- minutes on QNN -- while the live pass is spread across the
+// sixteen.  Result-scaled stays in the list as the last resort, for the rows
+// no live shape builds.
+std::vector<OnnxLiveShape> ladderShapes(const Variant &v, std::vector<OnnxLiveShape> kept);
 
 // Bytes of operands the model for (variant, D, shape) embeds: what the size
 // ladder checks against the memory budget and the protobuf ceiling.  A chain
@@ -151,8 +164,8 @@ struct GemmSetup
   OrtSession *session = nullptr;
   bool offDevice = false;     // refused for where it would run, not for what it is
   OrtValue *inVal = nullptr;  // the runtime scalar S
-  OrtValue *zaVal = nullptr;  // Add forms only: the literal zero ZA
-  OrtValue *outVal = nullptr; // reduced row
+  OrtValue *zaVal = nullptr;  // Add forms only: the runtime zero ZA
+  OrtValue *outVal = nullptr; // reduced row, or a probe's whole product
   std::vector<uint8_t> inBuf, zaBuf, outBuf;
   int outDtype = 0;           // outBuf's element type: fp32, fp16 or bf16
   int64_t outCount = 0;       // its elements: the row's D, or 1 (TwoStep)
@@ -187,6 +200,34 @@ GemmSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                     OnnxLiveShape shape, bool verifyPlacement = true,
                     OnnxReduceView view = OnnxReduceView::Rows, int layers = 1,
                     int64_t rows = 0);
+
+// Operands a probe writes for a variant's multiply, [M, K] by [K, N]: raw
+// element data in the variant's types, laid out as its graph holds them -- a
+// 1x1 convolution's channel-major (onnxActivationDims).
+struct ProductOperands
+{
+  int64_t M = 0, K = 0, N = 0;
+  std::string a, b;
+  std::string aScales, bScales; // NVFP4: an E4M3 scale per block
+  // QDQ: the graph's three scales.  NVFP4: aScale is the global one.
+  float aScale = 1.0f, bScale = 1.0f, cScale = 1.0f;
+};
+
+// A variant's multiply as its rate row runs it -- the graph makeSetup() builds
+// for one layer in `shape`, with the same session options -- over a probe's
+// operands, the whole product handed back (proof.cpp).  Not for the
+// weight-only variants.
+GemmSetup makeProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                           const Variant &v, const ProductOperands &ops,
+                           int actDtype, bool reduceInFloat, int wgtDtype,
+                           OnnxLiveShape shape);
+
+// The same for a convolution row's operator (onnxResidentConvModel): `x` is
+// [1, channels, side, side] and `w` [channels, channels, kernel, kernel].
+GemmSetup makeConvProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                               int dtype, int64_t channels, int64_t side,
+                               int64_t kernel, int64_t stride,
+                               const std::string &x, const std::string &w);
 
 // Mean microseconds per Run() over n runs; negative on failure.
 double timeRuns(const OrtRuntime &rt, GemmSetup &g, unsigned int n);
