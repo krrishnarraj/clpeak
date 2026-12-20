@@ -422,6 +422,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                               TestShape::Heterogeneous, "data type"};
         spec.variant = "cuBLASLt";
         spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
+        spec.revision = 2; // as below
         auto t = currentDeviceScope->beginTest(spec);
         const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
         t.skip(xpupeak::readingId(fp32Dims, {Dim::Dtype}), ResultStatus::Unsupported,
@@ -666,16 +667,21 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
             return 0;
         }
 
-        // Measured algo selection.  4 iters per candidate is enough to filter
-        // out estimator outliers without burning a noticeable wall-clock budget
-        // (top-K total is ~4 * K * per_iter_us; on a fast dtype that's well
-        // under a second).  Skip candidates that fail to launch (CUBLAS_STATUS
-        // not SUCCESS within timeCublasLt -- it returns a negative time).
-        const unsigned int raceIters = 4;
+        // Measured algo selection.  An algorithm's first launch is untimed: it
+        // also pays for loading the kernel, which on the fast dtypes costs more
+        // than the matmul and is each algorithm's own (RTX 5060, int8: one that
+        // sustains 149 TOPS raced at 54 with it counted).  Three launches
+        // after it rank them as 2.5 s of each does, and the four stay well under
+        // a second for all K on a fast dtype.  Skip candidates that fail to
+        // launch (CUBLAS_STATUS not SUCCESS within timeCublasLt -- it returns a
+        // negative time).
+        const unsigned int raceIters = 3;
         double raceUs[kCandidates] = {};
         std::vector<int> order;
         for (int i = 0; i < returnedResults; i++)
         {
+            if (timeMatmul(mm, heurs[i].algo, 1) <= 0.0)
+                continue;
             raceUs[i] = timeMatmul(mm, heurs[i].algo, raceIters);
             if (raceUs[i] > 0.0)
                 order.push_back(i);
@@ -871,6 +877,10 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                           TestShape::Heterogeneous, "data type"};
     spec.variant = "cuBLASLt";
     spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
+    // 2: the race used to time each algorithm's first launch, and so its
+    // kernel's loading, and could settle on a slower one (RTX 5060: int8 read
+    // 133 TOPS against 153 since).
+    spec.revision = 2;
     auto test = currentDeviceScope->beginTest(spec);
     blasTest = &test;
 
