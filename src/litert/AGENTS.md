@@ -346,7 +346,8 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   alone, 4.0.0; 2 was the prompt through a seed, 3.0.1) and for
   `transformer-block.decode` (a GPU's fp16 cache counted at two bytes, 4.0.0;
   2 was fp32 held at half width, 4.0.0), 2 for `numeric-error` (fp8 codes
-  round ties to even, 4.0.0); 1 elsewhere, with the reason beside each line.
+  round ties to even, 4.0.0) and `global-memory-bandwidth` (one reduction
+  depth at every rung, 4.0.0); 1 elsewhere, with the reason beside each line.
 
 ## When You Change This Directory
 
