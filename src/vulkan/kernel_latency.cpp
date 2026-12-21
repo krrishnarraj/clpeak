@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+#include <string>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
@@ -21,7 +22,7 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 //   dispatch  : one-way host-submit -> GPU-kernel-start.  Requires
 //               VK_EXT_calibrated_timestamps to map host time into the GPU
 //               clock domain.  Skipped (with note) when the extension is
-//               unavailable.
+//               unavailable, or where the two clocks do not line up.
 //   roundtrip : std::chrono around vkQueueSubmit + vkQueueWaitIdle.  Always
 //               reported, directly comparable to the same metric on
 //               OpenCL/CUDA/Metal.
@@ -37,6 +38,10 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   testSpec.description =
       "Time to launch an empty kernel, the fixed cost every dispatch pays.";
   testSpec.shape = TestShape::Heterogeneous;
+  // Revision 2 (4.0.0): dispatch pairs the clocks on both sides of the
+  // launches, the tightest of several pairs, and is withheld where they do not
+  // line up; one loose pair read 5.3 to 5.7 us where this reads 6.6.
+  testSpec.revision = 2;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   const char *dispatchNote = "Host submit to kernel start, one way.";
@@ -188,19 +193,29 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   // Get a calibrated (host, gpu) pair.  Stored in driver-domain units:
   //   ns since CLOCK_MONOTONIC epoch (POSIX) or QPC ticks (Windows).
   // We re-read the matching host timestamp in the SAME domain inside the
-  // hot loop, so the units always match across the subtraction.
+  // hot loop, so the units always match across the subtraction.  The driver
+  // bounds how far apart it read the two clocks; an RTX 5060's bound runs from
+  // 2.4 to 3.7 us between calls and its pairs 1 us apart, against a dispatch of
+  // 6 us, so the tightest of several is kept.
   auto getCalibrated = [&](uint64_t &hostOut, uint64_t &gpuOut) -> bool {
     VkCalibratedTimestampInfoEXT infos[2] = {};
     infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
     infos[0].timeDomain = hostDomain;
     infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
     infos[1].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
-    uint64_t ts[2] = {0, 0};
-    uint64_t maxDev = 0;
-    if (pfnGetCalTs(dev.device, 2, infos, ts, &maxDev) != VK_SUCCESS)
-      return false;
-    hostOut = ts[0];
-    gpuOut  = ts[1];
+    uint64_t best = UINT64_MAX;
+    for (int k = 0; k < 16; k++)
+    {
+      uint64_t ts[2] = {0, 0};
+      uint64_t maxDev = 0;
+      if (pfnGetCalTs(dev.device, 2, infos, ts, &maxDev) != VK_SUCCESS)
+        return false;
+      if (k > 0 && maxDev >= best)
+        continue;
+      best = maxDev;
+      hostOut = ts[0];
+      gpuOut  = ts[1];
+    }
     return true;
   };
 
@@ -234,15 +249,6 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   }
 #endif
 
-  // Calibrate ONCE before the loop.  vkGetCalibratedTimestampsEXT itself
-  // costs a few microseconds; doing it per-iter pollutes the dispatch
-  // measurement by exactly that cost.  Clock drift over our short
-  // measurement window is negligible (<<1us across thousands of iters
-  // on every modern OS clock).
-  uint64_t hostCalib = 0, gpuCalib = 0;
-  if (haveTimestamps && !getCalibrated(hostCalib, gpuCalib))
-    haveTimestamps = false;
-
   bool submitFailed = false;
 
   // Warmup
@@ -251,9 +257,20 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
     if (dev.submitAndWait(cmdBuf) != VK_SUCCESS) { submitFailed = true; break; }
   }
 
-  double totalDispatchUs  = 0;
+  // The clocks are paired on both sides of the launches and a stamp is placed
+  // between the pairs, so a GPU clock that does not run at the rate its driver
+  // states is still read right: paired once, before the loop, a Mali-G68 read
+  // 2.65 ms to the start of a kernel that was finished after 0.33 ms, as a
+  // clock 1% off does.
+  struct Launch { uint64_t submit, done, gpuStart; };
+  std::vector<Launch> launches;
+  if (haveTimestamps)
+    launches.reserve(iters);
+  uint64_t hostBefore = 0, gpuBefore = 0, hostAfter = 0, gpuAfter = 0;
+  if (haveTimestamps && !getCalibrated(hostBefore, gpuBefore))
+    haveTimestamps = false;
+
   double totalRoundtripUs = 0;
-  unsigned int dispatchSamples = 0;
   if (!submitFailed)
   {
     for (unsigned int i = 0; i < iters; i++)
@@ -262,35 +279,52 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
       auto chronoStart = std::chrono::high_resolution_clock::now();
       VkResult sr = dev.submitAndWait(cmdBuf);
       auto chronoEnd = std::chrono::high_resolution_clock::now();
+      uint64_t hostDone = haveTimestamps ? hostNowInDriverDomain() : 0;
       if (sr != VK_SUCCESS) { submitFailed = true; break; }
       totalRoundtripUs += (double)std::chrono::duration_cast<std::chrono::nanoseconds>(chronoEnd - chronoStart).count() / 1000.0;
 
-      if (haveTimestamps)
+      uint64_t gpuStart = 0;
+      if (haveTimestamps &&
+          vkGetQueryPoolResults(dev.device, queryPool, 0, 1,
+                                sizeof(gpuStart), &gpuStart, sizeof(uint64_t),
+                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS)
+        launches.push_back({hostSubmit, hostDone, gpuStart});
+    }
+  }
+
+  double totalDispatchUs = 0;
+  unsigned int dispatchSamples = 0, dispatchOutside = 0;
+  if (!launches.empty() && getCalibrated(hostAfter, gpuAfter) && gpuAfter > gpuBefore)
+  {
+    const double hostPerGpuTick = (double)(hostAfter - hostBefore) / (double)(gpuAfter - gpuBefore);
+    for (const Launch &l : launches)
+    {
+      const double start = (double)((int64_t)hostBefore - (int64_t)l.submit) +
+                           (double)((int64_t)l.gpuStart - (int64_t)gpuBefore) * hostPerGpuTick;
+      // A kernel starts between its submit and its completion.
+      if (start > 0.0 && start < (double)(l.done - l.submit))
       {
-        uint64_t gpuStart = 0;
-        if (vkGetQueryPoolResults(dev.device, queryPool, 0, 1,
-                                  sizeof(gpuStart), &gpuStart, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS)
-        {
-          // Convert everything to nanoseconds, then to microseconds.
-          double hostSubmitNs = (double)hostSubmit * hostTickNs;
-          double hostCalibNs  = (double)hostCalib  * hostTickNs;
-          double gpuDeltaNs   = (double)((int64_t)gpuStart - (int64_t)gpuCalib) * (double)timestampPeriodNs;
-          double hostStartNs  = hostCalibNs + gpuDeltaNs;
-          double dispatchUs   = (hostStartNs - hostSubmitNs) / 1000.0;
-          if (dispatchUs > 0)
-          {
-            totalDispatchUs += dispatchUs;
-            dispatchSamples++;
-          }
-        }
+        totalDispatchUs += start * hostTickNs / 1000.0;
+        dispatchSamples++;
       }
+      else
+        dispatchOutside++;
     }
   }
 
   if (submitFailed)
   {
     test.skip(dispatchId, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
+              dispatchNote, dispatchDims);
+  }
+  else if (dispatchOutside * 100 > dispatchSamples)
+  {
+    // A stray stamp is the clocks' jitter.  More than that, and the mean of
+    // the launches that happened to fit would be no better than the rest.
+    test.skip(dispatchId, ResultStatus::Unsupported,
+              "The GPU's clock does not line up with the host's: " + std::to_string(dispatchOutside) + " of " +
+                  std::to_string(dispatchOutside + dispatchSamples) +
+                  " kernels appeared to start before their submit or after their completion",
               dispatchNote, dispatchDims);
   }
   else if (dispatchSamples > 0)

@@ -149,11 +149,13 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
         return timeRung(rt, dev, plan, bytes, kForms[f], warmupCount, forceIters, specifiedIters, buildPlan);
       },
       [&](uint64_t bytes, size_t) {
-        // The weight is held as any constant is (litertHeldBytes); the
-        // vectors are nothing beside it.
+        // The vectors are nothing beside the weight.
         int64_t K = 0, N = 0;
         xpupeak::mlStreamRungShape(bytes, 2, K, N);
-        const uint64_t held = litertHeldBytes(litertWeightBytes(plan, N, K), 0);
+        LitertHeld graph;
+        graph.weights = (uint64_t)(N * K);
+        graph.weightBytes = litertWeightBytes(plan, N, K);
+        const uint64_t held = litertHeldBytes(plan, dev.accel, graph);
         if (held <= budget)
           return std::string();
         return "a model would hold " + std::to_string(held >> 20) + " MB of a " +

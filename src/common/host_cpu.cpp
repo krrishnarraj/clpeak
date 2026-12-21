@@ -893,6 +893,24 @@ static std::vector<DtCache> dtCaches(int cpu, const std::map<uint32_t, std::stri
   return out;
 }
 
+// Whether this is an Arm system-on-chip, whatever physical_package_id says.
+// Linux before 5.19 took each core cluster of a device-tree machine for a
+// package of its own: a Galaxy M33 on 5.10, two clusters, read two sockets.
+// Such a machine is one socket unless its cpu-map names several; servers
+// describe theirs through ACPI, which has always told the two apart.  An
+// Android app may not read the device tree, and no such device has two.
+static bool armOneSocket()
+{
+#if defined(__ANDROID__)
+  return true;
+#elif defined(__aarch64__) || defined(__arm__)
+  struct stat st;
+  return stat("/proc/device-tree/cpus", &st) == 0 && stat("/proc/device-tree/cpus/cpu-map/socket1", &st) != 0;
+#else
+  return false;
+#endif
+}
+
 // Linux / Android: rank every online CPU, and read the cache instances out of
 // each CPU's own sysfs rather than cpu0's -- on a phone cpu0 is a little core,
 // with a little core's caches.  `midrs` (arm64) is each CPU's MIDR, for one that
@@ -1113,7 +1131,7 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
       t.tier = tier + cacheSignature(t, caches);
       cpus.push_back(t);
     }
-    host.facts.sockets = (unsigned)packages.size();
+    host.facts.sockets = (armOneSocket() && !packages.empty()) ? 1u : (unsigned)packages.size();
     buildClusters(host, cpus, caches, arm);
   }
 

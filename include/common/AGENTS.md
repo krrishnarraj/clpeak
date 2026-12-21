@@ -434,7 +434,9 @@ sit beside the code named here.
   backends run on phones, where the OS kills the process instead of failing
   an allocation.  What is checked against it is the backend's count:
   `onnxHeldBytes()` and `litertHeldBytes()` count three copies of the
-  constants, `coremlHeldBytes()` two, each plus every intermediate tensor.
+  constants, `coremlHeldBytes()` two, each plus every intermediate tensor;
+  on LiteRT's GPU accelerator, which unpacks constants to fp32,
+  `litertHeldBytes()` counts by value rather than by stored type.
   A discrete GPU's own memory is a second ceiling where the runtime reports
   it (ONNX Runtime: `onnxDeviceMemoryShortfall()`).
   The main-memory ladder asks it of each rung before the rung is built, and
