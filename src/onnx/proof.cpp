@@ -43,8 +43,6 @@ using namespace onnxgemm;
 namespace
 {
 
-// The products each output of a matmul probe sums.
-constexpr int64_t kDepth = xpupeak::kCancelDepth;
 // A convolution's channels, in and out: the rows' own (conv.cpp).
 constexpr int64_t kChannels = 256;
 
@@ -170,9 +168,9 @@ void logProof(const onnx_ep_info_t &ep, const std::string &form, const std::stri
                r.ops.c_str());
 }
 
-std::string matMulKey(OnnxLiveShape shape, int64_t side)
+std::string matMulKey(OnnxLiveShape shape, int64_t side, int64_t depth)
 {
-  return std::string(onnxLiveShapeName(shape)) + " " + std::to_string(side) + "x" + std::to_string(kDepth) +
+  return std::string(onnxLiveShapeName(shape)) + " " + std::to_string(side) + "x" + std::to_string(depth) +
          "x" + std::to_string(side);
 }
 
@@ -190,7 +188,8 @@ xpupeak::ProductView viewOf(const ProofRun &r, int64_t rows, int64_t cols, bool 
 }
 
 xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v,
-                                 const OnnxProbeResult &pr, OnnxLiveShape shape, int actDtype)
+                                 const OnnxProbeResult &pr, OnnxLiveShape shape, int actDtype,
+                                 int64_t depth)
 {
   xpupeak::ArithProof verdict;
   int64_t side = kMinSide;
@@ -199,7 +198,7 @@ xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     xpupeak::CancelSpec spec;
     spec.act = spec.weight = formatOf(v);
     spec.rows = spec.cols = side;
-    spec.depth = kDepth;
+    spec.depth = depth;
     const xpupeak::CancelProbe p(spec);
     if (!p.invalid().empty())
       return xpupeak::unproven(xpupeak::Probe::Cancel, p.invalid());
@@ -211,11 +210,11 @@ xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (v.nvfp4)
     {
       // One E4M3 scale per block of 16, against the global one in aScale.
-      ops.aScales.assign((size_t)(side * kDepth / v.blockSize), (char)xpupeak::floatToFp8E4M3(1.0f));
-      ops.bScales.assign((size_t)(side * kDepth / v.blockSize),
+      ops.aScales.assign((size_t)(side * depth / v.blockSize), (char)xpupeak::floatToFp8E4M3(1.0f));
+      ops.bScales.assign((size_t)(side * depth / v.blockSize),
                          (char)xpupeak::floatToFp8E4M3(xpupeak::kNvfp4BlockScaleB));
     }
-    const std::string key = matMulKey(shape, side) + schemeWords(pr, actDtype);
+    const std::string key = matMulKey(shape, side, depth) + schemeWords(pr, actDtype);
     const ProofRun r = runProof(rt, ep, v.label, key, [&] {
       return makeProductSetup(rt, ep, v, ops, actDtype, pr.reduceInFloat, pr.wgtDtype, shape);
     });
@@ -229,7 +228,7 @@ xpupeak::ArithProof measureProof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 }
 
 xpupeak::TotalProof measureTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v,
-                                 const OnnxProbeResult &pr)
+                                 const OnnxProbeResult &pr, int64_t depth)
 {
   const OnnxLiveShape shape = ladderShapes(v, pr.shapes).front();
   xpupeak::TotalProof verdict;
@@ -240,7 +239,7 @@ xpupeak::TotalProof measureTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     spec.weight = probeType(v.dtype);
     spec.act = isWeightOnly(v) ? xpupeak::DType::Fp16 : spec.weight;
     spec.rows = spec.cols = side;
-    spec.depth = kDepth;
+    spec.depth = depth;
     spec.total = kTotal;
     const xpupeak::AbsorbProbe p(spec);
     ProductOperands ops = operandsOf(p, spec.act, spec.weight, false);
@@ -248,10 +247,10 @@ xpupeak::TotalProof measureTotal(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     {
       // The probe's codes are its weights: every block at a scale of 1.
       const uint16_t one = xpupeak::floatToHalf(1.0f);
-      for (int64_t i = 0; i < side * kDepth / v.blockSize; i++)
+      for (int64_t i = 0; i < side * depth / v.blockSize; i++)
         ops.bScales.append(reinterpret_cast<const char *>(&one), sizeof one);
     }
-    const std::string key = matMulKey(shape, side);
+    const std::string key = matMulKey(shape, side, depth);
     const ProofRun r = runProof(rt, ep, v.label, key, [&] {
       return makeProductSetup(rt, ep, v, ops, pr.actDtype, pr.reduceInFloat, pr.wgtDtype, shape);
     });
@@ -345,19 +344,22 @@ const xpupeak::ArithProof &OnnxPeak::proof(const OrtRuntime &rt, const onnx_ep_i
   if (const std::string why = notAsked(rt, ep, label); !why.empty())
     return verdict = xpupeak::unproven(xpupeak::Probe::Cancel, why);
   if (auto step = riskyStep("checking the arithmetic of " + form, kSkipped))
-    verdict = measureProof(rt, ep, *v, probed->second, shape, actDtype ? actDtype : probed->second.actDtype);
+    verdict = xpupeak::proveByDepth([&](int64_t depth) {
+      return measureProof(rt, ep, *v, probed->second, shape, actDtype ? actDtype : probed->second.actDtype, depth);
+    });
   else
     verdict = xpupeak::unproven(xpupeak::Probe::Cancel, endedThere(step));
   return verdict;
 }
 
 std::string OnnxPeak::unprovenAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const std::string &label,
-                                     OnnxLiveShape shape, int actDtype)
+                                     OnnxLiveShape shape, int actDtype, int64_t depth)
 {
   const Variant *v = findVariant(label);
   if (!v || !claimsProof(*v))
     return std::string();
-  return xpupeak::unprovenReason(proof(rt, ep, label, shape, actDtype), kWho, xpupeak::toString(formatOf(*v)));
+  return xpupeak::unprovenReason(proof(rt, ep, label, shape, actDtype), kWho, xpupeak::toString(formatOf(*v)),
+                                 depth);
 }
 
 xpupeak::MultiplyShown OnnxPeak::weightOnlyKernel(const OrtRuntime &rt, const onnx_ep_info_t &ep,
@@ -382,7 +384,8 @@ const xpupeak::TotalProof &OnnxPeak::runningTotal(const OrtRuntime &rt, const on
   if (const std::string why = notAsked(rt, ep, label); !why.empty())
     return verdict = xpupeak::unknownTotal(why);
   if (auto step = riskyStep("checking the running total of " + label, kSkipped))
-    verdict = measureTotal(rt, ep, *v, onnxProbeGemmCache(rt, ep).at(label));
+    verdict = xpupeak::totalByDepth(
+        [&](int64_t depth) { return measureTotal(rt, ep, *v, onnxProbeGemmCache(rt, ep).at(label), depth); });
   else
     verdict = xpupeak::unknownTotal(endedThere(step));
   return verdict;

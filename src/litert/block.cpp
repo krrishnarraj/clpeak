@@ -501,9 +501,11 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         vr.decodeWithheld = why;
       }
     // The prompt runs only the forms whose answer is the format's arithmetic,
-    // where it claims one.  Attention's spelling is not the projections'.
+    // where it claims one, over the sums the layer is wide; the one projection
+    // back from the feed-forward sums kFfnHidden, and the row says where the
+    // proof stops short of it.  Attention's spelling is not the projections'.
     for (size_t f = 0; f < vr.forms.size(); f++)
-      if (const std::string why = unprovenAnswer(rt, dev, v.f, vr.forms[f].gpu); !why.empty())
+      if (const std::string why = unprovenAnswer(rt, dev, v.f, vr.forms[f].gpu, 1, 1, kDModel); !why.empty())
       {
         vr.prefillRace.drop(f);
         vr.unprovenForms += f < vr.gpuForms;
@@ -773,7 +775,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       bool integer = plan.integerOps;
       xpupeak::DType half;
       if (integer)
-        o.description += "  " + xpupeak::provenKernel("int8");
+        o.description += "  " + xpupeak::provenKernel("int8", proof(rt, dev, v.f, form));
       else if (litertHalfType(v.f, half))
       {
         const xpupeak::TotalProof &sum = runningTotal(rt, dev, v.f, form);
@@ -833,8 +835,9 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   // Revision 2 (4.0.0): an fp32 row on an accelerator that holds fp32 at
   // half width is credited the two bytes an element it moves, where it was
   // credited four -- MediaTek's APU read 31.9 GB/s for a 16 GB/s memory.
-  // Revision 3 (4.0.0): so is the cache of a weight-only or int8 row on a GPU,
-  // which holds it in fp16.
+  // Revision 3 (4.0.0): so is the cache of a weight-only or int8 row, on a GPU,
+  // which holds it in fp16, and on such an accelerator -- the APU's int8 row
+  // read 17.8 GB/s beside fp16's 16.1.
   decodeSpec.revision = 3;
   decodeSpec.facet = xpupeak::TestFacet::Decode;
 
@@ -866,6 +869,33 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   {
     auto test = currentDeviceScope->beginTest(decodeSpec);
     const Point *fp16Decode = nullptr;   // the reference row's point, once measured
+    // Whether fp32 is held at half width here (xpupeak::fp32HeldNarrow), as
+    // the clause that says so; empty where it is not, or could not be told.
+    // The fp16 row is the same block over as many elements, so its time is the
+    // same-shape comparison -- though in the attention spelling that won it,
+    // which can only pull the two apart -- and the accuracy check says whether
+    // the arithmetic was rounded too.  Asked first, it is memoised: only where
+    // it was does a narrower format's row wait for the fp32 token.
+    auto fp32HeldNarrow = [&]() -> std::string {
+      size_t i = 0;
+      while (i < kNVariants && kVariants[i].f != LitertFormat::Fp32)
+        i++;
+      if (i == kNVariants || !fp16Decode || fp16Decode->us <= 0.0)
+        return std::string();
+      xpupeak::Fp32Width width;
+      width.fp32Ppm = answerCheck(rt, dev, LitertFormat::Fp32, LitertForm()).ppm;
+      if (!xpupeak::fp32Rounded(width) || !validateVariant(i))
+        return std::string();
+      measureDecode(i);
+      const Point &p = results[i].decode;
+      if (!results[i].decodeDone || p.us <= 0.0)
+        return std::string();
+      width.sameShapeTimeRatio = p.us / fp16Decode->us;
+      XPUPEAK_VLOG("transformer-block[%s/fp32]: decode %.2fx fp16's time, fp32 answer %.2f ppm\n",
+                   dev.displayName.c_str(), width.sameShapeTimeRatio, width.fp32Ppm);
+      return xpupeak::fp32HeldNarrow(width) ? xpupeak::fp32HeldNarrowEvidence(width, "this accelerator")
+                                            : std::string();
+    };
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested())
@@ -879,30 +909,19 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
       uint64_t wBytes = weightBytes(plan);
       uint64_t kvB = kvBytes(plan, dev.accel, kDecodeKv);
-      // fp32 on an accelerator that holds it at half width moves two bytes
-      // an element, and that is what the row is credited with
-      // (xpupeak::fp32HeldNarrow).  The fp16 row is the same block over as
-      // many elements, so its time is the same-shape comparison -- though in
-      // the attention spelling that won it, which can only pull the two
-      // apart -- and the accuracy check, asked only once the times agree,
-      // says whether the arithmetic was rounded too.
+      // The block's fp32 parts on an accelerator that holds them at half width
+      // move two bytes an element, and that is what a row is credited with:
+      // the fp32 row's weights and cache, and the cache alone of an int8 or
+      // weight-only one, whose narrow weights are as stored.
       std::string narrowed;
-      if (v.f == LitertFormat::Fp32 && pt && pt->us > 0.0 && fp16Decode && fp16Decode->us > 0.0)
+      if (pt && pt->us > 0.0 && !litertHeldInHalf(plan, dev.accel))
       {
-        xpupeak::Fp32Width width;
-        width.sameShapeTimeRatio = pt->us / fp16Decode->us;
-        if (xpupeak::fp32SameTime(width))
+        narrowed = fp32HeldNarrow();
+        if (!narrowed.empty())
         {
-          const LitertForm form = pt->form < vr.forms.size() ? vr.forms[pt->form].gpu : LitertForm();
-          width.fp32Ppm = answerCheck(rt, dev, v.f, form).ppm;
-          XPUPEAK_VLOG("transformer-block[%s/fp32]: decode %.2fx fp16's time, fp32 answer %.2f ppm\n",
-                       dev.displayName.c_str(), width.sameShapeTimeRatio, width.fp32Ppm);
-        }
-        if (xpupeak::fp32HeldNarrow(width))
-        {
-          wBytes /= 2;
           kvB /= 2;
-          narrowed = xpupeak::fp32HeldNarrowEvidence(width, "this accelerator");
+          if (v.f == LitertFormat::Fp32)
+            wBytes /= 2;
         }
       }
       logger::EmitOptions o;

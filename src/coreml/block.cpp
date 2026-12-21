@@ -854,7 +854,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       // point ran.
       bool integer = v.unit != nullptr;
       if (w == CoremlWeight::Int8Qdq)
-        o.description += "  " + xpupeak::provenKernel("int8");
+        o.description += "  " + xpupeak::provenKernel("int8", proof(dev, w, pt->transposed));
       else if (w == CoremlWeight::Fp16)
       {
         const xpupeak::TotalProof &sum = runningTotal(dev, pt->transposed);

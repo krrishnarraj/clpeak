@@ -909,11 +909,12 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
   // What the projections' answer shows of the kernel, as the prompt row's last
   // sentence, with its `acc` into `dims`; true where they multiplied integers.
-  auto nameKernel = [&](const Variant &v, Dims &dims, std::string &says) -> bool
+  auto nameKernel = [&](const Variant &v, int qActDtype, Dims &dims, std::string &says) -> bool
   {
     if (v.qdq)
     {
-      says = xpupeak::provenKernel(v.wDtype == ONNX_DT_INT8 ? "int8" : "fp8_e4m3");
+      says = xpupeak::provenKernel(v.wDtype == ONNX_DT_INT8 ? "int8" : "fp8_e4m3",
+                                   proof(rt, ep, v.label, OnnxLiveShape::OperandScaled, qActDtype));
       return v.wDtype == ONNX_DT_INT8;
     }
     if (v.wBlock > 0)
@@ -968,7 +969,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
       // it counts ops.
       std::string says;
-      const bool integer = nameKernel(v, o.dims, says);
+      const bool integer = nameKernel(v, vr.qActDtype, o.dims, says);
       if (!says.empty())
         o.description += "  " + says;
       if (integer)
@@ -1116,7 +1117,8 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           // scheme it proves is taken over one it does not; with none proven
           // the first that fused runs the token, and the prompt has no row.
           const std::string why =
-              v.qdq ? unprovenAnswer(rt, ep, v.label, OnnxLiveShape::OperandScaled, qAct) : std::string();
+              v.qdq ? unprovenAnswer(rt, ep, v.label, OnnxLiveShape::OperandScaled, qAct, kDModel)
+                    : std::string();
           if (why.empty() || vr.ranAs.empty())
           {
             vr.qActDtype = qAct;

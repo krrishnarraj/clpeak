@@ -37,6 +37,9 @@ namespace
 // convolution's: the shared probes' own depth.  Never above 8192: a 1x1
 // convolution over 16384 channels hung inside the OS on an M1 Pro's Neural
 // Engine, and the process had to be killed.
+// Integer claims are asked at this one alone, with no shallower one to fall
+// back on (proveByDepth): over fewer products an fp32 kernel passes at scales
+// held in fp16, as this backend's graphs hold them.
 constexpr int64_t kDepth = xpupeak::kCancelDepth;
 static_assert(kDepth <= 8192, "a deeper probe can hang inside the OS");
 // A 3x3's channels, the convolution rows' own: the Neural Engine cannot run
@@ -120,9 +123,9 @@ void logProof(const coreml_device_info_t &dev, CoremlWeight w, const std::string
                coremlWeightLabel(w), key.c_str(), verdict.c_str(), r.buildS, r.runMs);
 }
 
-std::string matMulKey(int64_t side, bool transposed)
+std::string matMulKey(int64_t side, int64_t depth, bool transposed)
 {
-  return std::to_string(side) + "x" + std::to_string(kDepth) + "x" + std::to_string(side) + " " +
+  return std::to_string(side) + "x" + std::to_string(depth) + "x" + std::to_string(side) + " " +
          coremlLayoutName(transposed);
 }
 
@@ -167,7 +170,7 @@ xpupeak::ArithProof measureProof(const coreml_device_info_t &dev, CoremlWeight w
     // block or table.
     std::vector<float> weights((size_t)(kDepth * side));
     p.writeB(weights.data(), xpupeak::DType::Fp32, 1, (size_t)side);
-    const std::string key = matMulKey(side, transposed);
+    const std::string key = matMulKey(side, kDepth, transposed);
     const ProofRun r = runProof(
         dev, w, key,
         coremlProofMatMulModel(side, kDepth, side, w, weights, p.actScale(), p.outScale(), transposed),
@@ -195,7 +198,7 @@ bool absorbWeightFor(CoremlWeight w, xpupeak::DType &t)
   }
 }
 
-xpupeak::TotalProof measureTotal(const coreml_device_info_t &dev, CoremlWeight w, bool transposed)
+xpupeak::TotalProof measureTotal(const coreml_device_info_t &dev, CoremlWeight w, bool transposed, int64_t depth)
 {
   xpupeak::AbsorbSpec spec;
   if (!absorbWeightFor(w, spec.weight))
@@ -204,18 +207,18 @@ xpupeak::TotalProof measureTotal(const coreml_device_info_t &dev, CoremlWeight w
   for (int64_t side = kMinSide; side <= kMaxSide; side *= 2)
   {
     spec.rows = spec.cols = side;
-    spec.depth = kDepth;
+    spec.depth = depth;
     spec.total = kTotal;
     const xpupeak::AbsorbProbe p(spec);
     if (!p.invalid().empty())
       return xpupeak::unknownTotal(p.invalid());
-    std::vector<float> weights((size_t)(kDepth * side));
+    std::vector<float> weights((size_t)(depth * side));
     p.writeB(weights.data(), xpupeak::DType::Fp32, 1, (size_t)side);
-    const std::string key = matMulKey(side, transposed);
+    const std::string key = matMulKey(side, depth, transposed);
     const ProofRun r = runProof(
         dev, w, key,
-        coremlProofMatMulModel(side, kDepth, side, w, weights, 0.0f, 0.0f, transposed),
-        {side, kDepth}, side * side, [&](void *x) { p.writeA(x, xpupeak::DType::Fp16, kDepth, 1); });
+        coremlProofMatMulModel(side, depth, side, w, weights, 0.0f, 0.0f, transposed),
+        {side, depth}, side * side, [&](void *x) { p.writeA(x, xpupeak::DType::Fp16, depth, 1); });
     v = r.y.empty() ? xpupeak::unknownTotal(r.why)
                     : p.judge(xpupeak::ProductView::rowMajor(r.y.data(), xpupeak::DType::Fp16, side, side));
     logProof(dev, w, key, r, xpupeak::proofSummary(v));
@@ -229,9 +232,10 @@ xpupeak::TotalProof measureTotal(const coreml_device_info_t &dev, CoremlWeight w
 // operand in its centre weight, with zeros around it; every position of the
 // input holds the same values, so neither the stride nor the padding changes
 // what an output sums.
-xpupeak::TotalProof measureConvTotal(const coreml_device_info_t &dev, int64_t kernel, int64_t stride)
+xpupeak::TotalProof measureConvTotal(const coreml_device_info_t &dev, int64_t kernel, int64_t stride,
+                                     int64_t depth)
 {
-  const int64_t depth = kernel == 1 ? kDepth : kDepth3x3, taps = kernel * kernel;
+  const int64_t taps = kernel * kernel;
   const int64_t cols = std::min(depth, kMinSide);
   xpupeak::TotalProof v;
   for (int64_t outSide = kMinMap; outSide <= kMaxMap; outSide *= 2)
@@ -299,7 +303,7 @@ const xpupeak::TotalProof &CoreMLPeak::runningTotal(const coreml_device_info_t &
   const auto at = totals_.try_emplace(
       std::make_tuple((int)dev.kind, dev.gpuIndex, (int)w, (int64_t)0, (int64_t)transposed));
   if (at.second)
-    at.first->second = measureTotal(dev, w, transposed);
+    at.first->second = xpupeak::totalByDepth([&](int64_t depth) { return measureTotal(dev, w, transposed, depth); });
   return at.first->second;
 }
 
@@ -319,7 +323,9 @@ const xpupeak::TotalProof &CoreMLPeak::convRunningTotal(const coreml_device_info
   const auto at =
       totals_.try_emplace(std::make_tuple((int)dev.kind, dev.gpuIndex, (int)CoremlWeight::Fp16, kernel, stride));
   if (at.second)
-    at.first->second = measureConvTotal(dev, kernel, stride);
+    at.first->second =
+        kernel == 1 ? xpupeak::totalByDepth([&](int64_t depth) { return measureConvTotal(dev, kernel, stride, depth); })
+                    : measureConvTotal(dev, kernel, stride, kDepth3x3);
   return at.first->second;
 }
 

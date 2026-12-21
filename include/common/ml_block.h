@@ -38,7 +38,9 @@ struct MultiplyShown
 inline MultiplyShown multiplyByProof(const ArithProof &p)
 {
   if (p.proven())
-    return {Multiply::Integer, "a check product came back exactly as integer arithmetic gives it"};
+    return {Multiply::Integer, "a check product came back exactly as integer arithmetic gives it" +
+                                   (p.upTo > 0 ? ", up to sums of " + std::to_string(p.upTo) + " products"
+                                               : std::string())};
   if (p.refuted())
     return {Multiply::Float, "in a check product " + outputShare(p.wrong, p.outputs) + " differ from integer arithmetic's"};
   return {};
@@ -85,10 +87,10 @@ std::string nameWeightOnly(const MultiplyShown &m, Dims &dims, DType act, const 
 // the kernel is exact, which the check product does not ask past the ends of
 // its range: an x86 CPU without VNNI saturates there (its accuracy row says
 // by how much).
-inline std::string provenKernel(const std::string &type)
+inline std::string provenKernel(const std::string &type, const ArithProof &p)
 {
   return "The projections' kernel multiplies " + type + ": a check product came back exactly as " + type +
-         " arithmetic gives it.";
+         " arithmetic gives it." + depthClause(p);
 }
 
 // And for an fp16 or bf16 one: the operands and the total, `type` the former's.

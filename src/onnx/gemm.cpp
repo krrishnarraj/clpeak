@@ -254,6 +254,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // runNumericError (see onnx_probe.h).
     bool folded = false;
     int64_t firstDim = 0;
+    std::string depthClause;   // where a quantized answer's proof stops (xpupeak::depthClause)
     // Sizes the provider's runtime sent elsewhere (onnx_session.h,
     // offDevice): below the first measured rung the ladder climbs past
     // them, above it they end the ladder, and the row says both.
@@ -371,7 +372,17 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       destroySetup(rt, s);
     }
 
-    for (int64_t D = startDim; D <= kMaxDim; D *= 2)
+    // The widest layers a quantized answer was proven over (ArithProof::upTo).
+    int64_t upTo = kMaxDim;
+    if (v.qdq || v.nvfp4)
+    {
+      const xpupeak::ArithProof &p = proof(rt, ep, v.label, shape);
+      L.depthClause = xpupeak::depthClause(p);
+      if (p.upTo > 0)
+        upTo = std::min(upTo, p.upTo);
+    }
+
+    for (int64_t D = startDim; D <= upTo; D *= 2)
     {
       if (xpupeak::cancelRequested())
         break;
@@ -1214,7 +1225,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     else if (v.qdq || v.nvfp4)
       o.description += "  A check product came back exactly as " +
                        std::string(v.dims.find(toString(Dim::Dtype))->str()) +
-                       " arithmetic gives it.";
+                       " arithmetic gives it." + L.depthClause;
 
     // The format's sentence, then one about this run: the size it peaked
     // at, the kernel that ran and what it had to work around.  The live pass

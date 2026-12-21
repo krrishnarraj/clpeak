@@ -314,6 +314,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
     // it.
     std::vector<std::string> outWhy(nf);
     std::vector<bool> wrongForm(nf, false);
+    std::vector<int64_t> upTo(nf, 0);   // the widest layers a form's proof covers; 0 for all
     size_t out = 0, told = nf;   // `told`: the first form that answers right
     for (size_t f = 0; f < nf; f++)
     {
@@ -323,6 +324,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       {
         outWhy[f] = unprovenAnswer(rt, dev, v.f, forms[f]);
         told = std::min(told, f);
+        if (plan.integerOps && outWhy[f].empty())
+          upTo[f] = proof(rt, dev, v.f, forms[f]).upTo;
       }
       if (outWhy[f].empty())
         continue;
@@ -419,6 +422,13 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       {
         if (!race.runs(f) || D < lanes[f].startDim)
           continue;
+        if (upTo[f] > 0 && D > upTo[f])
+        {
+          XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s: its answer is exact up to sums of %lld products, stopping\n",
+                       dev.displayName.c_str(), label, (long long)D, what(f).c_str(), (long long)upTo[f]);
+          race.drop(f);
+          continue;
+        }
         Lane &ln = lanes[f];
         const LitertPlan fp = litertFormPlan(plan, forms[f]);
         const std::string form = what(f);
@@ -707,6 +717,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       if (forms[w].floatIo)
         o.description += ", with float inputs and outputs";
       o.description += ".";
+      if (plan.integerOps)
+        o.description += xpupeak::depthClause(proof(rt, dev, v.f, forms[w]));
       o.dims.set({xpupeak::Dim::ProblemSize, win.bestDim});
       // Where the layers' spelling was raced, the one that won: the ONNX
       // backend's words for its two int8 rows.
