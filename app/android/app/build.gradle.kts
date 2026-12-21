@@ -146,7 +146,7 @@ android {
     // (the CI APK), the backend lists no runtime.
     sourceSets {
         getByName("main") {
-            jniLibs.srcDir(rootProject.file("webgpu/jniLibs"))
+            jniLibs.directories.add(rootProject.file("webgpu/jniLibs").path)
         }
     }
 

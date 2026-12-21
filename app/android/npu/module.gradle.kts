@@ -23,9 +23,6 @@ android {
 
     defaultConfig {
         minSdk = app.defaultConfig.minSdk
-        ndk {
-            abiFilters += app.defaultConfig.ndk.abiFilters
-        }
         externalNativeBuild {
             cmake {
                 arguments += "-DXPUPEAK_NPU_STUB=xpupeak_npu_${project.name}"
@@ -59,7 +56,7 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("AndroidManifest.xml")
-            jniLibs.srcDirs("jniLibs")
+            jniLibs.directories.add("jniLibs")
         }
     }
 }
