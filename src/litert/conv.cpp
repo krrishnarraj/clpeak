@@ -54,9 +54,13 @@ constexpr unsigned int kSizeBudgetUs = 2000000;
 constexpr double kRaceWorkFactor = 8.0;
 
 // Everything a rung holds at once (litertHeldBytes), capped at a quarter of
-// physical memory and at 2 GB, which still admits the 1024-square int8 maps
-// XNNPACK is fastest at.
-uint64_t maxRungBytes() { return xpupeak::memoryBudget(2ull << 30); }
+// physical memory and at a ceiling that still admits the 1024-square int8
+// maps XNNPACK and a discrete GPU are fastest at: 2 GB, and 4.5 GB on the GPU
+// accelerator, which holds an int8 map as floats.
+uint64_t maxRungBytes(LitertAccel accel)
+{
+  return xpupeak::memoryBudget(accel == LitertAccel::Gpu ? 4608ull << 20 : 2ull << 30);
+}
 
 struct Format
 {
@@ -253,13 +257,12 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         // The feature map and the filter are constants (litertHeldBytes);
         // the scaled copy of the map and the result, a quarter of it at
         // stride 2, are activations.
-        const uint64_t elemBytes = litertElemBytes(litertConstantType(plan), 1);
-        const uint64_t pixels = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp;
-        const uint64_t filter = litertElemBytes(plan.weight, kChannels * kChannels * v.kernel * v.kernel);
-        const uint64_t act = litertElemBytes(plan.act, 1);
-        const uint64_t bytes = litertHeldBytes(pixels * elemBytes + filter,
-                                               pixels * act + pixels * act / (uint64_t)(v.stride * v.stride));
-        const uint64_t budget = maxRungBytes();
+        LitertHeld held;
+        held.grid = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp;
+        held.weights = (uint64_t)(kChannels * kChannels * v.kernel * v.kernel);
+        held.weightBytes = litertElemBytes(plan.weight, (int64_t)held.weights);
+        held.activations = held.grid + held.grid / (uint64_t)(v.stride * v.stride);
+        const uint64_t bytes = litertHeldBytes(plan, dev.accel, held), budget = maxRungBytes(dev.accel);
         if (bytes > budget)
         {
           XPUPEAK_VLOG("convolution[%s/%s]: %lld%s needs %llu MB of a %llu MB budget, stopping\n",

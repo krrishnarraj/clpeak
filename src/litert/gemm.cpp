@@ -126,12 +126,15 @@ constexpr double kFoldWorkFloor = 0.15;
 // 8192-wide integer rungs XNNPACK and the Metal accelerator peak at.
 uint64_t maxRungBytes() { return xpupeak::memoryBudget(8ull << 30); }
 
-uint64_t rungBytes(const LitertPlan &p, int64_t D)
+uint64_t rungBytes(const LitertPlan &p, LitertAccel accel, int64_t D)
 {
   const int64_t sw = std::min(kSeedWidth, D);
-  const uint64_t constants = litertElemBytes(litertConstantType(p), D * sw) + litertWeightBytes(p, D, sw) +
-                             (uint64_t)kChainLayers * litertWeightBytes(p, D, D);
-  return litertHeldBytes(constants, (uint64_t)(kChainLayers + 1) * litertElemBytes(p.act, D * D));
+  LitertHeld held;
+  held.grid = (uint64_t)(D * sw);
+  held.weights = (uint64_t)(D * sw + kChainLayers * D * D);
+  held.weightBytes = litertWeightBytes(p, D, sw) + (uint64_t)kChainLayers * litertWeightBytes(p, D, D);
+  held.activations = (uint64_t)((kChainLayers + 1) * D * D);
+  return litertHeldBytes(p, accel, held);
 }
 
 struct Variant
@@ -407,7 +410,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       if (xpupeak::cancelRequested())
         break;
 
-      const uint64_t bytes = rungBytes(plan, D), budget = maxRungBytes();
+      const uint64_t bytes = rungBytes(plan, dev.accel, D), budget = maxRungBytes();
       if (bytes > budget)
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers need %llu MB of a %llu MB budget, stopping\n",

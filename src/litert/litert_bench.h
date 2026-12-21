@@ -36,22 +36,41 @@
 #include <string>
 #include <vector>
 
-// What one session of a graph over resident constants holds at once, for a
-// test's memory gate: three copies of the constants in their stored types --
-// the model's bytes, which a session keeps because LiteRT runs a model in
-// place; the accelerator's own (XNNPACK's packed weights, the GPU's buffers,
-// on a phone the same memory); and the host-side graph the GPU accelerator
-// compiles from, which leaves XNNPACK a copy of headroom -- and every
-// intermediate tensor, since the accelerators keep each one rather than
-// reusing two.  On an M1 Pro, the gemm test's 4096-wide fp32 chain grew
-// XNNPACK's process by the model, its packed copy and fifteen 64 MB
-// activations, and the Metal accelerator's by more; int8_weight's float
-// activations come to four times its weights.  Counted as two copies and two
-// activations, that rung was let onto a 15.8 GB phone, which killed the
-// process.
-inline uint64_t litertHeldBytes(uint64_t constants, uint64_t activations)
+// What a graph over resident constants is made of, for litertHeldBytes().
+struct LitertHeld
 {
-  return 3 * constants + activations;
+  uint64_t grid = 0;          // values of its activation-shaped constants
+  uint64_t weights = 0;       // values of its weights
+  uint64_t weightBytes = 0;   // what the model stores for them (litertWeightBytes)
+  uint64_t activations = 0;   // values of its intermediate tensors
+};
+
+// What one session of such a graph holds at once, for a test's memory gate;
+// every intermediate tensor, since XNNPACK keeps each one.
+//
+// Off the GPU, three copies of the constants in their stored types: the
+// model's bytes, which a session keeps because LiteRT runs a model in place,
+// the accelerator's own (XNNPACK's packed weights), and one of headroom.
+//
+// The GPU accelerator unpacks them: whatever a constant is stored in, the
+// host-side graph it compiles from holds it as fp32, more than once, beside
+// the GPU's buffer, which on a phone is the same memory.  On an M1 Pro
+// (LiteRT 2.4.1's Metal accelerator) a feature map or a memory-read weight
+// added 12 bytes a value to the model's own in fp32, fp16 and int8 alike,
+// and a gemm chain's narrow weights less, 5.3 bytes in int8 and 2.5 in
+// int4.  Its activations are in the type the GPU computes in, fp16 for an
+// int8 graph.  A 1024x1024 int8 map, 256 MB in the model, came to 4355 MB;
+// counted in stored types it was let onto a 5.7 GB phone as 1280 MB, on
+// which the system killed the process.
+inline uint64_t litertHeldBytes(const LitertPlan &p, LitertAccel accel, const LitertHeld &h)
+{
+  const uint64_t grid = litertElemBytes(litertConstantType(p), (int64_t)h.grid);
+  if (accel != LitertAccel::Gpu)
+    return 3 * (grid + h.weightBytes) + litertElemBytes(p.act, (int64_t)h.activations);
+  const bool narrow = p.weight == xpupeak_tflite::TfType::I8 || p.weight == xpupeak_tflite::TfType::I4;
+  const uint64_t act = p.gpuPrecision == kLiteRtDelegatePrecisionFp32 ? 4 : 2;
+  return grid + 12 * h.grid + (narrow ? 3 * h.weightBytes + 4 * h.weights : h.weightBytes + 12 * h.weights) +
+         act * h.activations;
 }
 
 // A kernel that declines a type at prepare time ("input->type !=
