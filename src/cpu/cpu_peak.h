@@ -251,7 +251,6 @@ public:
   int runMemoryLatency(benchmark_config_t &cfg);
   int runAtomics(benchmark_config_t &cfg);
   int runBranchPenalty(benchmark_config_t &cfg);
-  int runStoreForward(benchmark_config_t &cfg);
   int runSmtScaling(benchmark_config_t &cfg);
 
   logger::DeviceScope *currentDeviceScope = nullptr;

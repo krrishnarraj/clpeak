@@ -97,7 +97,6 @@ enum class Benchmark : unsigned int {
     MemoryLatency,      // CPU pointer-chase latency (L1/L2/L3/DRAM + MLP + TLB)
     Atomics,            // CPU atomic fetch-add: uncontended / contended (ns)
     BranchPenalty,      // CPU branch mispredict penalty (ns)
-    StoreForward,       // CPU store-to-load forwarding roundtrip (ns)
 
     // ---- AI composite -----------------------------------------------------
     TransformerBlock,   // fixed transformer decoder block: prefill + decode (ONNX / Core ML)

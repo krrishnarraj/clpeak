@@ -29,7 +29,7 @@ local memory, DRAM ↔ global memory.
 - Apple Accelerate GEMM / BNNS matmul (AMX/SME via library)? → `apple_blas.cpp`
 - DRAM / cache bandwidth? → `bandwidth.cpp`
 - Memory (pointer-chase) latency / MLP / TLB page-walk? → `latency.cpp`
-- Atomics / branch-mispredict / store-to-load forwarding / SMT scaling? → `microarch.cpp`
+- Atomics / branch-mispredict / SMT scaling? → `microarch.cpp`
 - **Kernel bodies**? → the `kernels/` sub-headers (see Key Files)
 - **The list of feature TUs** (single source of truth)? → `cpu_tu_registry.h`
 
@@ -60,7 +60,7 @@ local memory, DRAM ↔ global memory.
 | `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep, `BNNSMatMul` fp16/bf16, BNNS's fully connected layer for int8 (int32 sums, in ops), and BNNSGraph fp16 (macOS 15 / iOS 18), whose model is MIL text written to a temporary file. Each row's answer is checked (*Apple's libraries' answers*). **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally, and the int8 layer, which does not, is driven from the pool |
 | `bandwidth.cpp` | `runDramBandwidth` (STREAM read/copy/triad) + `runCacheBandwidth` (one `cache-bandwidth` test: per-level read, ST+MT, and the L1 write/copy rows that expose the store-port width, each reading naming its `op` and `level` (`read L2 MT`, `write L1 ST`); `mtSlices` sizes each MT thread for its own core) |
 | `latency.cpp` | `runMemoryLatency` — random pointer-chase per cache level, plus the `DRAM linear`, MLP (`DRAM x8`/`x32`) and TLB-miss (`page_stride`) rows |
-| `microarch.cpp` | `runAtomics`, `runBranchPenalty`, `runStoreForward` (seconds-per-op cost probes) and `runSmtScaling` (flops at 1 thread/core vs all logical threads on the one-accumulator `fp32lat` chain, found through the widest fp32 chain's ISA label; the full chain is not run, since its all-thread reading is the fp32 test's MT and SMT adds nothing to it) |
+| `microarch.cpp` | `runAtomics`, `runBranchPenalty` (seconds-per-op cost probes) and `runSmtScaling` (flops at 1 thread/core vs all logical threads on the one-accumulator `fp32lat` chain, found through the widest fp32 chain's ISA label; the full chain is not run, since its all-thread reading is the fp32 test's MT and SMT adds nothing to it) |
 
 ## Build
 
@@ -268,11 +268,11 @@ ST`), memory latency `{level, pattern, in_flight}` (`DRAM x8`,
 `page_stride`). A test whose kernel the host lacks holds one skip, named by
 its format (`bf16`) or, with none, its family (`int-divide`). The
 micro-architecture rows keep their words, which no dim spells
-(`uncontended ST`, `predicted`, `st->ld ST`, `1T/core 1 chain`).
+(`uncontended ST`, `predicted`, `1T/core 1 chain`).
 
 The divide/sqrt rows are flops counting one op
-per lane (far below the FMA rows by design). Atomics, branch-mispredict and
-store-forward report seconds per op — cost probes, not throughput peaks.
+per lane (far below the FMA rows by design). Atomics and branch-mispredict
+report seconds per op — cost probes, not throughput peaks.
 
 Not measured, on purpose: **core-to-core latency** (macOS has no hard pinning,
 so pair attribution is unreliable; the contended atomics row covers fabric

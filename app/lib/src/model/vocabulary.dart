@@ -287,7 +287,6 @@ const families = <String, FamilyInfo>{
   'memory-latency': FamilyInfo('memory-latency', FamilyMethod.latency),
   'atomics': FamilyInfo('atomics', FamilyMethod.latency),
   'branch-penalty': FamilyInfo('branch-penalty', FamilyMethod.latency),
-  'store-forward': FamilyInfo('store-forward', FamilyMethod.latency),
   'transformer-block': FamilyInfo('transformer-block', FamilyMethod.graph),
 };
 
@@ -329,7 +328,6 @@ const _familyCategories = <String, String>{
   'memory-latency': 'latency',
   'atomics': 'latency',
   'branch-penalty': 'latency',
-  'store-forward': 'latency',
   'transformer-block': 'ai',
 };
 

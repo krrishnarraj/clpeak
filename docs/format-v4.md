@@ -954,7 +954,6 @@ accumulator — except where the table says otherwise.
 | `memory-latency` | Memory latency | latency | latency | — | — |
 | `atomics` | Atomic latency | latency | latency | — | — |
 | `branch-penalty` | Branch mispredict penalty | latency | latency | — | — |
-| `store-forward` | Store-to-load forwarding | latency | latency | — | — |
 | `transformer-block` | Transformer block | ai | graph | — | usual |
 
 Each family's category is the category its flag is listed under in

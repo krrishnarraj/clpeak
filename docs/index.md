@@ -37,8 +37,7 @@ can be compared side by side.
   cache and DRAM bandwidth per level; main-memory and transfer bandwidth
   through the AI runtimes.
 - **Latency:** kernel-launch round trip, memory latency per cache level,
-  atomics, branch mispredicts and store-to-load forwarding; the round trip
-  through the AI runtimes.
+  atomics and branch mispredicts; the round trip through the AI runtimes.
 - **AI workloads:** matmul and convolution peaks per data type, and one
   transformer decoder block (prefill and decode) across weight formats from
   fp32 down to int4. Each rate comes with its

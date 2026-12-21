@@ -170,7 +170,6 @@ const _familyTitles = <String, String>{
   'memory-latency': 'Memory latency',
   'atomics': 'Atomic latency',
   'branch-penalty': 'Branch mispredict',
-  'store-forward': 'Store-to-load forwarding',
   'transformer-block': 'Transformer block',
 };
 

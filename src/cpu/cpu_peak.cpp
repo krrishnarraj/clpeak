@@ -458,7 +458,6 @@ int CpuPeak::runAll()
   if (auto run = admit(Benchmark::MemoryLatency)) runMemoryLatency(cfg);
   if (auto run = admit(Benchmark::Atomics))       runAtomics(cfg);
   if (auto run = admit(Benchmark::BranchPenalty)) runBranchPenalty(cfg);
-  if (auto run = admit(Benchmark::StoreForward))  runStoreForward(cfg);
 
   currentDeviceScope = nullptr;
   return 0;

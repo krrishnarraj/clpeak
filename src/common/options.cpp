@@ -198,7 +198,6 @@ static const TestFlag testFlags[] = {
     {Benchmark::MemoryLatency, "pointer chase per memory level, MLP and TLB"},
     {Benchmark::Atomics, "atomic fetch-add, uncontended and contended"},
     {Benchmark::BranchPenalty, "branch mispredict cost"},
-    {Benchmark::StoreForward, "store-to-load forwarding round trip"},
 
     {Benchmark::TransformerBlock, "one decoder block: prefill and decode at each format"},
 };
