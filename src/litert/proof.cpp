@@ -34,10 +34,6 @@ using xpupeak::DType;
 namespace
 {
 
-// The products each output of a matmul probe sums, and the channels of a 1x1
-// convolution's: the shared probes' own depth.  The convolution rows' 256
-// channels would sum too few in a 1x1 for an fp32 kernel's rounding to show.
-constexpr int64_t kDepth = xpupeak::kCancelDepth;
 // A matmul probe's rows and columns, gemm's first rung.  A GPU's 8-bit
 // kernels are for "large sized" layers (litert_gpu_options.h), and at eight
 // rows or fewer both GPUs tried take another kernel than the rows do.
@@ -76,12 +72,16 @@ struct ProbeShape
 {
   bool conv3x3 = false;
   int64_t stride = 1;
-  int64_t rows = kSide, depth = kDepth, cols = kSide;
+  // A matmul's depth, or a 1x1 convolution's channels, is one of the shared
+  // kProofDepths.  The convolution rows' 256 channels would sum too few in a
+  // 1x1 for an fp32 kernel's rounding to show.
+  int64_t rows = kSide, depth = 0, cols = kSide;
   int taps = 1;
   int64_t outRows = kSide;
 
-  ProbeShape(int64_t kernel, int64_t strideOf)
+  ProbeShape(int64_t kernel, int64_t strideOf, int64_t depthOf)
   {
+    depth = depthOf;
     if (kernel == 1)
       return;
     conv3x3 = true;
@@ -281,7 +281,13 @@ const xpupeak::ArithProof &LitertPeak::proof(const LitertRuntime &rt, const lite
   k.conv1x1 = k.conv1x1 && kernel == 1;
   const auto at = proofs_.try_emplace(std::make_tuple(formKey(dev, f, k), kernel, stride));
   if (at.second)
-    at.first->second = measureProof(rt, dev, f, litertFormPlan(base, k), k, ProbeShape(kernel, stride));
+  {
+    auto ask = [&](int64_t depth) {
+      return measureProof(rt, dev, f, litertFormPlan(base, k), k, ProbeShape(kernel, stride, depth));
+    };
+    // A 3x3's depth is its channels', the rows' own.
+    at.first->second = kernel == 1 ? xpupeak::proveByDepth(ask) : ask(0);
+  }
   return at.first->second;
 }
 
@@ -294,7 +300,12 @@ const xpupeak::TotalProof &LitertPeak::runningTotal(const LitertRuntime &rt, con
   k.conv1x1 = k.conv1x1 && kernel == 1;
   const auto at = totals_.try_emplace(std::make_tuple(formKey(dev, f, k), kernel, stride));
   if (at.second)
-    at.first->second = measureTotal(rt, dev, f, litertFormPlan(base, k), k, ProbeShape(kernel, stride));
+  {
+    auto ask = [&](int64_t depth) {
+      return measureTotal(rt, dev, f, litertFormPlan(base, k), k, ProbeShape(kernel, stride, depth));
+    };
+    at.first->second = kernel == 1 ? xpupeak::totalByDepth(ask) : ask(0);
+  }
   return at.first->second;
 }
 
@@ -308,11 +319,11 @@ xpupeak::MultiplyShown LitertPeak::weightOnlyKernel(const LitertRuntime &rt, con
 }
 
 std::string LitertPeak::unprovenAnswer(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
-                                       const LitertForm &form, int64_t kernel, int64_t stride)
+                                       const LitertForm &form, int64_t kernel, int64_t stride, int64_t depth)
 {
   if (litertPlanFor(f, dev.accel).integerOps)
     return xpupeak::unprovenReason(proof(rt, dev, f, form, kernel, stride), kWho,
-                                   f == LitertFormat::Int16x8 ? "int16x8" : "int8");
+                                   f == LitertFormat::Int16x8 ? "int16x8" : "int8", depth);
   DType t;
   if (dev.accel != LitertAccel::Cpu || !litertHalfType(f, t) || !xpupeak::cpuLacksArithmetic(t))
     return std::string();

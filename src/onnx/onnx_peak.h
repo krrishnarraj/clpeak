@@ -229,10 +229,10 @@ public:
   const xpupeak::ArithProof &proof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                    const std::string &label, OnnxLiveShape shape, int actDtype = 0);
   // Empty when `label` claims no quantized multiply or its answer in `shape`
-  // proves one; otherwise the reason its rate row is skipped with, as
-  // Unsupported.
+  // proves one, over sums of `depth` products where that is given; otherwise
+  // the reason its rate row is skipped with, as Unsupported.
   std::string unprovenAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                             const std::string &label, OnnxLiveShape shape, int actDtype = 0);
+                             const std::string &label, OnnxLiveShape shape, int actDtype = 0, int64_t depth = 0);
   // What a weight-only format's kernel multiplied in, by the size of its
   // answer's error: what ONNX Runtime's MatMulNBits leaves to go by
   // (multiplyByError, include/common/ml_block.h).

@@ -296,8 +296,12 @@ struct ArithProof
   uint64_t outputs = 0; // outputs looked at
   double worst = 0.0;   // the largest error, in output codes; infinite for a NaN
   std::string why;      // Unknown: why, as a clause
+  // The products an output may sum and still be exact, where deeper sums were
+  // asked and were not (proveByDepth); 0 where none was found.
+  int64_t upTo = 0;
 
   bool proven() const { return verdict == Verdict::Proven; }
+  bool provenAt(int64_t depth) const { return proven() && (upTo == 0 || depth <= upTo); }
   bool refuted() const { return verdict == Verdict::Refuted; }
 };
 
@@ -329,6 +333,9 @@ struct TotalProof
   // Where along K the surviving tiny terms sat; -1 when none did.
   int64_t firstKept = -1, lastKept = -1;
   std::string why; // Unknown: why, as a clause
+  // Where a deep sum lost every tiny term and a shallower one none
+  // (totalByDepth): how many products each summed.
+  int64_t wideTo = 0, roundedAt = 0;
 
   bool narrow() const { return total == Total::Narrow; }
 };
@@ -426,6 +433,55 @@ constexpr double kCancelGain = 64.0;
 // ways, so there the probe says Unknown (blindSpot).
 constexpr int64_t kCancelDepth = 4096;
 constexpr int64_t kCancelMinProducts = 1024;
+
+// The depths a verdict is taken at, the deepest first.  A unit may cut a deep
+// sum into parts and store each in the output's type before adding them: on a
+// Dimensity 7300 MediaTek's APU answers int8 exactly over 2048 products and
+// with 0 or a clipped code over 4096, whatever the output scale; int16x8
+// exactly over 1024; and its fp16 total is wide over 1024 and loses every tiny
+// term over 2048.  At 4096 alone its integer kernels read as floats and its
+// fp16 total as a 16-bit one, for rows that peak at 1024.
+constexpr int64_t kProofDepths[] = {kCancelDepth, 2048, 1024};
+
+// The verdict of `ask(depth)`, the CancelProbe at one depth.  Where the deepest
+// is refuted the next is asked, and a proof there holds up to that depth
+// alone: a wider layer's rate is not the format's.  It is as strong a proof --
+// a scaled float kernel fails at every depth the probe does not itself decline
+// (blindSpot) -- and with none the deepest's refutation stands.
+template <class Ask>
+ArithProof proveByDepth(Ask ask)
+{
+  const ArithProof deepest = ask(kProofDepths[0]);
+  if (!deepest.refuted())
+    return deepest;
+  for (int64_t depth : kProofDepths)
+  {
+    if (depth == kProofDepths[0])
+      continue;
+    ArithProof p = ask(depth);
+    if (!p.proven())
+      continue;
+    p.upTo = depth;
+    return p;
+  }
+  return deepest;
+}
+
+// The same for AbsorbProbe's total.  One that is kept in 16 bits loses the
+// tiny term at any depth, so a total that reads narrow over the deepest sum and
+// wide over the shallowest is a wide one, whose parts were rounded.
+template <class Ask>
+TotalProof totalByDepth(Ask ask)
+{
+  constexpr int64_t deep = kProofDepths[0], shallow = kProofDepths[2];
+  TotalProof p = ask(deep);
+  if (!p.narrow() || ask(shallow).total != Total::Wide)
+    return p;
+  p.total = Total::Rounded;
+  p.wideTo = shallow;
+  p.roundedAt = deep;
+  return p;
+}
 
 // How far a +-1 target may land from its value when the output is a float:
 // eight units in the last place of an fp16, for the few roundings a kernel
@@ -1265,12 +1321,17 @@ inline std::string outputShare(uint64_t part, uint64_t whole)
 }
 
 // Why a row is skipped whose claim must be proven: the refutation, or for an
-// Unknown verdict that it could not be checked.  Empty when it was proven.
-inline std::string unprovenReason(const ArithProof &p, const std::string &who, const std::string &what)
+// Unknown verdict that it could not be checked.  Empty when it was proven, over
+// sums of `depth` products where the row's are that deep at the least.
+inline std::string unprovenReason(const ArithProof &p, const std::string &who, const std::string &what,
+                                  int64_t depth = 0)
 {
-  if (p.proven())
+  if (p.provenAt(depth))
     return std::string();
   const std::string so = ", so its rate is not " + what + "'s";
+  if (p.proven())
+    return who + " answer is exact " + what + " arithmetic over sums of " + std::to_string(p.upTo) +
+           " products and not over the " + std::to_string(depth) + " summed here" + so;
   if (!p.refuted())
     return "whether " + who + " answer is " + what + " arithmetic could not be checked (" + p.why +
            "), so its rate is not reported";
@@ -1320,6 +1381,9 @@ inline std::string totalWords(const TotalProof &p)
   case Total::Wide:
     return "added up in more than 16 bits";
   case Total::Rounded:
+    if (p.wideTo > 0)
+      return "added up in more than 16 bits over " + std::to_string(p.wideTo) +
+             " of them, with partial sums rounded to 16 bits over " + std::to_string(p.roundedAt);
     return "added up in more than 16 bits, with partial sums rounded to 16 bits on the way (" +
            outputShare(p.lost, p.outputs) + " lose a small term)";
   case Total::Narrow:
@@ -1339,11 +1403,20 @@ inline std::string totalClause(const TotalProof &p, const std::string &operands)
   return operands + " operands, their products " + totalWords(p);
 }
 
+// The sentence a proven row adds where the proof stops at a depth; empty
+// where it does not.
+inline std::string depthClause(const ArithProof &p)
+{
+  return p.proven() && p.upTo > 0 ? "  Sums of more than " + std::to_string(p.upTo) + " products were not exact."
+                                  : std::string();
+}
+
 // A verdict for the log: "refuted, 99.9% of outputs differ, by up to 192".
 inline std::string proofSummary(const ArithProof &p)
 {
   if (p.proven())
-    return "proven, all " + std::to_string(p.outputs) + " outputs exact";
+    return "proven, all " + std::to_string(p.outputs) + " outputs exact" +
+           (p.upTo > 0 ? " up to sums of " + std::to_string(p.upTo) + " products" : "");
   if (!p.refuted())
     return "unknown, " + p.why;
   char by[48];
@@ -1357,7 +1430,7 @@ inline std::string proofSummary(const TotalProof &p)
     return "unknown total, " + p.why;
   const std::string name = p.total == Total::Wide ? "wide total" : p.narrow() ? "narrow total" : "wide total, rounded on the way";
   return name + ", " + outputShare(p.kept, p.outputs) + " kept the small term" +
-         (p.total == Total::Rounded ? " (first at " + std::to_string(p.firstKept) + " along K, last at " +
+         (p.total == Total::Rounded && p.kept > 0 ? " (first at " + std::to_string(p.firstKept) + " along K, last at " +
                                           std::to_string(p.lastKept) + ")"
                                     : "");
 }

@@ -148,7 +148,8 @@ public:
   // Whether the format's product in that form is exact integer arithmetic:
   // a full-integer format's, and for a weight-only one whether its kernel
   // quantized the activations and multiplied integers.  Unknown where it
-  // could not be run on the accelerator, and for a float format.
+  // could not be run on the accelerator, and for a float format.  A matmul's
+  // holds up to a depth (ArithProof::upTo).
   const xpupeak::ArithProof &proof(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                    const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
   // The type an fp16, bf16 or weight-only format's products are added up in,
@@ -163,10 +164,11 @@ public:
                                           const LitertForm &form);
   // Why a rate in that form would not be the format's, the reason its row is
   // skipped with, as Unsupported: a full-integer format whose answer is not
-  // proven integer arithmetic, or fp16 or bf16 on a host CPU that has no
-  // arithmetic in it.  Empty for every other.  Asked after wrongAnswer().
+  // proven integer arithmetic, over sums of `depth` products where that is
+  // given, or fp16 or bf16 on a host CPU that has no arithmetic in it.  Empty
+  // for every other.  Asked after wrongAnswer().
   std::string unprovenAnswer(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
-                             const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
+                             const LitertForm &form, int64_t kernel = 1, int64_t stride = 1, int64_t depth = 0);
   // Whether fp16_acc32 is only fp16 again: off the GPU, which alone has the
   // policy, and on one whose answers show both policies adding products up
   // in the same type in every form of `forms`.  It then has no row.

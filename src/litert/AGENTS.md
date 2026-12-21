@@ -234,7 +234,8 @@ timed point:
   float boundary each change the verdict -- and convolution asks each shape
   too, the 3x3 as a 3x3.  A form that fails leaves the race; with none left
   the row is `Unsupported`, as is one whose probe could not run.  Its
-  accuracy row stays.  On an M1 Pro the CPU passes in every form and the GPU
+  accuracy row stays.  On a Dimensity 7300 the APU passes up to a depth,
+  int8 at 2048 and int16x8 at 1024.  On an M1 Pro the CPU passes in every form and the GPU
   in none; on an RTX 5060 only FULLY_CONNECTED and the 1x1 convolution with
   the GPU's 8-bit kernels do.
 - **fp16 and bf16 have no rate row on a host CPU without that arithmetic**
@@ -248,7 +249,8 @@ timed point:
 - **The block's prompt follows the same rules**: `int8_qdq` in the forms
   proven exact, fp16 and bf16 not on a host CPU without them.  The token
   beside it makes no claim of arithmetic -- it counts the bytes its weights
-  are stored in and its cache is held in (`litertHeldInHalf()`), and is
+  are stored in and its cache is held in (`litertHeldInHalf()`, and two
+  bytes where the accelerator is seen to hold fp32 so), and is
   worded for that (`Variant::stored`) -- so it runs every form and stays.
 - **A weight-only prompt and its accuracy row say what the kernel did**
   (`weightOnlyKernel()`, `xpupeak::nameWeightOnly()`): ops, its integer

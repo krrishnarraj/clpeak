@@ -308,6 +308,13 @@ built as it is; `docs/format-v4.md` § Data types is what a reader is told.
   ran wider (`ranWiderReason()`, ONNX Runtime's).
 - **Ask the form that is timed**: a library at the row's own size, an ML
   runtime in the row's own operator.
+- **An ML matmul is asked at more than one depth** (`kProofDepths`), since a
+  unit may cut a deep sum into parts and round each: `proveByDepth()` falls
+  back to shallower sums, and a proof found there holds up to that width
+  alone (`ArithProof::upTo`) -- gemm's ladder stops at it, the block needs its
+  own width, the row says so (`depthClause()`); `totalByDepth()` tells such a
+  total from a 16-bit one.  Core ML's integer claims have the one depth: its
+  fp16 scales leave the shallower probes blind.
 - **A verdict has no threshold**, and nothing else stands in for one: not a
   kernel's name, a speed ratio, an error's size or a list of chips.  The
   error's size decides in two places only: an ML runtime's fp32, and a

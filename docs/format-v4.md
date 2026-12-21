@@ -821,6 +821,8 @@ answer:
   sides** (`int8_qdq`, `int16x8`, its fp8 and fp4 rows, `nvfp4`), has a rate
   only where that answer is exactly the format's. Where it is not, or could
   not be checked, the reading is `unsupported` and its `reason` says which.
+  A unit may round the parts of a deep sum on the way: where the answer is
+  exact only up to a depth, the rate comes from layers no wider than that.
   An x86 CPU without VNNI adds pairs of int8 products in 16 bits, which
   saturates on full-range values: that is integer arithmetic, and its rate
   stays.
