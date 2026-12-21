@@ -27,7 +27,6 @@ local memory, DRAM ↔ global memory.
 - INT compute (int32, int16/int8 lanes, int8 dot, int16 dot, u64 divide)? → `compute_int.cpp`
 - CPU matrix engine (AMX / SMMLA / BFMMLA / SME)? → `cpu_matrix.cpp`
 - Apple Accelerate GEMM / BNNS matmul (AMX/SME via library)? → `apple_blas.cpp`
-- Crypto throughput (AES / SHA-256 / SHA-512 / CRC32-C)? → `crypto.cpp`
 - DRAM / cache bandwidth? → `bandwidth.cpp`
 - Memory (pointer-chase) latency / MLP / TLB page-walk? → `latency.cpp`
 - Atomics / branch-mispredict / store-to-load forwarding / SMT scaling? → `microarch.cpp`
@@ -47,7 +46,6 @@ local memory, DRAM ↔ global memory.
 | `cpu_kernels.h` | Dispatch API: `CpuKernelTable`, `isaName()`, `kernels()` (widest variant per kernel — bandwidth only) and `kernelMenu()` (**every** supported ISA variant + its canonical label — the compute tests — one `MenuSlot` per kernel, which also lists the `MissingKernel`s whose feature the CPU has but this binary cannot run). A `ChainVariant` can carry other spellings of its work (`alts`), which `emitCompute()` races. An `IsaVariant` carries its label's dims beside it (`isaDim`, `simdBits`) |
 | `cpu_kernels_impl.h` | Per-TU aggregator: includes the `kernels/` sub-headers and emits this TU's `tuTable()` from whatever its build flags enabled |
 | `kernels/base_compute.h` | fp32 / fp64 / int32 FMA chains (plus `fp32lat`, the one-accumulator fp32 chain only the SMT test runs), the int16/int8 lane multiply-adds (x86 PMULLW+PADDW for int16 only; NEON MLA for both, in a neighbour-squaring chain clang cannot factor), fp divide/sqrt, the scalar u64 integer divide, and the streaming read + vector write/copy kernels. Present in every TU |
-| `kernels/crypto_compute.h` | AES-128, SHA-256, SHA-512, CRC32-C. `opsPerIter` counts BYTES so `emitCompute()` lands in GB/s. SHA-512 is ARM-only: x86 SHA512 is *detected* (for the processor's features) but has no kernel, so x86 runs no `sha512` test |
 | `kernels/lowp_compute.h` | fp16 FMA, bf16 dot, mixed-precision FMLAL, int8 dot (NEON SDOT in four raced spellings), int16 dot, NEON fp8 dot, AVX10.2 bf16 vector FMA; and, outside the `XPUPEAK_CORE_ONLY` guard, the x86 int8/int16 dots as the core-instruction sequences VNNI replaced (PMADDUBSW + PMADDWD + PADDD, PMADDWD + PADDD), which the tier TUs push as their own ISA rows |
 | `kernels/matrix_compute.h` | x86 AMX (int8/bf16/fp16/fp8, sharing `amxConfig16x64()`) + ARM NEON SMMLA/BFMMLA |
 | `kernels/sve_compute.h` | SVE/SVE2 compute (incl. the int16/int8 lane MADs and the int8 and int16 SDOT dots), bf16/i8mm matrix and fp8 dot. Gated on `__ARM_FEATURE_SVE && !__ARM_FEATURE_SME`; owns the one `#include <arm_sve.h>` |
@@ -58,7 +56,6 @@ local memory, DRAM ↔ global memory.
 | `compute_common.h` | `cpuReadingId()` — a reading's id, spelled by `readingId()` (see *Metrics*); `emitCompute()` — runs a chain `ST` and `MT`, emits both, racing a variant's spellings in each reading when it has several and naming the winner in the note; `emitVariants()` — every ISA variant of one `kernelMenu()` slot as its own test, told apart by `variant`; `emitFamily()` — several slots as one test per ISA; `unsupportedReason()` — a skip blames the CPU only when the CPU lacks the feature, else names the build, OS or XpuPeak gap. The `ST`/`MT` reading notes are authored ONCE here — never repeat them at a call site. `emitVariants` also sets the shape (homogeneous: the MT reading is the chip's real peak for that kernel), so call sites do not. The runners author the dims every compute test shares: the ISA's on each test (`setIsaDims`), `scope: core` on each ST reading, `form` on a race's winner; a family row adds its own (`FamilyRow::dims`), and `withDims()` puts a test's on its spec |
 | `compute_float.cpp` | `runComputeSP/DP/HP/BF16/MP/FP8DP/DivSqrt` (fp8 dot is arm64-only) |
 | `compute_int.cpp` | `runComputeInt32`, `runComputeInt16`/`Int8` (the same multiply-add on 16- and 8-bit lanes, under the GPUs' `integer-compute-short` / `-char` families so their readings meet; no int8 test on x86, which has no byte multiply, so `runAll()` does not open one there), `runComputeInt8DP`/`Int16DP` (int16 on x86 and Arm; Arm's is SVE SDOT into int64, so a NEON-only core holds a skip) + `runComputeIntDiv` (scalar u64, single un-suffixed test) |
-| `crypto.cpp` | `runCryptoAes/Sha256/Sha512/Crc32c` (sha512 is Arm-only) — `Category::Crypto` in GB/s, own `--crypto` flag |
 | `cpu_matrix.cpp` | `runCpuMatrix` — AMX / SMMLA / BFMMLA / SME under `Benchmark::MatrixCompute` (`--matrix-compute`) |
 | `apple_blas.cpp` | `runAppleBlas` (`--gemm`, Apple-only) — Accelerate `cblas_?gemm` over a size sweep, `BNNSMatMul` fp16/bf16, BNNS's fully connected layer for int8 (int32 sums, in ops), and BNNSGraph fp16 (macOS 15 / iOS 18), whose model is MIL text written to a temporary file. Each row's answer is checked (*Apple's libraries' answers*). **Library calls, not feature TUs**, and the only sanctioned route to Apple's AMX on M1–M3 (where the `matrix_*` ISA rows are correctly Unsupported). Single rows, no ST/MT split: Accelerate threads internally, and the int8 layer, which does not, is driven from the pool |
 | `bandwidth.cpp` | `runDramBandwidth` (STREAM read/copy/triad) + `runCacheBandwidth` (one `cache-bandwidth` test: per-level read, ST+MT, and the L1 write/copy rows that expose the store-port width, each reading naming its `op` and `level` (`read L2 MT`, `write L1 ST`); `mtSlices` sizes each MT thread for its own core) |
@@ -89,8 +86,6 @@ feature it was compiled with is present. The tags are in `cpu_tu_registry.h`;
 each TU's flags and platform gating, with the reasons, are in `CMakeLists.txt`.
 In short:
 
-- The `aes`/`sha` tags are shared between the x86 and ARM branches (only one
-  arch builds each); x86 CRC32-C rides in `sse42`.
 - The **SVE** TUs are not built on Apple (no non-streaming SVE). The **SME**
   TUs are, runtime-gated, so M1–M3 show Unsupported.
 - Both are off on Windows behind `XPUPEAK_CPU_ENABLE_WIN_SVE`, and Windows SVE
@@ -140,11 +135,11 @@ spec. All of it is authored where it is measured:
 
 - **ISA dims** are authored with the label, at the `kernelMenu()` push
   (`IsaTag`). `isa` is the instruction set the kernel is written in, never the
-  CPU's features: AVX-VNNI is an `avx2` kernel, AES-NI an `sse2` one, SSVE an
+  CPU's features: AVX-VNNI is an `avx2` kernel, SSVE an
   `sme` one, and the "SVE2" label runs the `+sve` TU's `sve` kernel.
   `simd_bits` is the registers it works on: 128/256/512, the SVE or streaming
   vector length, a tile row for AMX (512) as for SME (its SVL), and a general
-  register for the scalar floor, the u64 divide and CRC32.
+  register for the scalar floor and the u64 divide.
 - **`scope: core`** is on every single-thread reading: `emitCompute()` adds it
   to ST rows, and the latency tests, which run on one thread only, carry it on
   the `TestSpec`. All-thread readings keep the default.
@@ -271,20 +266,18 @@ libraries `{dtype, acc}` (`fp32`, BNNSGraph's `fp16 acc_fp16`, and
 Accelerate's large-N `fp32 n8192`), cache bandwidth `{op, level}` (`read L1
 ST`), memory latency `{level, pattern, in_flight}` (`DRAM x8`,
 `page_stride`). A test whose kernel the host lacks holds one skip, named by
-its format (`bf16`) or, with none, its family (`aes`). The
+its format (`bf16`) or, with none, its family (`int-divide`). The
 micro-architecture rows keep their words, which no dim spells
 (`uncontended ST`, `predicted`, `st->ld ST`, `1T/core 1 chain`).
 
-Crypto tests report B/s with unit `bps` and their category passed
-explicitly in the `TestSpec`. The divide/sqrt rows are flops counting one op
+The divide/sqrt rows are flops counting one op
 per lane (far below the FMA rows by design). Atomics, branch-mispredict and
 store-forward report seconds per op — cost probes, not throughput peaks.
 
 Not measured, on purpose: **core-to-core latency** (macOS has no hard pinning,
 so pair attribution is unreliable; the contended atomics row covers fabric
-serialization instead), **taken-branch throughput** (needs a JIT'd jump chain;
-portable C++ only measures loop overhead) and a **carry-less multiply**
-(PMULL/PCLMUL) row, which has no honest unit short of GHASH GB/s or Gops.
+serialization instead) and **taken-branch throughput** (needs a JIT'd jump
+chain; portable C++ only measures loop overhead).
 
 ## When You Change This Directory
 

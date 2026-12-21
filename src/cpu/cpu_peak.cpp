@@ -448,12 +448,6 @@ int CpuPeak::runAll()
 #endif
   if (auto run = admit(Benchmark::SmtScaling)) runSmtScaling(cfg);
 
-  // ---- Crypto (dedicated AES/SHA/CRC silicon; GB/s) ----
-  if (auto run = admit(Benchmark::CryptoAes))    runCryptoAes(cfg);
-  if (auto run = admit(Benchmark::CryptoSha256)) runCryptoSha256(cfg);
-  if (auto run = admit(Benchmark::CryptoSha512)) runCryptoSha512(cfg);
-  if (auto run = admit(Benchmark::CryptoCrc32c)) runCryptoCrc32c(cfg);
-
   // ---- Bandwidth ----
   // No TransferBW: on a CPU there is no host<->device bus, so a libc memcpy
   // measures the same DRAM path as the STREAM copy above (redundant).

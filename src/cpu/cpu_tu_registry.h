@@ -39,12 +39,6 @@
   XPUPEAK_TU(amx)          /* AMX int8 + bf16 */                            \
   XPUPEAK_TU(amxfp16)                                                       \
   XPUPEAK_TU(amxfp8)                                                        \
-  /* Crypto TUs: same tag on both arches (only one arch branch builds it) */ \
-  XPUPEAK_TU(aes)          /* x86 AES-NI / ARM FEAT_AES */                  \
-  XPUPEAK_TU(vaes)         /* x86 512-bit VAES (Ice Lake+) */               \
-  XPUPEAK_TU(sha)          /* x86 SHA-NI / ARM FEAT_SHA256 */               \
-  XPUPEAK_TU(sha512)       /* ARM FEAT_SHA512 (+sha3)                 */    \
-  XPUPEAK_TU(crc)          /* ARM FEAT_CRC32 (x86 CRC32C rides in sse42) */ \
   /* ARM feature TUs (NEON base comes from the generic floor) */            \
   XPUPEAK_TU(fp16)                                                          \
   XPUPEAK_TU(fp16fml)                                                       \

@@ -42,7 +42,6 @@ add_library(peak_cpu STATIC
     compute_float.cpp
     compute_int.cpp
     cpu_matrix.cpp
-    crypto.cpp
     bandwidth.cpp
     cache_probe.cpp
     latency.cpp
@@ -416,18 +415,6 @@ if(_xpupeak_x86)
         if(_xpupeak_f_avx2)
             xpupeak_add_isa_tu(avx2 ${_avx2})
         endif()
-        # Crypto TUs.  SHA-NI needs SSSE3 for the message-schedule alignr.
-        # Both are SSE-class: no OS XSTATE dependency.
-        set(_aes ${_xpupeak_gnuflag}-maes)
-        check_cxx_compiler_flag("${_aes}" _xpupeak_f_aes)
-        if(_xpupeak_f_aes)
-            xpupeak_add_isa_tu(aes ${_aes})
-        endif()
-        set(_sha ${_xpupeak_gnuflag}-mssse3 ${_xpupeak_gnuflag}-msha)
-        check_cxx_compiler_flag("${_sha}" _xpupeak_f_sha)
-        if(_xpupeak_f_sha)
-            xpupeak_add_isa_tu(sha ${_sha})
-        endif()
         # 256-bit AVX-VNNI: int8 dot for the huge installed base of client
         # x86 without AVX-512 (Alder Lake -> Arrow Lake, Sierra Forest, Zen 5).
         # Implies AVX2; the TU's int8dp comes in via the __AVXVNNI__ path.
@@ -461,12 +448,6 @@ if(_xpupeak_x86)
         check_cxx_compiler_flag("${_avx512_core}" _xpupeak_f_avx512)
         if(_xpupeak_f_avx512)
             xpupeak_add_isa_tu(avx512 ${_avx512_core})
-        endif()
-        # 512-bit EVEX crypto (Ice Lake+): VAES on the AVX-512 core.
-        set(_vaes ${_avx512_core} ${_xpupeak_gnuflag}-mvaes)
-        check_cxx_compiler_flag("${_vaes}" _xpupeak_f_vaes)
-        if(_xpupeak_f_vaes)
-            xpupeak_add_isa_tu(vaes ${_vaes})
         endif()
         check_cxx_compiler_flag("${_avx512_core} ${_xpupeak_gnuflag}-mavx512vnni" _xpupeak_f_vnni)
         if(_xpupeak_f_vnni)
@@ -544,46 +525,6 @@ elseif(_xpupeak_arm64 AND NOT APPLE)
         check_cxx_compiler_flag("${_xpupeak_gnuflag}-march=armv8.6-a+i8mm"    _xpupeak_f_a_i8mm)
         if(_xpupeak_f_a_i8mm)
             xpupeak_add_isa_tu(i8mm ${_xpupeak_gnuflag}-march=armv8.6-a+i8mm)
-        endif()
-        # Crypto TUs: +aes = the AES instructions, +sha2 = SHA-256, +sha3 = the
-        # SHA-512 (and SHA-3) instructions, +crc = CRC32/CRC32C.  All fixed-
-        # width NEON/GPR types, so they build on Windows clang-cl too.
-        #
-        # GCC's <arm_neon.h> declares every AES/SHA-256 intrinsic under one
-        # `+crypto` target attribute (aes AND sha2 together, on the v8.0 crypto
-        # base), and its always_inline rule needs the intrinsic's feature set to
-        # be a SUBSET of the caller's.  A TU built with only the granular +aes
-        # (missing sha2) or only +sha2 (missing aes) therefore can't inline the
-        # intrinsic -> "target specific option mismatch" hard error; the sha512
-        # TU hits it too, on the SHA-256 kernel it also carries (+sha3 implies
-        # sha2 but not aes).  Give GCC the umbrella +crypto so the caller is
-        # always a superset.  Clang declares each intrinsic with its own granular
-        # feature, so keep the split flags there -- +crypto is deprecated on
-        # clang and would only warn.
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            set(_aes_ext  "+crypto")
-            set(_sha2_ext "+crypto")
-            set(_sha3_ext "+crypto+sha3")
-        else()
-            set(_aes_ext  "+aes")
-            set(_sha2_ext "+sha2")
-            set(_sha3_ext "+sha3")
-        endif()
-        check_cxx_compiler_flag("${_xpupeak_gnuflag}-march=armv8-a${_aes_ext}"    _xpupeak_f_a_aes)
-        if(_xpupeak_f_a_aes)
-            xpupeak_add_isa_tu(aes ${_xpupeak_gnuflag}-march=armv8-a${_aes_ext})
-        endif()
-        check_cxx_compiler_flag("${_xpupeak_gnuflag}-march=armv8-a${_sha2_ext}"   _xpupeak_f_a_sha2)
-        if(_xpupeak_f_a_sha2)
-            xpupeak_add_isa_tu(sha ${_xpupeak_gnuflag}-march=armv8-a${_sha2_ext})
-        endif()
-        check_cxx_compiler_flag("${_xpupeak_gnuflag}-march=armv8.2-a${_sha3_ext}" _xpupeak_f_a_sha3)
-        if(_xpupeak_f_a_sha3)
-            xpupeak_add_isa_tu(sha512 ${_xpupeak_gnuflag}-march=armv8.2-a${_sha3_ext})
-        endif()
-        check_cxx_compiler_flag("${_xpupeak_gnuflag}-march=armv8-a+crc"       _xpupeak_f_a_crc)
-        if(_xpupeak_f_a_crc)
-            xpupeak_add_isa_tu(crc ${_xpupeak_gnuflag}-march=armv8-a+crc)
         endif()
         # NEON fp8 4-way dot (FEAT_FP8DOT4; NVIDIA Vera first).  mfloat8x16_t /
         # fpm_t are fixed-width types (no sizeless-mangling issue), so this TU
@@ -667,24 +608,6 @@ elseif(_xpupeak_arm64 AND APPLE)
     check_cxx_compiler_flag("-march=armv8.6-a+i8mm" _xpupeak_f_apple_i8mm)
     if(_xpupeak_f_apple_i8mm)
         xpupeak_add_isa_tu(i8mm -march=armv8.6-a+i8mm)
-    endif()
-    # Crypto TUs (every Apple Silicon part has AES/SHA256/SHA512/CRC32;
-    # runtime-gated by the sysctl FEAT_* keys anyway).  Same flags as Linux.
-    check_cxx_compiler_flag("-march=armv8-a+aes" _xpupeak_f_apple_aes)
-    if(_xpupeak_f_apple_aes)
-        xpupeak_add_isa_tu(aes -march=armv8-a+aes)
-    endif()
-    check_cxx_compiler_flag("-march=armv8-a+sha2" _xpupeak_f_apple_sha2)
-    if(_xpupeak_f_apple_sha2)
-        xpupeak_add_isa_tu(sha -march=armv8-a+sha2)
-    endif()
-    check_cxx_compiler_flag("-march=armv8.2-a+sha3" _xpupeak_f_apple_sha3)
-    if(_xpupeak_f_apple_sha3)
-        xpupeak_add_isa_tu(sha512 -march=armv8.2-a+sha3)
-    endif()
-    check_cxx_compiler_flag("-march=armv8-a+crc" _xpupeak_f_apple_crc)
-    if(_xpupeak_f_apple_crc)
-        xpupeak_add_isa_tu(crc -march=armv8-a+crc)
     endif()
     # SME (M4+; SVL=512b, replaced Apple's private AMX).  Apple Silicon has NO
     # non-streaming SVE, so SME's streaming mode is its only scalable-vector

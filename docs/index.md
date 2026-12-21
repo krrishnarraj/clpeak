@@ -44,8 +44,7 @@ can be compared side by side.
   fp32 down to int4. Each rate comes with its
   numeric error against an fp32 reference, so a faster format shows what it
   costs in accuracy.
-- **CPU extras:** AES, SHA and CRC32-C rates, and fp32 scaling from one
-  thread per core to every SMT thread.
+- **CPU extras:** fp32 scaling from one thread per core to every SMT thread.
 
 Every test and every reading carries a short description of what it measures
 and how to read it: the info glyph beside it in the app, and

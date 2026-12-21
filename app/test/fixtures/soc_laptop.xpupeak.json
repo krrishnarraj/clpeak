@@ -62,7 +62,6 @@
     "warmup": 2,
     "categories": [
       "compute",
-      "crypto",
       "string",
       "bandwidth",
       "latency",
@@ -771,30 +770,6 @@
               "id": "DRAM x8",
               "dims": {"level": "dram", "in_flight": 8},
               "value": 1.4e-08
-            }
-          ]
-        },
-        {
-          "id": "aes",
-          "title": "AES-128 encrypt",
-          "variant": "ARMv8 AES",
-          "benchmark": "aes",
-          "category": "crypto",
-          "shape": "homogeneous",
-          "axis": "threads",
-          "direction": "higher_is_better",
-          "quantity": "bytes_per_second",
-          "unit": "B/s",
-          "description": "AES-128 in CTR mode through the AES instructions.",
-          "metrics": [
-            {
-              "id": "ST",
-              "dims": {"scope": "core"},
-              "value": 6.9e+09
-            },
-            {
-              "id": "MT",
-              "value": 4.8e+10
             }
           ]
         }

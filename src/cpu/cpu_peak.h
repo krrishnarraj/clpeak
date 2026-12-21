@@ -246,10 +246,6 @@ public:
 #ifdef __APPLE__
   int runAppleBlas(benchmark_config_t &cfg);   // Accelerate GEMM + BNNS matmul
 #endif
-  int runCryptoAes(benchmark_config_t &cfg);
-  int runCryptoSha256(benchmark_config_t &cfg);
-  int runCryptoSha512(benchmark_config_t &cfg);
-  int runCryptoCrc32c(benchmark_config_t &cfg);
   int runDramBandwidth(benchmark_config_t &cfg);
   int runCacheBandwidth(benchmark_config_t &cfg);
   int runMemoryLatency(benchmark_config_t &cfg);

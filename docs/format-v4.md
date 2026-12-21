@@ -69,7 +69,7 @@ Abbreviated; the values are illustrative.
     "argv": ["xpupeak", "-o", "run.xpupeak.json"],
     "target_time_us": 500000, "target_time_us_ml_gpu": 1000000,
     "target_time_us_cpu": 2000000, "warmup": 2,
-    "categories": ["compute", "crypto", "bandwidth", "latency", "ai"],
+    "categories": ["compute", "bandwidth", "latency", "ai"],
     "standard": true
   },
 
@@ -623,7 +623,7 @@ what a library relays has its identifiers replaced by their tokens (*Log*).
 | `benchmark` | C | the family the test measures, by its flag name (below) |
 | `revision` | C | the test's methodology version; absent means `1` (below) |
 | `dims` | C | the coordinates every reading of the test shares (below) |
-| `category` | C | the family's (*Families*): `compute` \| `crypto` \| `bandwidth` \| `latency` \| `ai` \| `unknown` |
+| `category` | C | the family's (*Families*): `compute` \| `bandwidth` \| `latency` \| `ai` \| `unknown` |
 | `shape` | C | `homogeneous` \| `heterogeneous` — see below |
 | `axis` | I | what varies across the readings (see below). Optional |
 | `direction` | C | `higher_is_better` \| `lower_is_better` |
@@ -916,7 +916,7 @@ roundtrip, form: trivial_op}`.
 A family is a Benchmark, by its flag name. Its method is how it measures:
 `vector` (ALU throughput in registers), `matrix` (a matrix engine through
 intrinsics), `library` (a vendor's tuned library), `graph` (a model through
-an ML runtime), `memory`, `latency` or `crypto`. A family of one
+an ML runtime), `memory` or `latency`. A family of one
 data type gives its readings' `dtype` default. `acc` defaults by the
 family's rule: a vector family computes in its own type (an fp16 FMA
 accumulates in fp16), and every other family accumulates in the type's usual
@@ -944,10 +944,6 @@ accumulator — except where the table says otherwise.
 | `convolution` | Convolution | compute | graph | — | usual |
 | `numeric-error` | Numeric error | compute | graph | — | usual |
 | `smt-scaling` | SMT scaling | compute | vector | fp32 | its own type |
-| `aes` | AES-128 encrypt | crypto | crypto | — | — |
-| `sha256` | SHA-256 hash | crypto | crypto | — | — |
-| `sha512` | SHA-512 hash | crypto | crypto | — | — |
-| `crc32c` | CRC32-C checksum | crypto | crypto | — | — |
 | `global-memory-bandwidth` | Global memory bandwidth | bandwidth | memory | — | — |
 | `local-memory-bandwidth` | Local memory bandwidth | bandwidth | memory | — | — |
 | `image-memory-bandwidth` | Image memory bandwidth | bandwidth | memory | — | — |

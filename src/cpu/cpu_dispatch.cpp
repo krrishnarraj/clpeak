@@ -88,10 +88,6 @@ static void merge(CpuKernelTable &d, const CpuKernelTable *s)
   if (s->mat_fp64.fn) d.mat_fp64 = s->mat_fp64;
   if (s->ssve_fp32.fn) d.ssve_fp32 = s->ssve_fp32;
   if (s->ssve_fp64.fn) d.ssve_fp64 = s->ssve_fp64;
-  if (s->aes.fn)      d.aes = s->aes;
-  if (s->sha256.fn)   d.sha256 = s->sha256;
-  if (s->sha512.fn)   d.sha512 = s->sha512;
-  if (s->crc32c.fn)   d.crc32c = s->crc32c;
   if (s->div32.fn)    d.div32 = s->div32;
   if (s->div64.fn)    d.div64 = s->div64;
   if (s->sqrt32.fn)   d.sqrt32 = s->sqrt32;
@@ -268,8 +264,7 @@ int smeSVLBytes()
 // TU(), so its feature predicate runs in every build, and a kernel the CPU
 // could run but this binary cannot is recorded against its slot for the skip
 // to name -- otherwise an older compiler's build reads as an older CPU.
-// Feature bits are per-arch, so another arch's routes never enter, except the
-// crypto bits both arches share: those routes are split by arch.
+// Feature bits are per-arch, so another arch's routes never enter.
 //
 // Every push names its ISA as an IsaTag: the label its test shows as
 // `variant`, and the dims that label stands for (IsaVariant), so the two are
@@ -277,7 +272,7 @@ int smeSVLBytes()
 // kernel works on: 128/256/512 for XMM/YMM/ZMM and NEON, the vector length
 // the CPU runs SVE or streaming SVE at, a tile row for AMX (64 bytes) as for
 // SME (its SVL), and a general register for a kernel that uses no vector
-// register at all (the scalar floor, CRC32).
+// register at all (the scalar floor).
 namespace {
 
 struct IsaTag {
@@ -396,10 +391,6 @@ const CpuKernelMenu &kernelMenu()
       // PMADDUBSW + PMADDWD + PADDD, the int8 dot before VNNI (SSSE3 is
       // implied by -msse4.2 and by f.sse42).
       add(m.int8dp, t->int8dp, xmm("SSSE3", I::Ssse3), "SSSE3");
-      // The CRC32 instruction is part of SSE4.2, so the CRC32-C kernel rides
-      // in this TU rather than a dedicated one (the ARM analogue is the crc TU).
-      // It works on general registers, not XMM.
-      if (f.crc32) add(m.crc32c, t->crc32c, gpr("SSE4.2", I::Sse4_2), "SSE4.2");
     }
     if (f.avx && !(f.avx2 && f.fma))
     {
@@ -478,27 +469,6 @@ const CpuKernelMenu &kernelMenu()
     }
     if (f.avx10_2_512)
       add(m.bf16fma, TU(avx10bf16)->bf16fma, zmm("AVX10.2", I::Avx10), "AVX10.2");
-    // ---- Crypto TUs (x86: AES-NI, VAES-512, SHA-NI;
-    //      ARM: FEAT_AES, FEAT_SHA256, FEAT_SHA512, FEAT_CRC32) ----
-    // The aes/sha256/sha512/crc32 bits are set on both arches, so these routes
-    // split by arch: the other arch's TU never exists, and its feature name
-    // would be the wrong one to give.
-#if defined(XPUPEAK_X86)
-    if (f.aes) add(m.aes, TU(aes)->aes, xmm("AES-NI", I::Sse2), "AES-NI");
-    // The 512-bit EVEX form needs the AVX-512 OS grant (f.avx512f includes it).
-    if (f.vaes && f.avx512f)
-      add(m.aes, TU(vaes)->aes, zmm("VAES-512", I::Avx512), "VAES");
-    if (f.sha256) add(m.sha256, TU(sha)->sha256, xmm("SHA-NI", I::Ssse3), "SHA-NI");
-    // No SHA-512 route: XpuPeak has no kernel for the x86 SHA512 extension
-    // (Arrow/Lunar Lake), so x86 runs no sha512 test (crypto.cpp).  The bit
-    // is still probed, for the processor's features.
-#elif defined(XPUPEAK_ARM)
-    if (f.aes) add(m.aes, TU(aes)->aes, neon("NEON AES"), "FEAT_AES");
-    if (f.sha256) add(m.sha256, TU(sha)->sha256, neon("NEON SHA2"), "FEAT_SHA256");
-    if (f.sha512) add(m.sha512, TU(sha512)->sha512, neon("NEON SHA512"), "FEAT_SHA512");
-    // CRC32 is a base A64 instruction on general registers, not NEON.
-    if (f.crc32) add(m.crc32c, TU(crc)->crc32c, gpr("ARMv8 CRC32", I::Scalar), "FEAT_CRC32");
-#endif
     // ---- ARM feature TUs (advanced dtypes only; base == generic NEON) ----
     if (f.fp16) add(m.fp16, TU(fp16)->fp16, neon("NEON FP16"), "FEAT_FP16");
     if (f.fp16fml) add(m.mp, TU(fp16fml)->mp, neon("NEON FP16FML"), "FEAT_FHM");

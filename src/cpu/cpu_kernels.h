@@ -73,10 +73,8 @@ struct CpuKernelTable {
   ChainVariant mat_fp32, mat_fp64, ssve_fp32, ssve_fp64, ssve_int8dp, ssve_int16dp;
   ChainVariant ssve_int16, ssve_int8;
   ChainVariant mat_int16, mat_int16_i64;
-  // Crypto/hash kernels (opsPerIter counts BYTES processed per outer iteration,
-  // so emitCompute's rate() yields B/s) and the fp divide/sqrt + scalar u64
-  // integer-divide chains (opsPerIter counts divides/sqrts per outer iteration).
-  ChainVariant aes, sha256, sha512, crc32c;
+  // The fp divide/sqrt + scalar u64 integer-divide chains (opsPerIter counts
+  // divides/sqrts per outer iteration).
   ChainVariant div32, div64, sqrt32, sqrt64, intdiv;
   ReadFn       readsum  = nullptr;
   WriteFn      writefill = nullptr;
@@ -136,7 +134,6 @@ struct CpuKernelMenu {
   MenuSlot mat_fp16, mat_fp8, bf16fma;
   MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64, mat_int16, mat_int16_i64;
   MenuSlot int16, int8;
-  MenuSlot aes, sha256, sha512, crc32c;
   MenuSlot div32, div64, sqrt32, sqrt64;
   // (the SME streaming-SVE fp32/fp64 chains, int8/int16 dots and int16/int8
   //  lane chains ride in the fp32/fp64/int8dp/int16dp/int16/int8 menus above,

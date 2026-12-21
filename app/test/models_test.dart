@@ -162,7 +162,7 @@ void main() {
         ..addAll({BenchCategory.compute, BenchCategory.bandwidth});
       final args = config.toArgs(catalog);
       expect(args, containsAll(['--compute', '--bandwidth']));
-      expect(args, isNot(contains('--crypto')));
+      expect(args, isNot(contains('--latency')));
     });
 
     test('non-default budgets emit time flags', () {

@@ -12,7 +12,6 @@
 //   kernels/lowp_compute.h    fp16 / bf16-dot / mixed-precision / int8-dot / int16-dot
 //                             / fp8-dot (NEON) / bf16-FMA
 //   kernels/matrix_compute.h  AMX (int8/bf16/fp16/fp8) + NEON SMMLA/BFMMLA
-//   kernels/crypto_compute.h  AES / SHA-256 / SHA-512 / CRC32-C
 //   kernels/sve_compute.h     ARM SVE compute + SVE bf16/i8mm matrix + SVE fp8 dot
 //   kernels/sme_compute.h     ARM SME ZA outer products + streaming-SVE vectors
 //
@@ -31,7 +30,6 @@
 #include "kernels/base_compute.h"
 #include "kernels/lowp_compute.h"
 #include "kernels/matrix_compute.h"
-#include "kernels/crypto_compute.h"
 #include "kernels/sve_compute.h"
 #include "kernels/sme_compute.h"
 
@@ -108,22 +106,6 @@ static const CpuKernelTable *tuTable()
 #endif
 #ifdef CPU_HAS_BF16FMA_KERNEL
     t.bf16fma = {runBf16FmaChain, (double)INNER * BF16FMA_NACC * BF16FMA_LANES * 2.0};
-#endif
-    // Crypto/hash kernels: opsPerIter is BYTES per outer iteration (-> GB/s).
-#ifdef CPU_HAS_AES_KERNEL
-    t.aes = {runAesChain, (double)INNER * AES_NACC * AES_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_VAES_KERNEL
-    t.aes = {runVaesChain, (double)INNER * VAES_NACC * VAES_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_SHA256_KERNEL
-    t.sha256 = {runSha256Chain, (double)INNER * SHA256_NSTR * SHA256_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_SHA512_KERNEL
-    t.sha512 = {runSha512Chain, (double)INNER * SHA512_NSTR * SHA512_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_CRC32C_KERNEL
-    t.crc32c = {runCrc32cChain, (double)INNER * CRC_NACC * CRC_OP_BYTES};
 #endif
     // SVE overrides (vector-length-agnostic; ops derived from the runtime VL).
     // These win over the NEON base/advanced kernels the SVE TUs also compile:

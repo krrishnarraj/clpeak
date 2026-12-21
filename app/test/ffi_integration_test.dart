@@ -36,7 +36,7 @@ void main() {
     });
 
     // A single `--cpu -i 1` sweep is ~35s on an M1 Pro and grows with the
-    // CPU test list (cache bandwidth, DRAM chase, SMT scaling, crypto,
+    // CPU test list (cache bandwidth, DRAM chase, SMT scaling,
     // string, AMX, Apple BLAS), so it needs more than flutter_test's 30s
     // default.  Overrunning here is not a local failure: xpupeak_launch
     // guards on a process-global flag, so the still-running sweep makes

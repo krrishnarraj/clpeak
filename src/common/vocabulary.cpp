@@ -262,18 +262,6 @@ constexpr FamilyInfo kFamilies[] = {
     {Benchmark::SmtScaling,       "smt-scaling",
         "SMT scaling", Category::Compute,
         FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
-    {Benchmark::CryptoAes,        "aes",
-        "AES-128 encrypt", Category::Crypto,
-        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CryptoSha256,     "sha256",
-        "SHA-256 hash", Category::Crypto,
-        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CryptoSha512,     "sha512",
-        "SHA-512 hash", Category::Crypto,
-        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::CryptoCrc32c,     "crc32c",
-        "CRC32-C checksum", Category::Crypto,
-        FM::Crypto,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::GlobalBW,         "global-memory-bandwidth",
         "Global memory bandwidth", Category::Bandwidth,
         FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
@@ -323,8 +311,7 @@ constexpr bool familiesInEnumOrder()
 }
 static_assert(familiesInEnumOrder(), "family rows must be in Benchmark enum order");
 
-const char *const kMethods[] = {"vector", "matrix", "library", "graph", "memory", "latency",
-                                "crypto"};
+const char *const kMethods[] = {"vector", "matrix", "library", "graph", "memory", "latency"};
 XPUPEAK_VOCAB_LIST(FamilyMethod, kMethods);
 
 const char *const kFacets[] = {"", "prefill", "decode"};

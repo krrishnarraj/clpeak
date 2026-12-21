@@ -891,8 +891,6 @@ void main() {
         'double-precision-compute|flops|scope=core',
         'gemm|flops|dtype=fp32',
         'gemm|flops|dtype=fp16',
-        'aes|bytes_per_second',
-        'aes|bytes_per_second|scope=core',
         'global-memory-bandwidth|bytes_per_second|op=read|scope=core',
         'memory-latency|seconds|level=l2',
         'memory-latency|seconds|level=slc',
@@ -902,12 +900,10 @@ void main() {
           'ONNX:1 gemm "fp32" r1');
       expect([for (final r in native.onlyB) r.key.id], [
         'int16-dot-product-compute|ops',
-        'sha256|bytes_per_second',
         'memory-latency|seconds|level=l3',
       ]);
       expect([for (final g in native.onlyAByCategory) g.category], [
         BenchCategory.compute,
-        BenchCategory.crypto,
         BenchCategory.bandwidth,
         BenchCategory.latency,
       ]);

@@ -34,7 +34,7 @@ namespace dim = xpupeak::dim;
 //
 // A test whose kernel this host lacks holds one skip in place of its ST and
 // MT readings, which nothing tells apart: it takes its format's word (`bf16`,
-// `int8`) or, with none, its family's (`aes`), since an id is never empty.
+// `int8`) or, with none, its family's (`int-divide`), since an id is never empty.
 [[maybe_unused]] static std::string cpuReadingId(const CpuPeak &peak, const Dims &d,
                                                  const std::vector<Dim> &named)
 {

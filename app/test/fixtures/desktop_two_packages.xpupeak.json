@@ -53,7 +53,6 @@
     "warmup": 2,
     "categories": [
       "compute",
-      "crypto",
       "string",
       "bandwidth",
       "latency",
@@ -891,25 +890,6 @@
               "id": "DRAM",
               "dims": {"level": "dram"},
               "value": 9.1e-08
-            }
-          ]
-        },
-        {
-          "id": "sha256",
-          "title": "SHA-256 hash",
-          "variant": "SHA-NI",
-          "benchmark": "sha256",
-          "category": "crypto",
-          "shape": "homogeneous",
-          "axis": "threads",
-          "direction": "higher_is_better",
-          "quantity": "bytes_per_second",
-          "unit": "B/s",
-          "description": "SHA-256 compression through the SHA extensions.",
-          "metrics": [
-            {
-              "id": "MT",
-              "value": 3.1e+10
             }
           ]
         }

@@ -189,7 +189,7 @@ bool isIdentityDim(String key, [Map<String, String> declared = const {}]) {
 // ── Families ───────────────────────────────────────────────────────────────
 
 /// How a family measures (docs/format-v4.md, Families).
-enum FamilyMethod { vector, matrix, library, graph, memory, latency, crypto }
+enum FamilyMethod { vector, matrix, library, graph, memory, latency }
 
 /// How a family's accumulator defaults.
 enum AccRule {
@@ -273,10 +273,6 @@ const families = <String, FamilyInfo>{
   'numeric-error': FamilyInfo('numeric-error', FamilyMethod.graph),
   'smt-scaling': FamilyInfo('smt-scaling', FamilyMethod.vector,
       dtype: 'fp32', acc: AccRule.sameAsDtype),
-  'aes': FamilyInfo('aes', FamilyMethod.crypto),
-  'sha256': FamilyInfo('sha256', FamilyMethod.crypto),
-  'sha512': FamilyInfo('sha512', FamilyMethod.crypto),
-  'crc32c': FamilyInfo('crc32c', FamilyMethod.crypto),
   'global-memory-bandwidth':
       FamilyInfo('global-memory-bandwidth', FamilyMethod.memory),
   'local-memory-bandwidth':
@@ -296,7 +292,7 @@ const families = <String, FamilyInfo>{
 };
 
 /// The category a family's flag is listed under in `xpupeak --help`:
-/// `compute`, `crypto`, `string`, `bandwidth`, `latency` or `ai`, as
+/// `compute`, `string`, `bandwidth`, `latency` or `ai`, as
 /// `categoryOf()` in include/common/benchmark_enums.h has it -- a family's
 /// own, whichever backend's test measured it.  Empty for a family this
 /// build does not know, whose readings' tests say instead.
@@ -323,10 +319,6 @@ const _familyCategories = <String, String>{
   'convolution': 'compute',
   'numeric-error': 'compute',
   'smt-scaling': 'compute',
-  'aes': 'crypto',
-  'sha256': 'crypto',
-  'sha512': 'crypto',
-  'crc32c': 'crypto',
   'global-memory-bandwidth': 'bandwidth',
   'local-memory-bandwidth': 'bandwidth',
   'image-memory-bandwidth': 'bandwidth',

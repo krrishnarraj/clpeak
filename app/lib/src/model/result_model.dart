@@ -29,7 +29,6 @@ enum ResultStatus {
 /// The canonical categories (stable vocabulary; tests within them churn).
 enum BenchCategory {
   compute('compute', 'Compute'),
-  crypto('crypto', 'Crypto'),
   bandwidth('bandwidth', 'Bandwidth'),
   latency('latency', 'Latency'),
   ai('ai', 'AI'),

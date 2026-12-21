@@ -166,7 +166,7 @@ void main() {
         _host(ResultsBody(document: _laptop(), catalog: _catalog)));
     await tester.pump();
 
-    await tester.tap(find.text('7 tests on 1 device'));
+    await tester.tap(find.text('6 tests on 1 device'));
     await tester.pump();
     expect(find.text('CPU · CPU'), findsOneWidget);
     expect(find.text('Explore each backend'), findsNothing);
@@ -181,7 +181,7 @@ void main() {
 
     // Metal's entry has a duration; CPU's has none, and its tile says none.
     expect(find.textContaining(' · 1m 12s'), findsOneWidget);
-    expect(find.text('7 tests on 1 device'), findsOneWidget);
+    expect(find.text('6 tests on 1 device'), findsOneWidget);
   });
 
   testWidgets('the header names the run and has one action, Share',

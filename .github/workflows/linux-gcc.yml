@@ -2,7 +2,7 @@
 #
 # The shipped Linux x64 artifact is built with clang (the root CMake prefers it
 # for the CPU backend's FMA-chain scheduling), so GCC's stricter always_inline
-# target-attribute checks — e.g. the ARM NEON crypto intrinsics, and GCC-only
+# target-attribute checks — e.g. on the ARM NEON intrinsics, and GCC-only
 # diagnostics generally — never get exercised in CI otherwise.  This job forces
 # a GCC/g++ build to catch those.  It is deliberately NOT wired into `release`
 # (release depends on the desktop builds only): no packaging, no artifact

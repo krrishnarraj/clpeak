@@ -144,7 +144,6 @@ struct CategoryFlag
 
 static const CategoryFlag categoryFlags[] = {
     {"compute", Category::Compute, "arithmetic, matrix engines and library GEMM (flops / ops)"},
-    {"crypto", Category::Crypto, "crypto/hash silicon (bps)"},
     {"bandwidth", Category::Bandwidth, "memory and transfer bandwidth (bps)"},
     {"latency", Category::Latency, "launch, memory and micro-architectural latency (s)"},
     {"ai", Category::Ai, "AI composites: the transformer block (flops, bps)"},
@@ -186,11 +185,6 @@ static const TestFlag testFlags[] = {
     {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
     {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
     {Benchmark::SmtScaling, "a latency-bound fp32 FMA chain at one thread per core vs every SMT thread"},
-
-    {Benchmark::CryptoAes, "AES-128 (AES-NI / VAES / ARM AES)"},
-    {Benchmark::CryptoSha256, "SHA-256 (SHA-NI / ARM SHA2)"},
-    {Benchmark::CryptoSha512, "SHA-512 (ARM SHA512)"},
-    {Benchmark::CryptoCrc32c, "CRC32-C"},
 
     {Benchmark::GlobalBW, "device memory; main memory through an ML runtime"},
     {Benchmark::LocalBW, "work-group local / shared memory"},
