@@ -155,10 +155,6 @@ static CpuFeatures detect()
     // at the menu push, so gate it on osAvx512 here).
     f.sha256 = (ebx >> 29) & 1;
     f.vaes   = ((ecx >> 9) & 1) && osAvx512;
-    // AMX-FP8 is enumerated in leaf 7 sub-leaf 0 ECX bit 3 (unlike the other new
-    // AMX dtypes, which are in sub-leaf 1); execution is additionally gated by
-    // amx_tile + the XTILEDATA XSTATE grant, so a stray bit can't SIGILL.
-    f.amx_fp8 = (ecx >> 3) & 1;
     // Leaf 7 sub-leaf 1 (bit positions per Intel ISA ref / klauspost-cpuid):
     //   EAX[4]=AVX-VNNI, EAX[5]=AVX512-BF16, EAX[21]=AMX-FP16;
     //   EDX[4]=AVX-VNNI-INT8, EDX[19]=AVX10.
@@ -198,6 +194,15 @@ static CpuFeatures detect()
       f.amx_bf16 = (edx >> 22) & 1;
       f.amx_tile = (edx >> 24) & 1;
       f.amx_int8 = (edx >> 25) & 1;
+      // AMX-FP8 is not in leaf 7 with the other AMX types: leaf 0x1E sub-leaf 1
+      // EAX[4].  The tile and XTILEDATA gates do not stand in for this bit --
+      // a CPU with AMX and no FP8 passes both and faults on the instruction.
+      if (f.amx_tile && maxLeaf >= 0x1e)
+      {
+        uint32_t r1e[4];
+        cpuidex(0x1e, 1, r1e);
+        f.amx_fp8 = (r1e[0] >> 4) & 1;
+      }
     }
   }
 #elif defined(XPUPEAK_ARM)
