@@ -27,6 +27,8 @@
 #endif
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -209,7 +211,65 @@ char *copyRuntimeStatus(Backend b)
     return copyString(out.str());
 }
 
+std::mutex  g_scanLogMutex;
+std::string g_scanLogPath;
+
+// Every backend's scan, in registry order, written to `path` as it goes: the
+// one record of a scan that hangs, since the app shows nothing until the last
+// backend has answered.  Debug entries: a file's, never the terminal's.
+std::vector<BackendInventory> loggedScan(const std::string &path, InventoryHardware &hw)
+{
+    RunDocument doc;
+    doc.meta.generator   = {RESULT_GENERATOR_NAME, XPUPEAK_VERSION_STR};
+    doc.meta.generatedAt = isoTimestampUtc();
+    doc.meta.system      = probeSystem();
+    RunLog log(doc);
+    // The sidecar adds its own `.log`.
+    const std::string ext = ".log";
+    const bool named = path.size() > ext.size() &&
+                       path.compare(path.size() - ext.size(), ext.size(), ext) == 0;
+    log.openSidecar(named ? path.substr(0, path.size() - ext.size()) : path);
+
+    std::string setup;
+    for (const std::string &a : runtimeSetupArgs())
+        setup += " " + a;
+    XPUPEAK_LOG(Debug, "device scan: %s%s",
+                xpupeak::workerLauncher() ? "a process per backend" : "in the app's process",
+                setup.c_str());
+
+    std::vector<BackendInventory> all;
+    for (const auto &be : backendRegistry())
+    {
+        const std::string name = backendInfo(be.id).name;
+        XPUPEAK_LOG(Debug, "device scan: %s started", name.c_str());
+        const double from = log.elapsedS();
+        // --verbose for the workers alone: here it would outlast the scan, in
+        // the runtimes this process keeps loaded.
+        std::vector<BackendInventory> one = enumerateBackends(
+            [&](Backend b) { return b == be.id; }, {"--verbose"});
+        for (BackendInventory &inv : one)
+        {
+            const std::string found =
+                inv.available ? std::to_string(inv.devices.size()) +
+                                    (inv.devices.size() == 1 ? " device" : " devices")
+                              : "unavailable (" + inv.unavailableReason + ")";
+            XPUPEAK_LOG(Debug, "device scan: %s ended after %.2f s, %s", name.c_str(),
+                        log.elapsedS() - from, found.c_str());
+            all.push_back(std::move(inv));
+        }
+    }
+    hw = linkInventory(all);
+    XPUPEAK_LOG(Debug, "device scan: finished in %.2f s", log.elapsedS());
+    return all;
+}
+
 } // namespace
+
+void xpupeak_set_scan_log(const char *path)
+{
+    std::lock_guard<std::mutex> lock(g_scanLogMutex);
+    g_scanLogPath = path ? path : "";
+}
 
 char *xpupeak_copy_backend_catalog_json(void)
 {
@@ -218,10 +278,22 @@ char *xpupeak_copy_backend_catalog_json(void)
     // its own backend, which the catalog lists unavailable with how its
     // scan ended.
     appWorkersOn();
-    std::vector<BackendInventory> inv = enumerateBackends([](Backend) { return true; }, {});
-    // The hardware the devices are views of, linked as a run links them:
+    std::string log;
+    {
+        std::lock_guard<std::mutex> lock(g_scanLogMutex);
+        log = g_scanLogPath;
+    }
+    // And the hardware the devices are views of, linked as a run links them:
     // the processors a run screen can group its devices by.
-    const InventoryHardware hw = linkInventory(inv);
+    std::vector<BackendInventory> inv;
+    InventoryHardware hw;
+    if (log.empty())
+    {
+        inv = enumerateBackends([](Backend) { return true; }, {});
+        hw  = linkInventory(inv);
+    }
+    else
+        inv = loggedScan(log, hw);
     return copyString(inventoryToJson(inv, &hw));
 }
 

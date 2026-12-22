@@ -31,6 +31,9 @@ import 'process_exit.dart';
 ///                       run came from ([RunOrigin]), which the index row
 ///                       has no field for
 ///
+/// and beside them `<base>/scans/`, the last device scans' logs, which the
+/// native side writes too ([scanLogPath]).
+///
 /// Orphan documents (present on disk but missing from the index, e.g. after
 /// an app kill mid-finalize) are re-adopted on load.
 ///
@@ -119,6 +122,30 @@ class RunHistoryStore {
     // platform's per-app support dir, which never needs consent either.
     return getApplicationSupportDirectory();
   }
+
+  /// Where the device scan starting now ([id], a run id's form of the time)
+  /// writes what it does: `<base>/scans/<id>.log`, the newest [_keptScanLogs]
+  /// kept.  One file per scan, so that reopening an app whose scan hung does
+  /// not write over the log of the hang.  Null where none can be kept; the
+  /// scan goes on without.
+  Future<String?> scanLogPath(String id) async {
+    try {
+      final dir = Directory(p.join(
+          (_override ?? await baseDirectory()).path, 'scans'));
+      await dir.create(recursive: true);
+      final logs = [
+        await for (final f in dir.list())
+          if (f is File && _scanLogName.hasMatch(p.basename(f.path))) f
+      ]..sort((a, b) => b.path.compareTo(a.path));
+      await _deleteQuietly(logs.skip(_keptScanLogs - 1).toList());
+      return p.join(dir.path, '$id.log');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const _keptScanLogs = 10;
+  static final _scanLogName = RegExp(r'^\d{8}_\d{6}\.log$');
 
   File _indexFile(Directory dir) => File(p.join(dir.path, 'index.json'));
 

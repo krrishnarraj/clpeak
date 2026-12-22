@@ -47,6 +47,14 @@ XPUPEAK_FFI_EXPORT const char *xpupeak_version(void);
 // one in any case.
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_backend_catalog_json(void);
 
+// Where the catalogs after this call write what they do, as they do it: a
+// file in the run sidecar's form (include/common/run_log.h), each line on
+// disk before the scan goes on.  Each backend's scan is on it before it
+// starts, so one that never returns is the last one named; with workers, so
+// is what its libraries said, as under --verbose.  NULL or "" for none.  Call
+// it just before xpupeak_copy_backend_catalog_json().
+XPUPEAK_FFI_EXPORT void xpupeak_set_scan_log(const char *path);
+
 // 1 when this library runs each backend's scan and run in a worker process
 // -- desktop, with the worker host `xpupeak-engine` found beside the library
 // (its directory or its parent; an Apple framework's directory, or the

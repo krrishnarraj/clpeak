@@ -336,7 +336,8 @@ class BenchmarkService extends ChangeNotifier {
     _loadingCatalog = true;
     notifyListeners();
     try {
-      final json = await Isolate.run(_fetchCatalog);
+      final log = await _history.scanLogPath(_makeRunId(DateTime.now()));
+      final json = await _scanDevices(log);
       _catalog = BackendCatalog.fromJson(json);
       _catalogError = null;
 
@@ -377,8 +378,8 @@ class BenchmarkService extends ChangeNotifier {
 
   // Static so the Isolate.run closure captures only sendable values; the
   // worker reopens the library there (the same pattern as runs).
-  static Map<String, dynamic> _fetchCatalog() =>
-      XpuPeakBindings.open().backendCatalog();
+  static Future<Map<String, dynamic>> _scanDevices(String? log) =>
+      Isolate.run(() => XpuPeakBindings.scanDevices(log));
 
   /// Launch a run.  [verbose] passes `--verbose`, so the document written
   /// for history carries the debug-level diagnostics as well (see

@@ -49,6 +49,8 @@ typedef _LitertStatusNative = Pointer<Utf8> Function();
 typedef _SetWebgpuLibNative = Void Function(Pointer<Utf8> path);
 typedef _SetWebgpuLib = void Function(Pointer<Utf8> path);
 typedef _WebgpuStatusNative = Pointer<Utf8> Function();
+typedef _SetScanLogNative = Void Function(Pointer<Utf8> path);
+typedef _SetScanLog = void Function(Pointer<Utf8> path);
 typedef _RunsInWorkersNative = Int32 Function();
 typedef _RunsInWorkers = int Function();
 
@@ -60,6 +62,8 @@ class XpuPeakBindings {
             'xpupeak_version'),
         _catalog = lib.lookupFunction<_CatalogNative, _CatalogNative>(
             'xpupeak_copy_backend_catalog_json'),
+        _setScanLog = lib.lookupFunction<_SetScanLogNative, _SetScanLog>(
+            'xpupeak_set_scan_log'),
         _freeString = lib.lookupFunction<_FreeStringNative, _FreeString>(
             'xpupeak_free_string'),
         launch =
@@ -105,6 +109,7 @@ class XpuPeakBindings {
 
   final _VersionNative _version;
   final _CatalogNative _catalog;
+  final _SetScanLog _setScanLog;
   final _FreeString _freeString;
   final XpuPeakLaunch launch;
   final XpuPeakRequestCancel requestCancel;
@@ -165,6 +170,20 @@ class XpuPeakBindings {
     } finally {
       _freeString(ptr);
     }
+  }
+
+  /// The device catalog of a library opened here, on whichever isolate this
+  /// is, with what the scan does written to [logPath] as it goes
+  /// (xpupeak_set_scan_log); null for no log.
+  static Map<String, dynamic> scanDevices(String? logPath) {
+    final bindings = XpuPeakBindings.open();
+    final ptr = (logPath ?? '').toNativeUtf8();
+    try {
+      bindings._setScanLog(ptr);
+    } finally {
+      malloc.free(ptr);
+    }
+    return bindings.backendCatalog();
   }
 
   /// Device catalog as the inventoryToJson() document.
