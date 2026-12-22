@@ -132,6 +132,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   (`lib/src/services/benchmark_service.dart`)
 - A phone run's power state in `conditions`? → `HostFacts` (`lib/src/services/host_facts.dart`)
 - The device catalog and its processors? → `BackendCatalog` (`lib/src/model/catalog.dart`)
+- A device scan that hung or was slow? → its log in `~/.xpupeak/scans/`, one per scan
+  (`RunHistoryStore.scanLogPath`), written by `xpupeak_set_scan_log()`: the last backend
+  "started" with no "ended" is the one
 - Showing a processor or a device? → `processorLabel`, `processorLine`, `deviceLines`, `deviceTitles`, `deviceRows`
   (`lib/src/model/device_text.dart`); cards: `groupDevices` (`ui/dashboard/processor_groups.dart`)
 - A backend's or a headline's name on screen? → `backendTitle` (`device_text.dart`),
