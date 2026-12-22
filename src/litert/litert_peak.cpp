@@ -9,6 +9,7 @@
 #include <common/console_mute.h>
 #include <common/dynlib.h>
 #include <common/hardware_link.h>
+#include <common/host_gpus.h>
 #include <common/hardware_names.h>
 #include <common/json_writer.h>
 #include <common/options.h>
@@ -380,6 +381,61 @@ bool litertSelectedAdapter(const std::string &log, litert_device_info_t &dev)
   return true;
 }
 
+// Which of a Windows machine's GPUs the accelerator took, where its log
+// leaves more than one: it said nothing, or named a vendor with two GPUs
+// here.  It is given 64 MB of weights and the OS asked, before and after,
+// what this process holds on each GPU (include/common/host_gpus.h): the one
+// that grew by them is the one it runs on, whatever API it reached it by.
+// Nothing is concluded where the answer is not one GPU.
+void litertAdapterByMemory(const LitertRuntime &rt, litert_device_info_t &dev)
+{
+  const std::vector<xpupeak::HostGpuUse> before = xpupeak::probeHostGpuUse();
+  HardwareFacts said;
+  said.vendorName = dev.adapterVendor;
+  xpupeak::Vendor vendor, v;
+  const bool vendorSaid = xpupeak::vendorOf(said, vendor);
+  auto possible = [&](const xpupeak::HostGpu &g) {
+    return !vendorSaid || (xpupeak::vendorOf(g.facts, v) && v == vendor);
+  };
+  size_t could = 0;
+  for (const xpupeak::HostGpuUse &u : before)
+    could += possible(u.gpu) ? 1 : 0;
+  if (could < 2)
+    return;   // the linker joins it to the one there is
+
+  const int64_t kDim = 4096, kRows = 64;
+  const LitertPlan plan = litertPlanFor(LitertFormat::Fp32, dev.accel);
+  xpupeak::MlBuild build({"litert-probe", "fp32", "adapter"}, xpupeak::MlBuildPlan::first(0.0));
+  auto bytes = litertPlainMatMulModel(plan, kRows, kDim, kDim, nullptr);
+  std::string err;
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan), err)) != nullptr; });
+  const std::vector<float> x((size_t)(kRows * kDim), 0.5f);
+  if (!s || !s->onDevice() || !s->writeInput(0, x.data(), x.size() * sizeof(float), err) || !s->run(err))
+  {
+    XPUPEAK_VLOG("litert: which of %zu GPUs the accelerator took is not known: the graph to tell by did not run%s%s\n",
+                 could, err.empty() ? "" : ": ", err.c_str());
+    return;
+  }
+  const std::vector<xpupeak::HostGpuUse> after = xpupeak::probeHostGpuUse();
+  const uint64_t weights = (uint64_t)(kDim * kDim) * sizeof(float);
+  const int took = xpupeak::gpuThatTook(before, after, weights);
+  for (size_t i = 0; i < after.size() && after.size() == before.size(); i++)
+    XPUPEAK_VLOG("litert: given %.0f MB of weights, this process went from %.1f to %.1f MB on the %s\n",
+                 (double)weights / 1048576.0, (double)before[i].bytes / 1048576.0,
+                 (double)after[i].bytes / 1048576.0, after[i].gpu.name.c_str());
+  if (took < 0 || !possible(after[(size_t)took].gpu))
+  {
+    XPUPEAK_VLOG("litert: which of %zu GPUs the accelerator took is not known: no one GPU took the weights\n", could);
+    return;
+  }
+  const xpupeak::HostGpu &gpu = after[(size_t)took].gpu;
+  dev.adapterLuid = gpu.identity.luid;
+  if (!vendorSaid && !gpu.name.empty())
+    dev.displayName = gpu.name;
+}
+
 // The usable-device list, probed once per runtime and NPU directory.  The
 // runtime is identified by its library handle, not by the address of the
 // record litertRuntime() returns: that record is the loader's one static,
@@ -444,6 +500,9 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
                    : dev.adapterIntegrated == 1 ? "integrated"
                                                 : "unclassified",
                    dev.adapterVendor.empty() ? "no GPU vendor" : dev.adapterVendor.c_str());
+    // Not while the first session lives: its memory is part of `before`.
+    s.reset();
+    litertAdapterByMemory(rt, dev);
   }
   return true;
 }
@@ -695,6 +754,7 @@ static DeviceDescription litertDescribe(const LitertRuntime &rt, const litert_de
     // The adapter its WebGPU environment says it selected: its vendor is
     // what links it to the one GPU of that vendor the other backends see.
     d.facts.vendorName = dev.adapterVendor;
+    d.identity.luid    = dev.adapterLuid;
     d.facts.integrated = dev.adapterIntegrated;
     d.software.accelerator = "gpu";
     d.software.nativeApi   = litertNativeApi(dev.vendor);

@@ -418,17 +418,24 @@ HANDLE workerJob()
     return job;
 }
 
-// A std handle the worker may inherit: this process's own may not be
-// inheritable, and a handle list takes only inheritable ones.
-HANDLE inheritableStdHandle(DWORD which)
+// An output handle the worker may inherit: this process's own may not be
+// inheritable, and a handle list takes only inheritable ones.  The app opened
+// from the Start menu has none, and its workers get the null device: the C
+// runtime opens no fd 1 and 2 over an absent handle, and with no fd 2 to put
+// its pipe in place of, ScopedConsoleMute captures nothing a vendor library
+// prints -- not why LiteRT refused a graph, which GPU it took, nor that the
+// GPU was lost.
+HANDLE workerOutputHandle(DWORD which)
 {
     HANDLE h = GetStdHandle(which), dup = nullptr;
-    if (h == nullptr || h == INVALID_HANDLE_VALUE)
-        return nullptr;
-    if (!DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0, TRUE,
-                         DUPLICATE_SAME_ACCESS))
-        return nullptr;
-    return dup;
+    if (h != nullptr && h != INVALID_HANDLE_VALUE &&
+        DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0, TRUE,
+                        DUPLICATE_SAME_ACCESS))
+        return dup;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, nullptr, TRUE};
+    h = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                    OPEN_EXISTING, 0, nullptr);
+    return h == INVALID_HANDLE_VALUE ? nullptr : h;
 }
 
 #else
@@ -709,8 +716,8 @@ bool WorkerProcess::start(const WorkerLauncher &launcher, const std::vector<std:
     }
     SetHandleInformation(chanWrite, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     SetHandleInformation(ctlRead, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-    HANDLE out = inheritableStdHandle(STD_OUTPUT_HANDLE);
-    HANDLE err = inheritableStdHandle(STD_ERROR_HANDLE);
+    HANDLE out = workerOutputHandle(STD_OUTPUT_HANDLE);
+    HANDLE err = workerOutputHandle(STD_ERROR_HANDLE);
 
     std::vector<HANDLE> handles = {ctlRead, chanWrite};
     if (out) handles.push_back(out);

@@ -266,7 +266,8 @@ bool        fromString(const std::string &s, PackageKind &out);
 // What linked a device to its processor (docs/format-v4.md, Linking): an
 // equal identifier (the strong four), executing on the host CPU, being the
 // SoC's NPU or GPU, being the only candidate of its kind and vendor -- or
-// nothing, which leaves the device a processor of its own.
+// nothing, which leaves the device a processor of its own.  A device on no
+// processor has no word.
 enum class LinkEvidence : unsigned char {
     Uuid, Luid, PciBus, Registry, Host, Soc, Sole, Own, COUNT
 };

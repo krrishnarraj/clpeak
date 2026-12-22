@@ -358,7 +358,9 @@ run order. So `gpu0` is the same GPU on every run there, whichever backends
 and devices it had, wherever the OS lists it. Packages are `pkg0`, the host's,
 then one per processor outside it, in the same order. The host CPU processor
 is always there, and so is each GPU the OS lists, whether or not a device ran
-on it; a device that nothing links to another gets a processor of its own.
+on it. A device that nothing links to another gets a processor of its own,
+unless it is a GPU that could be one of those already there: then which one is
+not known, and it names none (*Linking*).
 
 `packages[]`, all C:
 
@@ -472,8 +474,8 @@ hardware is (*Hardware*); the device says how the backend reaches it: its
 | `backend`, `platform`, `name`, `device_index` | C | its identity within the run (below) |
 | `platform_index` | C | the platform's index, for a backend with platforms (OpenCL) |
 | `type` | C | what the device is: `gpu`, `cpu`, `npu`, `accelerator` or `unknown`. An ML runtime's NPU is `npu`; `accelerator` is for every other device that is neither, Android's NNAPI among them |
-| `processor` | C | the `id` of the processor it is a view of |
-| `link` | C | what linked it there (*Linking*) |
+| `processor` | C | the `id` of the processor it is a view of. Absent where the run has more than one it could be and nothing says which (*Linking*) |
+| `link` | C | what linked it there (*Linking*); absent with `processor` |
 | `software` | C | the software path its backend reaches it by (below) |
 | `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`), or for an NPU whose API gives none, whose runtime reaches only one vendor's, that vendor's name (`Qualcomm`). Absent where the API answers the device's name for it (wgpu-native on a Mali). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
@@ -506,7 +508,8 @@ names). An NPU its API does not name has its vendor's unit name, one whichever
 runtime reached it: `Apple Neural Engine`, `Qualcomm Hexagon NPU`,
 `MediaTek APU`, `Google Tensor TPU`, `Samsung Exynos NPU`, `Intel NPU`,
 `AMD XDNA NPU`. Any other device its API does not name has the plain word for
-its kind: `GPU`, `CPU`, `NPU`, `Accelerator`. Those four words are
+its kind: `GPU`, `CPU`, `NPU`, `Accelerator` -- but a GPU that only the OS
+could identify has the OS's name for it (*Linking*, LiteRT on Windows). Those four words are
 **placeholders**, which name no hardware, and so are `NPU Compute Accelerator
 Device`, AMD's Windows driver's name for every XDNA NPU, and `Apple CPU`,
 `Linux CPU`, `Windows CPU` and `Unknown CPU`, the host CPU's where nothing
@@ -573,12 +576,22 @@ no backend has, with its identifiers and facts; it is never a device.
   many GPUs there are.
   LiteRT's WebGPU accelerator names no adapter but logs the vendor of the
   one it selected (`facts.vendor_name`), so it joins that vendor's one GPU
-  this way. A GPU whose vendor is unknown and that nothing identifies — the
+  this way. On Windows, where that leaves two GPUs or more, the tool gives the
+  accelerator weights of a known size and asks the OS on which GPU this process
+  then holds them: that GPU's LUID is the device's evidence, and the strong
+  rule links it. A GPU whose vendor is unknown and that nothing identifies — the
   platform's default GPU (LiteRT's Metal accelerator), a runtime that names
   none — joins the one GPU the run and the OS's list show, on the same terms:
-  where the OS lists two, it stays apart though the run reached only one.
+  where the OS lists two, it joins neither though the run reached only one.
   Never one of several.
-- **Nothing else merges.** A device left alone is a processor of its own.
+- **Nothing else merges.** A device left alone is a processor of its own,
+  except a GPU's that is not known to be another GPU: one with no LUID, PCI
+  bus address or registry ID, and off the SoC, where some GPU that is better
+  identified — by one of those or the OS's list before a vendor alone, and
+  that before nothing — is not shown to be a different device by the terms
+  above. It is a view of one of the machine's GPUs, and which is not known: it
+  has no `processor` and no `link`, and no processor is added for it, since
+  `processors[]` would then hold a GPU the machine does not have.
 
 A processor is in the host package when it is the host CPU, is on the SoC by
 the rules above, or is integrated (`facts.integrated`); otherwise it is a
@@ -608,7 +621,8 @@ token.
 Every decision is a `debug` line on the log under `--verbose` — `hardware:
 vulkan:0 (Apple M1 Pro) -> gpu0 by sole` — and so is every device a rule
 left apart that it might have joined, with the reason (`litert:0 not linked:
-its GPU is not named (Vulkan lists 2 GPUs)`). Each GPU the OS lists has a line
+its GPU is not named (Vulkan lists 2 GPUs)`), and every device on no processor,
+with the GPUs it could be. Each GPU the OS lists has a line
 too, by its ids or its name: `hardware: the OS's 8086:3e92 (integrated) ->
 gpu0, which no device reached`. No line holds an identifier:
 what a library relays has its identifiers replaced by their tokens (*Log*).
@@ -1354,7 +1368,8 @@ it, so better rules reach old files for free (*Compatibility*).
   the backends' views of it, and its readings are all of theirs, each keeping
   the backend, device and test it came from.
 - **A device with no `processor`**, or one naming a processor the file does
-  not list, is a processor of its own. **A processor no device names** was
+  not list, is read on its own, as if it were a processor: its readings are of
+  a GPU not known to be any of those listed, and are no other's. **A processor no device names** was
   not measured but is part of the machine: the host CPU, when no device ran on
   it, and a GPU only the OS lists (*Hardware*). Such a GPU has no readings, so
   a list of what a run measured, a compare and a ranking leave it out.
@@ -1621,7 +1636,7 @@ the measure keys both have.
   first of the second run's of its kind and key still free, where it has a
   key; then the rest of each kind pair in order, first with first. What is
   left is unpaired, and listed. The host CPU takes part though no device ran
-  on it, and so does a device that is a processor of its own; a GPU no device
+  on it, and so does a device with no processor; a GPU no device
   reached does not. A person may re-pair them,
   whatever their kinds.
 - **The keys both have.** For each, each side's best (*The best of a key*),

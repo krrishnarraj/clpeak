@@ -45,22 +45,52 @@ namespace {
 
 // For the OSes that list adapters in an order of the moment (Windows puts the
 // one driving the main display first).
+bool idsBefore(const HostGpu &a, const HostGpu &b)
+{
+    return std::tie(a.facts.vendorId, a.facts.deviceId) <
+           std::tie(b.facts.vendorId, b.facts.deviceId);
+}
 [[maybe_unused]] void sortByIds(std::vector<HostGpu> &gpus)
 {
-    std::stable_sort(gpus.begin(), gpus.end(), [](const HostGpu &a, const HostGpu &b) {
-        return std::tie(a.facts.vendorId, a.facts.deviceId) <
-               std::tie(b.facts.vendorId, b.facts.deviceId);
-    });
+    std::stable_sort(gpus.begin(), gpus.end(), idsBefore);
 }
 
 #if defined(_WIN32) && defined(XPUPEAK_HAS_DXCORE)
 
+// What this process holds on an adapter: on each of its nodes (more than one
+// only where cards are linked), in its own memory and the system's.  False
+// where the adapter does not answer.
+bool bytesHeld(IDXCoreAdapter *a, std::uint64_t &bytes)
+{
+    bytes = 0;
+    if (!a->IsQueryStateSupported(DXCoreAdapterState::AdapterMemoryBudget)) return false;
+    std::uint32_t nodes = 1;
+    if (a->IsPropertySupported(DXCoreAdapterProperty::PhysicalAdapterCount) &&
+        FAILED(a->GetProperty(DXCoreAdapterProperty::PhysicalAdapterCount, sizeof(nodes), &nodes)))
+        return false;
+    for (std::uint32_t node = 0; node < nodes; node++)
+        for (DXCoreSegmentGroup segment : {DXCoreSegmentGroup::Local, DXCoreSegmentGroup::NonLocal})
+        {
+            DXCoreAdapterMemoryBudgetNodeSegmentGroup where = {};
+            where.nodeIndex    = node;
+            where.segmentGroup = segment;
+            DXCoreAdapterMemoryBudget held = {};
+            if (FAILED(a->QueryState(DXCoreAdapterState::AdapterMemoryBudget, sizeof(where), &where,
+                                     sizeof(held), &held)))
+                return false;
+            bytes += held.currentUsage;
+        }
+    return true;
+}
+
 // DXCore's adapters that render through Direct3D 11, which leaves an NPU's
 // compute-only one out.  DXCore rather than DXGI: it says whether an adapter
-// is hardware and whether it is integrated.
-std::vector<HostGpu> listGpus(const SystemInfo &system)
+// is hardware and whether it is integrated.  With `use`, also what this
+// process holds on each, and nothing at all where one does not say.
+std::vector<HostGpuUse> listAdapters(bool isVirtual, bool use)
 {
-    std::vector<HostGpu> out;
+    std::vector<HostGpuUse> out;
+    bool answered = true;
     HMODULE lib = LoadLibraryExW(L"dxcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!lib) return out;   // before Windows 10 2004
     // Never freed, as no library here is (include/common/dynlib.h).
@@ -97,7 +127,8 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
                 get(DXCoreAdapterProperty::HardwareID, sizeof(id), &id) &&
                 makesGpus(id.vendorID, vendor))
             {
-                HostGpu g;
+                HostGpuUse u;
+                HostGpu   &g = u.gpu;
                 g.facts.vendorId = pciIdText(id.vendorID);
                 g.facts.deviceId = pciIdText(id.deviceID);
                 if (get(DXCoreAdapterProperty::InstanceLuid, sizeof(luid), &luid))
@@ -105,8 +136,8 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
                                                static_cast<std::int32_t>(luid.HighPart));
                 if (vendor == Vendor::Qualcomm)
                     g.facts.integrated = 1;   // it makes no cards
-                else if (!system.isVirtual && get(DXCoreAdapterProperty::IsIntegrated,
-                                                  sizeof(integrated), &integrated))
+                else if (!isVirtual && get(DXCoreAdapterProperty::IsIntegrated, sizeof(integrated),
+                                           &integrated))
                     g.facts.integrated = integrated ? 1 : 0;
                 // UTF-8, with its NUL in the size.
                 size_t size = 0;
@@ -118,14 +149,25 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
                     if (get(DXCoreAdapterProperty::DriverDescription, size, &text[0]))
                         g.name = text.substr(0, text.find('\0'));
                 }
-                out.push_back(std::move(g));
+                if (use && !bytesHeld(a, u.bytes)) answered = false;
+                out.push_back(std::move(u));
             }
             a->Release();
         }
     }
     if (list) list->Release();
     factory->Release();
-    sortByIds(out);
+    if (!answered) out.clear();
+    std::stable_sort(out.begin(), out.end(), [](const HostGpuUse &a, const HostGpuUse &b) {
+        return idsBefore(a.gpu, b.gpu);
+    });
+    return out;
+}
+
+std::vector<HostGpu> listGpus(const SystemInfo &system)
+{
+    std::vector<HostGpu> out;
+    for (HostGpuUse &u : listAdapters(system.isVirtual, false)) out.push_back(std::move(u.gpu));
     return out;
 }
 
@@ -352,6 +394,41 @@ std::vector<HostGpu> probeHostGpus(const SystemInfo &system)
     {
         return {};   // evidence only: a run goes on without it
     }
+}
+
+std::vector<HostGpuUse> probeHostGpuUse()
+{
+#if defined(_WIN32) && defined(XPUPEAK_HAS_DXCORE)
+    try
+    {
+        // Virtual or not decides only whether `integrated` is believed, which
+        // nothing here reads.
+        return listAdapters(true, true);
+    }
+    catch (...)
+    {
+    }
+#endif
+    return {};
+}
+
+int gpuThatTook(const std::vector<HostGpuUse> &before, const std::vector<HostGpuUse> &after,
+                std::uint64_t weightBytes)
+{
+    if (before.size() != after.size() || !weightBytes) return -1;
+    std::vector<std::uint64_t> grew(after.size(), 0);
+    int took = -1;
+    for (size_t i = 0; i < after.size(); i++)
+    {
+        const std::string &luid = after[i].gpu.identity.luid;
+        if (luid.empty() || luid != before[i].gpu.identity.luid) return -1;
+        if (after[i].bytes > before[i].bytes) grew[i] = after[i].bytes - before[i].bytes;
+        if (took < 0 || grew[i] > grew[static_cast<size_t>(took)]) took = static_cast<int>(i);
+    }
+    if (took < 0 || grew[static_cast<size_t>(took)] < weightBytes / 2) return -1;
+    for (size_t i = 0; i < grew.size(); i++)
+        if (static_cast<int>(i) != took && grew[i] >= grew[static_cast<size_t>(took)] / 4) return -1;
+    return took;
 }
 
 } // namespace xpupeak

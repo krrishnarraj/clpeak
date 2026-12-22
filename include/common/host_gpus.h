@@ -1,6 +1,7 @@
 #ifndef XPUPEAK_HOST_GPUS_H
 #define XPUPEAK_HOST_GPUS_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,29 @@ struct HostGpu {
 // address on Linux, by PCI ids elsewhere.  Empty on Android and iOS, in a
 // macOS VM, and wherever the OS does not answer.  Never throws.
 std::vector<HostGpu> probeHostGpus(const SystemInfo &system);
+
+// ── Which of them this process uses ────────────────────────────────────────
+//
+// For a runtime that runs on a GPU and does not say which: what the OS counts
+// this process as holding on each, read before and after the runtime is given
+// weights of a known size to hold.
+
+struct HostGpuUse {
+    HostGpu       gpu;
+    std::uint64_t bytes = 0;   // this process's, in the GPU's own memory and the system's
+};
+
+// Every GPU probeHostGpus() lists with what this process holds on it.  Windows
+// only (DXCore, 10.0.18936 on): empty elsewhere, and where one of them does
+// not answer, since what is on that one is then not known.  Never throws.
+std::vector<HostGpuUse> probeHostGpuUse();
+
+// The one GPU, an index into `after`, whose use grew by the weights: by at
+// least half of `weightBytes` (a GPU may hold fp32 in half width), and each of
+// the others by under a quarter of what it did.  -1 where none or more than
+// one did, or the two readings are not of the same GPUs.
+int gpuThatTook(const std::vector<HostGpuUse> &before, const std::vector<HostGpuUse> &after,
+                std::uint64_t weightBytes);
 
 } // namespace xpupeak
 

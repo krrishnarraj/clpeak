@@ -73,6 +73,9 @@ struct litert_device_info_t
   // and whether it is integrated (-1 when not said).  Its name is `displayName`.
   std::string adapterVendor;
   int adapterIntegrated = -1;
+  // ... and its Windows LUID, where its log leaves two GPUs it could be and
+  // the memory the accelerator took says which (litertAdapterByMemory).
+  std::string adapterLuid;
 };
 
 class LitertPeak : public Peak
