@@ -131,6 +131,12 @@ public:
   // checked; otherwise the reason a rate row is refused with.
   std::string wrongAnswer(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                           const LitertForm &form = LitertForm());
+  // What a timed graph that failed to run says of its format: `status`,
+  // which its own error gave it (litertFailureStatus), unless that is Error
+  // and the CPU declines the format's check graph too.  Then the format is
+  // Unsupported, and `error` becomes the check's reason.
+  ResultStatus runFailure(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                          const LitertForm &form, ResultStatus status, std::string &error);
   // The inputs and outputs an integer format's graph takes in `form` on this
   // device: its own int8 or int16 ones while its answer is right with them,
   // float ones quantized inside the graph when only those answer right --

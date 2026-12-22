@@ -273,7 +273,9 @@ timed point:
   compiler plugin took when it took less than the graph
   (`partitionWords()`).  Later runs are bare: a timed loop does not pay for a
   mute.  A kernel that declines at prepare time is `Unsupported`
-  (`litertFailureStatus()`).
+  (`litertFailureStatus()`), and where no text came to say so -- on Windows
+  the capture gets none of LiteRT's -- a CPU format whose check graph fails
+  its first inference while fp32's runs is (`answerCheck()`, `runFailure()`).
 - **One stderr-only mute spans each device's benchmarks** (`runAll()`): the
   desktop wheels export no sink logger, and the GPU accelerators log from
   their own threads between and after calls.  On an accelerator it also

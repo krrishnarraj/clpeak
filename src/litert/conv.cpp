@@ -359,7 +359,8 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           // trace.
           XPUPEAK_VLOG("convolution[%s/%s]: %lld%s run failed: %s\n", dev.displayName.c_str(), row.c_str(),
                        (long long)sp, form.c_str(), m.error.c_str());
-          ln.fail(m.error, m.status);
+          const ResultStatus st = runFailure(rt, dev, fmt.f, checked(f), m.status, m.error);
+          ln.fail(m.error, st);
           race.drop(f);
           continue;
         }

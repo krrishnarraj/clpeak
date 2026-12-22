@@ -404,11 +404,41 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
   std::string markErr;
   const bool marked = s->fillOutput(0, kUnwrittenByte, markErr);
   std::vector<uint8_t> out;
-  if (!s->writeInput(0, raw.data(), raw.size(), err) || !s->run(err) || !s->outputBytes(0, out, err))
+  if (!s->writeInput(0, raw.data(), raw.size(), err))
+  {
+    c.status = ResultStatus::Error;
+    c.error = err;
+    return c;
+  }
+  if (!s->run(err))
   {
     // A kernel that declines the type at its first inference ("failed to
-    // prepare") is a capability, as in every rate row.
+    // prepare") is a capability, as in every rate row.  The sentence that
+    // says so is TFLite's, on stderr, and the console capture gets none of
+    // LiteRT's on Windows: all that is left there is "inference failed:
+    // LiteRT status 3".  So where the text does not say, this graph in fp32
+    // does.  The CPU prepares its kernels in the first inference, and the
+    // two graphs differ in the type alone: if fp32's runs, with elements as
+    // wide or wider, what failed is the type.  Only on the CPU: a GPU or an
+    // NPU refuses at compile time, and one that fails a run may be lost.
     c.status = litertFailureStatus(err);
+    c.error = err;
+    if (c.status == ResultStatus::Error && dev.accel == LitertAccel::Cpu && f != LitertFormat::Fp32)
+    {
+      s.reset();
+      const AnswerCheck &fp32 = answerCheck(rt, dev, LitertFormat::Fp32);
+      if (fp32.status == ResultStatus::Ok && fp32.ppm >= 0.0)
+      {
+        c.status = ResultStatus::Unsupported;
+        c.error = std::string("this LiteRT's CPU kernels take no ") + litertFormatLabel(f) +
+                  ": the same graph runs in fp32 and not in " + litertFormatLabel(f) + " (" + err + ")";
+      }
+    }
+    return c;
+  }
+  if (!s->outputBytes(0, out, err))
+  {
+    c.status = ResultStatus::Error;
     c.error = err;
     return c;
   }
@@ -458,6 +488,18 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
   else
     XPUPEAK_VLOG("numeric-error[%s/%s]: %.2f ppm\n", dev.displayName.c_str(), label.c_str(), c.ppm);
   return c;
+}
+
+ResultStatus LitertPeak::runFailure(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                                    const LitertForm &form, ResultStatus status, std::string &error)
+{
+  if (status != ResultStatus::Error || dev.accel != LitertAccel::Cpu)
+    return status;
+  const AnswerCheck &c = answerCheck(rt, dev, f, form);
+  if (c.status != ResultStatus::Unsupported)
+    return status;
+  error = c.error;
+  return ResultStatus::Unsupported;
 }
 
 // ML Drift builds a quantized model's GPU graph on float staging tensors

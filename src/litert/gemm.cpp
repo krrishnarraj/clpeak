@@ -554,7 +554,8 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           // the rungs below, and this failure would leave no trace.
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s run failed: %s\n", dev.displayName.c_str(), label,
                        (long long)D, form.c_str(), m.error.c_str());
-          ln.fail(m.error, m.status);
+          const ResultStatus st = runFailure(rt, dev, v.f, forms[f], m.status, m.error);
+          ln.fail(m.error, st);
           race.drop(f);
           continue;
         }
