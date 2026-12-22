@@ -32,7 +32,9 @@
 // evidence of what it is, and one that none does is a processor nothing
 // measured.
 //
-// Nothing else merges, and a device nothing links is a processor of its own.
+// Nothing else merges.  A device nothing links is a processor of its own,
+// but for a GPU's that could be one of those already there: which is not
+// known, so it is on none, with an empty `processor` and `link`.
 //
 // The identifiers themselves never leave the process: a GPU's UUID is in
 // effect a serial number.  The logger turns them into tokens when the device
@@ -166,8 +168,8 @@ struct LinkHost {
 struct HardwareLink {
     std::vector<PackageInfo>   packages;
     std::vector<ProcessorInfo> processors;
-    std::vector<std::string>   processorOf;   // per input device: ProcessorInfo::id
-    std::vector<std::string>   linkOf;        // per input device: a LinkEvidence word
+    std::vector<std::string>   processorOf;   // per input device: ProcessorInfo::id, or ""
+    std::vector<std::string>   linkOf;        // per input device: a LinkEvidence word, or ""
 
     const ProcessorInfo *processor(const std::string &id) const;
     // The input devices that are views of a processor, in input order.

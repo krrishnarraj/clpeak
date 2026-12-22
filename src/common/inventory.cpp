@@ -366,9 +366,8 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
   }
 
   // The groups: each processor with the devices that reach it, less a GPU
-  // only the OS lists, then each
-  // device that names none the listing has, as a processor of its own
-  // (docs/format-v4.md, By processor) -- the linker leaves none today.
+  // only the OS lists, then on its own each device that is on none: one whose
+  // GPU could be any of several (docs/format-v4.md, Linking).
   struct Group
   {
     ProcessorInfo                processor;
@@ -448,6 +447,8 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
     const std::string facts = xpupeak::processorLine(p, g.package, memory);
     if (!facts.empty())
       os << under << facts << "\n";
+    if (hw && p.id.empty())
+      os << under << "which processor this is is not known\n";
     if (verbose)
       for (const std::string &line : processorDetail(p))
         os << under << line << "\n";

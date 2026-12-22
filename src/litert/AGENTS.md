@@ -67,7 +67,9 @@ platform's default GPU, and the CPU the host.  The WebGPU accelerator logs
 the adapter it selected as its first model compiles, and the probe reads it
 (`litertSelectedAdapter()`, from the session's `creationLog()`): its name is
 the device's, its vendor `facts.vendor_name` -- which links it to
-that vendor's one GPU -- and its type `facts.integrated`.  The NPU has its
+that vendor's one GPU -- and its type `facts.integrated`.  Where that leaves
+several of a Windows machine's GPUs, the memory the accelerator takes says
+which (`litertAdapterByMemory()`), as the device's LUID.  The NPU has its
 vendor's unit name and every other device the kind's plain word
 (include/common/hardware_names.h).  `software.accelerator` is
 `npu`, `gpu` or `cpu`; the GPU's `native_api` is the API of the GPU memory

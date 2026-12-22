@@ -771,6 +771,7 @@ private:
     void ruleSole();
     void ruleSocGpu();
     void ruleWildcard();
+    std::set<size_t> unplaced();
 };
 
 std::map<size_t, Group> Linker::groups()
@@ -1092,6 +1093,35 @@ void Linker::ruleWildcard()
     }
 }
 
+// The GPUs' devices no rule placed that are not known to be on a GPU of their
+// own: nothing universal identifies them, and nothing says they are not one of
+// the GPUs that is better identified -- by a LUID, a bus address, a registry ID
+// or the OS's list before a vendor alone, and that before nothing.  Which one
+// is not known, and a processor of their own would be a GPU the machine does
+// not have.  Their roots.
+std::set<size_t> Linker::unplaced()
+{
+    std::set<size_t> out;
+    const std::map<size_t, Group> gs = groups();
+    auto known = [](const Group &g) {
+        return g.os >= 0 || !g.universal.empty() ? 2 : g.vendorKnown ? 1 : 0;
+    };
+    for (const auto &a : gs)
+    {
+        const Group &g = a.second;
+        if (g.host || g.soc || g.kind != ProcessorKind::Gpu) continue;
+        std::string could, why;
+        for (const auto &b : gs)
+            if (!b.second.host && b.second.kind == ProcessorKind::Gpu && known(b.second) > known(g) &&
+                !distinct(g, b.second, why))
+                could += (could.empty() ? "" : "; ") + tokens(b.second);
+        if (could.empty()) continue;
+        out.insert(a.first);
+        notes.push_back(tokens(g) + " is on no processor: it could be any of " + could);
+    }
+    return out;
+}
+
 int kindRank(ProcessorKind k)
 {
     switch (k)
@@ -1209,11 +1239,12 @@ HardwareLink Linker::run()
     ruleSole();
     ruleSocGpu();
     ruleWildcard();
+    const std::set<size_t> nowhere = unplaced();
     for (Node &n : nodes)
         if (n.link.empty()) n.link = toString(LinkEvidence::Own);
 
     // One processor per set, the host CPU's whether or not a device is in it,
-    // and a GPU's that only the OS lists.
+    // and a GPU's that only the OS lists; none for a set that could be another.
     struct Proc
     {
         Group group;
@@ -1225,6 +1256,7 @@ HardwareLink Linker::run()
     bool haveHost = false;
     for (auto &kv : groups())
     {
+        if (nowhere.count(kv.first)) continue;
         Proc p;
         p.group = kv.second;
         p.first = kv.first + 1;          // the host CPU without devices sorts first
@@ -1351,6 +1383,7 @@ HardwareLink Linker::run()
         const Node &n = nodes[i];
         if (n.os >= 0) continue;   // said above
         const std::string &id = out.processorOf[n.input];
+        if (id.empty()) continue;  // among the notes
         XPUPEAK_VLOG("hardware: %s (%s) -> %s by %s\n", tokenOf(*n.d).c_str(), n.d->name.c_str(),
                      id.c_str(), n.link.c_str());
     }
