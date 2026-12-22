@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -12,6 +13,7 @@
 #define XPUPEAK_CLOSE  _close
 #define XPUPEAK_FILENO _fileno
 #define XPUPEAK_READ   _read
+#define XPUPEAK_WRITE  _write
 #define XPUPEAK_DEVNULL "NUL"
 #else
 #include <unistd.h>
@@ -20,6 +22,7 @@
 #define XPUPEAK_CLOSE  close
 #define XPUPEAK_FILENO fileno
 #define XPUPEAK_READ   read
+#define XPUPEAK_WRITE  write
 #define XPUPEAK_DEVNULL "/dev/null"
 #endif
 
@@ -37,6 +40,14 @@ bool makePipe(int fds[2])
   return pipe(fds) == 0;
 #endif
 }
+
+// What finish() writes behind the last of a scope's output, where its reader
+// stops.  Not the pipe's end of file, which comes only once every copy of the
+// write end is closed: a process the library started has inherited fds 1 and
+// 2, and one that outlives the call (a driver's helper) would hold the scope
+// open for as long as it runs.  No newline in it, so a chunk that ends inside
+// it stays pending until the rest is read.
+constexpr std::string_view kEndMark("\0\x01xpupeak-console-end\x01\0", 23);
 
 } // namespace
 
@@ -66,10 +77,9 @@ ScopedConsoleMute::ScopedConsoleMute(Capture mode, std::vector<std::string> watc
   // phrase appeared still takes it.
   if (verboseEnabled() || keepText || !watch.empty())
   {
-    // Capture.  The reader drains the pipe for as long as anything holds
-    // its write end -- which is fds 1 and 2 until the destructor puts the
-    // saved copies back -- so a library that prints more than the pipe
-    // buffers never blocks on it.
+    // Capture.  The reader drains the pipe until the end mark finish()
+    // sends, so a library that prints more than the pipe buffers never
+    // blocks on it.
     int fds[2];
     if (savedOut >= 0 && savedErr >= 0 && makePipe(fds))
     {
@@ -77,7 +87,7 @@ ScopedConsoleMute::ScopedConsoleMute(Capture mode, std::vector<std::string> watc
       if (!stderrOnly)
         (void)XPUPEAK_DUP2(fds[1], XPUPEAK_FILENO(stdout));
       (void)XPUPEAK_DUP2(fds[1], XPUPEAK_FILENO(stderr));
-      (void)XPUPEAK_CLOSE(fds[1]);
+      endFd = fds[1];
       // Whatever renders a captured line must not write it into the capture.
       setRealStderrFd(realErr);
       try
@@ -92,8 +102,9 @@ ScopedConsoleMute::ScopedConsoleMute(Capture mode, std::vector<std::string> watc
         if (!stderrOnly)
           (void)XPUPEAK_DUP2(savedOut, XPUPEAK_FILENO(stdout));
         (void)XPUPEAK_DUP2(savedErr, XPUPEAK_FILENO(stderr));
+        (void)XPUPEAK_CLOSE(endFd);
         (void)XPUPEAK_CLOSE(readFd);
-        readFd = -1;
+        endFd = readFd = -1;
       }
     }
     return;
@@ -140,8 +151,10 @@ void ScopedConsoleMute::finish()
   if (readFd < 0)
     return;
 
-  // Restoring the fds closed the pipe's last write end; the reader sees EOF
-  // and returns.
+  // The reader returns at the mark; were it not written, at end of file,
+  // this being the last write end of the process's own.
+  (void)!XPUPEAK_WRITE(endFd, kEndMark.data(), static_cast<unsigned>(kEndMark.size()));
+  (void)XPUPEAK_CLOSE(endFd);
   if (reader.joinable())
     reader.join();
   (void)XPUPEAK_CLOSE(readFd);
@@ -188,6 +201,9 @@ void ScopedConsoleMute::drain()
     if (n <= 0)
       break;
     pending.append(buf, static_cast<size_t>(n));
+    const size_t end = pending.find(kEndMark);
+    if (end != std::string::npos)
+      pending.erase(end);
     // Emit whole lines as they complete, each as it happened: recorded (and
     // on the sidecar) before the library's next line, which is the point
     // when the next line is the one that crashes it.
@@ -204,6 +220,8 @@ void ScopedConsoleMute::drain()
       record(line);
     }
     pending.erase(0, start);
+    if (end != std::string::npos)
+      break;
   }
 }
 
