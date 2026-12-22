@@ -343,7 +343,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     if (m.meanUs <= 0.0)
     {
       pt.error = m.error.empty() ? "run failed" : m.error;
-      pt.status = m.status;
+      pt.status = runFailure(rt, dev, v.f, form.gpu, m.status, pt.error);
       return;
     }
     // What the timed runs computed, in the float parts' type the block
