@@ -117,6 +117,16 @@ class BenchmarkService extends ChangeNotifier {
   int exitCode = 0;
   bool cancelled = false;
 
+  /// The finished run lost something: a backend that failed or stopped
+  /// early, or a file that was not saved. A backend whose process died and
+  /// that went on in a new one also leaves a status, but it ran to its end
+  /// (`backends[]` says `ran`): the rows it passed over say why and the
+  /// restart is on the log, so it is no error of the run's.
+  bool get endedInError =>
+      exitCode > 0 &&
+      (savedDocument?.meta?.backends.any((b) => b.status == 'failed') ??
+          true);
+
   /// Why the last run did not start -- a continuation the native side
   /// would not resume, say -- or null.
   String? runFailure;

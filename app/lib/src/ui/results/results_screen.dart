@@ -112,7 +112,7 @@ class LiveResultsScreen extends StatelessWidget {
                   text: 'Continued from where the run stopped: the results '
                       'hold every part of it.',
                 )
-              else if (service.exitCode > 0)
+              else if (service.endedInError)
                 _Notice(
                   danger: true,
                   text:
