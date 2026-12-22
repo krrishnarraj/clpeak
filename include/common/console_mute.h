@@ -86,6 +86,7 @@ private:
 
   // Capture only (--verbose).
   int         readFd = -1;
+  int         endFd = -1;   // the pipe's write end, for the end mark finish() sends
   std::thread reader;
   std::string pending;    // an unterminated last line, flushed at scope end
   std::string captured;   // Capture::Always: every line, for text()
