@@ -1,5 +1,6 @@
 #include <common/logger.h>
 #include <common/hardware_link.h>   // evidenceFrom
+#include <common/path_scrub.h>      // scrubPaths
 #include <common/ml_build.h>        // a test's `sessions`, from its device's history
 #include <common/vocabulary.h>   // the family a test's id, title and category come from
 #include <common/run_cancel.h>
@@ -139,8 +140,17 @@ LogEvent logger::makeEvent(LogEvent::Kind kind) const
     return e;
 }
 
+// A reason may quote a library, whose words name a file by its path or a
+// device by its identifiers: neither may reach a result (docs/format-v4.md
+// § Never recorded), a checkpoint, the terminal or the app.
+static std::string cleanReason(const std::string &reason)
+{
+    return xpupeak::scrubIdentifiers(xpupeak::scrubPaths(reason));
+}
+
 MetricResult &logger::record(MetricResult m)
 {
+    m.reason = cleanReason(m.reason);
     TestResult *t = openTest();
     assert(t && "record() outside an open test");
     t->metrics.push_back(std::move(m));
@@ -771,6 +781,7 @@ void logger::TestScope::skipAll(std::initializer_list<std::string> metrics,
     assert(!closed);
     assert(log->contextDepth == 3);
 
+    reason = cleanReason(reason);
     LogEvent e = log->makeEvent(LogEvent::Kind::TestSkippedAll);
     e.status   = status;
     e.reason   = reason;

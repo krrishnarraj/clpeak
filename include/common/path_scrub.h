@@ -24,9 +24,10 @@ namespace xpupeak {
 //   iOS's .../Application/<UUID>, .../AppGroup/<UUID>     .../Application/<install>
 //
 // RunLog applies it to every entry, the document's and the sidecar's alike
-// (include/common/run_log.h), and a result's and a sidecar's
-// `invocation.argv` go through scrubArgv().  A checkpoint keeps argv as it
-// was given: it is not shared, and --resume parses it again.
+// (include/common/run_log.h), logger::record() to every reading's reason, and
+// a result's and a sidecar's `invocation.argv` go through scrubArgv().  A
+// checkpoint keeps argv as it was given: it is not shared, and --resume
+// parses it again.
 std::string scrubPaths(const std::string &text);
 
 // `text` with every absolute path in it cut to its file name: what a
