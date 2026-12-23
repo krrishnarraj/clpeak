@@ -238,46 +238,21 @@ class _RunRow extends StatelessWidget {
   }
 
   Future<void> _delete(BuildContext context) async {
-    final t = CP.of(context);
     final history = context.read<RunHistoryStore>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CDialog(
+    final confirmed = await _confirmDelete(context,
         title: 'Delete run?',
-        actions: [
-          CButton(
-              label: 'Cancel',
-              kind: CButtonKind.quiet,
-              onPressed: () => Navigator.pop(context, false)),
-          CButton(
-              label: 'Delete',
-              danger: true,
-              onPressed: () => Navigator.pop(context, true)),
-        ],
-        child: Text(
-          'This permanently removes the saved results from '
-          '${formatDate(summary.startedAt)}.',
-          style: t.prose,
-        ),
-      ),
-    );
-    if (confirmed == true) {
+        text: 'This permanently removes the saved results from '
+            '${formatDate(summary.startedAt)}.');
+    if (confirmed) {
       await history.delete(summary);
       onChanged();
     }
   }
 
-  Future<void> _share(BuildContext context) async {
-    final history = context.read<RunHistoryStore>();
-    final export = context.read<ExportService>();
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final file = await history.documentFile(summary);
-      await export.exportRun(file, suggestedName: summary.fileName);
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Share failed: $e')));
-    }
-  }
+  Future<void> _share(BuildContext context) =>
+      _shareFrom(context, (history, export) async => export.exportRun(
+          await history.documentFile(summary),
+          suggestedName: summary.fileName));
 
   @override
   Widget build(BuildContext context) {
@@ -452,46 +427,21 @@ class _CrashRow extends StatelessWidget {
   final bool picking;
   final bool wide;
 
-  Future<void> _share(BuildContext context) async {
-    final history = context.read<RunHistoryStore>();
-    final export = context.read<ExportService>();
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final file = await history.crashLogFile(log);
-      await export.exportRunLog(file, suggestedName: log.fileName);
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Share failed: $e')));
-    }
-  }
+  Future<void> _share(BuildContext context) =>
+      _shareFrom(context, (history, export) async => export.exportRunLog(
+          await history.crashLogFile(log),
+          suggestedName: log.fileName));
 
   Future<void> _delete(BuildContext context) async {
-    final t = CP.of(context);
     final history = context.read<RunHistoryStore>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CDialog(
+    final confirmed = await _confirmDelete(context,
         title: 'Delete run log?',
-        actions: [
-          CButton(
-              label: 'Cancel',
-              kind: CButtonKind.quiet,
-              onPressed: () => Navigator.pop(context, false)),
-          CButton(
-              label: 'Delete',
-              danger: true,
-              onPressed: () => Navigator.pop(context, true)),
-        ],
-        child: Text(
-          log.checkpoint == null
-              ? 'This permanently removes the only record of the run from '
-                  '${formatDate(log.startedAt)}.'
-              : 'This permanently removes the run from '
-                  '${formatDate(log.startedAt)}: its log and what it saved.',
-          style: t.prose,
-        ),
-      ),
-    );
-    if (confirmed == true) {
+        text: log.checkpoint == null
+            ? 'This permanently removes the only record of the run from '
+                '${formatDate(log.startedAt)}.'
+            : 'This permanently removes the run from '
+                '${formatDate(log.startedAt)}: its log and what it saved.');
+    if (confirmed) {
       await history.deleteCrashLog(log);
       onChanged();
     }
@@ -664,6 +614,44 @@ class _CrashRow extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Asks before a delete, which nothing undoes: true for Delete.
+Future<bool> _confirmDelete(BuildContext context,
+    {required String title, required String text}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => CDialog(
+      title: title,
+      actions: [
+        CButton(
+            label: 'Cancel',
+            kind: CButtonKind.quiet,
+            onPressed: () => Navigator.pop(context, false)),
+        CButton(
+            label: 'Delete',
+            danger: true,
+            onPressed: () => Navigator.pop(context, true)),
+      ],
+      child: Text(text, style: CP.of(context).prose),
+    ),
+  );
+  return confirmed ?? false;
+}
+
+/// Shares a row's file, or says why it could not.
+Future<void> _shareFrom(
+    BuildContext context,
+    Future<void> Function(RunHistoryStore history, ExportService export)
+        share) async {
+  final history = context.read<RunHistoryStore>();
+  final export = context.read<ExportService>();
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await share(history, export);
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Share failed: $e')));
   }
 }
 

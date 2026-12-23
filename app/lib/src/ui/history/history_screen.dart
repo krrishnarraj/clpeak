@@ -170,31 +170,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
           content: Text('A run being continued cannot be deleted.')));
       return;
     }
-    final t = CP.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CDialog(
+    final confirmed = await _confirmDelete(context,
         title: 'Delete ${plural(doomed.length, 'run')}?',
-        actions: [
-          CButton(
-              label: 'Cancel',
-              kind: CButtonKind.quiet,
-              onPressed: () => Navigator.pop(context, false)),
-          CButton(
-              label: 'Delete',
-              danger: true,
-              onPressed: () => Navigator.pop(context, true)),
-        ],
-        child: Text(
-          'This permanently removes the saved results'
-          '${doomed.any((e) => e.log != null) ? ', and the logs of runs that did not finish,' : ''}'
-          ' of the ${plural(doomed.length, 'selected run')}.'
-          '${skipped > 0 ? ' A run being continued is kept.' : ''}',
-          style: t.prose,
-        ),
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+        text: 'This permanently removes the saved results'
+            '${doomed.any((e) => e.log != null) ? ', and the logs of runs that did not finish,' : ''}'
+            ' of the ${plural(doomed.length, 'selected run')}.'
+            '${skipped > 0 ? ' A run being continued is kept.' : ''}');
+    if (!confirmed || !mounted) return;
     for (final e in doomed) {
       final log = e.log;
       if (log != null) {
