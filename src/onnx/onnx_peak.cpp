@@ -13,6 +13,7 @@
 #include <common/hardware_names.h>
 #include <common/json_writer.h>
 #include <common/options.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <cctype>
@@ -412,7 +413,7 @@ static bool metadataBytes(const std::string &v, unsigned char *out, size_t n)
       hex += c;
     else if (c != '-' && c != ':' && c != ' ' && c != '{' && c != '}')
       return false;
-  if (hex.size() > 2 * n && hex.compare(0, 2, "0x") == 0)
+  if (hex.size() > 2 * n && xpupeak::startsWith(hex, "0x"))
     hex.erase(0, 2);
   if (hex.size() != 2 * n)
     return false;
@@ -479,10 +480,8 @@ static std::string onnxHardwareName(const onnx_ep_info_t &ep, const HardwareFact
         if (kv.first != key)
           continue;
         std::string name = kv.second;
-        for (const std::string suffix : {" (iGPU)", " (dGPU)"})
-          if (name.size() > suffix.size() &&
-              name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
-            name.erase(name.size() - suffix.size());
+        for (const char *suffix : {" (iGPU)", " (dGPU)"})
+          name = xpupeak::withoutEnd(name, suffix);
         if (xpupeak::nameWorth(name) != xpupeak::NameWorth::Kind)
           return name;
       }
@@ -520,11 +519,7 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
   sw.provider = ep.providerKey;
   sw.version  = rt.versionString;
   if (!ep.epDevicePtr && ep.providerKey == "OpenVINOExecutionProvider")
-  {
-    sw.accelerator = ep.epDevice;   // its device_type
-    for (char &c : sw.accelerator)
-      c = (char)std::tolower(static_cast<unsigned char>(c));
-  }
+    sw.accelerator = xpupeak::lower(ep.epDevice);   // its device_type
   if (ep.epDevicePtr)
     sw.driver = ep.pluginVersion;
 
@@ -675,170 +670,168 @@ int OnnxPeak::runAll()
 
   auto backendScope = log->beginBackend("ONNX");
 
-  for (int idx = 0; idx < (int)eps.size(); idx++)
-  {
-    if (xpupeak::cancelRequested())
-      break;
-    if (!isDeviceSelected(idx))
-      continue;
-
-    const onnx_ep_info_t &ep = eps[idx];
-
-    benchmark_config_t cfg = benchmark_config_t::forDevice(ep.deviceType);
-    cfg.targetTimeUs = targetTimeUs;
-
-    const DeviceDescription desc = onnxDescribe(*rt, ep, idx);
-    auto deviceScope = backendScope.beginDevice(desc);
-    currentDeviceScope = &deviceScope;
-    // Every session this provider builds, for the rest of its run.
-    xpupeak::MlBuildDevice buildDevice(ep.providerKey);
-
-    // A device lost under a previous provider is not this one's problem.
-    onnxClearDeviceLost();
-
-    // On a CPU provider, the thread that runs every test below takes the
-    // core ONNX Runtime's pool leaves for it, until the provider is done
-    // (onnx_threads.h).  Left to the scheduler it shared a core with a
-    // pinned pool thread in most runs on a 16-core Threadripper, which cost
-    // a matmul row up to half its rate.
-    const OnnxCallerPin callerPin(*rt, ep);
-
-    // Global tiny probe once per EP: learn which dtypes this EP can
-    // actually run at 32^3 before paying 1024^3 (QNN HTP: 0.5s vs 33s).
-    // Subsequent runGemm/runConv etc consult the cache instead of
-    // re-probing per variant.  It runs before any Benchmark is admitted, so
-    // each data type's builds are a risky step of their own: a provider that
-    // ends the process on one costs that type's rows, not the device's.
-    if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::Conv) ||
-        isAllowed(Benchmark::NumericError) || isAllowed(Benchmark::TransformerBlock))
-    {
-      (void)onnxProbeGemmCache(*rt, ep, [this](const char *label) {
-        return riskyStep(std::string("probing ") + label,
-                         "that data type recorded as unsupported");
-      });
-    }
-    // Fresh folding record for this EP even when gemm itself is filtered
-    // out: otherwise a stale entry from an earlier run in the same process
-    // would suppress numeric-error rows that have no paired rate to stay in
-    // step with.  runGemm fills it when it runs.
-    if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::NumericError))
-      onnxClearGemmFolded(ep);
-
-    // What arithmetic the answers show, which the rows below are published
-    // and named by (proof.cpp): here for the probe's reason, so that one
-    // which ends the process costs a row and not a Benchmark.
-    proveArithmetic(*rt, ep);
-
-    // Only a provider with a device of its own can lose one, and the latch is
-    // process-wide: ORT's device-lost callback can still fire for the GPU that
-    // just died while the CPU provider is running, and that is the GPU's news,
-    // not the CPU's.
-    const bool canLoseDevice = (ep.deviceType != DeviceType::Cpu);
-    auto deviceLost = [&] { return canLoseDevice && onnxDeviceLost(); };
-
-    // Run one benchmark, unless the device has already been lost -- see
-    // onnxDeviceLost().  The probe above can lose it before the first test:
-    // on a Pixel 7a the 32^3 gemm probe hangs the GPU and the driver resets
-    // it, so the whole provider is gone before a single row is measured.
-    auto phase = [&](Benchmark b, int (OnnxPeak::*fn)(const OrtRuntime &,
-                                                      const onnx_ep_info_t &,
-                                                      benchmark_config_t &)) {
-      if (xpupeak::cancelRequested() || deviceLost())
-        return;
-      if (auto run = admit(b))
-        (this->*fn)(*rt, ep, cfg);
-    };
-
-    // ---- Compute (FLOPS + OPS) ---------------------------
-    phase(Benchmark::Gemm, &OnnxPeak::runGemm);
-    phase(Benchmark::Conv, &OnnxPeak::runConv);
-    // ---- What the speed rows above cost in accuracy ----------------------
-    phase(Benchmark::NumericError, &OnnxPeak::runNumericError);
-    // ---- AI composite (whole transformer block) --------------------------
-    phase(Benchmark::TransformerBlock, &OnnxPeak::runBlock);
-    // ---- Bandwidth -------------------------------------------------------
-    phase(Benchmark::GlobalBW, &OnnxPeak::runMemoryBandwidth);
-    phase(Benchmark::TransferBW, &OnnxPeak::runTransferBandwidth);
-    // ---- Latency ---------------------------------------------------------
-    phase(Benchmark::KernelLatency, &OnnxPeak::runDispatchLatency);
-
-    // One line that says what happened, in place of the dozens of rows each
-    // remaining test would otherwise have filed against a device that cannot
-    // answer.  An error, not a warning: those tests were never measured.
-    //
-    // What was measured before the loss stands.  The S24 whose WebGPU
-    // provider was reset by a 4096-wide fp32 chain published 262 GFLOPS for
-    // that row, from the 1024 and 2048 rungs timed before it.  The ladders
-    // (gemm, conv, the block) also drop a size timed across the loss, whose
-    // cut-short run can still come back a success.
-    if (deviceLost())
-      XPUPEAK_LOG(Error,
-                  "ONNX %s: the device was lost during the run (the driver reset "
-                  "it, or the provider can no longer open it), so no further tests "
-                  "were attempted on it; the readings taken before the loss "
-                  "stand",
-                  ep.displayName.c_str());
-
-    currentDeviceScope = nullptr;
-
-    // The CoreML execution provider leaves every model it compiled, weights
-    // included, in Core ML's compile cache, which nothing evicts; see
-    // include/common/coreml_cache.h.  A no-op everywhere else.
-    xpupeak::purgeCoreMLCompileCache();
-
-    // What a plugin provider holds on the environment goes with its device.
-    // Registering a plugin library makes ORT create a shared allocator for
-    // each of its devices on the OrtEnv (ORT 1.23+), from the factory's own
-    // implementation -- for a GPU provider a device-memory pool -- and that
-    // allocator outlives every session.  Sessions are what XpuPeak releases;
-    // the pool is what a provider that runs after it sees.  On an RTX 5060
-    // (ORT 1.30, the CUDA provider as a plugin), every TensorRT graph with a
-    // matmul or a convolution failed to build after the plugin's tests, and
-    // the built-in CUDA provider after that lost its largest points, where
-    // the same providers run clean alone -- the signature of a device whose
-    // memory is spoken for.  Creating the shared allocator again replaces
-    // the one registration made (the API's own "create/replace"), so the
-    // old one is destroyed, returning what it held, and the device is left
-    // exactly as registration left it for a later run.  A memory type the
-    // factory does not provide is skipped; a refusal is logged, not fatal.
-    if (ep.epDevicePtr && rt->apiVersion >= 23 && rt->api->CreateSharedAllocator &&
-        rt->api->EpDevice_MemoryInfo)
-    {
-      if (OrtEnv *env = onnxEnv(*rt))
-      {
-        const OrtDeviceMemoryType kinds[] = {OrtDeviceMemoryType_DEFAULT,
-                                             OrtDeviceMemoryType_HOST_ACCESSIBLE};
-        for (OrtDeviceMemoryType kind : kinds)
-        {
-          if (!rt->api->EpDevice_MemoryInfo(ep.epDevicePtr, kind))
-            continue;
-          OrtStatus *st = rt->api->CreateSharedAllocator(env, ep.epDevicePtr, kind,
-                                                         OrtDeviceAllocator, nullptr, nullptr);
-          if (st)
-            XPUPEAK_VLOG("onnx[%s]: could not replace the shared %s allocator: %s\n",
-                         ep.displayName.c_str(),
-                         kind == OrtDeviceMemoryType_DEFAULT ? "device" : "host-accessible",
-                         onnxStatusText(*rt, st).c_str());
-          else
-            XPUPEAK_VLOG("onnx[%s]: replaced the shared %s allocator, releasing what it held\n",
-                         ep.displayName.c_str(),
-                         kind == OrtDeviceMemoryType_DEFAULT ? "device" : "host-accessible");
-        }
-      }
-    }
-
-    // The descriptor budget after each provider: a runtime that leaks them
-    // (LiteRT's WebGPU accelerator does) starves everything that follows,
-    // and this is the line that shows it happening.
-    {
-      unsigned long fds = 0, limit = 0;
-      if (xpupeak::openFileDescriptors(fds, limit))
-        XPUPEAK_VLOG("onnx[%s]: %lu open file descriptors%s\n", ep.displayName.c_str(), fds,
-                     limit ? (" (limit " + std::to_string(limit) + ")").c_str() : "");
-    }
-  }
-
+  for (int idx = 0; idx < (int)eps.size() && !xpupeak::cancelRequested(); idx++)
+    if (isDeviceSelected(idx))
+      runProvider(*rt, eps[idx], idx, backendScope);
   return 0;
+}
+
+// What a plugin provider holds on the environment goes with its device.
+// Registering a plugin library makes ORT create a shared allocator for
+// each of its devices on the OrtEnv (ORT 1.23+), from the factory's own
+// implementation -- for a GPU provider a device-memory pool -- and that
+// allocator outlives every session.  Sessions are what XpuPeak releases;
+// the pool is what a provider that runs after it sees.  On an RTX 5060
+// (ORT 1.30, the CUDA provider as a plugin), every TensorRT graph with a
+// matmul or a convolution failed to build after the plugin's tests, and
+// the built-in CUDA provider after that lost its largest points, where
+// the same providers run clean alone -- the signature of a device whose
+// memory is spoken for.  Creating the shared allocator again replaces
+// the one registration made (the API's own "create/replace"), so the
+// old one is destroyed, returning what it held, and the device is left
+// exactly as registration left it for a later run.  A memory type the
+// factory does not provide is skipped; a refusal is logged, not fatal.
+static void replaceSharedAllocators(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+{
+  if (!ep.epDevicePtr || rt.apiVersion < 23 || !rt.api->CreateSharedAllocator ||
+      !rt.api->EpDevice_MemoryInfo)
+    return;
+  OrtEnv *env = onnxEnv(rt);
+  if (!env)
+    return;
+  for (OrtDeviceMemoryType kind : {OrtDeviceMemoryType_DEFAULT, OrtDeviceMemoryType_HOST_ACCESSIBLE})
+  {
+    if (!rt.api->EpDevice_MemoryInfo(ep.epDevicePtr, kind))
+      continue;
+    const char *what = kind == OrtDeviceMemoryType_DEFAULT ? "device" : "host-accessible";
+    if (OrtStatus *st = rt.api->CreateSharedAllocator(env, ep.epDevicePtr, kind,
+                                                      OrtDeviceAllocator, nullptr, nullptr))
+      XPUPEAK_VLOG("onnx[%s]: could not replace the shared %s allocator: %s\n",
+                   ep.displayName.c_str(), what, onnxStatusText(rt, st).c_str());
+    else
+      XPUPEAK_VLOG("onnx[%s]: replaced the shared %s allocator, releasing what it held\n",
+                   ep.displayName.c_str(), what);
+  }
+}
+
+// Everything on one provider: its probes, its tests, and what it is made to
+// give back once they are over.
+void OnnxPeak::runProvider(const OrtRuntime &rt, const onnx_ep_info_t &ep, int idx,
+                           logger::BackendScope &backendScope)
+{
+  benchmark_config_t cfg = benchmark_config_t::forDevice(ep.deviceType);
+  cfg.targetTimeUs = targetTimeUs;
+
+  const DeviceDescription desc = onnxDescribe(rt, ep, idx);
+  auto deviceScope = backendScope.beginDevice(desc);
+  currentDeviceScope = &deviceScope;
+  // Every session this provider builds, for the rest of its run.
+  xpupeak::MlBuildDevice buildDevice(ep.providerKey);
+
+  // A device lost under a previous provider is not this one's problem.
+  onnxClearDeviceLost();
+
+  // On a CPU provider, the thread that runs every test below takes the
+  // core ONNX Runtime's pool leaves for it, until the provider is done
+  // (onnx_threads.h).  Left to the scheduler it shared a core with a
+  // pinned pool thread in most runs on a 16-core Threadripper, which cost
+  // a matmul row up to half its rate.
+  const OnnxCallerPin callerPin(rt, ep);
+
+  // Global tiny probe once per EP: learn which dtypes this EP can
+  // actually run at 32^3 before paying 1024^3 (QNN HTP: 0.5s vs 33s).
+  // Subsequent runGemm/runConv etc consult the cache instead of
+  // re-probing per variant.  It runs before any Benchmark is admitted, so
+  // each data type's builds are a risky step of their own: a provider that
+  // ends the process on one costs that type's rows, not the device's.
+  if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::Conv) ||
+      isAllowed(Benchmark::NumericError) || isAllowed(Benchmark::TransformerBlock))
+  {
+    (void)onnxProbeGemmCache(rt, ep, [this](const char *label) {
+      return riskyStep(std::string("probing ") + label,
+                       "that data type recorded as unsupported");
+    });
+  }
+  // Fresh folding record for this EP even when gemm itself is filtered
+  // out: otherwise a stale entry from an earlier run in the same process
+  // would suppress numeric-error rows that have no paired rate to stay in
+  // step with.  runGemm fills it when it runs.
+  if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::NumericError))
+    onnxClearGemmFolded(ep);
+
+  // What arithmetic the answers show, which the rows below are published
+  // and named by (proof.cpp): here for the probe's reason, so that one
+  // which ends the process costs a row and not a Benchmark.
+  proveArithmetic(rt, ep);
+
+  // Only a provider with a device of its own can lose one, and the latch is
+  // process-wide: ORT's device-lost callback can still fire for the GPU that
+  // just died while the CPU provider is running, and that is the GPU's news,
+  // not the CPU's.
+  const bool canLoseDevice = (ep.deviceType != DeviceType::Cpu);
+  auto deviceLost = [&] { return canLoseDevice && onnxDeviceLost(); };
+
+  // Run one benchmark, unless the device has already been lost -- see
+  // onnxDeviceLost().  The probe above can lose it before the first test:
+  // on a Pixel 7a the 32^3 gemm probe hangs the GPU and the driver resets
+  // it, so the whole provider is gone before a single row is measured.
+  auto phase = [&](Benchmark b, int (OnnxPeak::*fn)(const OrtRuntime &,
+                                                    const onnx_ep_info_t &,
+                                                    benchmark_config_t &)) {
+    if (xpupeak::cancelRequested() || deviceLost())
+      return;
+    if (auto run = admit(b))
+      (this->*fn)(rt, ep, cfg);
+  };
+
+  // ---- Compute (FLOPS + OPS) ---------------------------
+  phase(Benchmark::Gemm, &OnnxPeak::runGemm);
+  phase(Benchmark::Conv, &OnnxPeak::runConv);
+  // ---- What the speed rows above cost in accuracy ----------------------
+  phase(Benchmark::NumericError, &OnnxPeak::runNumericError);
+  // ---- AI composite (whole transformer block) --------------------------
+  phase(Benchmark::TransformerBlock, &OnnxPeak::runBlock);
+  // ---- Bandwidth -------------------------------------------------------
+  phase(Benchmark::GlobalBW, &OnnxPeak::runMemoryBandwidth);
+  phase(Benchmark::TransferBW, &OnnxPeak::runTransferBandwidth);
+  // ---- Latency ---------------------------------------------------------
+  phase(Benchmark::KernelLatency, &OnnxPeak::runDispatchLatency);
+
+  // One line that says what happened, in place of the dozens of rows each
+  // remaining test would otherwise have filed against a device that cannot
+  // answer.  An error, not a warning: those tests were never measured.
+  //
+  // What was measured before the loss stands.  The S24 whose WebGPU
+  // provider was reset by a 4096-wide fp32 chain published 262 GFLOPS for
+  // that row, from the 1024 and 2048 rungs timed before it.  The ladders
+  // (gemm, conv, the block) also drop a size timed across the loss, whose
+  // cut-short run can still come back a success.
+  if (deviceLost())
+    XPUPEAK_LOG(Error,
+                "ONNX %s: the device was lost during the run (the driver reset "
+                "it, or the provider can no longer open it), so no further tests "
+                "were attempted on it; the readings taken before the loss "
+                "stand",
+                ep.displayName.c_str());
+
+  currentDeviceScope = nullptr;
+
+  // The CoreML execution provider leaves every model it compiled, weights
+  // included, in Core ML's compile cache, which nothing evicts; see
+  // include/common/coreml_cache.h.  A no-op everywhere else.
+  xpupeak::purgeCoreMLCompileCache();
+
+  replaceSharedAllocators(rt, ep);
+
+  // The descriptor budget after each provider: a runtime that leaks them
+  // (LiteRT's WebGPU accelerator does) starves everything that follows,
+  // and this is the line that shows it happening.
+  {
+    unsigned long fds = 0, limit = 0;
+    if (xpupeak::openFileDescriptors(fds, limit))
+      XPUPEAK_VLOG("onnx[%s]: %lu open file descriptors%s\n", ep.displayName.c_str(), fds,
+                   limit ? (" (limit " + std::to_string(limit) + ")").c_str() : "");
+  }
 }
 
 BackendInventory OnnxPeak::enumerate()

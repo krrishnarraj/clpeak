@@ -47,6 +47,7 @@
 #include "onnx_session.h"
 
 #include <common/reading_id.h>
+#include <common/text.h>
 
 #include <cctype>
 #include <cmath>
@@ -410,15 +411,6 @@ bool referenceProduct(const OrtRuntime &rt, const std::vector<float> &aRef,
   return true;
 }
 
-// Every kernel a profiled run executed, in order, repeats included.
-std::string joinRan(const std::vector<std::string> &ops)
-{
-  std::string joined;
-  for (const auto &op : ops)
-    joined += (joined.empty() ? "" : ", ") + op;
-  return joined;
-}
-
 // The reason a quantized run that did not fuse gives, for the row.
 std::string unfusedReason(const Variant &v, const std::string &tried)
 {
@@ -428,244 +420,265 @@ std::string unfusedReason(const Variant &v, const std::string &tried)
          std::string(v.label) + " error (ran: " + tried + ")";
 }
 
+// What a run left without an answer says of the check.
+void refuse(OnnxPeak::AnswerCheck &c, const std::string &why)
+{
+  c.status = onnxFailureStatus(why);
+  c.error = why.empty() ? "run failed" : why;
+}
+
+// Whether the provider is sent the check's graph at all; `c` says why not.
+bool maySend(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v, int64_t blockSize,
+             OnnxPeak::AnswerCheck &c)
+{
+  // Global probe fast-path: gemm's 64^3 already knows if this dtype is
+  // emulated/slow on this EP (QNN 33s).  Skip before paying 1024^3.
+  const auto &probe = onnxProbeGemmCache(rt, ep);
+  auto it = probe.find(v.probe);
+  if (it != probe.end() && !it->second.ok)
+  {
+    c.status = onnxFailureStatus(it->second.reason);
+    c.error = it->second.reason;
+    return false;
+  }
+  // The same gate gemm applies.  Without it a datatype newer than the
+  // runtime reports whatever ORT says about IR versions, which names neither
+  // the datatype nor the fix.
+  std::string why = onnxDtypeUnsupportedReason(rt, v.dtype);
+  // And the fence, for the same reason: this graph is the probe's in
+  // another shape, and a provider that crashes on it must not be handed
+  // it whatever the cache says.
+  if (why.empty())
+    why = onnxProviderFenceReason(ep, v.dtype, v.kind == Kind::Qdq, blockSize);
+  if (why.empty())
+    return true;
+  c.status = ResultStatus::Unsupported;
+  c.error = why;
+  return false;
+}
+
+// A product as the provider gave it, and the operands it multiplied, widened
+// to fp32 for the reference.
+struct Product
+{
+  std::vector<float> got, aRef, bRef;
+};
+
+// A 1x1 convolution's activations are [1, K, H, W] and its answer
+// [1, N, H, W]: the same values as the matmul's, channel-major.
+OnnxDims actDimsOf(const Variant &v)
+{
+  return v.conv1x1 ? OnnxDims{1, kDim, 32, 32} : OnnxDims{kDim, kDim};
+}
+
+// Quantization schemes, tried in order until one fuses - aligned with
+// gemm.cpp.  There is no single choice that works everywhere: TensorRT
+// rejects unsigned activations and demands a zero point of zero, while
+// x86 MLAS without VNNI implements only the unsigned form and quietly
+// declines to fuse the signed one.  Trying is the only way to know, and
+// the fusion check is what decides.  Both tests now gate on the same
+// decision so their supported sets stay symmetric.
+struct QuantScheme
+{
+  int actDtype;
+  int wDtype;
+  const char *name;
+};
+const QuantScheme kInt8Schemes[] = {
+    {ONNX_DT_INT8, ONNX_DT_INT8, "signed activations"},
+    {ONNX_DT_UINT8, ONNX_DT_INT8, "unsigned activations"},
+};
+
+// The three runs below give a kind's product, or false with the reason in `c`.
+
+// The quantized type never crosses the graph boundary.  The input is
+// handed over as the fp32 values it dequantizes to and quantized on
+// device; the result is dequantized before it leaves.  That costs
+// nothing in accuracy -- every value passed in is already exactly
+// representable in the target type, so the added QuantizeLinear
+// round-trips it -- and it is the only way an EP that implements a type
+// internally but refuses it at its boundary can be measured at all.
+// TensorRT is exactly that: it imports float8 initializers and answers
+// "input onnx tensor data type: 17 not supported" for a float8 input.
+bool runQdq(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v, OnnxPeak::AnswerCheck &c,
+            Product &p)
+{
+  const float cScale = qdqOutputScale(kDim, v.dtype);
+  const OnnxDims actDims = actDimsOf(v);
+  QuantScheme single[1] = {{v.dtype, v.dtype, "matching activations and weights"}};
+  const QuantScheme *schemes = (v.dtype == ONNX_DT_INT8) ? kInt8Schemes : single;
+  const size_t nSchemes = (v.dtype == ONNX_DT_INT8) ? 2u : 1u;
+  std::string firstErr;
+  std::string tried; // what an unfused attempt actually ran
+  std::string bRaw;
+  std::vector<uint8_t> raw;
+  const QuantScheme *fused = nullptr;
+  for (size_t si = 0; si < nSchemes && !fused; si++)
+  {
+    const QuantScheme &qs = schemes[si];
+    std::string aRaw;
+    fillTensor(aRaw, qs.actDtype, kDim * kDim, 0x9e3779b9u);
+    fillTensor(bRaw, qs.wDtype, kDim * kDim, 0x243f6a88u);
+    std::string model = onnxQdqMatMulModel(
+        kDim, kDim, kDim, bRaw, onnxQuantScaleFor(qs.actDtype),
+        onnxQuantScaleFor(qs.wDtype), cScale, qs.actDtype, qs.wDtype,
+        /*floatIo=*/true, v.conv1x1);
+    // Anything QLinearMatMul cannot carry must not be fused into it.
+    const bool unfusable = !onnxQdqFusionIsLegal(qs.actDtype) ||
+                           !onnxQdqFusionIsLegal(qs.wDtype);
+    // What the device is given is the dequantized form of what was
+    // quantized here, so the reference and the run see one set of
+    // values.
+    p.aRef = widen(aRaw, qs.actDtype, kDim * kDim, onnxQuantScaleFor(qs.actDtype));
+    std::string err;
+    std::vector<std::string> ops;
+    raw = runOnce(rt, ep, model, Io{"A", ONNX_DT_FLOAT, actDims}, p.aRef.data(),
+                  p.aRef.size() * sizeof(float), Io{"C", ONNX_DT_FLOAT, actDims},
+                  err, &ops, unfusable);
+    if (raw.empty())
+    {
+      if (firstErr.empty())
+        firstErr = err;
+      XPUPEAK_VLOG("numeric-error[%s/%s]: %s rejected: %s\n",
+                   ep.providerKey.c_str(), v.label, qs.name, err.c_str());
+      continue;
+    }
+    // Fusion check is the selector, exactly as in gemm.cpp.  Symmetry
+    // requires a fused kernel, so an unfused success is not kept.
+    if (onnxOpsRanQuantizedMatMul(ops))
+    {
+      fused = &qs;
+      break;
+    }
+    const std::string ran = xpupeak::joined(ops);
+    if (tried.empty())
+      tried = ran;
+    XPUPEAK_VLOG("numeric-error[%s/%s]: %s executed %s (no fused quantized matmul)\n",
+                 ep.providerKey.c_str(), v.label, qs.name, ran.c_str());
+  }
+  if (!fused)
+  {
+    // Aligned with gemm.cpp: a quantized row is only published when the
+    // provider fused a quantized matmul. Reporting the dequantized float
+    // error as a quantized error would be symmetric with gemm's suppression
+    // but would attribute the quantization scheme's cost to the hardware.
+    refuse(c, !tried.empty() ? unfusedReason(v, tried) : firstErr);
+    return false;
+  }
+  if (v.dtype == ONNX_DT_INT8)
+    c.note = fused->name;   // for the row's description
+  // The quantized path returns fp32 already dequantized.
+  p.got.resize((size_t)kDim * kDim);
+  std::memcpy(p.got.data(), raw.data(), p.got.size() * sizeof(float));
+  p.bRef = widen(bRaw, v.dtype, kDim * kDim, onnxQuantScaleFor(v.dtype));
+  return true;
+}
+
+// The rate row's own operands and session options (gemm_setup.cpp):
+// weight-only, fp16 activations handed in against the blocked weights;
+// NVFP4, both operands resident as in its single multiply, the whole
+// fp32 product read back -- a check must not quantize anything to get
+// it, since TensorRT dies on a blocked QuantizeLinear.
+bool runBlocked(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v, int64_t blockSize,
+                OnnxPeak::AnswerCheck &c, Product &p)
+{
+  std::string model;
+  std::string aRaw;
+  const float one = 1.0f;
+  const void *inData;
+  size_t inBytes;
+  Io in{"A", ONNX_DT_FLOAT16, {kDim, kDim}}, outIo{"C", ONNX_DT_FLOAT16, {kDim, kDim}};
+  if (v.kind == Kind::WeightOnly)
+  {
+    std::string wPacked, wScales;
+    fillTensor(aRaw, ONNX_DT_FLOAT16, kDim * kDim, 0x9e3779b9u);
+    onnxFillBlockedWeights(wPacked, wScales, kDim, kDim, blockSize, 0x243f6a88u, v.dtype);
+    model = onnxWeightOnlyMatMulModel(kDim, kDim, kDim, v.dtype, blockSize, wPacked, wScales);
+    p.aRef = widen(aRaw, ONNX_DT_FLOAT16, kDim * kDim, 1.0f);
+    p.bRef = dequantizeBlocked(wPacked, wScales, kDim, kDim, blockSize, v.dtype);
+    inData = aRaw.data();
+    inBytes = aRaw.size();
+  }
+  else
+  {
+    std::string aPacked, aScales, bPacked, bScales;
+    onnxFillNvfp4(aPacked, aScales, kDim, kDim, /*blockAxis=*/1, blockSize,
+                  onnxgemm::kNvfp4GlobalScale, 0x9e3779b9u);
+    onnxFillNvfp4(bPacked, bScales, kDim, kDim, /*blockAxis=*/0, blockSize,
+                  onnxgemm::kNvfp4GlobalScale, 0x243f6a88u);
+    model = onnxResidentNvfp4MatMulModel(kDim, kDim, kDim, blockSize, aPacked, aScales,
+                                         bPacked, bScales, onnxgemm::kNvfp4GlobalScale,
+                                         OnnxReduceView::Rows, /*wholeProduct=*/true);
+    p.aRef = dequantizeNvfp4(aPacked, aScales, kDim, kDim, 1, blockSize, onnxgemm::kNvfp4GlobalScale);
+    p.bRef = dequantizeNvfp4(bPacked, bScales, kDim, kDim, 0, blockSize, onnxgemm::kNvfp4GlobalScale);
+    in = Io{"S", ONNX_DT_FLOAT, {}};
+    outIo = Io{"Y", ONNX_DT_FLOAT, {kDim, kDim}};
+    inData = &one;
+    inBytes = sizeof one;
+  }
+  std::string err;
+  std::vector<std::string> ops;
+  const std::vector<uint8_t> raw =
+      runOnce(rt, ep, model, in, inData, inBytes, outIo, err, &ops,
+              /*keepQdqUnfused=*/v.kind == Kind::Nvfp4, /*keepConstantsUnfolded=*/true);
+  if (raw.empty())
+  {
+    refuse(c, err);
+    return false;
+  }
+  // The fusion check the gemm probe applies to these rows.
+  if (!onnxOpsRanQuantizedMatMul(ops))
+  {
+    XPUPEAK_VLOG("numeric-error[%s/%s]: executed %s (no fused quantized matmul)\n",
+                 ep.providerKey.c_str(), v.label, xpupeak::joined(ops).c_str());
+    c.status = ResultStatus::Unsupported;
+    c.error = unfusedReason(v, xpupeak::joined(ops));
+    return false;
+  }
+  p.got = widen(std::string(reinterpret_cast<const char *>(raw.data()), raw.size()),
+                outIo.dtype, kDim * kDim, 1.0f);
+  return true;
+}
+
+bool runPlain(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v, OnnxPeak::AnswerCheck &c,
+              Product &p)
+{
+  const OnnxDims actDims = actDimsOf(v);
+  std::string aRaw, bRaw, err;
+  fillTensor(aRaw, v.dtype, kDim * kDim, 0x9e3779b9u);
+  fillTensor(bRaw, v.dtype, kDim * kDim, 0x243f6a88u);
+  std::string model = onnxMatMulModel(kDim, kDim, kDim, v.dtype, bRaw, v.conv1x1);
+  const std::vector<uint8_t> raw = runOnce(rt, ep, model, Io{"A", v.dtype, actDims}, aRaw.data(), aRaw.size(),
+                                           Io{"C", v.dtype, actDims}, err);
+  if (raw.empty())
+  {
+    refuse(c, err);
+    return false;
+  }
+  // The provider's answer, widened to fp32, and the reference's operands:
+  // the same values the provider saw, widened to fp32.
+  p.got = widen(std::string(reinterpret_cast<const char *>(raw.data()), raw.size()),
+                v.dtype, kDim * kDim, qdqOutputScale(kDim, v.dtype));
+  p.aRef = widen(aRaw, v.dtype, kDim * kDim, onnxQuantScaleFor(v.dtype));
+  p.bRef = widen(bRaw, v.dtype, kDim * kDim, onnxQuantScaleFor(v.dtype));
+  return true;
+}
+
 // Measure one format's answer on this provider into `c`: its figure against
 // the fp32 reference, or the status and reason there is none.
 void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v,
                    OnnxPeak::AnswerCheck &c)
 {
-  // Global probe fast-path: gemm's 64^3 already knows if this dtype is
-  // emulated/slow on this EP (QNN 33s).  Skip before paying 1024^3.
-  {
-    const auto &probe = onnxProbeGemmCache(rt, ep);
-    auto it = probe.find(v.probe);
-    if (it != probe.end() && !it->second.ok)
-    {
-      c.status = onnxFailureStatus(it->second.reason);
-      c.error = it->second.reason;
-      return;
-    }
-  }
-  // The same gate gemm applies.  Without it a datatype newer than the
-  // runtime reports whatever ORT says about IR versions, which names neither
-  // the datatype nor the fix.
-  if (std::string why = onnxDtypeUnsupportedReason(rt, v.dtype); !why.empty())
-  {
-    c.status = ResultStatus::Unsupported;
-    c.error = why;
+  const bool blocked = v.kind == Kind::WeightOnly || v.kind == Kind::Nvfp4;
+  const int64_t blockSize = blocked ? gemmBlockSize(v.label) : 0;
+  if (!maySend(rt, ep, v, blockSize, c))
     return;
-  }
-  // And the fence, for the same reason: this graph is the probe's in
-  // another shape, and a provider that crashes on it must not be handed
-  // it whatever the cache says.
-  const int64_t blockSize = (v.kind == Kind::WeightOnly || v.kind == Kind::Nvfp4)
-                                ? gemmBlockSize(v.label) : 0;
-  if (std::string why = onnxProviderFenceReason(ep, v.dtype, v.kind == Kind::Qdq, blockSize);
-      !why.empty())
-  {
-    c.status = ResultStatus::Unsupported;
-    c.error = why;
+  Product p;
+  if (!(v.kind == Kind::Qdq ? runQdq(rt, ep, v, c, p)
+        : blocked           ? runBlocked(rt, ep, v, blockSize, c, p)
+                            : runPlain(rt, ep, v, c, p)))
     return;
-  }
-
-  const float cScale = qdqOutputScale(kDim, v.dtype);
-  // A 1x1 convolution's activations are [1, K, H, W] and its answer
-  // [1, N, H, W]: the same values as the matmul's, channel-major.
-  const OnnxDims actDims = v.conv1x1 ? OnnxDims{1, kDim, 32, 32} : OnnxDims{kDim, kDim};
-
-  // Quantization schemes, tried in order until one fuses - aligned with
-  // gemm.cpp.  There is no single choice that works everywhere: TensorRT
-  // rejects unsigned activations and demands a zero point of zero, while
-  // x86 MLAS without VNNI implements only the unsigned form and quietly
-  // declines to fuse the signed one.  Trying is the only way to know, and
-  // the fusion check is what decides.  Both tests now gate on the same
-  // decision so their supported sets stay symmetric.
-  struct QuantScheme
-  {
-    int actDtype;
-    int wDtype;
-    const char *name;
-  };
-  static const QuantScheme kInt8Schemes[] = {
-      {ONNX_DT_INT8, ONNX_DT_INT8, "signed activations"},
-      {ONNX_DT_UINT8, ONNX_DT_INT8, "unsigned activations"},
-  };
-
-  std::string err;
-  std::vector<uint8_t> raw;
-  std::vector<float> got, aRef, bRef;
-  const char *what = v.label;
-
-  if (v.kind == Kind::Qdq)
-  {
-    // The quantized type never crosses the graph boundary.  The input is
-    // handed over as the fp32 values it dequantizes to and quantized on
-    // device; the result is dequantized before it leaves.  That costs
-    // nothing in accuracy -- every value passed in is already exactly
-    // representable in the target type, so the added QuantizeLinear
-    // round-trips it -- and it is the only way an EP that implements a type
-    // internally but refuses it at its boundary can be measured at all.
-    // TensorRT is exactly that: it imports float8 initializers and answers
-    // "input onnx tensor data type: 17 not supported" for a float8 input.
-    QuantScheme single[1] = {{v.dtype, v.dtype, "matching activations and weights"}};
-    const QuantScheme *schemes = (v.dtype == ONNX_DT_INT8) ? kInt8Schemes : single;
-    const size_t nSchemes = (v.dtype == ONNX_DT_INT8) ? 2u : 1u;
-    std::string firstErr;
-    std::string tried; // what an unfused attempt actually ran
-    std::string aRaw, bRaw;
-    std::vector<float> aDeq;
-    bool isFused = false;
-    int aDtype = v.dtype;
-    for (size_t si = 0; si < nSchemes; si++)
-    {
-      const QuantScheme &qs = schemes[si];
-      aDtype = qs.actDtype;
-      fillTensor(aRaw, qs.actDtype, kDim * kDim, 0x9e3779b9u);
-      fillTensor(bRaw, qs.wDtype, kDim * kDim, 0x243f6a88u);
-      std::string model = onnxQdqMatMulModel(
-          kDim, kDim, kDim, bRaw, onnxQuantScaleFor(qs.actDtype),
-          onnxQuantScaleFor(qs.wDtype), cScale, qs.actDtype, qs.wDtype,
-          /*floatIo=*/true, v.conv1x1);
-      err.clear();
-      // Anything QLinearMatMul cannot carry must not be fused into it.
-      const bool unfusable = !onnxQdqFusionIsLegal(qs.actDtype) ||
-                             !onnxQdqFusionIsLegal(qs.wDtype);
-      // What the device is given is the dequantized form of what was
-      // quantized here, so the reference below and the run see one set of
-      // values.
-      aDeq = widen(aRaw, qs.actDtype, kDim * kDim, onnxQuantScaleFor(qs.actDtype));
-      std::vector<std::string> ops;
-      raw = runOnce(rt, ep, model, Io{"A", ONNX_DT_FLOAT, actDims}, aDeq.data(),
-                    aDeq.size() * sizeof(float), Io{"C", ONNX_DT_FLOAT, actDims},
-                    err, &ops, unfusable);
-      if (raw.empty())
-      {
-        if (firstErr.empty())
-          firstErr = err;
-        XPUPEAK_VLOG("numeric-error[%s/%s]: %s rejected: %s\n",
-                     ep.providerKey.c_str(), what, qs.name, err.c_str());
-        continue;
-      }
-      // Fusion check is the selector, exactly as in gemm.cpp.
-      if (onnxOpsRanQuantizedMatMul(ops))
-      {
-        isFused = true;
-        break;
-      }
-      const std::string joined = joinRan(ops);
-      if (tried.empty() && !joined.empty())
-        tried = joined;
-      XPUPEAK_VLOG("numeric-error[%s/%s]: %s executed %s (no fused quantized matmul)\n",
-                   ep.providerKey.c_str(), what, qs.name, joined.c_str());
-      // Symmetry requires a fused kernel, so an unfused success is not kept.
-      raw.clear();
-      if (firstErr.empty())
-        firstErr = err;
-    }
-    if (!isFused)
-    {
-      // Aligned with gemm.cpp: a quantized row is only published when the
-      // provider fused a quantized matmul. Reporting the dequantized float
-      // error as a quantized error would be symmetric with gemm's suppression
-      // but would attribute the quantization scheme's cost to the hardware.
-      const std::string why = !tried.empty() ? unfusedReason(v, tried) : firstErr;
-      c.status = onnxFailureStatus(why);
-      c.error = why.empty() ? "run failed" : why;
-      return;
-    }
-    if (v.dtype == ONNX_DT_INT8)
-      // Which scheme fused, for the row description.
-      c.note = (aDtype == ONNX_DT_UINT8) ? "unsigned activations" : "signed activations";
-    // The quantized path returns fp32 already dequantized.
-    got.resize((size_t)kDim * kDim);
-    std::memcpy(got.data(), raw.data(), got.size() * sizeof(float));
-    aRef = aDeq;
-    bRef = widen(bRaw, v.dtype, kDim * kDim, onnxQuantScaleFor(v.dtype));
-  }
-  else if (v.kind == Kind::WeightOnly || v.kind == Kind::Nvfp4)
-  {
-    // The rate row's own operands and session options (gemm_setup.cpp):
-    // weight-only, fp16 activations handed in against the blocked weights;
-    // NVFP4, both operands resident as in its single multiply, the whole
-    // fp32 product read back -- a check must not quantize anything to get
-    // it, since TensorRT dies on a blocked QuantizeLinear.
-    std::string model;
-    std::string aRaw;
-    const float one = 1.0f;
-    const void *inData;
-    size_t inBytes;
-    Io in{"A", ONNX_DT_FLOAT16, {kDim, kDim}}, outIo{"C", ONNX_DT_FLOAT16, {kDim, kDim}};
-    if (v.kind == Kind::WeightOnly)
-    {
-      std::string wPacked, wScales;
-      fillTensor(aRaw, ONNX_DT_FLOAT16, kDim * kDim, 0x9e3779b9u);
-      onnxFillBlockedWeights(wPacked, wScales, kDim, kDim, blockSize, 0x243f6a88u, v.dtype);
-      model = onnxWeightOnlyMatMulModel(kDim, kDim, kDim, v.dtype, blockSize, wPacked, wScales);
-      aRef = widen(aRaw, ONNX_DT_FLOAT16, kDim * kDim, 1.0f);
-      bRef = dequantizeBlocked(wPacked, wScales, kDim, kDim, blockSize, v.dtype);
-      inData = aRaw.data();
-      inBytes = aRaw.size();
-    }
-    else
-    {
-      std::string aPacked, aScales, bPacked, bScales;
-      onnxFillNvfp4(aPacked, aScales, kDim, kDim, /*blockAxis=*/1, blockSize,
-                    onnxgemm::kNvfp4GlobalScale, 0x9e3779b9u);
-      onnxFillNvfp4(bPacked, bScales, kDim, kDim, /*blockAxis=*/0, blockSize,
-                    onnxgemm::kNvfp4GlobalScale, 0x243f6a88u);
-      model = onnxResidentNvfp4MatMulModel(kDim, kDim, kDim, blockSize, aPacked, aScales,
-                                           bPacked, bScales, onnxgemm::kNvfp4GlobalScale,
-                                           OnnxReduceView::Rows, /*wholeProduct=*/true);
-      aRef = dequantizeNvfp4(aPacked, aScales, kDim, kDim, 1, blockSize, onnxgemm::kNvfp4GlobalScale);
-      bRef = dequantizeNvfp4(bPacked, bScales, kDim, kDim, 0, blockSize, onnxgemm::kNvfp4GlobalScale);
-      in = Io{"S", ONNX_DT_FLOAT, {}};
-      outIo = Io{"Y", ONNX_DT_FLOAT, {kDim, kDim}};
-      inData = &one;
-      inBytes = sizeof one;
-    }
-    std::vector<std::string> ops;
-    raw = runOnce(rt, ep, model, in, inData, inBytes, outIo, err, &ops,
-                  /*keepQdqUnfused=*/v.kind == Kind::Nvfp4, /*keepConstantsUnfolded=*/true);
-    if (raw.empty())
-    {
-      c.status = onnxFailureStatus(err);
-      c.error = err.empty() ? "run failed" : err;
-      return;
-    }
-    // The fusion check the gemm probe applies to these rows.
-    if (!onnxOpsRanQuantizedMatMul(ops))
-    {
-      XPUPEAK_VLOG("numeric-error[%s/%s]: executed %s (no fused quantized matmul)\n",
-                   ep.providerKey.c_str(), what, joinRan(ops).c_str());
-      c.status = ResultStatus::Unsupported;
-      c.error = unfusedReason(v, joinRan(ops));
-      return;
-    }
-    got = widen(std::string(reinterpret_cast<const char *>(raw.data()), raw.size()),
-                outIo.dtype, kDim * kDim, 1.0f);
-  }
-  else
-  {
-    std::string aRaw, bRaw;
-    fillTensor(aRaw, v.dtype, kDim * kDim, 0x9e3779b9u);
-    fillTensor(bRaw, v.dtype, kDim * kDim, 0x243f6a88u);
-    std::string model = onnxMatMulModel(kDim, kDim, kDim, v.dtype, bRaw, v.conv1x1);
-    raw = runOnce(rt, ep, model, Io{"A", v.dtype, actDims}, aRaw.data(), aRaw.size(),
-                  Io{"C", v.dtype, actDims}, err);
-    if (raw.empty())
-    {
-      c.status = onnxFailureStatus(err);
-      c.error = err.empty() ? "run failed" : err;
-      return;
-    }
-    // The provider's answer, widened to fp32, and the reference's operands:
-    // the same values the provider saw, widened to fp32.
-    got = widen(std::string(reinterpret_cast<const char *>(raw.data()), raw.size()),
-                v.dtype, kDim * kDim, cScale);
-    aRef = widen(aRaw, v.dtype, kDim * kDim, onnxQuantScaleFor(v.dtype));
-    bRef = widen(bRaw, v.dtype, kDim * kDim, onnxQuantScaleFor(v.dtype));
-  }
-
-  if (got.empty() || aRef.empty() || bRef.empty())
+  if (p.got.empty() || p.aRef.empty() || p.bRef.empty())
   {
     c.status = ResultStatus::Error;
     c.error = "this datatype has no widening to fp32 here, so no reference "
@@ -677,8 +690,8 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
   // activations, so its reference is the product the other way round.
   std::vector<float> ref;
   std::string refErr;
-  const bool refOk = v.conv1x1 ? referenceProduct(rt, bRef, aRef, ref, refErr)
-                               : referenceProduct(rt, aRef, bRef, ref, refErr);
+  const bool refOk = v.conv1x1 ? referenceProduct(rt, p.bRef, p.aRef, ref, refErr)
+                               : referenceProduct(rt, p.aRef, p.bRef, ref, refErr);
   if (!refOk)
   {
     c.status = ResultStatus::Error;
@@ -688,9 +701,9 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
 
   // The figure.  The reference multiplies values in [-1, 1] in fp32, so a
   // NaN or an infinity in it is the provider's.
-  xpupeak::judgeAnswer(c, got.data(), ref.data(), got.size(), kWords);
+  xpupeak::judgeAnswer(c, p.got.data(), ref.data(), p.got.size(), kWords);
   if (c.ppm >= 0.0)
-    XPUPEAK_VLOG("numeric-error[%s/%s]: %.2f ppm%s\n", ep.providerKey.c_str(), what, c.ppm,
+    XPUPEAK_VLOG("numeric-error[%s/%s]: %.2f ppm%s\n", ep.providerKey.c_str(), v.label, c.ppm,
                  c.wrong() ? ", a wrong answer" : "");
 }
 

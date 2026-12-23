@@ -31,7 +31,7 @@ measured, are in comments beside the code.
 | `onnx_threads.{h,cpp}` | `OnnxCallerPin`: where the thread that calls a CPU provider runs |
 | `onnx_model.{h,cpp}` | `OnnxGraph`, which writes ONNX protobuf, and every model recipe |
 | `onnx_probe.{h,cpp}` | The small probes asked as a device opens: which quantization scheme fuses, which live shape builds, which float width streams faster |
-| `gemm_setup.{h,cpp}` | The table of formats (`onnxgemm::Variant`, with their dims) and the session builder that `gemm.cpp`, `conv.cpp`, the probes and the proofs share, with the one operand generator (`fillTensor()`) |
+| `gemm_setup.{h,cpp}` | The table of formats (`onnxgemm::Variant`, with their dims) and the session builder that `gemm.cpp`, `conv.cpp`, the probes and the proofs share, with its probe and its timed batch (`probeRuns()`, `batchRuns()`) and the one operand generator (`fillTensor()`) |
 | `proof.cpp` | What a provider's answer shows of its arithmetic |
 | `gemm.cpp`, `conv.cpp`, `block.cpp`, `numeric_error.cpp`, `memory_bandwidth.cpp`, `transfer.cpp`, `dispatch_latency.cpp` | One test each.  `numeric_error.cpp` also has the answer check |
 | `cmake/configure.cmake` | The option |
@@ -140,7 +140,7 @@ the only form Qualcomm's now has.  `--onnx-ep NAME=PATH` names one, and
   evaluate a graph of constants whatever ONNX Runtime was told.  The forms are
   `OnnxLiveShape` (`onnx_model.h`), and the probe keeps those that build.  A
   rung that took no longer than an empty graph was evaluated, and is refused
-  (`kFoldWorkFloor`).
+  (`FoldCheck`, `ml_gemm.h`).
 - **In a QDQ graph** every scale is a build-time constant, nothing stands
   between a dequantize and its matmul, and the output is quantized and
   dequantized again.

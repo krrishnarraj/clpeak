@@ -119,7 +119,7 @@ one's own.
 ## Fences
 
 A graph that ends the process is withheld in `litertPlanFor()`,
-`LitertSession::create()`, `litertUsableDevices()`, or `block.cpp`'s
+`gpuOptions()` in `litert_session.cpp`, `litertUsableDevices()`, or `block.cpp`'s
 `decodeFence` and `variantFence`, with the fault in the row's reason.
 `NOTES.md` lists each and the ABI it applies to.  Run a new format or
 accelerator under guard malloc (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`)

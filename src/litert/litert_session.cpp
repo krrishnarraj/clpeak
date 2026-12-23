@@ -5,11 +5,11 @@
 #include <common/common.h>
 #include <common/console_mute.h>
 #include <common/ml/ml_build.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -61,9 +61,9 @@ void installSink(const LitertRuntime &rt)
 // LiteRT prefixes each sink line with its severity name and "[file:line]".
 xpupeak::LogLevel levelOf(const std::string &line)
 {
-  if (line.rfind("ERROR", 0) == 0)
+  if (xpupeak::startsWith(line, "ERROR"))
     return xpupeak::LogLevel::Error;
-  if (line.rfind("WARNING", 0) == 0)
+  if (xpupeak::startsWith(line, "WARNING"))
     return xpupeak::LogLevel::Warning;
   return xpupeak::LogLevel::Debug;
 }
@@ -165,7 +165,7 @@ std::vector<Said> warningsAndErrors(const std::string &log)
       nl = log.size();
     std::string l = log.substr(pos, nl - pos);
     pos = nl + 1;
-    if (l.rfind(kCause, 0) == 0)
+    if (xpupeak::startsWith(l, kCause))
     {
       const std::string cause = withoutLocations(l.substr(sizeof(kCause) - 1));
       if (!open || cause.empty())
@@ -286,15 +286,9 @@ std::string lastLines(const std::string &log, LitertAccel accel, int keep = 3)
     said.erase(std::remove(said.begin(), said.end(), l.text), said.end());
     said.push_back(l.text);
   }
-  std::string out;
-  const size_t from = said.size() > (size_t)keep ? said.size() - keep : 0;
-  for (size_t i = from; i < said.size(); i++)
-  {
-    if (!out.empty())
-      out += "; ";
-    out += said[i];
-  }
-  return out;
+  if (said.size() > (size_t)keep)
+    said.erase(said.begin(), said.end() - keep);
+  return xpupeak::joined(said, "; ");
 }
 
 // What a compiler plugin took of the graph, from LiteRT's account of its
@@ -686,6 +680,163 @@ std::string litertEnvironmentLog(LitertAccel accel)
 // LitertSession
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+// Why a step of a session's creation failed, for its row: what it was doing,
+// LiteRT's status, and what the runtime said meanwhile -- `console` what it
+// printed, and the rest its logger's.
+std::string creationError(const LitertRuntime &rt, LitertAccel accel, const std::string &accelName,
+                          const std::string &what, LiteRtStatus st, const std::string &console)
+{
+  const std::string creationLog = console + litertDrainLog(rt);
+  // Under --verbose the mute has already recorded the console line by
+  // line, but only its first ScopedConsoleMute::kMaxLines, and what
+  // explains a failure is usually last.  A failed session's console goes
+  // on whole; one that came up needs no second copy.
+  if (!console.empty() && xpupeak::verboseEnabled())
+    XPUPEAK_VLOG("litert: console during creation:\n%s", console.c_str());
+  std::string why = lastLines(creationLog, accel);
+  if (const std::string took = partitionWords(creationLog, accelName); !took.empty())
+    why = why.empty() ? took : took + "; " + why;
+  return what + ": " + litertStatusText(rt, st) + (why.empty() ? std::string() : " (" + why + ")");
+}
+
+// ── A session's options, as the TOML each accelerator reads ────────────────
+
+std::string cpuOptions(const LitertSessionConfig &cfg)
+{
+  int threads = cfg.cpuThreads;
+  if (threads <= 0)
+    threads = (int)std::thread::hardware_concurrency();
+  if (threads <= 0)
+    threads = 1;
+  return "num_threads = " + std::to_string(threads) + "\n";
+}
+
+std::string gpuOptions(const LitertSessionConfig &cfg, bool webGpu)
+{
+  std::string toml;
+  if (cfg.gpuPrecision != kLiteRtDelegatePrecisionDefault)
+    toml += "precision = " + std::to_string((int)cfg.gpuPrecision) + "\n";
+  if (cfg.gpuInt8Kernels)
+    toml += "allow_src_quantized_fc_conv_ops = true\n";
+  // Never to the WebGPU accelerator: it segfaults compiling any model with
+  // sharing on, a one-node fp32 graph included -- its own copy of TFLite
+  // reads the runtime's tflite::Subgraph with another layout (LiteRT 2.2.0
+  // to 2.4.1; NOTES.md).  Its 8-bit kernels run without it: int8_weight's
+  // answer moves from 1212 ppm to 3926 when they are allowed.
+  if (cfg.gpuShareConstants && !webGpu)
+    toml += "enable_constant_tensors_sharing = true\n";
+  if (cfg.gpuIrModel)
+    toml += "use_ir_model = true\n";
+  return toml;
+}
+
+// Peak clocks, the way the ONNX backend asks QNN for "burst": every
+// vendor's default performance mode is a power policy for an app, and
+// the difference on sustained work is a large multiple.  The payload is
+// the vendor's own TOML (the identifiers and keys of the
+// litert/c/options/*.cc parsers; the values are the enums in the
+// vendored headers), and only the vendor whose dispatch library came up
+// gets one -- an identifier no plugin consumes would be ignored, but
+// there is no reason to send it.  Returns that vendor's identifier, null for
+// one with none.
+const char *npuOptions(const std::string &vendor, std::string &toml)
+{
+  if (vendor == "Qualcomm")
+  {
+    // QNN's own log at warnings, not LiteRT's default of INFO: at INFO the
+    // HTP narrates every tensor and node it is handed (QnnDsp <I>
+    // QnnTensor_createGraphTensor, QnnBackend_validateOpConfig, ...), some
+    // 25 KB per session, which on a Galaxy S24 was two thirds of the run
+    // log's debug text by the time LiteRT's NPU tests were half done.  ONNX
+    // Runtime's QNN provider never lets that level through either.
+    toml = "log_level = " + std::to_string((int)kLiteRtQualcommLogLevelWarn) + "\n" +
+           "htp_performance_mode = " +
+           std::to_string((int)kLiteRtQualcommHtpPerformanceModeBurst) + "\n" +
+           "dsp_performance_mode = " +
+           std::to_string((int)kLiteRtQualcommDspPerformanceModeBurst) + "\n" +
+           // Faster HTP context initialization (QAIRT 2.47 on; LiteRT 2.4
+           // reads the key, older runtimes ignore it).  Qualcomm warns it
+           // slows other graphs inferring meanwhile; a session here is the
+           // only graph on the NPU while it initializes, and a timed loop
+           // never overlaps a creation.
+           "htp_context_init_acceleration = true\n";
+    return "qualcomm";
+  }
+  if (vendor == "Google")
+  {
+    toml = "performance_mode = " +
+           std::to_string((int)kLiteRtGoogleTensorOptionsPerformanceModeBurst) + "\n";
+    return "google_tensor";
+  }
+  if (vendor == "MediaTek")
+  {
+    toml = "performance_mode = " +
+           std::to_string((int)kLiteRtMediatekNeuronAdapterPerformanceModeNeuronPreferTurboBoost) +
+           "\n";
+    return "mediatek";
+  }
+  return nullptr;
+}
+
+// The options of a session on `dev` under `cfg`: the accelerator to compile for,
+// and what that accelerator is asked.  False with what failed and its status.
+bool setOptions(const LitertRuntime &rt, const litert_device_info_t &dev, const LitertSessionConfig &cfg, bool webGpu,
+                LiteRtOptions &options, std::string &what, LiteRtStatus &st)
+{
+  st = rt.api.LiteRtCreateOptions(&options);
+  if (st != kLiteRtStatusOk)
+  {
+    what = "LiteRT could not create options";
+    return false;
+  }
+
+  LiteRtHwAcceleratorSet accel = kLiteRtHwAcceleratorCpu;
+  switch (dev.accel)
+  {
+  case LitertAccel::Cpu: accel = kLiteRtHwAcceleratorCpu; break;
+  case LitertAccel::Gpu: accel = kLiteRtHwAcceleratorGpu; break;
+  case LitertAccel::Npu: accel = kLiteRtHwAcceleratorNpu; break;
+  }
+  st = rt.api.LiteRtSetOptionsHardwareAccelerators(options, accel);
+  if (st != kLiteRtStatusOk)
+  {
+    what = "LiteRT rejected the accelerator selection";
+    return false;
+  }
+
+  bool ok = true;
+  if (dev.accel == LitertAccel::Cpu)
+  {
+    // Under both identifiers the CPU accelerator has read: "xnnpack" up to
+    // LiteRT 2.3, "cpu_options" from 2.4.  A runtime ignores the one it does
+    // not know, and without the one it does XNNPACK runs one thread -- 2.4.1
+    // read a seventh of 2.3.0's rates on an M1 Pro.
+    for (const char *identifier : {"cpu_options", "xnnpack"})
+      ok = ok && addOpaque(rt, options, identifier, cpuOptions(cfg), what);
+  }
+  else if (dev.accel == LitertAccel::Gpu)
+  {
+    const std::string toml = gpuOptions(cfg, webGpu);
+    ok = toml.empty() || addOpaque(rt, options, "gpu_options", toml, what);
+  }
+  else
+  {
+    std::string toml;
+    const char *identifier = npuOptions(dev.vendor, toml);
+    ok = !identifier || addOpaque(rt, options, identifier, toml, what);
+  }
+  if (ok && cfg.profile)
+    ok = addOpaque(rt, options, "runtime_options_string", "enable_profiling = true\n", what);
+  if (!ok)
+    st = kLiteRtStatusErrorInvalidArgument;
+  return ok;
+}
+
+} // namespace
+
 std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
                                                      const litert_device_info_t &dev,
                                                      xpupeak_tflite::TfliteBytes &&model,
@@ -714,247 +865,150 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
     return nullptr;
   s->holdsEnv_ = true;
 
-  std::string console;   // what the runtime printed while creating
-  auto fail = [&](const std::string &what, LiteRtStatus st) -> std::unique_ptr<LitertSession> {
-    const std::string creationLog = console + litertDrainLog(rt);
-    // Under --verbose the mute has already recorded the console line by
-    // line, but only its first ScopedConsoleMute::kMaxLines, and what
-    // explains a failure is usually last.  A failed session's console goes
-    // on whole; one that came up needs no second copy.
-    if (!console.empty() && xpupeak::verboseEnabled())
-      XPUPEAK_VLOG("litert: console during creation:\n%s", console.c_str());
-    error = what + ": " + litertStatusText(rt, st);
-    std::string why = lastLines(creationLog, dev.accel);
-    if (const std::string took = partitionWords(creationLog, s->accelName_); !took.empty())
-      why = why.empty() ? took : took + "; " + why;
-    if (!why.empty())
-      error += " (" + why + ")";
+  std::string console, what;
+  LiteRtStatus st = kLiteRtStatusOk;
+  if (!setOptions(rt, dev, cfg, webGpu, s->options_, what, st) || !s->compile(console, what, st) ||
+      !s->allocateBuffers(what, st))
+  {
+    error = creationError(rt, dev.accel, s->accelName_, what, st, console);
     return nullptr;
-  };
-
-  // ---- options -------------------------------------------------------------
-  LiteRtStatus st = rt.api.LiteRtCreateOptions(&s->options_);
-  if (st != kLiteRtStatusOk)
-    return fail("LiteRT could not create options", st);
-
-  LiteRtHwAcceleratorSet accel = kLiteRtHwAcceleratorCpu;
-  switch (dev.accel)
-  {
-  case LitertAccel::Cpu: accel = kLiteRtHwAcceleratorCpu; break;
-  case LitertAccel::Gpu: accel = kLiteRtHwAcceleratorGpu; break;
-  case LitertAccel::Npu: accel = kLiteRtHwAcceleratorNpu; break;
   }
-  st = rt.api.LiteRtSetOptionsHardwareAccelerators(s->options_, accel);
-  if (st != kLiteRtStatusOk)
-    return fail("LiteRT rejected the accelerator selection", st);
+  return s;
+}
 
-  std::string optErr;
-  if (dev.accel == LitertAccel::Cpu)
-  {
-    int threads = cfg.cpuThreads;
-    if (threads <= 0)
-      threads = (int)std::thread::hardware_concurrency();
-    if (threads <= 0)
-      threads = 1;
-    // Under both identifiers the CPU accelerator has read: "xnnpack" up to
-    // LiteRT 2.3, "cpu_options" from 2.4.  A runtime ignores the one it does
-    // not know, and without the one it does XNNPACK runs one thread -- 2.4.1
-    // read a seventh of 2.3.0's rates on an M1 Pro.
-    const std::string payload = "num_threads = " + std::to_string(threads) + "\n";
-    for (const char *identifier : {"cpu_options", "xnnpack"})
-      if (!addOpaque(rt, s->options_, identifier, payload, optErr))
-        return fail(optErr, kLiteRtStatusErrorInvalidArgument);
-  }
-  if (dev.accel == LitertAccel::Gpu)
-  {
-    std::string toml;
-    if (cfg.gpuPrecision != kLiteRtDelegatePrecisionDefault)
-      toml += "precision = " + std::to_string((int)cfg.gpuPrecision) + "\n";
-    if (cfg.gpuInt8Kernels)
-      toml += "allow_src_quantized_fc_conv_ops = true\n";
-    // Never to the WebGPU accelerator: it segfaults compiling any model with
-    // sharing on, a one-node fp32 graph included -- its own copy of TFLite
-    // reads the runtime's tflite::Subgraph with another layout (LiteRT 2.2.0
-    // to 2.4.1; NOTES.md).  Its 8-bit kernels run without it: int8_weight's
-    // answer moves from 1212 ppm to 3926 when they are allowed.
-    if (cfg.gpuShareConstants && !webGpu)
-      toml += "enable_constant_tensors_sharing = true\n";
-    if (cfg.gpuIrModel)
-      toml += "use_ir_model = true\n";
-    if (!toml.empty() && !addOpaque(rt, s->options_, "gpu_options", toml, optErr))
-      return fail(optErr, kLiteRtStatusErrorInvalidArgument);
-  }
-  if (dev.accel == LitertAccel::Npu)
-  {
-    // Peak clocks, the way the ONNX backend asks QNN for "burst": every
-    // vendor's default performance mode is a power policy for an app, and
-    // the difference on sustained work is a large multiple.  The payload is
-    // the vendor's own TOML (the identifiers and keys of the
-    // litert/c/options/*.cc parsers; the values are the enums in the
-    // vendored headers), and only the vendor whose dispatch library came up
-    // gets one -- an identifier no plugin consumes would be ignored, but
-    // there is no reason to send it.
-    const char *identifier = nullptr;
-    std::string toml;
-    if (dev.vendor == "Qualcomm")
-    {
-      // QNN's own log at warnings, not LiteRT's default of INFO: at INFO the
-      // HTP narrates every tensor and node it is handed (QnnDsp <I>
-      // QnnTensor_createGraphTensor, QnnBackend_validateOpConfig, ...), some
-      // 25 KB per session, which on a Galaxy S24 was two thirds of the run
-      // log's debug text by the time LiteRT's NPU tests were half done.  ONNX
-      // Runtime's QNN provider never lets that level through either.
-      identifier = "qualcomm";
-      toml = "log_level = " + std::to_string((int)kLiteRtQualcommLogLevelWarn) + "\n" +
-             "htp_performance_mode = " +
-             std::to_string((int)kLiteRtQualcommHtpPerformanceModeBurst) + "\n" +
-             "dsp_performance_mode = " +
-             std::to_string((int)kLiteRtQualcommDspPerformanceModeBurst) + "\n" +
-             // Faster HTP context initialization (QAIRT 2.47 on; LiteRT 2.4
-             // reads the key, older runtimes ignore it).  Qualcomm warns it
-             // slows other graphs inferring meanwhile; a session here is the
-             // only graph on the NPU while it initializes, and a timed loop
-             // never overlaps a creation.
-             "htp_context_init_acceleration = true\n";
-    }
-    else if (dev.vendor == "Google")
-    {
-      identifier = "google_tensor";
-      toml = "performance_mode = " +
-             std::to_string((int)kLiteRtGoogleTensorOptionsPerformanceModeBurst) + "\n";
-    }
-    else if (dev.vendor == "MediaTek")
-    {
-      identifier = "mediatek";
-      toml = "performance_mode = " +
-             std::to_string((int)kLiteRtMediatekNeuronAdapterPerformanceModeNeuronPreferTurboBoost) +
-             "\n";
-    }
-    if (identifier && !addOpaque(rt, s->options_, identifier, toml, optErr))
-      return fail(optErr, kLiteRtStatusErrorInvalidArgument);
-  }
-  if (cfg.profile &&
-      !addOpaque(rt, s->options_, "runtime_options_string", "enable_profiling = true\n", optErr))
-    return fail(optErr, kLiteRtStatusErrorInvalidArgument);
-
-  // ---- model + compilation -------------------------------------------------
+// Loads and compiles the model, `console` what the runtime printed meanwhile,
+// and reads what it said of the result.
+bool LitertSession::compile(std::string &console, std::string &what, LiteRtStatus &st)
+{
   // Muted and captured: a kernel that refuses a type says so on stderr
   // through TFLite's error reporter, and that sentence is the row's reason.
   const auto t0 = Clock::now();
-  LiteRtStatus loadSt, compileSt = kLiteRtStatusOk;
   {
     xpupeak::ScopedConsoleMute mute(xpupeak::ScopedConsoleMute::Capture::Always);
-    loadSt = rt.api.LiteRtCreateModelFromBuffer(s->env_, s->bytes_.data(), s->bytes_.size(), &s->model_);
-    if (loadSt == kLiteRtStatusOk && s->model_)
-      compileSt = rt.api.LiteRtCreateCompiledModel(s->env_, s->model_, s->options_, &s->compiled_);
+    st = rt_->api.LiteRtCreateModelFromBuffer(env_, bytes_.data(), bytes_.size(), &model_);
+    if (st != kLiteRtStatusOk || !model_)
+      what = "LiteRT could not load the model";
+    else
+    {
+      st = rt_->api.LiteRtCreateCompiledModel(env_, model_, options_, &compiled_);
+      if (st != kLiteRtStatusOk || !compiled_)
+        what = "LiteRT could not compile the model for the " + accelName_;
+    }
     mute.finish();
     console = mute.text();
   }
-  if (loadSt != kLiteRtStatusOk || !s->model_)
-    return fail("LiteRT could not load the model", loadSt);
-  if (compileSt != kLiteRtStatusOk || !s->compiled_)
-    return fail(std::string("LiteRT could not compile the model for the ") + s->accelName_, compileSt);
-  s->createUs = elapsedUs(t0);
-  const std::string creationLog = console + litertDrainLog(rt);
-  s->creationLog_ = creationLog;
-  noteRoutine(dev.accel, creationLog);
-  noteCreate(dev.accel, s->createUs);
-  s->took_ = partitionWords(creationLog, s->accelName_);
+  if (!what.empty())
+    return false;
+  createUs = elapsedUs(t0);
+  creationLog_ = console + litertDrainLog(*rt_);
+  noteRoutine(accel_, creationLog_);
+  noteCreate(accel_, createUs);
+  took_ = partitionWords(creationLog_, accelName_);
   // Since 2.3.0 the OpenCL accelerator runs on OpenGL ES where there is no
   // OpenCL, and says so ("OpenCL not supported on this platform. Using
   // OpenGL instead.", ml_drift_cl_gl_accelerator.cc).  Whether its buffer
   // requirements then still list OpenCL memory is unverified; what it said is
   // not, so it names the API ahead of them.
-  if (dev.accel == LitertAccel::Gpu &&
-      (creationLog.find("Using OpenGL instead") != std::string::npos ||
-       litertEnvironmentLog(dev.accel).find("Using OpenGL instead") != std::string::npos))
-    s->gpuBackend_ = "OpenGL";
+  if (accel_ == LitertAccel::Gpu &&
+      (creationLog_.find("Using OpenGL instead") != std::string::npos ||
+       litertEnvironmentLog(accel_).find("Using OpenGL instead") != std::string::npos))
+    gpuBackend_ = "OpenGL";
   // Where a session's time went, for the run log: the host generating the
   // model against the runtime loading and compiling it.  On a phone both
   // can dwarf the measurement that follows.
   XPUPEAK_VLOG("litert: %s: %.1f MB built in %.0f ms, loaded and compiled for the %s in %.0f ms\n",
-               s->bytes_.description.c_str(), (double)s->bytes_.size() / 1048576.0, s->bytes_.buildUs / 1000.0,
-               s->accelName_.c_str(), s->createUs / 1000.0);
+               bytes_.description.c_str(), (double)bytes_.size() / 1048576.0, bytes_.buildUs / 1000.0,
+               accelName_.c_str(), createUs / 1000.0);
+  if (accel_ != LitertAccel::Cpu)
+    readPlacement();
+  return true;
+}
 
-  // Every operation on the accelerator, by the runtime's own count.  The
-  // older answer counts what any delegate took, the CPU's XNNPACK one
-  // included; ABI 1.1.0's also requires that the CPU took nothing, which is
-  // the claim a GPU or NPU row makes, so it is asked as well where the
-  // runtime has it.
-  if (dev.accel != LitertAccel::Cpu)
+// Every operation on the accelerator, by the runtime's own count.  The
+// older answer counts what any delegate took, the CPU's XNNPACK one
+// included; ABI 1.1.0's also requires that the CPU took nothing, which is
+// the claim a GPU or NPU row makes, so it is asked as well where the
+// runtime has it.
+void LitertSession::readPlacement()
+{
+  bool full = false;
+  LiteRtStatus st = rt_->api.LiteRtCompiledModelIsFullyAccelerated(compiled_, &full);
+  fullyAccelerated_ = (st == kLiteRtStatusOk) && full;
+  if (fullyAccelerated_ && rt_->api.LiteRtCompiledModelIsNonCpuFullyAccelerated)
   {
-    bool full = false;
-    st = rt.api.LiteRtCompiledModelIsFullyAccelerated(s->compiled_, &full);
-    s->fullyAccelerated_ = (st == kLiteRtStatusOk) && full;
-    if (s->fullyAccelerated_ && rt.api.LiteRtCompiledModelIsNonCpuFullyAccelerated)
-    {
-      bool nonCpu = false;
-      st = rt.api.LiteRtCompiledModelIsNonCpuFullyAccelerated(s->compiled_, &nonCpu);
-      s->fullyAccelerated_ = (st == kLiteRtStatusOk) && nonCpu;
-    }
-    const std::string placed = delegationWords(rt, s->compiled_);
-    if (!placed.empty())
-      XPUPEAK_VLOG("litert: %s: %s\n", s->bytes_.description.c_str(), placed.c_str());
-    if (!s->fullyAccelerated_)
-      s->placed_ = placed;
+    bool nonCpu = false;
+    st = rt_->api.LiteRtCompiledModelIsNonCpuFullyAccelerated(compiled_, &nonCpu);
+    fullyAccelerated_ = (st == kLiteRtStatusOk) && nonCpu;
   }
+  const std::string placed = delegationWords(*rt_, compiled_);
+  if (!placed.empty())
+    XPUPEAK_VLOG("litert: %s: %s\n", bytes_.description.c_str(), placed.c_str());
+  if (!fullyAccelerated_)
+    placed_ = placed;
+}
 
-  // ---- buffers -------------------------------------------------------------
-  // Sizes and types come from the model LiteRT parsed; the requirements from
-  // the compiled model say which memory the accelerator wants them in, and
-  // a managed buffer of that kind is what a real application would use.
+// Sizes and types come from the model LiteRT parsed; the requirements from
+// the compiled model say which memory the accelerator wants them in, and
+// a managed buffer of that kind is what a real application would use.
+bool LitertSession::allocateBuffers(std::string &what, LiteRtStatus &st)
+{
+  auto fail = [&](const char *why, LiteRtStatus status) {
+    what = why;
+    st = status;
+    return false;
+  };
   LiteRtParamIndex mainIdx = 0;
   LiteRtSubgraph sg = nullptr;
-  if (rt.api.LiteRtGetMainModelSubgraphIndex(s->model_, &mainIdx) != kLiteRtStatusOk ||
-      rt.api.LiteRtGetModelSubgraph(s->model_, mainIdx, &sg) != kLiteRtStatusOk || !sg)
+  if (rt_->api.LiteRtGetMainModelSubgraphIndex(model_, &mainIdx) != kLiteRtStatusOk ||
+      rt_->api.LiteRtGetModelSubgraph(model_, mainIdx, &sg) != kLiteRtStatusOk || !sg)
     return fail("LiteRT could not find the model's main subgraph", kLiteRtStatusErrorNotFound);
 
   LiteRtParamIndex nIn = 0, nOut = 0;
-  rt.api.LiteRtGetNumSubgraphInputs(sg, &nIn);
-  rt.api.LiteRtGetNumSubgraphOutputs(sg, &nOut);
+  rt_->api.LiteRtGetNumSubgraphInputs(sg, &nIn);
+  rt_->api.LiteRtGetNumSubgraphOutputs(sg, &nOut);
 
   for (LiteRtParamIndex i = 0; i < nIn + nOut; i++)
   {
     const bool isIn = i < nIn;
     const LiteRtParamIndex idx = isIn ? i : i - nIn;
     LiteRtTensor tensor = nullptr;
-    st = isIn ? rt.api.LiteRtGetSubgraphInput(sg, idx, &tensor)
-              : rt.api.LiteRtGetSubgraphOutput(sg, idx, &tensor);
+    st = isIn ? rt_->api.LiteRtGetSubgraphInput(sg, idx, &tensor)
+              : rt_->api.LiteRtGetSubgraphOutput(sg, idx, &tensor);
     if (st != kLiteRtStatusOk || !tensor)
       return fail("LiteRT could not read a model tensor", st);
     LiteRtRankedTensorType type;
     std::memset(&type, 0, sizeof type);
-    st = rt.api.LiteRtGetRankedTensorType(tensor, &type);
+    st = rt_->api.LiteRtGetRankedTensorType(tensor, &type);
     if (st != kLiteRtStatusOk)
       return fail("LiteRT could not read a tensor's type", st);
 
     LiteRtTensorBufferRequirements req = nullptr;
-    st = isIn ? rt.api.LiteRtGetCompiledModelInputBufferRequirements(s->compiled_, 0, idx, &req)
-              : rt.api.LiteRtGetCompiledModelOutputBufferRequirements(s->compiled_, 0, idx, &req);
+    st = isIn ? rt_->api.LiteRtGetCompiledModelInputBufferRequirements(compiled_, 0, idx, &req)
+              : rt_->api.LiteRtGetCompiledModelOutputBufferRequirements(compiled_, 0, idx, &req);
     if (st != kLiteRtStatusOk || !req)
       return fail("LiteRT could not report a buffer requirement", st);
 
-    if (dev.accel == LitertAccel::Gpu && s->gpuBackend_.empty())
-      s->gpuBackend_ = gpuBackendFromRequirements(rt, req);
+    if (accel_ == LitertAccel::Gpu && gpuBackend_.empty())
+      gpuBackend_ = gpuBackendFromRequirements(*rt_, req);
 
     LiteRtTensorBuffer buf = nullptr;
-    st = rt.api.LiteRtCreateManagedTensorBufferFromRequirements(s->env_, &type, req, &buf);
+    st = rt_->api.LiteRtCreateManagedTensorBufferFromRequirements(env_, &type, req, &buf);
     if (st != kLiteRtStatusOk || !buf)
       return fail("LiteRT could not allocate a tensor buffer", st);
     size_t packed = 0;
-    rt.api.LiteRtGetTensorBufferPackedSize(buf, &packed);
+    rt_->api.LiteRtGetTensorBufferPackedSize(buf, &packed);
     if (isIn)
     {
-      s->inputs_.push_back(buf);
-      s->inputBytes_.push_back(packed);
+      inputs_.push_back(buf);
+      inputBytes_.push_back(packed);
     }
     else
     {
-      s->outputs_.push_back(buf);
-      s->outputBytes_.push_back(packed);
+      outputs_.push_back(buf);
+      outputBytes_.push_back(packed);
     }
   }
-  return s;
+  return true;
 }
 
 LitertSession::~LitertSession()

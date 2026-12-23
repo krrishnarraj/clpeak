@@ -122,6 +122,12 @@ public:
 
 private:
   LitertSession() = default;
+
+  // The steps of create(), in order, each saying what failed and LiteRT's status.
+  bool compile(std::string &console, std::string &what, LiteRtStatus &st);
+  void readPlacement();
+  bool allocateBuffers(std::string &what, LiteRtStatus &st);
+
   const LitertRuntime *rt_ = nullptr;
   LiteRtEnvironment env_ = nullptr;      // shared per accelerator, not owned
   LiteRtOptions options_ = nullptr;

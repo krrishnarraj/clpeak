@@ -7,6 +7,7 @@
 #include <common/common.h>
 #include <common/console_mute.h>
 #include <common/dynlib.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -560,12 +561,7 @@ std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt)
                      vals && vals[k] ? vals[k] : "?");
         if (ep.pluginVersion.empty() && keys && keys[k] && vals && vals[k] &&
             std::string(keys[k]) == "version")
-        {
-          const std::string v = vals[k];
-          const size_t b = v.find_first_not_of(" \t");
-          if (b != std::string::npos)
-            ep.pluginVersion = v.substr(b, v.find_last_not_of(" \t") - b + 1);
-        }
+          ep.pluginVersion = xpupeak::trimmed(vals[k]);
       }
     }
     appendPairs(rt, rt.api->EpDevice_EpMetadata(d), ep.hardware);
@@ -588,13 +584,7 @@ std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt)
     }
     else
     {
-      std::string shortName = ep.providerKey;
-      const std::string suffix = "ExecutionProvider";
-      if (shortName.size() > suffix.size() &&
-          shortName.compare(shortName.size() - suffix.size(), suffix.size(),
-                            suffix) == 0)
-        shortName.erase(shortName.size() - suffix.size());
-      ep.displayName = shortName + " (" +
+      ep.displayName = xpupeak::withoutEnd(ep.providerKey, "ExecutionProvider") + " (" +
                        (ep.vendor.empty() ? "" : ep.vendor + " ") +
                        ep.typeStr + ")";
     }

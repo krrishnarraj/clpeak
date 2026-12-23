@@ -40,6 +40,7 @@
 #include <common/ml/ml_block.h>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -125,6 +126,7 @@ struct Point : RacedPoint
 
 struct VariantResult
 {
+  LitertPlan plan;   // the format's on this accelerator
   bool usable = false;
   std::string skipReason;
   ResultStatus skipStatus = ResultStatus::Unsupported;
@@ -185,585 +187,636 @@ LitertBlockShape shapeFor(const BlockForm &form, bool decode, int64_t kvLen, int
   return sh;
 }
 
+// A form in a build's key and the log's words, each graph's its own.
+std::string spellingOf(const LitertPlan &plan, const BlockForm &form)
+{
+  return (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
+}
+
+// The plan the block's inputs and outputs are filled and read as: its float
+// parts carry the scalar and return the row, an int8 format's too.
+LitertPlan boundaryPlan(LitertPlan plan)
+{
+  if (plan.act == xpupeak_tflite::TfType::I8)
+    plan.act = xpupeak_tflite::TfType::F32;
+  return plan;
+}
+
+constexpr size_t kNVariants = sizeof(kVariants) / sizeof(kVariants[0]);
+
+// The rows on one accelerator.
+struct BlockRows
+{
+  LitertPeak &peak;
+  const LitertRuntime &rt;
+  const litert_device_info_t &dev;
+  const double runCapUs;   // the longest one pass may hold a GPU (gpuRunCapUs), 0 elsewhere
+
+  VariantResult results[kNVariants];
+  // The last points' rates, operations a microsecond, which predict the next
+  // variant's (borrowsRate).
+  double refPrefillRate = 0.0, refDecodeRate = 0.0;
+  const Point *fp16Decode = nullptr;   // the reference row's token, once measured
+
+  // The prompt's rows of one unit, and the token's.
+  void prefill(logger::TestScope &test, bool ops);
+  void decode(logger::TestScope &test);
+
+  // Whether a variant is worth timing.
+  bool validateVariant(const Variant &v, VariantResult &vr);
+  void listForms(const Variant &v, VariantResult &vr);
+  void dropUnproven(const Variant &v, VariantResult &vr);
+
+  // Timing a point: in one form, in every form its race still runs.
+  void timeForm(const Variant &v, const VariantResult &vr, const BlockForm &form, bool decode, int64_t prefillSeq,
+                Point &pt);
+  void raceForms(const Variant &v, const VariantResult &vr, bool decode, int64_t prefillSeq,
+                 xpupeak::MultiFormRace &race, xpupeak::MultiFormRace *carry, Point &pt);
+  double promptRate(const Variant &v, VariantResult &vr, Point &refused);
+  void measurePrefill(const Variant &v, VariantResult &vr);
+  void profilePrefill(const Variant &v, VariantResult &vr);
+  void measureDecode(const Variant &v, VariantResult &vr);
+
+  // Filing its rows.
+  std::string formNote(const VariantResult &vr, const Point &pt, const std::string &withheld) const;
+  Dims rowDims(const Variant &v, const VariantResult &vr, const Point *pt, xpupeak::dim::Phase phase,
+               int64_t context) const;
+  void markReduced(logger::EmitOptions &o, const Variant &v, const VariantResult &vr, const Point &pt,
+                   const std::string &note);
+  bool nameKernel(const Variant &v, const LitertPlan &plan, const LitertForm &form, Dims &dims, std::string &says);
+  void filePrefill(logger::TestScope &test, const Variant &v, const VariantResult &vr);
+  std::string heldNarrow();
+  void fileDecode(logger::TestScope &test, const Variant &v, const VariantResult &vr);
+};
+
+// ── Whether a variant is worth timing ──────────────────────────────────────
+
+// Everything that has to be true first: the format applies here, a form of it
+// answers right, and the fixed geometry fits.  The prompt, timed next, is what
+// settles whether the accelerator takes it (measurePrefill).
+bool BlockRows::validateVariant(const Variant &v, VariantResult &vr)
+{
+  if (vr.usable || !vr.skipReason.empty())
+    return vr.usable;
+  vr.plan = litertPlanFor(v.f, dev.accel);
+  if (!vr.plan.applies)
+  {
+    vr.skipReason = vr.plan.whyNot;
+    return false;
+  }
+  listForms(v, vr);
+  if (vr.forms.empty())
+    return false;
+  dropUnproven(v, vr);
+
+  const uint64_t needed =
+      2 * weightBytes(vr.plan) + stateBytes(cacheElemBytes(vr.plan, dev.accel), litertElemBytes(vr.plan.act, 1));
+  const uint64_t budget = memoryLimit();
+  if (budget && budget < needed)
+  {
+    vr.skipReason = kTooLarge;
+    return false;
+  }
+  vr.usable = true;
+  return true;
+}
+
+// The forms a variant runs in, each gated on the format's answer in that form
+// with float inputs and outputs -- the block's own boundary: its int8
+// projections quantize and dequantize inside the graph, so an
+// accelerator that cannot return an int8 tensor still runs it.  None, with the
+// reason, where no form answers right.
+void BlockRows::listForms(const Variant &v, VariantResult &vr)
+{
+  std::string firstWrong;
+  std::vector<LitertForm> asked;
+  for (int k = 0; k <= (vr.plan.gpuInt8KernelChoice ? 1 : 0); k++)
+    asked.push_back(LitertForm{false, k == 1, true});
+  for (const LitertForm &form : litertWithPipelines(std::move(asked), vr.plan))
+  {
+    const std::string wrong = peak.wrongAnswer(rt, dev, v.f, form);
+    if (wrong.empty())
+      vr.forms.push_back(BlockForm{form, false});
+    else if (firstWrong.empty())
+      firstWrong = wrong;
+  }
+  if (vr.forms.empty())
+  {
+    vr.skipReason = firstWrong;
+    vr.skipStatus = ResultStatus::Error;
+    return;
+  }
+
+  // The composite after the explicit forms, so the explicit one keeps a
+  // tie; a form this accelerator crashes on is not sent at all.
+  vr.gpuForms = vr.forms.size();
+  for (size_t f = 0; f < vr.gpuForms && v.raceComposite; f++)
+  {
+    const BlockForm c{vr.forms[f].gpu, true};
+    if (const std::string why = variantFence(c, dev); !why.empty())
+      vr.prefillWithheld = vr.decodeWithheld = why;
+    else
+      vr.forms.push_back(c);
+  }
+  vr.prefillRace = xpupeak::MultiFormRace(vr.forms.size());
+  vr.decodeRace = xpupeak::MultiFormRace(vr.forms.size());
+  for (size_t f = 0; f < vr.forms.size(); f++)
+    if (const std::string why = decodeFence(vr.forms[f], dev.accel); !why.empty())
+    {
+      vr.decodeRace.drop(f);
+      vr.decodeWithheld = why;
+    }
+}
+
+// The prompt runs only the forms whose answer is the format's arithmetic,
+// where it claims one, over the sums the layer is wide; the one projection
+// back from the feed-forward sums kFfnHidden, and the row says where the
+// proof stops short of it.  Attention's spelling is not the projections'.
+void BlockRows::dropUnproven(const Variant &v, VariantResult &vr)
+{
+  for (size_t f = 0; f < vr.forms.size(); f++)
+    if (const std::string why = peak.unprovenAnswer(rt, dev, v.f, vr.forms[f].gpu, 1, 1, kDModel); !why.empty())
+    {
+      vr.prefillRace.drop(f);
+      vr.unprovenForms += f < vr.gpuForms;
+      if (vr.unproven.empty())
+        vr.unproven = why;
+    }
+  if (!vr.prefillRace.done())
+    vr.unproven.clear();
+}
+
+// ── Timing a point ─────────────────────────────────────────────────────────
+
+// One regime end to end in one form: mean us per block, or negative with the
+// point's status and error set.
+void BlockRows::timeForm(const Variant &v, const VariantResult &vr, const BlockForm &form, bool decode,
+                         int64_t prefillSeq, Point &pt)
+{
+  auto fail = [&](const std::string &why, ResultStatus status) {
+    pt.error = why;
+    pt.status = status;
+  };
+  std::string err;
+  const std::string spelling = spellingOf(vr.plan, form);
+  const std::string what = pointKey(decode, kDecodeKv, prefillSeq) + spelling;
+  xpupeak::MlBuild build(
+      {"transformer-block", v.label, what, pointSize(v.label + spelling, decode, kDecodeKv, prefillSeq)},
+      pointPlan(v.label, spelling, decode, prefillSeq, xpupeak::kMlMaxBlockCreateUs));
+  if (build.refused())
+  {
+    pt.capped = true;
+    return fail(build.reason(), build.status());
+  }
+  auto bytes = litertBlockModel(vr.plan, shapeFor(form, decode, kDecodeKv, prefillSeq));
+  std::unique_ptr<LitertSession> s;
+  build.run([&] {
+    return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(vr.plan, form.gpu), err)) != nullptr;
+  });
+  if (!s)
+  {
+    XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
+                 what.c_str(), err.c_str());
+    return fail(err, ResultStatus::Unsupported);
+  }
+  pt.createUs = s->createUs;
+  if (!s->onDevice())
+    return fail(s->offDevice(), ResultStatus::Unsupported);
+  // A fixed point built past its cap is refused, its build paid.
+  if (build.overran())
+  {
+    pt.capped = true;
+    return fail(build.reason(), build.status());
+  }
+  const LitertPlan io = boundaryPlan(vr.plan);
+  if (!litertBindScalar(*s, io, err))
+    return fail(err, ResultStatus::Error);
+  auto m = litertMeasure(*s, peak.warmupCount, kBlockBudgetUs, peak.forceIters, peak.specifiedIters);
+  pt.createUs += s->firstRunUs;   // the race's build cost, as in gemm.cpp
+  if (m.meanUs <= 0.0)
+  {
+    pt.error = m.error.empty() ? "run failed" : m.error;
+    pt.status = peak.runFailure(rt, dev, v.f, form.gpu, m.status, pt.error);
+    return;
+  }
+  // What the timed runs computed, in the float parts' type the block
+  // returns its row in.  A wrong answer withholds this point alone: each
+  // point is its own graph and its own row.
+  const std::string wrong = litertNonFiniteReason(
+      *s, io.act,
+      decode ? "for one token against " + std::to_string(kDecodeKv) + " of context"
+             : "for a " + std::to_string(prefillSeq) + "-token prompt");
+  if (!wrong.empty())
+  {
+    XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
+    pt.nonFinite = true;
+    return fail(wrong, ResultStatus::Error);
+  }
+  pt.us = m.meanUs;
+  pt.status = ResultStatus::Ok;
+}
+
+// One point in every form `race` still runs: the faster one's time -- a
+// tie keeps the first unless the other was ready to run twice as fast,
+// FormRace's rule.  A form that cannot run the point leaves `race`; the
+// point fails only when no form runs it.  A form the accelerator refused
+// (not one that ran and failed) also leaves `carry`, the token's race,
+// where the prompt is timed: it needs the same operations.  No point
+// settles a race for the next: the GPU uses its 8-bit kernels on large
+// layers only, so a 64-token scout says nothing of the 512-token pass, and
+// each regime has one point anyway.
+void BlockRows::raceForms(const Variant &v, const VariantResult &vr, bool decode, int64_t prefillSeq,
+                          xpupeak::MultiFormRace &race, xpupeak::MultiFormRace *carry, Point &pt)
+{
+  const size_t nf = vr.forms.size();
+  std::vector<Point> pts(nf);
+  std::vector<double> rate(nf, 0.0), build(nf, 0.0);
+  for (size_t f = 0; f < nf; f++)
+  {
+    pts[f].form = f;
+    if (!race.runs(f) || xpupeak::cancelRequested())
+      continue;
+    timeForm(v, vr, vr.forms[f], decode, prefillSeq, pts[f]);
+    if (pts[f].us > 0.0)
+    {
+      rate[f] = 1.0 / pts[f].us;
+      build[f] = pts[f].createUs;
+    }
+    else
+    {
+      race.drop(f);
+      if (carry && pts[f].status == ResultStatus::Unsupported && !pts[f].capped)
+        carry->drop(f);
+    }
+  }
+  // A NaN from any form withholds the point, as in gemm.cpp: the other
+  // form is no alibi for the accelerator.
+  for (const Point &p : pts)
+    if (p.nonFinite)
+    {
+      pt = p;
+      return;
+    }
+  const size_t w = xpupeak::MultiFormRace::pick(rate, build);
+  if (w != nf)
+  {
+    pt = pts[w];
+    for (const Point &p : pts)
+      if (p.us > 0.0)
+        pt.slowestUs = std::max(pt.slowestUs, p.us);
+    return;
+  }
+
+  // None ran: the first that failed, a refusal only where every one was.
+  const auto failed = std::find_if(pts.begin(), pts.end(), [](const Point &p) { return !p.error.empty(); });
+  if (failed == pts.end())
+  {
+    pt.status = ResultStatus::Error;
+    pt.error = "no form of the block ran";
+    return;
+  }
+  pt = *failed;
+  pt.refused = std::none_of(pts.begin(), pts.end(), [](const Point &p) {
+    return !p.error.empty() && (p.status != ResultStatus::Unsupported || p.capped);
+  });
+}
+
+// The rate a prompt is predicted from (borrowsRate, scoutRate): the last
+// point's, or the variant's own 64-token scout at its slowest form.  A scout
+// the accelerator refuses in every form settles the variant (`refused`).
+double BlockRows::promptRate(const Variant &v, VariantResult &vr, Point &refused)
+{
+  if (borrowsRate(refPrefillRate, runCapUs))
+    return refPrefillRate;
+  xpupeak::MultiFormRace scratch = vr.prefillRace;
+  Point scout;
+  raceForms(v, vr, false, kScoutSeq, scratch, nullptr, scout);
+  return scoutRate(scout, refPrefillRate, dev.displayName.c_str(), v.label, refused);
+}
+
+// The prompt, once per variant.  The accelerator refusing every form of
+// it -- not a prediction past a bound, not a run that failed -- refuses
+// the format, and the token reports the same.
+void BlockRows::measurePrefill(const Variant &v, VariantResult &vr)
+{
+  if (vr.prefillDone)
+    return;
+  vr.prefillDone = true;
+  Point &pt = vr.prefill;
+  if (!vr.unproven.empty())
+  {
+    // Only the prompt's row is withheld: the token still runs.
+    pt.status = ResultStatus::Unsupported;
+    pt.error = vr.unproven;
+    return;
+  }
+  const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
+  Point refused;
+  const double rate = promptRate(v, vr, refused);
+  if (!refused.error.empty())
+    pt = refused;
+  else if (std::string slow = tooSlow(flops, rate, runCapUs, "one pass", "this accelerator"); !slow.empty())
+  {
+    pt.status = ResultStatus::Error;
+    pt.error = slow;
+  }
+  else
+  {
+    raceForms(v, vr, false, kPrefillSeq, vr.prefillRace, &vr.decodeRace, pt);
+    if (pt.us > 0.0)
+      refPrefillRate = flops / pt.us;
+  }
+  if (pt.us <= 0.0 && pt.refused)
+  {
+    vr.usable = false;
+    vr.skipReason = pt.error;
+    vr.skipStatus = pt.status;
+  }
+}
+
+// The kernel the projections ran as at the prompt, in the form the
+// point's time is, from a profiled session of its own (gemm.cpp: profiling
+// never touches a timed one), for a format whose weights are integer.  The
+// row names it and rests nothing on the name.
+void BlockRows::profilePrefill(const Variant &v, VariantResult &vr)
+{
+  Point &pt = vr.prefill;
+  if (!litertIntegerWeights(vr.plan) || !vr.prefillDone || pt.us <= 0.0 || pt.profiled)
+    return;
+  pt.profiled = true;
+  if (!litertProfilesNameKernels(dev.accel))
+    return;
+  const BlockForm &form = vr.forms[pt.form];
+  // The same graph as the prompt just timed, whose build predicts it.
+  const std::string spelling = spellingOf(vr.plan, form);
+  const std::string what = pointKey(false, kDecodeKv, kPrefillSeq) + spelling;
+  pt.kernel = litertProfiledKernel(
+      rt, dev, [&] { return litertBlockModel(vr.plan, shapeFor(form, false, kDecodeKv, kPrefillSeq)); },
+      litertConfigFor(vr.plan, form.gpu, true), boundaryPlan(vr.plan),
+      {"transformer-block", v.label, what + " profiled", pointSize(v.label + spelling, false, kDecodeKv, kPrefillSeq)},
+      xpupeak::mlPlanFrom("transformer-block", v.label, what, 1.0, xpupeak::kMlMaxBlockCreateUs));
+  XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
+               v.label, (long long)kPrefillSeq, litertGpuFormWords(vr.plan, form.gpu).c_str(), pt.kernel.c_str());
+}
+
+void BlockRows::measureDecode(const Variant &v, VariantResult &vr)
+{
+  if (vr.decodeDone)
+    return;
+  vr.decodeDone = true;
+  Point &pt = vr.decode;
+  const double flops = blockFlops(1, kDecodeKv);
+  if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this accelerator"); !slow.empty())
+  {
+    pt.status = ResultStatus::Error;
+    pt.error = slow;
+    return;
+  }
+  raceForms(v, vr, true, kPrefillSeq, vr.decodeRace, nullptr, pt);
+  if (pt.us > 0.0)
+    refDecodeRate = flops / pt.us;
+}
+
+// ── What its rows say ──────────────────────────────────────────────────────
+
+// A raced variant's winner, inside one of a row's sentences: the form the
+// point's time is, in the choices that were raced, and the composite
+// withheld from this accelerator where it was.
+std::string BlockRows::formNote(const VariantResult &vr, const Point &pt, const std::string &withheld) const
+{
+  std::string s;
+  if (pt.us > 0.0)
+  {
+    const BlockForm &form = vr.forms[pt.form];
+    if (vr.gpuForms > 1)
+      s += "," + litertGpuFormWords(vr.plan, form.gpu);
+    if (vr.forms.size() > vr.gpuForms)
+      s += form.composite ? ", attention as the odml.scaled_dot_product_attention composite"
+                          : ", attention as matmul, softmax and matmul";
+  }
+  if (!withheld.empty())
+    s += "; the composite form was not sent, as " + withheld;
+  return s;
+}
+
+// The dims of a row (pointDims): its format's on this accelerator
+// (litertFormatDims), and its winning form's attention, the composite or
+// the explicit form, which a row with no winner takes.  A token's says
+// nothing of an accumulator, which litertFormatDims names by the policy
+// asked for.
+Dims BlockRows::rowDims(const Variant &v, const VariantResult &vr, const Point *pt, xpupeak::dim::Phase phase,
+                        int64_t context) const
+{
+  const bool composite = pt && pt->us > 0.0 && vr.forms[pt->form].composite;
+  Dims d;
+  for (const auto &e : litertFormatDims(v.f, vr.plan))
+    if (phase == xpupeak::dim::Phase::Prefill || e.key != xpupeak::toString(xpupeak::Dim::Acc))
+      d.set(e);
+  return pointDims(d, phase, context, composite);
+}
+
+// An fp32 row the accelerator multiplied in something narrower says so, by
+// the answer of the form that ran (xpupeak::markFp32Reduced).
+void BlockRows::markReduced(logger::EmitOptions &o, const Variant &v, const VariantResult &vr, const Point &pt,
+                            const std::string &note)
+{
+  if (v.f == LitertFormat::Fp32)
+    xpupeak::markFp32Reduced(o.dims, o.description, note,
+                             peak.answerCheck(rt, dev, LitertFormat::Fp32, vr.forms[pt.form].gpu),
+                             "this accelerator's");
+}
+
+// ── The prompt's rows ──────────────────────────────────────────────────────
+
+void BlockRows::prefill(logger::TestScope &test, bool ops)
+{
+  for (size_t vi = 0; vi < kNVariants; vi++)
+  {
+    if (xpupeak::cancelRequested())
+      break;
+    const Variant &v = kVariants[vi];
+    if ((v.unit != nullptr) != ops)
+      continue;
+    VariantResult &vr = results[vi];
+    if (validateVariant(v, vr))
+    {
+      measurePrefill(v, vr);
+      profilePrefill(v, vr);
+      if (!ops && vr.prefill.us > 0.0)
+        refDecodeRate = blockFlops(kPrefillSeq, kPrefillSeq) / vr.prefill.us;
+    }
+    filePrefill(test, v, vr);
+  }
+}
+
+void BlockRows::filePrefill(logger::TestScope &test, const Variant &v, const VariantResult &vr)
+{
+  const Point *pt = vr.prefillDone ? &vr.prefill : nullptr;
+  const std::string prompt = promptNote(v, vr.plan) + "  A " + std::to_string(kPrefillSeq) + "-token prompt";
+  logger::EmitOptions o;
+  o.description = prompt + ".";
+  o.dims = rowDims(v, vr, pt, xpupeak::dim::Phase::Prefill, kPrefillSeq);
+  const std::string metric = pointId(o.dims);
+  if (v.unit)
+    o.unit = v.unit;
+  if (!vr.usable)
+  {
+    test.skip(metric, vr.skipStatus, vr.skipReason, o);
+    return;
+  }
+  if (!pt)
+    return; // cancelled before it was reached
+  if (pt->us <= 0.0)
+  {
+    test.skip(metric, pt->status, pt->error, o);
+    return;
+  }
+  o.description = prompt + formNote(vr, *pt, vr.prefillWithheld);
+  if (!pt->kernel.empty())
+    o.description += ", its projections as `" + pt->kernel + "`";
+  if (vr.unprovenForms > 0)
+    o.description += "; " + std::to_string(vr.unprovenForms) + " of " + std::to_string(vr.gpuForms) +
+                     " forms were not proven int8 and left out";
+  o.description += ".";
+  std::string says;
+  const bool integer = nameKernel(v, vr.plan, vr.forms[pt->form].gpu, o.dims, says);
+  if (!says.empty())
+    o.description += "  " + says;
+  if (integer)
+    o.unit = "ops";
+  markReduced(o, v, vr, *pt, v.note);
+  const double count = integer ? projectionFlops(kPrefillSeq) : blockFlops(kPrefillSeq, kPrefillSeq);
+  test.emit(pointId(o.dims), (float)(count * 1.0e6 / pt->us), o);
+}
+
+// What the projections' answer shows of the kernel, in the form the point
+// ran, as the prompt row's last sentence, with its `acc` into `dims`; true
+// where they multiplied integers.
+bool BlockRows::nameKernel(const Variant &v, const LitertPlan &plan, const LitertForm &form, Dims &dims,
+                           std::string &says)
+{
+  if (plan.integerOps)
+  {
+    says = xpupeak::provenKernel("int8", peak.proof(rt, dev, v.f, form));
+    return true;
+  }
+  xpupeak::DType half;
+  if (litertHalfType(v.f, half))
+  {
+    const xpupeak::TotalProof &sum = peak.runningTotal(rt, dev, v.f, form);
+    (void)litertNameTotal(v.f, sum, dims, v.note);
+    says = xpupeak::floatKernel(sum, xpupeak::toString(half));
+    return false;
+  }
+  if (!litertWeightOnly(plan))
+    return false;
+  const xpupeak::MultiplyShown shown = peak.weightOnlyKernel(rt, dev, v.f, form);
+  says = xpupeak::nameWeightOnly(shown, dims, litertActivationType(plan), "The projections'",
+                                 [&]() -> const xpupeak::TotalProof & { return peak.runningTotal(rt, dev, v.f, form); });
+  return shown.integer();
+}
+
+// ── The token's rows ───────────────────────────────────────────────────────
+
+void BlockRows::decode(logger::TestScope &test)
+{
+  for (size_t vi = 0; vi < kNVariants; vi++)
+  {
+    if (xpupeak::cancelRequested())
+      break;
+    if (validateVariant(kVariants[vi], results[vi]))
+      measureDecode(kVariants[vi], results[vi]);
+    fileDecode(test, kVariants[vi], results[vi]);
+  }
+}
+
+void BlockRows::fileDecode(logger::TestScope &test, const Variant &v, const VariantResult &vr)
+{
+  const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
+  uint64_t wBytes = weightBytes(vr.plan);
+  uint64_t kvB = kvBytes(kDecodeKv, cacheElemBytes(vr.plan, dev.accel));
+  // The block's fp32 parts on an accelerator that holds them at half width
+  // move two bytes an element, and that is what a row is credited with:
+  // the fp32 row's weights and cache, and the cache alone of an int8 or
+  // weight-only one, whose narrow weights are as stored.
+  std::string narrowed;
+  if (pt && pt->us > 0.0 && !litertHeldInHalf(vr.plan, dev.accel))
+    narrowed = heldNarrow();
+  if (!narrowed.empty())
+  {
+    kvB /= 2;
+    if (v.f == LitertFormat::Fp32)
+      wBytes /= 2;
+  }
+  const std::string token = tokenNote(v.stored, wBytes, kvB);
+  logger::EmitOptions o;
+  o.description = token + ".";
+  o.dims = rowDims(v, vr, pt, xpupeak::dim::Phase::Decode, kDecodeKv);
+  const std::string metric = pointId(o.dims);
+  if (!vr.usable)
+  {
+    test.skip(metric, vr.skipStatus, vr.skipReason, o);
+    return;
+  }
+  if (!pt)
+    return; // cancelled before it was reached
+  o.description = token + formNote(vr, *pt, vr.decodeWithheld) + narrowed + ".";
+  if (pt->us > 0.0)
+  {
+    markReduced(o, v, vr, *pt, std::string());
+    test.emit(pointId(o.dims), (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
+  }
+  else
+    test.skip(metric, pt->status, pt->error, o);
+  if (v.f == LitertFormat::Fp16)
+    fp16Decode = pt;
+}
+
+// Whether fp32 is held at half width here (xpupeak::fp32HeldNarrow), as
+// the clause that says so; empty where it is not, or could not be told.
+// The fp16 row is the same block over as many elements, so its time is the
+// same-shape comparison -- though in the attention spelling that won it,
+// which can only pull the two apart -- and the accuracy check says whether
+// the arithmetic was rounded too.  Asked first, it is memoised: only where
+// it was does a narrower format's row wait for the fp32 token.
+std::string BlockRows::heldNarrow()
+{
+  size_t i = 0;
+  while (i < kNVariants && kVariants[i].f != LitertFormat::Fp32)
+    i++;
+  if (i == kNVariants || !fp16Decode || fp16Decode->us <= 0.0)
+    return std::string();
+  xpupeak::Fp32Width width;
+  width.fp32Ppm = peak.answerCheck(rt, dev, LitertFormat::Fp32, LitertForm()).ppm;
+  if (!xpupeak::fp32Rounded(width) || !validateVariant(kVariants[i], results[i]))
+    return std::string();
+  measureDecode(kVariants[i], results[i]);
+  const Point &p = results[i].decode;
+  if (!results[i].decodeDone || p.us <= 0.0)
+    return std::string();
+  width.sameShapeTimeRatio = p.us / fp16Decode->us;
+  XPUPEAK_VLOG("transformer-block[%s/fp32]: decode %.2fx fp16's time, fp32 answer %.2f ppm\n",
+               dev.displayName.c_str(), width.sameShapeTimeRatio, width.fp32Ppm);
+  return xpupeak::fp32HeldNarrow(width) ? xpupeak::fp32HeldNarrowEvidence(width, "this accelerator") : std::string();
+}
+
 } // namespace
 
 int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg)
 {
-  // The longest one pass may be predicted to take: on a GPU, --max-time-ml-gpu
-  // (gpuRunCapUs); elsewhere 0, unbounded.
-  const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
-  constexpr size_t kNVariants = sizeof(kVariants) / sizeof(kVariants[0]);
-  std::vector<VariantResult> results(kNVariants);
-  std::vector<LitertPlan> plans;
-  for (const Variant &v : kVariants)
-    plans.push_back(litertPlanFor(v.f, dev.accel));
-
-  // Time one regime end to end: mean us per block, or negative with the
-  // point's status and error set.
-  auto measure = [&](const Variant &v, const LitertPlan &plan, const BlockForm &form, bool decode,
-                     int64_t kvLen, int64_t prefillSeq, Point &pt)
-  {
-    std::string err;
-    const std::string spelling = (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
-    const std::string what = pointKey(decode, kvLen, prefillSeq) + spelling;
-    xpupeak::MlBuild build(
-        {"transformer-block", v.label, what, pointSize(v.label + spelling, decode, kvLen, prefillSeq)},
-        pointPlan(v.label, spelling, decode, prefillSeq, xpupeak::kMlMaxBlockCreateUs));
-    if (build.refused())
-    {
-      pt.error = build.reason();
-      pt.status = build.status();
-      pt.capped = true;
-      return;
-    }
-    auto bytes = litertBlockModel(plan, shapeFor(form, decode, kvLen, prefillSeq));
-    std::unique_ptr<LitertSession> s;
-    build.run([&] {
-      return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan, form.gpu), err)) != nullptr;
-    });
-    if (!s)
-    {
-      XPUPEAK_VLOG("transformer-block[%s/%s]: %s create failed: %s\n", dev.displayName.c_str(), v.label,
-                   what.c_str(), err.c_str());
-      pt.error = err;
-      pt.status = ResultStatus::Unsupported;
-      return;
-    }
-    pt.createUs = s->createUs;
-    if (!s->onDevice())
-    {
-      pt.error = s->offDevice();
-      pt.status = ResultStatus::Unsupported;
-      return;
-    }
-    // A fixed point built past its cap is refused, its build paid.
-    if (build.overran())
-    {
-      pt.error = build.reason();
-      pt.status = build.status();
-      pt.capped = true;
-      return;
-    }
-    LitertPlan sp = plan;
-    if (sp.act == xpupeak_tflite::TfType::I8)
-      sp.act = xpupeak_tflite::TfType::F32;   // the block's float parts carry the scalar
-    if (!litertBindScalar(*s, sp, err))
-    {
-      pt.error = err;
-      pt.status = ResultStatus::Error;
-      return;
-    }
-    auto m = litertMeasure(*s, warmupCount, kBlockBudgetUs, forceIters, specifiedIters);
-    pt.createUs += s->firstRunUs;   // the race's build cost, as in gemm.cpp
-    if (m.meanUs <= 0.0)
-    {
-      pt.error = m.error.empty() ? "run failed" : m.error;
-      pt.status = runFailure(rt, dev, v.f, form.gpu, m.status, pt.error);
-      return;
-    }
-    // What the timed runs computed, in the float parts' type the block
-    // returns its row in.  A wrong answer withholds this point alone: each
-    // point is its own graph and its own row.
-    const std::string wrong = litertNonFiniteReason(
-        *s, sp.act,
-        decode ? "for one token against " + std::to_string(kvLen) + " of context"
-               : "for a " + std::to_string(prefillSeq) + "-token prompt");
-    if (!wrong.empty())
-    {
-      XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
-      pt.error = wrong;
-      pt.status = ResultStatus::Error;
-      pt.nonFinite = true;
-      return;
-    }
-    pt.us = m.meanUs;
-    pt.status = ResultStatus::Ok;
-  };
-
-  // One point in every form `race` still runs: the faster one's time -- a
-  // tie keeps the first unless the other was ready to run twice as fast,
-  // FormRace's rule.  A form that cannot run the point leaves `race`; the
-  // point fails only when no form runs it.  A form the accelerator refused
-  // (not one that ran and failed) also leaves `carry`, the token's race,
-  // where the prompt is timed: it needs the same operations.  No point
-  // settles a race for the next: the GPU uses its 8-bit kernels on large
-  // layers only, so a 64-token scout says nothing of the 512-token pass, and
-  // each regime has one point anyway.
-  auto measureRaced = [&](size_t vi, bool decode, int64_t kvLen, int64_t prefillSeq,
-                          xpupeak::MultiFormRace &race, xpupeak::MultiFormRace *carry, Point &pt)
-  {
-    VariantResult &vr = results[vi];
-    const size_t nf = vr.forms.size();
-    std::vector<Point> pts(nf);
-    std::vector<double> rate(nf, 0.0), build(nf, 0.0);
-    for (size_t f = 0; f < nf; f++)
-    {
-      if (!race.runs(f) || xpupeak::cancelRequested())
-        continue;
-      measure(kVariants[vi], plans[vi], vr.forms[f], decode, kvLen, prefillSeq, pts[f]);
-      if (pts[f].us > 0.0)
-      {
-        rate[f] = 1.0 / pts[f].us;
-        build[f] = pts[f].createUs;
-      }
-      else
-      {
-        race.drop(f);
-        if (carry && pts[f].status == ResultStatus::Unsupported && !pts[f].capped)
-          carry->drop(f);
-      }
-    }
-    // A NaN from any form withholds the point, as in gemm.cpp: the other
-    // form is no alibi for the accelerator.
-    for (size_t f = 0; f < nf; f++)
-      if (pts[f].nonFinite)
-      {
-        pt = pts[f];
-        pt.form = f;
-        return;
-      }
-    const size_t w = xpupeak::MultiFormRace::pick(rate, build);
-    if (w == nf)
-    {
-      size_t failed = 0;
-      while (failed < nf && pts[failed].error.empty())
-        failed++;
-      if (failed != nf)
-      {
-        pt = pts[failed];
-        pt.form = failed;
-        pt.refused = true;
-        for (size_t f = 0; f < nf; f++)
-          if (!pts[f].error.empty() && (pts[f].status != ResultStatus::Unsupported || pts[f].capped))
-            pt.refused = false;
-      }
-      else
-      {
-        pt.status = ResultStatus::Error;
-        pt.error = "no form of the block ran";
-      }
-      return;
-    }
-    pt = pts[w];
-    pt.form = w;
-    for (size_t f = 0; f < nf; f++)
-      if (rate[f] > 0.0)
-        pt.slowestUs = std::max(pt.slowestUs, pts[f].us);
-  };
-
-  // Everything that has to be true before a variant is worth timing: the
-  // format applies here, a form of it answers right, and the fixed geometry
-  // fits.  The prompt, timed next, is what settles whether the accelerator
-  // takes it (measurePrefill).
-  auto validateVariant = [&](size_t vi) -> bool
-  {
-    const Variant &v = kVariants[vi];
-    const LitertPlan &plan = plans[vi];
-    VariantResult &vr = results[vi];
-    if (vr.usable || !vr.skipReason.empty())
-      return vr.usable;
-    if (!plan.applies)
-    {
-      vr.skipReason = plan.whyNot;
-      return false;
-    }
-    // The forms it runs in, each gated on the format's answer in that form
-    // with float inputs and outputs -- the block's own boundary: its int8
-    // projections quantize and dequantize inside the graph, so an
-    // accelerator that cannot return an int8 tensor still runs it.
-    vr.forms.clear();
-    std::string firstWrong;
-    std::vector<LitertForm> asked;
-    for (int k = 0; k <= (plan.gpuInt8KernelChoice ? 1 : 0); k++)
-      asked.push_back(LitertForm{false, k == 1, true});
-    for (const LitertForm &form : litertWithPipelines(std::move(asked), plan))
-    {
-      const std::string wrong = wrongAnswer(rt, dev, v.f, form);
-      if (wrong.empty())
-        vr.forms.push_back(BlockForm{form, false});
-      else if (firstWrong.empty())
-        firstWrong = wrong;
-    }
-    if (vr.forms.empty())
-    {
-      vr.skipReason = firstWrong;
-      vr.skipStatus = ResultStatus::Error;
-      return false;
-    }
-    // The composite after the explicit forms, so the explicit one keeps a
-    // tie; a form this accelerator crashes on is not sent at all.
-    vr.gpuForms = vr.forms.size();
-    if (v.raceComposite)
-      for (size_t f = 0; f < vr.gpuForms; f++)
-      {
-        BlockForm c{vr.forms[f].gpu, true};
-        if (const std::string why = variantFence(c, dev); !why.empty())
-          vr.prefillWithheld = vr.decodeWithheld = why;
-        else
-          vr.forms.push_back(c);
-      }
-    vr.prefillRace = xpupeak::MultiFormRace(vr.forms.size());
-    vr.decodeRace = xpupeak::MultiFormRace(vr.forms.size());
-    for (size_t f = 0; f < vr.forms.size(); f++)
-      if (const std::string why = decodeFence(vr.forms[f], dev.accel); !why.empty())
-      {
-        vr.decodeRace.drop(f);
-        vr.decodeWithheld = why;
-      }
-    // The prompt runs only the forms whose answer is the format's arithmetic,
-    // where it claims one, over the sums the layer is wide; the one projection
-    // back from the feed-forward sums kFfnHidden, and the row says where the
-    // proof stops short of it.  Attention's spelling is not the projections'.
-    for (size_t f = 0; f < vr.forms.size(); f++)
-      if (const std::string why = unprovenAnswer(rt, dev, v.f, vr.forms[f].gpu, 1, 1, kDModel); !why.empty())
-      {
-        vr.prefillRace.drop(f);
-        vr.unprovenForms += f < vr.gpuForms;
-        if (vr.unproven.empty())
-          vr.unproven = why;
-      }
-    if (!vr.prefillRace.done())
-      vr.unproven.clear();
-    {
-      const uint64_t needed =
-          2 * weightBytes(plan) + stateBytes(cacheElemBytes(plan, dev.accel), litertElemBytes(plan.act, 1));
-      const uint64_t budget = memoryLimit();
-      if (budget && budget < needed)
-      {
-        vr.skipReason = kTooLarge;
-        return false;
-      }
-    }
-    vr.usable = true;
-    return true;
-  };
-
-  double refPrefillRate = 0.0, refDecodeRate = 0.0;
-  // The rate a prompt is predicted from (borrowsRate, scoutRate): the last
-  // point's, or the variant's own 64-token scout at its slowest form.  A scout
-  // the accelerator refuses in every form settles the variant (`refused`).
-  auto promptRate = [&](size_t vi, Point &refused) -> double
-  {
-    if (borrowsRate(refPrefillRate, runCapUs))
-      return refPrefillRate;
-    xpupeak::MultiFormRace scratch = results[vi].prefillRace;
-    Point scout;
-    measureRaced(vi, false, kDecodeKv, kScoutSeq, scratch, nullptr, scout);
-    return scoutRate(scout, refPrefillRate, dev.displayName.c_str(), kVariants[vi].label, refused);
-  };
-
-  // The prompt, once per variant.  The accelerator refusing every form of
-  // it -- not a prediction past a bound, not a run that failed -- refuses
-  // the format, and the token reports the same.
-  auto measurePrefill = [&](size_t vi)
-  {
-    VariantResult &vr = results[vi];
-    if (vr.prefillDone)
-      return;
-    vr.prefillDone = true;
-    Point &pt = vr.prefill;
-    if (!vr.unproven.empty())
-    {
-      // Only the prompt's row is withheld: the token still runs.
-      pt.status = ResultStatus::Unsupported;
-      pt.error = vr.unproven;
-      return;
-    }
-    const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
-    Point refused;
-    const double rate = promptRate(vi, refused);
-    if (!refused.error.empty())
-      pt = refused;
-    else if (std::string slow = tooSlow(flops, rate, runCapUs, "one pass", "this accelerator"); !slow.empty())
-    {
-      pt.status = ResultStatus::Error;
-      pt.error = slow;
-    }
-    else
-    {
-      measureRaced(vi, false, kDecodeKv, kPrefillSeq, vr.prefillRace, &vr.decodeRace, pt);
-      if (pt.us > 0.0)
-        refPrefillRate = flops / pt.us;
-    }
-    if (pt.us <= 0.0 && pt.refused)
-    {
-      vr.usable = false;
-      vr.skipReason = pt.error;
-      vr.skipStatus = pt.status;
-    }
-  };
-
-  // The kernel the projections ran as at the prompt, in the form the
-  // point's time is, from a profiled session of its own (gemm.cpp: profiling
-  // never touches a timed one), for a format whose weights are integer.  The
-  // row names it and rests nothing on the name.
-  auto profilePrefill = [&](size_t vi)
-  {
-    const Variant &v = kVariants[vi];
-    const LitertPlan &plan = plans[vi];
-    VariantResult &vr = results[vi];
-    Point &pt = vr.prefill;
-    if (!litertIntegerWeights(plan) || !vr.prefillDone || pt.us <= 0.0 || pt.profiled)
-      return;
-    pt.profiled = true;
-    if (!litertProfilesNameKernels(dev.accel))
-      return;
-    const BlockForm &form = vr.forms[pt.form];
-    LitertPlan sp = plan;
-    if (sp.act == xpupeak_tflite::TfType::I8)
-      sp.act = xpupeak_tflite::TfType::F32;
-    // The same graph as the prompt just timed, whose build predicts it.
-    const std::string spelling = (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
-    const std::string what = pointKey(false, kDecodeKv, kPrefillSeq) + spelling;
-    pt.kernel = litertProfiledKernel(
-        rt, dev, [&] { return litertBlockModel(plan, shapeFor(form, false, kDecodeKv, kPrefillSeq)); },
-        litertConfigFor(plan, form.gpu, true), sp,
-        {"transformer-block", v.label, what + " profiled", pointSize(v.label + spelling, false, kDecodeKv, kPrefillSeq)},
-        xpupeak::mlPlanFrom("transformer-block", v.label, what, 1.0, xpupeak::kMlMaxBlockCreateUs));
-    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
-                 v.label, (long long)kPrefillSeq, litertGpuFormWords(plan, form.gpu).c_str(), pt.kernel.c_str());
-  };
-
-  auto measureDecode = [&](size_t vi)
-  {
-    VariantResult &vr = results[vi];
-    if (vr.decodeDone)
-      return;
-    vr.decodeDone = true;
-    Point &pt = vr.decode;
-    const double flops = blockFlops(1, kDecodeKv);
-    if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this accelerator"); !slow.empty())
-    {
-      pt.status = ResultStatus::Error;
-      pt.error = slow;
-    }
-    else
-    {
-      measureRaced(vi, true, kDecodeKv, kPrefillSeq, vr.decodeRace, nullptr, pt);
-      if (pt.us > 0.0)
-        refDecodeRate = flops / pt.us;
-    }
-  };
-
-  // A raced variant's winner, inside one of a row's sentences: the form the
-  // point's time is, in the choices that were raced, and the composite
-  // withheld from this accelerator where it was.
-  auto formClause = [&](size_t vi, const Point &pt, const std::string &withheld) -> std::string
-  {
-    const VariantResult &vr = results[vi];
-    std::string s;
-    if (pt.us > 0.0 && pt.form < vr.forms.size())
-    {
-      const BlockForm &form = vr.forms[pt.form];
-      if (vr.gpuForms > 1)
-        s += "," + litertGpuFormWords(plans[vi], form.gpu);
-      if (vr.forms.size() > vr.gpuForms)
-        s += form.composite ? ", attention as the odml.scaled_dot_product_attention composite"
-                            : ", attention as matmul, softmax and matmul";
-    }
-    if (!withheld.empty())
-      s += "; the composite form was not sent, as " + withheld;
-    return s;
-  };
-
-  // The dims of a row (pointDims): its format's on this accelerator
-  // (litertFormatDims), and its winning form's attention, the composite or
-  // the explicit form, which a row with no winner takes.  A token's says
-  // nothing of an accumulator, which litertFormatDims names by the policy
-  // asked for.
-  auto rowDims = [&](size_t vi, const Point *pt, xpupeak::dim::Phase phase, int64_t context) {
-    const VariantResult &vr = results[vi];
-    const bool composite = pt && pt->us > 0.0 && pt->form < vr.forms.size() && vr.forms[pt->form].composite;
-    Dims d;
-    for (const auto &e : litertFormatDims(kVariants[vi].f, plans[vi]))
-      if (phase == xpupeak::dim::Phase::Prefill || e.key != xpupeak::toString(xpupeak::Dim::Acc))
-        d.set(e);
-    return pointDims(d, phase, context, composite);
-  };
-
-  // An fp32 row the accelerator multiplied in something narrower says so, by
-  // the answer of the form that ran (xpupeak::markFp32Reduced).
-  auto markReduced = [&](logger::EmitOptions &o, size_t vi, const Point &pt, const std::string &note) {
-    if (kVariants[vi].f != LitertFormat::Fp32)
-      return;
-    const VariantResult &vr = results[vi];
-    const LitertForm form = pt.form < vr.forms.size() ? vr.forms[pt.form].gpu : LitertForm();
-    xpupeak::markFp32Reduced(o.dims, o.description, note, answerCheck(rt, dev, LitertFormat::Fp32, form),
-                             "this accelerator's");
-  };
-
-  auto emitPrefillTo = [&](logger::TestScope &test, size_t vi)
-  {
-    const Variant &v = kVariants[vi];
-    const LitertPlan &plan = plans[vi];
-    const VariantResult &vr = results[vi];
-    const Point *pt = vr.prefillDone ? &vr.prefill : nullptr;
-    const std::string prompt = promptNote(v, plan) + "  A " + std::to_string(kPrefillSeq) + "-token prompt";
-    logger::EmitOptions o;
-    o.description = prompt + ".";
-    o.dims = rowDims(vi, pt, xpupeak::dim::Phase::Prefill, kPrefillSeq);
-    const std::string metric = pointId(o.dims);
-    if (v.unit)
-      o.unit = v.unit;
-    if (!vr.usable)
-    {
-      test.skip(metric, vr.skipStatus, vr.skipReason, o);
-      return;
-    }
-    if (!pt)
-      return; // cancelled before it was reached
-    if (pt->us > 0.0)
-    {
-      o.description = prompt + formClause(vi, *pt, vr.prefillWithheld);
-      if (!pt->kernel.empty())
-        o.description += ", its projections as `" + pt->kernel + "`";
-      if (vr.unprovenForms > 0)
-        o.description += "; " + std::to_string(vr.unprovenForms) + " of " + std::to_string(vr.gpuForms) +
-                         " forms were not proven int8 and left out";
-      o.description += ".";
-      // What the projections' answer shows of the kernel, in the form the
-      // point ran.
-      const LitertForm form = pt->form < vr.forms.size() ? vr.forms[pt->form].gpu : LitertForm();
-      bool integer = plan.integerOps;
-      xpupeak::DType half;
-      if (integer)
-        o.description += "  " + xpupeak::provenKernel("int8", proof(rt, dev, v.f, form));
-      else if (litertHalfType(v.f, half))
-      {
-        const xpupeak::TotalProof &sum = runningTotal(rt, dev, v.f, form);
-        (void)litertNameTotal(v.f, sum, o.dims, v.note);
-        o.description += "  " + xpupeak::floatKernel(sum, xpupeak::toString(half));
-      }
-      else if (litertWeightOnly(plan))
-      {
-        const xpupeak::MultiplyShown shown = weightOnlyKernel(rt, dev, v.f, form);
-        integer = shown.integer();
-        o.description += "  " + xpupeak::nameWeightOnly(shown, o.dims, litertActivationType(plan), "The projections'",
-                                                        [&]() -> const xpupeak::TotalProof & {
-                                                          return runningTotal(rt, dev, v.f, form);
-                                                        });
-      }
-      if (integer)
-        o.unit = "ops";
-      markReduced(o, vi, *pt, v.note);
-      const double count = integer ? projectionFlops(kPrefillSeq) : blockFlops(kPrefillSeq, kPrefillSeq);
-      test.emit(pointId(o.dims), (float)(count * 1.0e6 / pt->us), o);
-    }
-    else
-      test.skip(metric, pt->status, pt->error, o);
-  };
-
-  // ---- Prefill, flops and ops ----------------------------------------------
+  BlockRows rows{*this, rt, dev, gpuRunCapUs(dev.deviceType, cfg)};
+  // Flops and ops are separate tests, one unit each.
   for (const bool ops : {false, true})
   {
     auto test = currentDeviceScope->beginTest(
         prefillSpec(ops, "  LiteRT confirms every operation ran on this accelerator.", "format"));
-    for (size_t vi = 0; vi < kNVariants; vi++)
-    {
-      if (xpupeak::cancelRequested())
-        break;
-      const Variant &v = kVariants[vi];
-      if ((v.unit != nullptr) != ops)
-        continue;
-      VariantResult &vr = results[vi];
-      if (validateVariant(vi))
-      {
-        measurePrefill(vi);
-        profilePrefill(vi);
-        if (!ops && vr.prefill.us > 0.0)
-          refDecodeRate = blockFlops(kPrefillSeq, kPrefillSeq) / vr.prefill.us;
-      }
-      emitPrefillTo(test, vi);
-    }
+    rows.prefill(test, ops);
     test.end();
   }
-
-  // ---- Decode --------------------------------------------------------------
-  {
-    auto test = currentDeviceScope->beginTest(
-        decodeSpec("are stored in and the cache is held in", "this accelerator", "format"));
-    const Point *fp16Decode = nullptr;   // the reference row's point, once measured
-    // Whether fp32 is held at half width here (xpupeak::fp32HeldNarrow), as
-    // the clause that says so; empty where it is not, or could not be told.
-    // The fp16 row is the same block over as many elements, so its time is the
-    // same-shape comparison -- though in the attention spelling that won it,
-    // which can only pull the two apart -- and the accuracy check says whether
-    // the arithmetic was rounded too.  Asked first, it is memoised: only where
-    // it was does a narrower format's row wait for the fp32 token.
-    auto fp32HeldNarrow = [&]() -> std::string {
-      size_t i = 0;
-      while (i < kNVariants && kVariants[i].f != LitertFormat::Fp32)
-        i++;
-      if (i == kNVariants || !fp16Decode || fp16Decode->us <= 0.0)
-        return std::string();
-      xpupeak::Fp32Width width;
-      width.fp32Ppm = answerCheck(rt, dev, LitertFormat::Fp32, LitertForm()).ppm;
-      if (!xpupeak::fp32Rounded(width) || !validateVariant(i))
-        return std::string();
-      measureDecode(i);
-      const Point &p = results[i].decode;
-      if (!results[i].decodeDone || p.us <= 0.0)
-        return std::string();
-      width.sameShapeTimeRatio = p.us / fp16Decode->us;
-      XPUPEAK_VLOG("transformer-block[%s/fp32]: decode %.2fx fp16's time, fp32 answer %.2f ppm\n",
-                   dev.displayName.c_str(), width.sameShapeTimeRatio, width.fp32Ppm);
-      return xpupeak::fp32HeldNarrow(width) ? xpupeak::fp32HeldNarrowEvidence(width, "this accelerator")
-                                            : std::string();
-    };
-    for (size_t vi = 0; vi < kNVariants; vi++)
-    {
-      if (xpupeak::cancelRequested())
-        break;
-      const Variant &v = kVariants[vi];
-      const LitertPlan &plan = plans[vi];
-      VariantResult &vr = results[vi];
-      const bool usable = validateVariant(vi);
-      if (usable)
-        measureDecode(vi);
-      const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
-      uint64_t wBytes = weightBytes(plan);
-      uint64_t kvB = kvBytes(kDecodeKv, cacheElemBytes(plan, dev.accel));
-      // The block's fp32 parts on an accelerator that holds them at half width
-      // move two bytes an element, and that is what a row is credited with:
-      // the fp32 row's weights and cache, and the cache alone of an int8 or
-      // weight-only one, whose narrow weights are as stored.
-      std::string narrowed;
-      if (pt && pt->us > 0.0 && !litertHeldInHalf(plan, dev.accel))
-      {
-        narrowed = fp32HeldNarrow();
-        if (!narrowed.empty())
-        {
-          kvB /= 2;
-          if (v.f == LitertFormat::Fp32)
-            wBytes /= 2;
-        }
-      }
-      logger::EmitOptions o;
-      const std::string head = tokenNote(v.stored, wBytes, kvB);
-      o.description = head + ".";
-      o.dims = rowDims(vi, pt, xpupeak::dim::Phase::Decode, kDecodeKv);
-      const std::string metric = pointId(o.dims);
-      if (!usable)
-      {
-        test.skip(metric, vr.skipStatus, vr.skipReason, o);
-        continue;
-      }
-      if (!pt)
-        continue; // cancelled before it was reached
-      o.description = head + formClause(vi, *pt, vr.decodeWithheld) + narrowed + ".";
-      if (pt->us > 0.0)
-      {
-        markReduced(o, vi, *pt, std::string());
-        test.emit(pointId(o.dims), (float)((double)(wBytes + kvB) / (pt->us * 1.0e-6)), o);
-      }
-      else
-        test.skip(metric, pt->status, pt->error, o);
-      if (v.f == LitertFormat::Fp16)
-        fp16Decode = pt;
-    }
-    test.end();
-  }
-
+  auto test = currentDeviceScope->beginTest(
+      decodeSpec("are stored in and the cache is held in", "this accelerator", "format"));
+  rows.decode(test);
+  test.end();
   return 0;
 }
 

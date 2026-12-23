@@ -105,16 +105,14 @@ inline MlGraphSize graphSize(const std::string &arith, const Shape &v, int64_t s
   return mlConvSize(arith, (double)kChannels, (double)spatial, (double)v.kernel, (double)v.stride);
 }
 
-// One form's climb over feature-map sizes.
-struct Climb : LadderFailure
+// One form's climb over feature-map sizes: its best and the map's side there
+// (LadderPeak), or why it has none.
+struct Climb : LadderPeak, LadderFailure
 {
-  double best = 0.0;
-  int64_t bestSpatial = 0;
   double firstUs = 0.0;       // the mean run at its first size: what asking costs
   double lastRate = 0.0;      // flops per microsecond, which predicts the next size
   double prevCreateUs = 0.0;
   int rungs = 0;
-  LadderPlateau plateau;
 
   // Counts a size that ran, at `us` a run, and says whether it was work rather
   // than the cost of asking (kRaceWorkFactor).
@@ -160,11 +158,17 @@ inline logger::TestSpec convSpec(const std::string &unit, const std::string &clo
           TestShape::Heterogeneous, axis};
 }
 
+// "512x512".
+inline std::string mapSize(int64_t spatial)
+{
+  const std::string side = std::to_string(spatial);
+  return side + "x" + side;
+}
+
 // "512x512 feature map".
 inline std::string mapWords(int64_t spatial)
 {
-  const std::string side = std::to_string(spatial);
-  return side + "x" + side + " feature map";
+  return mapSize(spatial) + " feature map";
 }
 
 // Where a run's answer was read, for a non-finite one's reason.

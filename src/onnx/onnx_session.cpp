@@ -10,10 +10,10 @@
 #include <common/console_mute.h>
 #include <common/dynlib.h>
 #include <common/ml/ml_build.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -200,9 +200,7 @@ bool onnxReasonIsOutOfMemory(const std::string &reason)
       "not enough memory",   "insufficient memory",
       "cudaerrormemoryallocation",
   };
-  std::string lower(reason);
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return (char)std::tolower(c); });
+  const std::string lower = xpupeak::lower(reason);
   for (const char *m : kMarkers)
     if (lower.find(m) != std::string::npos)
       return true;
@@ -1147,16 +1145,11 @@ size_t onnxCountOp(const std::vector<std::string> &ops, const char *name)
 
 std::string onnxJoinOps(const std::vector<std::string> &ops)
 {
-  std::string out;
   std::vector<std::string> seen;
   for (const auto &op : ops)
-  {
-    if (std::find(seen.begin(), seen.end(), op) != seen.end())
-      continue;
-    seen.push_back(op);
-    out += (out.empty() ? "" : ", ") + op;
-  }
-  return out;
+    if (std::find(seen.begin(), seen.end(), op) == seen.end())
+      seen.push_back(op);
+  return xpupeak::joined(seen);
 }
 
 // The kernels that do the multiply in integer arithmetic, across providers.
@@ -1214,6 +1207,159 @@ bool onnxOpsRanQuantizedMatMul(const std::vector<std::string> &ops)
   return !(sawPlainMatMul && sawQuantizeNode);
 }
 
+// Turns on the profile, whose files all start with the prefix this returns.
+static std::string enableProfiling(const OrtRuntime &rt, OrtSessionOptions *so)
+{
+  const std::string prefix = uniqueProfilePrefixPath();
+#ifdef _WIN32
+  std::wstring wide(prefix.begin(), prefix.end());
+  OrtStatus *st = rt.api->EnableProfiling(so, wide.c_str());
+#else
+  OrtStatus *st = rt.api->EnableProfiling(so, prefix.c_str());
+#endif
+  if (st)
+    XPUPEAK_VLOG("onnx: EnableProfiling rejected: %s\n",
+                 onnxStatusText(rt, st).c_str());
+  return prefix;
+}
+
+// Which optimizers a session runs, and what its log says.  The flags are
+// onnxCreateSession()'s.
+static void setOptimizers(const OrtRuntime &rt, OrtSessionOptions *so, const onnx_ep_info_t &ep,
+                          bool keepConstantsUnfolded, bool keepQdqUnfused, bool keepQdqInPlace)
+{
+  const OrtApi *api = rt.api;
+  // Optimizers this backend turns off, set once: ORT keeps one value per
+  // config key, so a second AddSessionConfigEntry for the same key silently
+  // replaces the first and warns about it.
+  //
+  // MatMulAddFusion rewrites `MatMul` + `Add` into a single `Gemm`, and
+  // several NPU providers implement MatMul but not Gemm -- the CoreML EP
+  // accepts 20 of the transformer block's 22 nodes and refuses exactly the
+  // two fused ones, failing the whole session under the fallback guard
+  // (addProvider).  It is disabled for every provider, the CPU one included: the
+  // point is that each runs the graph as authored, and a provider running a
+  // differently-optimised graph is not being compared with the others.
+  //
+  // ConstantFolding is disabled only for the throughput models, whose two
+  // operands are both constants and would otherwise be multiplied once at
+  // load time.
+  std::string disabled = "MatMulAddFusion";
+  if (keepConstantsUnfolded)
+    disabled += ";ConstantFolding";
+  // See the header: QLinearMatMul cannot carry float8, so letting the QDQ
+  // selector fire on a float8 graph turns a valid model into an invalid one.
+  if (keepQdqUnfused)
+    disabled += ";QDQSelectorActionTransformer";
+  if (keepQdqInPlace)
+    disabled += ";QDQPropagationTransformer";
+  OrtStatus *st = api->AddSessionConfigEntry(
+      so, "optimization.disable_specified_optimizers", disabled.c_str());
+  if (st)
+    XPUPEAK_VLOG("onnx: disable_specified_optimizers rejected: %s\n",
+                 onnxStatusText(rt, st).c_str());
+
+  // A provider that takes only the graph as authored (see the header).
+  if (onnxProviderNeedsUnoptimizedGraph(ep))
+  {
+    st = api->SetSessionGraphOptimizationLevel(so, ORT_DISABLE_ALL);
+    if (st)
+      XPUPEAK_VLOG("onnx: graph optimization level rejected: %s\n",
+                   onnxStatusText(rt, st).c_str());
+    // Strict: a D3D12 Agility runtime other than the one the provider was
+    // built against fails the session, instead of running it on whatever
+    // D3D12 the OS has -- which Microsoft does not support for this provider,
+    // and whose number would be reported under its name.
+    st = api->AddSessionConfigEntry(so, "ep.winmlcgexecutionprovider.agility_sdk_strict", "1");
+    if (st)
+      XPUPEAK_VLOG("onnx: agility_sdk_strict rejected: %s\n", onnxStatusText(rt, st).c_str());
+  }
+
+  // Which provider took each node, for a probe under --verbose: ORT lists
+  // the placements only when the session's logger is at VERBOSE, and does
+  // it before the fallback guard refuses the session -- so the list
+  // names the very nodes behind "assigned to the default CPU EP".
+  if (g_placementLogDepth.load(std::memory_order_relaxed) > 0 && xpupeak::verboseEnabled() &&
+      ep.providerKey != "CPUExecutionProvider")
+  {
+    st = api->SetSessionLogSeverityLevel(so, ORT_LOGGING_LEVEL_VERBOSE);
+    if (st)
+      XPUPEAK_VLOG("onnx: session log severity rejected: %s\n", onnxStatusText(rt, st).c_str());
+  }
+}
+
+// Registers the provider, alone.  Returns why it could not be, or empty.
+static std::string addProvider(const OrtRuntime &rt, OrtSessionOptions *so, const onnx_ep_info_t &ep, bool wantPlan)
+{
+  // The CPU EP is implicit -- every session already has it -- so it is the
+  // one provider that needs no registration and keeps its fallback.
+  if (ep.providerKey == "CPUExecutionProvider")
+    return std::string();
+  const std::string error = appendProvider(rt, so, ep, wantPlan);
+  if (!error.empty())
+    return error;
+
+  // The honesty guard: a graph this EP cannot take entirely must fail
+  // loudly, not fall back to the bundled CPU EP and report a CPU number
+  // under an NPU heading.
+  if (OrtStatus *st = rt.api->AddSessionConfigEntry(so, "session.disable_cpu_ep_fallback", "1"))
+    XPUPEAK_VLOG("onnx: disable_cpu_ep_fallback rejected: %s\n",
+                 onnxStatusText(rt, st).c_str());
+  return std::string();
+}
+
+// The build itself, from the bytes or from `modelFile` where that was written.
+// `console` receives what the build printed where the plan was asked for.
+static OrtStatus *buildSession(const OrtRuntime &rt, OrtEnv *env, OrtSessionOptions *so,
+                               const std::string &modelBytes, const ModelFile &modelFile, bool wantPlan,
+                               OrtSession *&session, std::string &console)
+{
+  // Registering a provider can drag in a second copy of the ONNX schema
+  // registry -- the XNNPACK EP emits hundreds of "Schema error: ... already
+  // registered" lines from the bundled ONNX library, straight to the console
+  // and below any ORT log level.  Mute the build; --verbose keeps it visible.
+  // When the CoreML provider was asked for its compute plan, the console is
+  // where it arrives (NSLog, one line per operation, before the session is
+  // initialised), so that build is captured rather than discarded.
+  xpupeak::ScopedConsoleMute mute(wantPlan ? xpupeak::ScopedConsoleMute::Capture::Always
+                                           : xpupeak::ScopedConsoleMute::Capture::Verbose);
+  OrtStatus *st = modelFile.path.empty()
+                      ? rt.api->CreateSessionFromArray(env, modelBytes.data(), modelBytes.size(), so, &session)
+                      : rt.api->CreateSession(env, modelFile.path.native().c_str(), so, &session);
+  if (wantPlan)
+  {
+    mute.finish();
+    console = mute.text();
+  }
+  return st;
+}
+
+// The placement guard: why a session's plan, in what its build printed, puts
+// it on another unit than `unit`, or empty.  ORT's fallback guard proved the
+// provider took every node; this proves its runtime ran them on the unit the
+// row is named for, by the same 5%-of-cost rule the native Core ML backend
+// applies to its own plans.  A plan that never arrived -- an OS before
+// macOS 14.4 / iOS 17.4, where MLComputePlan does not exist and the
+// provider says so through its logger -- leaves the session unverified
+// rather than refused: it is what every other provider gets, and the
+// verbose log says which it was.
+static std::string placedElsewhere(const std::string &console, const OnnxCoremlUnit &unit)
+{
+  const OnnxCoremlPlan plan = onnxParseCoremlPlan(console);
+  if (!plan.known)
+  {
+    XPUPEAK_VLOG("onnx: no compute plan from the CoreML provider (%s); placement unverified\n",
+                 plan.failure.empty() ? "no placement lines on the console" : plan.failure.c_str());
+    return std::string();
+  }
+  size_t onUnit = 0;
+  for (const auto &op : plan.ops)
+    onUnit += (op.device == unit.cls) ? 1 : 0;
+  XPUPEAK_VLOG("onnx: compute plan: %zu of %zu operations on %s\n", onUnit, plan.ops.size(),
+               unit.name.c_str());
+  return onnxCoremlPlanOffDeviceReason(plan, unit.cls, unit.name);
+}
+
 OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
                                     const onnx_ep_info_t &ep,
                                     const std::string &modelBytes,
@@ -1257,108 +1403,25 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   }
 
   OrtSessionOptions *so = nullptr;
-  OrtStatus *st = api->CreateSessionOptions(&so);
-  if (st)
+  if (OrtStatus *st = api->CreateSessionOptions(&so))
   {
     res.error = onnxStatusText(rt, st);
     return res;
   }
-
   std::string profilePrefix;
-  if (profile)
-  {
-    profilePrefix = uniqueProfilePrefixPath();
-#ifdef _WIN32
-    std::wstring wide(profilePrefix.begin(), profilePrefix.end());
-    st = api->EnableProfiling(so, wide.c_str());
-#else
-    st = api->EnableProfiling(so, profilePrefix.c_str());
-#endif
-    if (st)
-      XPUPEAK_VLOG("onnx: EnableProfiling rejected: %s\n",
-                   onnxStatusText(rt, st).c_str());
-  }
-
-  // Optimizers this backend turns off, set once: ORT keeps one value per
-  // config key, so a second AddSessionConfigEntry for the same key silently
-  // replaces the first and warns about it.
-  //
-  // MatMulAddFusion rewrites `MatMul` + `Add` into a single `Gemm`, and
-  // several NPU providers implement MatMul but not Gemm -- the CoreML EP
-  // accepts 20 of the transformer block's 22 nodes and refuses exactly the
-  // two fused ones, failing the whole session under the fallback guard
-  // below.  It is disabled for every provider, the CPU one included: the
-  // point is that each runs the graph as authored, and a provider running a
-  // differently-optimised graph is not being compared with the others.
-  //
-  // ConstantFolding is disabled only for the throughput models, whose two
-  // operands are both constants and would otherwise be multiplied once at
-  // load time.
-  {
-    std::string disabled = "MatMulAddFusion";
-    if (keepConstantsUnfolded)
-      disabled += ";ConstantFolding";
-    // See the header: QLinearMatMul cannot carry float8, so letting the QDQ
-    // selector fire on a float8 graph turns a valid model into an invalid one.
-    if (keepQdqUnfused)
-      disabled += ";QDQSelectorActionTransformer";
-    if (keepQdqInPlace)
-      disabled += ";QDQPropagationTransformer";
-    st = api->AddSessionConfigEntry(
-        so, "optimization.disable_specified_optimizers", disabled.c_str());
-    if (st)
-      XPUPEAK_VLOG("onnx: disable_specified_optimizers rejected: %s\n",
-                   onnxStatusText(rt, st).c_str());
-  }
-
-  // A provider that takes only the graph as authored (see the header).
-  if (onnxProviderNeedsUnoptimizedGraph(ep))
-  {
-    st = api->SetSessionGraphOptimizationLevel(so, ORT_DISABLE_ALL);
-    if (st)
-      XPUPEAK_VLOG("onnx: graph optimization level rejected: %s\n",
-                   onnxStatusText(rt, st).c_str());
-    // Strict: a D3D12 Agility runtime other than the one the provider was
-    // built against fails the session, instead of running it on whatever
-    // D3D12 the OS has -- which Microsoft does not support for this provider,
-    // and whose number would be reported under its name.
-    st = api->AddSessionConfigEntry(so, "ep.winmlcgexecutionprovider.agility_sdk_strict", "1");
-    if (st)
-      XPUPEAK_VLOG("onnx: agility_sdk_strict rejected: %s\n", onnxStatusText(rt, st).c_str());
-  }
-
-  // Which provider took each node, for a probe under --verbose: ORT lists
-  // the placements only when the session's logger is at VERBOSE, and does
-  // it before the fallback guard below refuses the session -- so the list
-  // names the very nodes behind "assigned to the default CPU EP".
-  if (g_placementLogDepth.load(std::memory_order_relaxed) > 0 && xpupeak::verboseEnabled() &&
-      ep.providerKey != "CPUExecutionProvider")
-  {
-    st = api->SetSessionLogSeverityLevel(so, ORT_LOGGING_LEVEL_VERBOSE);
-    if (st)
-      XPUPEAK_VLOG("onnx: session log severity rejected: %s\n", onnxStatusText(rt, st).c_str());
-  }
-
-  // The CPU EP is implicit -- every session already has it -- so it is the
-  // one provider that needs no registration and keeps its fallback.
-  if (ep.providerKey != "CPUExecutionProvider")
-  {
-    res.error = appendProvider(rt, so, ep, wantPlan);
-    if (!res.error.empty())
-    {
+  auto refuse = [&](const std::string &why) {
+    if (so)
       api->ReleaseSessionOptions(so);
-      removeProfileArtifacts(profilePrefix);
-      return res;
-    }
+    removeProfileArtifacts(profilePrefix);
+    res.error = why;
+    return res;
+  };
 
-    // The honesty guard: a graph this EP cannot take entirely must fail
-    // loudly, not fall back to the bundled CPU EP and report a CPU number
-    // under an NPU heading.
-    st = api->AddSessionConfigEntry(so, "session.disable_cpu_ep_fallback", "1");
-    if (st)
-      XPUPEAK_VLOG("onnx: disable_cpu_ep_fallback rejected: %s\n",
-                   onnxStatusText(rt, st).c_str());
-  }
+  if (profile)
+    profilePrefix = enableProfiling(rt, so);
+  setOptimizers(rt, so, ep, keepConstantsUnfolded, keepQdqUnfused, keepQdqInPlace);
+  if (const std::string why = addProvider(rt, so, ep, wantPlan); !why.empty())
+    return refuse(why);
 
   // A provider that compiles only a model on disk gets one: the bytes in a
   // file of their own, removed as soon as the session is built (see the
@@ -1366,88 +1429,31 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   ModelFile modelFile;
   if (onnxProviderNeedsModelFile(ep))
   {
-    res.error = modelFile.write(modelBytes);
-    if (!res.error.empty())
-    {
-      api->ReleaseSessionOptions(so);
-      removeProfileArtifacts(profilePrefix);
-      return res;
-    }
+    if (const std::string why = modelFile.write(modelBytes); !why.empty())
+      return refuse(why);
     XPUPEAK_VLOG("onnx: %s builds from a model file, %s (%zu bytes)\n", ep.providerKey.c_str(),
                  modelFile.path.u8string().c_str(), modelBytes.size());
   }
 
-  // Registering a provider can drag in a second copy of the ONNX schema
-  // registry -- the XNNPACK EP emits hundreds of "Schema error: ... already
-  // registered" lines from the bundled ONNX library, straight to the console
-  // and below any ORT log level.  Mute the build; --verbose keeps it visible.
-  // When the CoreML provider was asked for its compute plan, the console is
-  // where it arrives (NSLog, one line per operation, before the session is
-  // initialised), so that build is captured rather than discarded.
   OrtSession *session = nullptr;
   std::string console;
-  {
-    xpupeak::ScopedConsoleMute mute(wantPlan ? xpupeak::ScopedConsoleMute::Capture::Always
-                                             : xpupeak::ScopedConsoleMute::Capture::Verbose);
-    if (modelFile.path.empty())
-      st = api->CreateSessionFromArray(env, modelBytes.data(), modelBytes.size(),
-                                       so, &session);
-    else
-      st = api->CreateSession(env, modelFile.path.native().c_str(), so, &session);
-    if (wantPlan)
-    {
-      mute.finish();
-      console = mute.text();
-    }
-  }
+  OrtStatus *st = buildSession(rt, env, so, modelBytes, modelFile, wantPlan, session, console);
   api->ReleaseSessionOptions(so);
+  so = nullptr;
   if (st)
-  {
-    res.error = onnxStatusText(rt, st);
-    removeProfileArtifacts(profilePrefix);
-    return res;
-  }
+    return refuse(onnxStatusText(rt, st));
   // Success and no session is a combination the API does not promise but has
   // been seen: the caller then reports a failure with an empty reason.
   if (!session)
-  {
-    res.error = "the runtime returned no session and no error";
-    removeProfileArtifacts(profilePrefix);
-    return res;
-  }
+    return refuse("the runtime returned no session and no error");
 
-  // The placement guard.  ORT's fallback guard above proved the provider
-  // took every node; this proves its runtime ran them on the unit the row is
-  // named for, by the same 5%-of-cost rule the native Core ML backend
-  // applies to its own plans.  A plan that never arrived -- an OS before
-  // macOS 14.4 / iOS 17.4, where MLComputePlan does not exist and the
-  // provider says so through its logger -- leaves the session unverified
-  // rather than refused: it is what every other provider gets, and the
-  // verbose log says which it was.
   if (wantPlan)
-  {
-    const OnnxCoremlPlan plan = onnxParseCoremlPlan(console);
-    if (!plan.known)
-      XPUPEAK_VLOG("onnx: no compute plan from the CoreML provider (%s); placement unverified\n",
-                   plan.failure.empty() ? "no placement lines on the console" : plan.failure.c_str());
-    else
+    if (const std::string why = placedElsewhere(console, unit); !why.empty())
     {
-      size_t onUnit = 0;
-      for (const auto &op : plan.ops)
-        onUnit += (op.device == unit.cls) ? 1 : 0;
-      XPUPEAK_VLOG("onnx: compute plan: %zu of %zu operations on %s\n", onUnit, plan.ops.size(),
-                   unit.name.c_str());
-      const std::string why = onnxCoremlPlanOffDeviceReason(plan, unit.cls, unit.name);
-      if (!why.empty())
-      {
-        api->ReleaseSession(session);
-        removeProfileArtifacts(profilePrefix);
-        res.error = why;
-        res.offDevice = true;
-        return res;
-      }
+      api->ReleaseSession(session);
+      res.offDevice = true;
+      return refuse(why);
     }
-  }
 
   g_deviceOpened.store(true, std::memory_order_relaxed);
   res.session = session;

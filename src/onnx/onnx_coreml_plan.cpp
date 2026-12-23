@@ -1,6 +1,7 @@
 #include "onnx_coreml_plan.h"
 
 #include <common/ml/coreml_plan.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -186,7 +187,7 @@ std::string onnxCoremlPlanOffDeviceReason(const OnnxCoremlPlan &plan,
   return "Core ML's compute plan sends " + ops + " (" + std::to_string(pct) + "% of " +
          (weightless ? "the operations" : "the estimated cost") + ") to " + dest +
          " rather than " + unitName + ", so this would not be " +
-         (unitName.compare(0, 4, "the ") == 0 ? "a " + unitName.substr(4) : unitName) +
+         (xpupeak::startsWith(unitName, "the ") ? "a " + unitName.substr(4) : unitName) +
          " number";
 }
 
