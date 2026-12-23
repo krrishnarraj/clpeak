@@ -34,10 +34,8 @@ static void freeAligned(float *ptr)
 #endif
 }
 
-int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)
+int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, device_info_t &devInfo, benchmark_config_t &cfg)
 {
-  UNUSED(prog);
-
   auto run = admit(Benchmark::TransferBW);
   if (!run)
     return 0;

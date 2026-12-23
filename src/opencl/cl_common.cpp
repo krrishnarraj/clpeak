@@ -67,9 +67,8 @@ device_info_t getDeviceInfo(cl::Device &d)
     // Cap work-group size to what hardware reports (up to MAX_WG_SIZE)
     devInfo.maxWGSize = std::min(devInfo.maxWGSize, (unsigned int)MAX_WG_SIZE);
 
-    // Per-kernel work-group limits (CL_KERNEL_WORK_GROUP_SIZE) are enforced at
-    // launch time by clPeak::clampToKernelWG, which supersedes the old
-    // Qualcomm-specific 128 cap for kernels that could not run at the device max.
+    // A kernel's own limit (CL_KERNEL_WORK_GROUP_SIZE) can be below the
+    // device's, as on Adreno: clPeak::clampToKernelWG applies it at each launch.
 
     devInfo.maxAllocSize = static_cast<uint64_t>(d.getInfo<CL_DEVICE_MAX_MEM_ALLOC_SIZE>());
     devInfo.localMemSize = static_cast<uint64_t>(d.getInfo<CL_DEVICE_LOCAL_MEM_SIZE>());
