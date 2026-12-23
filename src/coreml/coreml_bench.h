@@ -3,19 +3,19 @@
 
 // The measurement shape every timed test in this backend follows -- the one
 // the GPU backends use and the three ML-runtime backends share
-// (include/common/AGENTS.md, "ML runtimes"):
+// (include/common/ml/AGENTS.md):
 //
 //   1. warmup   1 + warmupCount untimed predictions.  The extra one is not a
 //               spare: the Neural Engine finishes specialising on the first
 //               prediction, so run one is a different event from run two.
 //               A prediction of a second or more is its own warm-up
-//               (warmAndProbe, include/common/ml_ladder.h).
+//               (warmAndProbe, include/common/ml/ml_ladder.h).
 //   2. probe    exactly one timed prediction, to size the batch.
 //   3. timed    pickIters(probe, budget, forced, kMlMaxIters) predictions;
 //               when the budget affords only one, the probe already is the
 //               measurement.
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/form_race.h>
 #include "coreml_peak.h"
 #include "coreml_model.h"
@@ -150,7 +150,7 @@ inline const char *coremlLayoutName(bool transposed)
 using CoremlLayoutRace = xpupeak::FormRace;
 
 // What the timed runs computed, read once they are over: the row `output`
-// reduces to, under xpupeak::nonFiniteReason (include/common/answer_check.h),
+// reduces to, under xpupeak::nonFiniteReason (include/common/ml/answer_check.h),
 // naming Core ML and the compute unit.  The gemm chains keep each layer's
 // magnitude and the block's largest value sits 31x under fp16's, which the
 // rule rests on.  `dtype` is the output's (fp16 or fp32); empty when the row

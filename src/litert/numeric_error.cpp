@@ -80,7 +80,7 @@ const Variant kVariants[] = {
 // (litertNoteRaceWinner): what its accuracy row reads.
 std::map<std::tuple<const void *, int, int>, LitertForm> g_raceWinners;
 
-// How this backend's answer checks name things (include/common/answer_check.h).
+// How this backend's answer checks name things (include/common/ml/answer_check.h).
 const xpupeak::AnswerWords kWords = {"this accelerator's", "numeric-error", "the host's reference",
                                      "the host's double-precision reference"};
 

@@ -17,12 +17,12 @@
 // Pro the CPU's 16-bit one reads some sixteen times the error of the GPU's
 // and the Neural Engine's.  So are the weight-only rows, each for its own
 // graph's total, as the block's prompts are (nameWeightOnly,
-// include/common/ml_block.h).  The int8_qdq row stays on a unit that has no
+// include/common/ml/ml_block.h).  The int8_qdq row stays on a unit that has no
 // int8 gemm row, because its answer was not int8 arithmetic: it says what
 // the format costs there.
 //
 // Every measurement here is also the answer check the rate rows ask before
-// they publish (CoreMLPeak::answerCheck, include/common/answer_check.h), in
+// they publish (CoreMLPeak::answerCheck, include/common/ml/answer_check.h), in
 // each weight layout, and for the convolution rows the fp16 and fp32
 // products written as a 1x1 convolution.  A wrong answer keeps its layout
 // out of the rate rows' races, withholds them where no layout answers
@@ -61,7 +61,7 @@ constexpr int64_t kDim = 1024;
 // multiplies, enough to tell a slow kernel from a fast one.
 constexpr unsigned int kRaceBudgetUs = 200000;
 
-// How this backend's answer checks name things (include/common/answer_check.h).
+// How this backend's answer checks name things (include/common/ml/answer_check.h).
 const xpupeak::AnswerWords kWords = {"this compute unit's", "numeric-error", "the host's reference",
                                      "the host's double-precision reference"};
 

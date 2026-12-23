@@ -13,7 +13,7 @@
 // (ANEProgramProcessRequestDirect fails) while running the single product.
 //
 // What is timed and what is reported is the rule the three ML backends share
-// (include/common/ml_stream.h): the weight doubles from 64 MB, each rung
+// (include/common/ml/ml_stream.h): the weight doubles from 64 MB, each rung
 // times one whole run, and the reading is the slope of time over bytes once
 // two marginal rates agree.  The cost of asking -- an RTX 5060 charges
 // ~17 us a submission, half of what 8 MB takes to move -- cancels in the
@@ -30,7 +30,7 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
-#include <common/ml_stream.h>
+#include <common/ml/ml_stream.h>
 #include <common/reading_id.h>
 
 #include <chrono>

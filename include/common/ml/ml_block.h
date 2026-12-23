@@ -14,7 +14,7 @@
 // multiply integers.  Either way the row stands: the verdict decides whether
 // it counts flops or ops.
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 
 #include <cmath>

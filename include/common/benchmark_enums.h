@@ -85,7 +85,7 @@ enum class Benchmark : unsigned int {
     SmtScaling,         // CPU latency-bound fp32 FMA chain at 1 thread/core vs all SMT threads
 
     // ---- Bandwidth --------------------------------------------------------
-    GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml_stream.h)
+    GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml/ml_stream.h)
     LocalBW,
     ImageBW,
     TransferBW,         // host<->device, on GPUs over the bus and on NPU runtimes through the framework

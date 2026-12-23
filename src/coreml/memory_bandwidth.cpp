@@ -9,7 +9,7 @@
 // after the model loads; the vector is one row, so nothing large comes back;
 // at two operations per weight the arithmetic cannot be the limit.  What is
 // timed and what is reported is the rule the three ML backends share
-// (include/common/ml_stream.h): the weight doubles from 64 MB, each rung
+// (include/common/ml/ml_stream.h): the weight doubles from 64 MB, each rung
 // times one whole prediction, and the reading is the slope of time over
 // bytes once two marginal rates agree.  A prediction's own cost -- the
 // Neural Engine's launch rows read 0.6-0.8 ms -- cancels in the difference,
@@ -28,7 +28,7 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
-#include <common/ml_stream.h>
+#include <common/ml/ml_stream.h>
 #include <common/reading_id.h>
 
 #include <cmath>

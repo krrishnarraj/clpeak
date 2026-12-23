@@ -16,8 +16,7 @@ three side by side.
 The rules this backend shares with the ONNX Runtime and LiteRT backends --
 the measurement shape, ladder bounds (on the GPU one prediction is held to
 `--max-time-ml-gpu`), memory gates, the placement guard, the read-back, the
-answer check, decode bytes, races, statuses -- are `include/common/AGENTS.md`
-§ ML runtimes.  This file says how Core ML differs; the reasons, and what was
+answer check, decode bytes, races, statuses -- are `include/common/ml/AGENTS.md`.  This file says how Core ML differs; the reasons, and what was
 measured, sit in comments beside the code.
 
 ## Quick Lookups

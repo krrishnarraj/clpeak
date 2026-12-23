@@ -82,7 +82,7 @@ constexpr int64_t kSeedWidth = 64;
 // A size counts as an improvement only if it beats the best so far by this
 // much; two failures in a row end the search, not counting a cheap one
 // (LadderPlateau), and so does one that fell where the next size would cost
-// seconds (ladderDropEnds; both include/common/ml_ladder.h).
+// seconds (ladderDropEnds; both include/common/ml/ml_ladder.h).
 constexpr double kImproveFactor = 1.03;
 constexpr int kMaxStrikes = 2;
 

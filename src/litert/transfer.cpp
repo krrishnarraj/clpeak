@@ -22,7 +22,7 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
-#include <common/ml_stream.h>
+#include <common/ml/ml_stream.h>
 #include <common/reading_id.h>
 
 #include <chrono>

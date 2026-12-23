@@ -203,7 +203,7 @@ timed, the fastest runs once more on a probe's operands, in buffers of its own.
   another type.
 - A total of 16 bits and an answer of zeros look alike to the third probe, so
   the 16-bit rows' timed answers are compared with a double-precision sum too
-  (`common/answer_check.h`).
+  (`common/ml/answer_check.h`).
 
 ## Rules that span files
 

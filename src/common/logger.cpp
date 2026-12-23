@@ -1,7 +1,7 @@
 #include <common/logger.h>
 #include <common/hardware_link.h>   // evidenceFrom
 #include <common/path_scrub.h>      // scrubPaths
-#include <common/ml_build.h>        // a test's `sessions`, from its device's history
+#include <common/ml/ml_build.h>        // a test's `sessions`, from its device's history
 #include <common/vocabulary.h>   // the family a test's id, title and category come from
 #include <common/run_cancel.h>
 #include <common/run_checkpoint.h>
@@ -478,7 +478,7 @@ void logger::DeviceScope::end()
 }
 
 // What the builds `h` recorded from `mark` on cost: the ML runtimes' session
-// builds while one test was open (include/common/ml_build.h).
+// builds while one test was open (include/common/ml/ml_build.h).
 static TestResult::Sessions buildsSince(const xpupeak::MlBuildHistory &h, std::size_t mark)
 {
     TestResult::Sessions b;

@@ -3,14 +3,14 @@
 
 #ifdef ENABLE_LITERT
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
-#include <common/ml_block.h>
-#include <common/ml_build.h>
-#include <common/ml_ladder.h>
+#include <common/ml/ml_block.h>
+#include <common/ml/ml_build.h>
+#include <common/ml/ml_ladder.h>
 #include <common/peak.h>
 #include <litert/litert_backend.h>
 
@@ -115,7 +115,7 @@ public:
   // publishing a format's rate -- a kernel that returns a wrong answer
   // (Mali's int8 path on a Pixel 7a was 250% off) is not a capability, and
   // its speed is not a number anyone should divide by.  The line and the
-  // words are the three ML backends' (include/common/answer_check.h).
+  // words are the three ML backends' (include/common/ml/answer_check.h).
   struct AnswerCheck : xpupeak::AnswerCheck
   {
     // The output is filled with a marker before the run.  The share of its
@@ -168,7 +168,7 @@ public:
                                           const LitertForm &form, int64_t kernel = 1, int64_t stride = 1);
   // What a weight-only format's kernel multiplied in, in `form`: proof()'s
   // verdict, or where that is Unknown the size of the answer's error
-  // (include/common/ml_block.h).
+  // (include/common/ml/ml_block.h).
   xpupeak::MultiplyShown weightOnlyKernel(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                           const LitertForm &form);
   // Why a rate in that form would not be the format's, the reason its row is

@@ -47,7 +47,7 @@
 #include <common/common.h>
 #include "compute_common.h"
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/float_formats.h>
 

@@ -13,7 +13,7 @@ targets, so an execution provider (EP) is a device here, as a
 The rules this backend shares with the Core ML and LiteRT backends -- the
 measurement shape, ladder bounds, memory gates, the placement guard, the
 read-back, the answer check, decode bytes, races, statuses -- are
-`include/common/AGENTS.md` § ML runtimes.  This file says how ONNX Runtime
+`include/common/ml/AGENTS.md`.  This file says how ONNX Runtime
 differs; the reasons, and what was measured, sit in comments beside the code.
 
 ## Quick Lookups
@@ -203,7 +203,7 @@ nothing, and the status says so.
 ## Sessions
 
 Every session comes from `onnxCreateSession()` (`onnx_session.cpp`), inside
-an `xpupeak::MlBuild` (`include/common/ml_build.h`), without which it
+an `xpupeak::MlBuild` (`include/common/ml/ml_build.h`), without which it
 refuses to build; its flags -- `keepConstantsUnfolded`, `profile`,
 `keepQdqUnfused`, `verifyPlacement`, `keepQdqInPlace` -- are documented in
 `onnx_session.h`.

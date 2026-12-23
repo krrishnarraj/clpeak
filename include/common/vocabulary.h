@@ -163,7 +163,7 @@ enum class Impl : unsigned char {
 enum class Bound : unsigned char { Throughput, Latency, COUNT };
 // Full: multiplied at the width of the data type.  Reduced: an fp32 graph the
 // device multiplied in something narrower, by its answer (markFp32Reduced(),
-// answer_check.h).
+// ml/answer_check.h).
 enum class Precision : unsigned char { Full, Reduced, COUNT };
 
 // Which key each value enum belongs to.

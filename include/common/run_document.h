@@ -276,7 +276,7 @@ struct TestResult {
     // cost while the test was open, summed over reopens: the part of
     // `durationS` that was not measuring.  A QNN prompt whose test took
     // 2831 s spent 2716 s of it in one compile.  Stamped as the test closes
-    // from its device's build history (include/common/ml_build.h), so only a
+    // from its device's build history (include/common/ml/ml_build.h), so only a
     // device that builds sessions has it; any() is false everywhere else, and
     // the file then has no `sessions` at all.
     struct Sessions {

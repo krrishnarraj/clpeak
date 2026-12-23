@@ -3,13 +3,13 @@
 
 // The measurement shape every timed test in this backend follows -- the one
 // the GPU backends use and the three ML-runtime backends share
-// (include/common/AGENTS.md, "ML runtimes"):
+// (include/common/ml/AGENTS.md):
 //
 //   1. warmup   1 + warmupCount untimed inferences.  The extra one is not a
 //               spare: XNNPACK packs weights and the GPU accelerator finishes
 //               compiling and uploading on the first run, so run one is a
 //               different event from run two.  A run of a second or more
-//               is its own warm-up (warmAndProbe, include/common/ml_ladder.h).
+//               is its own warm-up (warmAndProbe, include/common/ml/ml_ladder.h).
 //   2. probe    exactly one timed inference, to size the batch.
 //   3. timed    pickIters(probe, budget, forced, kMlMaxIters) inferences;
 //               when the budget affords only one, the probe already is the
@@ -22,7 +22,7 @@
 // a one-second budget into ten.  `syncEach` waits after every run instead,
 // for the launch-latency row, where a result read back is the unit of work.
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include "litert_peak.h"
 #include "litert_model.h"
@@ -134,7 +134,7 @@ inline bool litertBindScalar(LitertSession &s, const LitertPlan &p, std::string 
 
 // What the timed runs computed, read once they are over: the row the graph
 // reduces to (output 0, of type `t`), under xpupeak::nonFiniteReason
-// (include/common/answer_check.h), naming the accelerator.  The gemm chains
+// (include/common/ml/answer_check.h), naming the accelerator.  The gemm chains
 // keep each layer's magnitude and the block's largest value sits 31x under
 // fp16's, which the rule rests on.  Integer rows hold no NaN and are not
 // read.  Empty when the row is finite or cannot be read.

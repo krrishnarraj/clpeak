@@ -11,7 +11,7 @@
 #include <common/diagnostics.h>
 
 namespace xpupeak { struct CompareBaseline; }   // run_compare.h
-namespace xpupeak { class MlBuildHistory; }     // ml_build.h
+namespace xpupeak { class MlBuildHistory; }     // ml/ml_build.h
 
 // ── Structured log-event stream ────────────────────────────────────────────
 //
