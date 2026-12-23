@@ -6,6 +6,7 @@
 #include <common/options.h>
 #include <common/path_scrub.h>
 #include <common/run_document.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 #include <algorithm>
 #include <cctype>
@@ -17,57 +18,12 @@
 namespace
 {
 
-  std::string joined(const std::vector<std::string> &parts, const char *sep = ", ")
-  {
-    std::string out;
-    for (const std::string &p : parts)
-    {
-      if (p.empty())
-        continue;
-      if (!out.empty())
-        out += sep;
-      out += p;
-    }
-    return out;
-  }
-
-  // The columns a terminal gives a UTF-8 string, one per code point: the
-  // presenter's " · " is four bytes and three columns.
-  size_t columns(const std::string &s)
-  {
-    size_t n = 0;
-    for (unsigned char c : s)
-      if ((c & 0xC0) != 0x80)
-        n++;
-    return n;
-  }
-
-  std::string padded(const std::string &s, size_t width)
-  {
-    const size_t n = columns(s);
-    return n >= width ? s : s + std::string(width - n, ' ');
-  }
-
-  // A row as the terminal shows it: no spaces padded past its last word.
-  std::string trimmed(std::string row)
-  {
-    while (!row.empty() && row.back() == ' ')
-      row.pop_back();
-    return row;
-  }
-
-  std::string counted(unsigned n, const std::string &unit)
-  {
-    return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
-  }
-
-  // A clock as the presenter writes one (device_text.cpp): GHz to one
-  // decimal, rounded half up.
-  std::string gigahertz(unsigned mhz)
-  {
-    const unsigned tenths = (mhz + 50) / 100;
-    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GHz";
-  }
+  using xpupeak::clockText;
+  using xpupeak::columns;
+  using xpupeak::counted;
+  using xpupeak::joined;
+  using xpupeak::padded;
+  using xpupeak::trimmedEnd;
 
   // A cache's size: "32 KB", "12 MB", "1.5 MB".
   std::string cacheSize(std::uint64_t bytes)
@@ -164,7 +120,7 @@ namespace
         std::string kind = k.kind;
         std::replace(kind.begin(), kind.end(), '_', ' ');
         lines.push_back((kind.empty() ? "" : kind + ": ") +
-                        joined({cores, k.maxMhz ? gigahertz(k.maxMhz) : "", k.microarch,
+                        joined({cores, k.maxMhz ? clockText(k.maxMhz) : "", k.microarch,
                                 k.midr.empty() ? "" : "MIDR " + k.midr, cachesText(k.caches)},
                                " · "));
       }
@@ -441,9 +397,9 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
   {
     const ProcessorInfo &p = g.processor;
     os << "\n"
-       << trimmed(" " + padded(p.id, idWidth) +
-                  padded(p.name.empty() ? "(unnamed)" : p.name, right) +
-                  xpupeak::processorLabel(p))
+       << trimmedEnd(" " + padded(p.id, idWidth) +
+                     padded(p.name.empty() ? "(unnamed)" : p.name, right) +
+                     xpupeak::processorLabel(p))
        << "\n";
     const std::string facts = xpupeak::processorLine(p, g.package, memory);
     if (!facts.empty())
@@ -458,8 +414,8 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
     {
       const std::string driver =
           xpupeak::driverInLine(l->device) ? std::string() : l->device.software.driver;
-      os << trimmed(deviceIndent + padded(l->token, tokenWidth) + padded(l->line, right - tokenWidth) +
-                    (driver.empty() ? "" : "driver " + driver))
+      os << trimmedEnd(deviceIndent + padded(l->token, tokenWidth) + padded(l->line, right - tokenWidth) +
+                       (driver.empty() ? "" : "driver " + driver))
          << "\n";
       if (!verbose)
         continue;

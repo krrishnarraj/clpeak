@@ -32,6 +32,8 @@ add_library(peak_common STATIC
     run_workers.cpp
     runtime_library.cpp
     screen_hold.cpp
+    system_read.cpp
+    text.cpp
     thermal.cpp
     units.cpp
     vocabulary.cpp

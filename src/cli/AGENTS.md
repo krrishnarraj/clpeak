@@ -6,7 +6,7 @@ CLI are not made here.
 
 | To change | Go to |
 |---|---|
-| A flag | `include/common/options.h`, `src/common/options.cpp`.  A test flag is its family's (`kFamilies`, `src/common/vocabulary.cpp`): it names what is measured and applies to every backend that runs (`--gemm`, never `--cuda-gemm`) |
+| A flag | `CliOptions` (`include/common/options.h`), and in `src/common/options.cpp` its row in `switches` or `argOptions` and its line of `helpText()`.  A test flag is its family's (`kFamilies`, `src/common/vocabulary.cpp`): it names what is measured and applies to every backend that runs (`--gemm`, never `--cuda-gemm`) |
 | The run | `src/common/run_host.cpp` (`runBenchmarks()`), which the app drives too.  What differs for the CLI is its `RunHost`, `textHost()` in `main.cpp` |
 | The results table, `--summary`, `--compare` | `src/common/logger_text.cpp` |
 | `--list-devices` | `src/common/inventory.cpp` (`printInventory()`): the columns, the order and the headings |

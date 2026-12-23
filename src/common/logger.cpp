@@ -9,6 +9,7 @@
 #include <common/run_log.h>
 #include <common/thermal.h>
 #include <common/screen_hold.h>
+#include <common/text.h>
 #include <cassert>
 #include <cmath>
 #include <exception>
@@ -238,7 +239,7 @@ static const char kReadingIndent[] = "      ";
 bool logger::isReadingLine(const LogEntry &e)
 {
     return e.level == xpupeak::LogLevel::Info && e.source.empty() && !e.test.empty() &&
-           e.message.compare(0, sizeof(kReadingIndent) - 1, kReadingIndent) == 0;
+           xpupeak::startsWith(e.message, kReadingIndent);
 }
 
 void logger::recordTranscriptLine(const LogEvent &e, const std::string &message,

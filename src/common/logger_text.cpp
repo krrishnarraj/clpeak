@@ -3,6 +3,7 @@
 #include <common/measures.h>
 #include <common/path_scrub.h>
 #include <common/run_compare.h>
+#include <common/text.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -455,40 +456,12 @@ void LoggerText::writeWrapped(int column, const std::string &text)
 
 namespace {
 
-std::string trimmedText(const std::string &s)
-{
-    const char *ws = " \t\r\n";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    return s.substr(b, s.find_last_not_of(ws) - b + 1);
-}
-
-std::string joinedWith(const std::vector<std::string> &parts, const char *sep)
-{
-    std::string out;
-    for (size_t i = 0; i < parts.size(); i++)
-    {
-        if (i) out += sep;
-        out += parts[i];
-    }
-    return out;
-}
-
-// The columns a terminal gives a UTF-8 string, one per code point: the
-// presenter's " · " is four bytes and three columns.
-size_t columns(const std::string &s)
-{
-    size_t n = 0;
-    for (unsigned char c : s)
-        if ((c & 0xC0) != 0x80) n++;
-    return n;
-}
-
-std::string padTo(const std::string &s, size_t width)
-{
-    const size_t n = columns(s);
-    return n >= width ? s : s + std::string(width - n, ' ');
-}
+using xpupeak::columns;
+using xpupeak::counted;
+using xpupeak::joined;
+using xpupeak::padded;
+using xpupeak::trimmed;
+using xpupeak::trimmedEnd;
 
 std::string scaled(double value, const UnitInfo &unit)
 {
@@ -502,17 +475,17 @@ std::string scaled(double value, const UnitInfo &unit)
 std::string systemName(const RunMeta &m)
 {
     const auto it = m.annotations.find("system.name");
-    if (it != m.annotations.end() && !trimmedText(it->second).empty())
-        return trimmedText(it->second);
+    if (it != m.annotations.end() && !trimmed(it->second).empty())
+        return trimmed(it->second);
     for (const std::string *s : {&m.system.name, &m.system.model, &m.system.board, &m.system.soc})
-        if (!trimmedText(*s).empty()) return trimmedText(*s);
+        if (!trimmed(*s).empty()) return trimmed(*s);
     return "";
 }
 
 const PackageInfo *packageNamed(const RunDocument &run, const std::string &id)
 {
     for (const PackageInfo &p : run.packages)
-        if (trimmedText(p.id) == trimmedText(id)) return &p;
+        if (trimmed(p.id) == trimmed(id)) return &p;
     return nullptr;
 }
 
@@ -566,7 +539,7 @@ std::string deviceInFull(const DeviceResult &d)
 std::string readingWords(const xpupeak::MeasuredReading &r)
 {
     const std::vector<std::string> words = xpupeak::describeReading(r);
-    return words.empty() ? r.test->title : joinedWith(words, ", ");
+    return words.empty() ? r.test->title : joined(words);
 }
 
 std::string factorText(double factor)
@@ -626,7 +599,7 @@ std::string categoryWord(Category c)
 // One measure row: the family, then what its reading measured.
 std::string keyLabel(const xpupeak::MeasureKey &key, const std::vector<std::string> &words)
 {
-    return words.empty() ? key.family : key.family + "  " + joinedWith(words, ", ");
+    return words.empty() ? key.family : key.family + "  " + joined(words);
 }
 
 void printKeyRows(const std::vector<xpupeak::KeyCompare> &rows, std::ostream &out)
@@ -649,8 +622,8 @@ void printKeyRows(const std::vector<xpupeak::KeyCompare> &rows, std::ostream &ou
         if (i == 0 || rows[i].category != last)
             out << "    " << categoryWord(rows[i].category) << "\n";
         last = rows[i].category;
-        out << "      " << padTo(labels[i], labelWidth) << "  " << padTo(as[i], aWidth) << "  vs  "
-            << padTo(bs[i], bWidth) << "  " << verdictText(rows[i].verdict) << "\n";
+        out << "      " << padded(labels[i], labelWidth) << "  " << padded(as[i], aWidth) << "  vs  "
+            << padded(bs[i], bWidth) << "  " << verdictText(rows[i].verdict) << "\n";
     }
 }
 
@@ -709,8 +682,8 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
     for (const xpupeak::ProcessorMeasures &g : measures.groups)
     {
         const ProcessorText text = processorText(g, run);
-        out << "\n  " << padTo(groupId(g), idWidth + 2)
-            << (text.label.empty() ? groupName(g) : padTo(groupName(g), nameWidth + 3) + text.label)
+        out << "\n  " << padded(groupId(g), idWidth + 2)
+            << (text.label.empty() ? groupName(g) : padded(groupName(g), nameWidth + 3) + text.label)
             << "\n";
         if (!text.line.empty()) out << under << text.line << "\n";
 
@@ -720,15 +693,15 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
         {
             if (!h.appliesTo(kind)) continue;
             any = true;
-            out << under << padTo(h.title, titleWidth) << "  ";
+            out << under << padded(h.title, titleWidth) << "  ";
             xpupeak::HeadlineValue v;
             if (!g.headline(h, v))
             {
-                out << padTo("-", valueWidth) << "  not measured on this device\n";
+                out << padded("-", valueWidth) << "  not measured on this device\n";
                 continue;
             }
-            out << padTo(scaled(v.best.value(), v.best.units()), valueWidth) << "  "
-                << padTo(readingWords(v.best), wordsWidth) << "  " << v.best.backend();
+            out << padded(scaled(v.best.value(), v.best.units()), valueWidth) << "  "
+                << padded(readingWords(v.best), wordsWidth) << "  " << v.best.backend();
             if (v.byBackend.size() > 1)
                 out << ", best of " << v.byBackend.size() << " backends";
             out << "\n";
@@ -736,7 +709,7 @@ void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &cat
         if (!any)
             out << under << "No headline applies to this kind of device.\n";
         if (!g.devices.empty())
-            out << under << "measured through " << joinedWith(deviceLabels(g.devices), ", ") << "\n";
+            out << under << "measured through " << joined(deviceLabels(g.devices)) << "\n";
     }
     out << "\n";
 }
@@ -758,7 +731,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
     std::vector<std::string> when;
     if (bm.generatedAt.size() >= 10) when.push_back(bm.generatedAt.substr(0, 10));
     if (!bm.generator.version.empty()) when.push_back(bm.generator.name + " " + bm.generator.version);
-    if (!when.empty()) out << " (" << joinedWith(when, ", ") << ")";
+    if (!when.empty()) out << " (" << joined(when) << ")";
     out << "\n";
 
     // Which processors it paired, and how: the first thing a compare of two
@@ -768,16 +741,16 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
     for (const xpupeak::PairCompare &p : c.pairs) width = std::max(width, groupTitle(*p.a).size());
     for (const xpupeak::ProcessorMeasures *g : c.unpairedA) width = std::max(width, groupTitle(*g).size());
     for (const xpupeak::PairCompare &p : c.pairs)
-        out << "  " << padTo(groupTitle(*p.a), width) << "  with  " << groupTitle(*p.b) << "  ("
+        out << "  " << padded(groupTitle(*p.a), width) << "  with  " << groupTitle(*p.b) << "  ("
             << (p.pairedBy == xpupeak::PairedBy::Model ? "one model"
                 : p.modelA.empty() || p.modelB.empty() ? "paired by kind: not both are named"
                                                        : "two models, paired by kind")
             << ")\n";
     for (const xpupeak::ProcessorMeasures *g : c.unpairedA)
-        out << "  " << padTo(groupTitle(*g), width) << "  unpaired: the baseline has no other "
+        out << "  " << padded(groupTitle(*g), width) << "  unpaired: the baseline has no other "
             << (g->kind().empty() ? "device" : g->kind()) << "\n";
     for (const xpupeak::ProcessorMeasures *g : c.unpairedB)
-        out << "  " << padTo("", width) << "  unpaired in the baseline: " << groupTitle(*g) << "\n";
+        out << "  " << padded("", width) << "  unpaired in the baseline: " << groupTitle(*g) << "\n";
 
     for (const xpupeak::PairCompare &p : c.pairs)
     {
@@ -788,8 +761,8 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
         const ProcessorText tb = processorText(*p.b, baseline.document);
         const size_t labelWidth = std::max(columns(ta.label), columns(tb.label));
         auto side = [&](const char *which, const ProcessorText &t) {
-            std::string row = std::string("   ") + which + "  " + padTo(t.label, labelWidth) + "  " + t.line;
-            out << row.substr(0, row.find_last_not_of(' ') + 1) << "\n";
+            std::string row = std::string("   ") + which + "  " + padded(t.label, labelWidth) + "  " + t.line;
+            out << trimmedEnd(row) << "\n";
         };
         side("this run", ta);
         side("baseline", tb);
@@ -808,15 +781,15 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
         for (const xpupeak::HeadlineCompare &h : p.headlines)
         {
             titleWidth = std::max(titleWidth, h.headline->title.size());
-            as.push_back(h.hasA ? valueWithBackend(h.a) + " (" + joinedWith(h.a.label(), ", ") + ")"
+            as.push_back(h.hasA ? valueWithBackend(h.a) + " (" + joined(h.a.label()) + ")"
                                 : "-");
             aWidth = std::max(aWidth, as.back().size());
         }
         for (size_t i = 0; i < p.headlines.size(); i++)
         {
             const xpupeak::HeadlineCompare &h = p.headlines[i];
-            out << "   " << padTo(h.headline->title, titleWidth) << "  " << padTo(as[i], aWidth) << "  vs  "
-                << (h.hasB ? valueWithBackend(h.b) + " (" + joinedWith(h.b.label(), ", ") + ")" : "-");
+            out << "   " << padded(h.headline->title, titleWidth) << "  " << padded(as[i], aWidth) << "  vs  "
+                << (h.hasB ? valueWithBackend(h.b) + " (" + joined(h.b.label()) + ")" : "-");
             if (h.hasVerdict) out << "  " << verdictText(h.verdict);
             out << "\n";
         }
@@ -846,8 +819,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
                 onlyA += d.onlyA.size();
                 onlyB += d.onlyB.size();
             }
-            out << "   One model: " << n << " readings on " << p.devices.size()
-                << (p.devices.size() == 1 ? " device" : " devices")
+            out << "   One model: " << n << " readings on " << counted(p.devices.size(), "device")
                 << " compared reading by reading, beside the rows above:\n   " << better
                 << " better, " << worse << " worse, " << same << " within 0.5%";
             if (changed) out << ", " << changed << " method changed";
@@ -890,8 +862,7 @@ void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &bas
                     out << "   Two models of one name: the notes beside the rows above set two parts\n"
                            "   side by side; by measure:\n";
             }
-            out << "   Measured on both (" << p.both.size() << (p.both.size() == 1 ? " measure" : " measures")
-                << "):\n";
+            out << "   Measured on both (" << counted(p.both.size(), "measure") << "):\n";
             if (!p.both.empty()) printKeyRows(p.both, out);
         }
         if (verbose)

@@ -17,6 +17,7 @@
 #include <common/run_log.h>
 #include <common/run_resume.h>
 #include <common/screen_hold.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1773,7 +1774,7 @@ std::string endedHere(const std::string &ended)
 std::string endedBriefly(const std::string &ended)
 {
     const std::string exited = "exited with code ";
-    if (ended.compare(0, exited.size(), exited) == 0)
+    if (startsWith(ended, exited))
         return "exit code " + ended.substr(exited.size());
     const size_t open = ended.find(" ("), close = ended.rfind(')');
     if (open != std::string::npos && close != std::string::npos && close > open + 2)

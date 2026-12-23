@@ -182,13 +182,6 @@ int dimValueOrder(const std::string &key, const std::string &a, const std::strin
     return sign(a.compare(b));
 }
 
-const std::string *identityValue(const IdentityDims &dims, const std::string &key)
-{
-    for (const auto &kv : dims)
-        if (kv.first == key) return &kv.second;
-    return nullptr;
-}
-
 int identityOrder(const IdentityDims &a, const IdentityDims &b)
 {
     std::vector<std::string> keys;

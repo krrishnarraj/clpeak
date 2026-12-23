@@ -1,4 +1,5 @@
 #include <common/cpu_features.h>
+#include <common/system_read.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -7,25 +8,19 @@
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #define XPUPEAK_X86 1
 #if defined(_MSC_VER)
-#include <intrin.h>
-#else
-#include <cpuid.h>
+#include <intrin.h>   // _xgetbv
 #endif
 #elif defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64)
 #define XPUPEAK_ARM 1
 #if defined(__linux__) || defined(__ANDROID__)
 #include <sys/auxv.h>
-#elif defined(__APPLE__)
-#include <sys/sysctl.h>
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
 #endif
 
-#if defined(__APPLE__) && defined(XPUPEAK_X86)
-#include <sys/sysctl.h>   // sysctl.proc_translated (Rosetta 2)
-#elif defined(_WIN32) && defined(XPUPEAK_X86)
+#if defined(_WIN32) && defined(XPUPEAK_X86)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #endif
@@ -33,17 +28,8 @@
 namespace xpupeak {
 namespace {
 
-// ---- x86 CPUID / XGETBV ----------------------------------------------------
+// ---- x86 XGETBV ------------------------------------------------------------
 #if defined(XPUPEAK_X86)
-static inline void cpuidex(uint32_t leaf, uint32_t sub, uint32_t r[4])
-{
-#if defined(_MSC_VER)
-  int t[4]; __cpuidex(t, (int)leaf, (int)sub);
-  r[0] = t[0]; r[1] = t[1]; r[2] = t[2]; r[3] = t[3];
-#else
-  __cpuid_count(leaf, sub, r[0], r[1], r[2], r[3]);
-#endif
-}
 static inline uint64_t xgetbv0()
 {
 #if defined(_MSC_VER)
@@ -93,11 +79,7 @@ static bool isX86EmulatedOnArm()
   int attrs = 0;
   return attrsFn && SUCCEEDED(attrsFn(kArm64, &attrs)) && (attrs & 0x1);
 #elif defined(__APPLE__)
-  int translated = 0;
-  size_t s = sizeof(translated);
-  if (sysctlbyname("sysctl.proc_translated", &translated, &s, nullptr, 0) == 0)
-    return translated != 0;
-  return false;
+  return sysctlU64("sysctl.proc_translated") != 0;
 #elif defined(__linux__)
   FILE *fp = std::fopen("/proc/cpuinfo", "r");
   if (!fp) return false;
@@ -118,9 +100,9 @@ static CpuFeatures detect()
   CpuFeatures f{};
 #if defined(XPUPEAK_X86)
   uint32_t r[4];
-  cpuidex(0, 0, r);
+  cpuid(0, 0, r);
   uint32_t maxLeaf = r[0];
-  cpuidex(1, 0, r);
+  cpuid(1, 0, r);
   bool osxsave = (r[2] >> 27) & 1;
   bool avxcpu  = (r[2] >> 28) & 1;
   f.sse2  = (r[3] >> 26) & 1;
@@ -141,7 +123,7 @@ static CpuFeatures detect()
 
   if (maxLeaf >= 7)
   {
-    cpuidex(7, 0, r);
+    cpuid(7, 0, r);
     uint32_t ebx = r[1], ecx = r[2], edx = r[3];
     bool avx2 = (ebx >> 5) & 1;
     f.avx2 = avx2 && osAvx && avxcpu;
@@ -152,7 +134,7 @@ static CpuFeatures detect()
     // AVX-VNNI / AVX-VNNI-INT8 are 256-bit VEX (OS AVX state only, no AVX-512).
     {
       uint32_t r1[4];
-      cpuidex(7, 1, r1);
+      cpuid(7, 1, r1);
       uint32_t eax1 = r1[0], edx1 = r1[3];
       f.avxvnni      = ((eax1 >> 4) & 1) && osAvx && avxcpu;
       f.avxvnniint8  = ((edx1 >> 4) & 1) && osAvx && avxcpu;
@@ -165,7 +147,7 @@ static CpuFeatures detect()
       if (f.avx10 && maxLeaf >= 0x24 && osAvx512)
       {
         uint32_t r24[4];
-        cpuidex(0x24, 0, r24);
+        cpuid(0x24, 0, r24);
         uint32_t ver = r24[1] & 0xFF;
         f.avx10_2_512 = (ver >= 2) && ((r24[1] >> 18) & 1);
       }
@@ -187,7 +169,7 @@ static CpuFeatures detect()
       if (f.amx_tile && maxLeaf >= 0x1e)
       {
         uint32_t r1e[4];
-        cpuidex(0x1e, 1, r1e);
+        cpuid(0x1e, 1, r1e);
         f.amx_fp8 = (r1e[0] >> 4) & 1;
       }
     }
@@ -219,10 +201,7 @@ static CpuFeatures detect()
   f.sme2      = hw2 & (1UL << 37); // HWCAP2_SME2
   f.fp8dot4   = hw2 & (1UL << 53); // HWCAP2_F8DP4
 #elif defined(__APPLE__)
-  auto sc = [](const char *n) {
-    int v = 0; size_t s = sizeof(v);
-    return sysctlbyname(n, &v, &s, nullptr, 0) == 0 && v != 0;
-  };
+  auto sc = [](const char *n) { return sysctlU64(n) != 0; };
   f.fp16    = sc("hw.optional.arm.FEAT_FP16");
   f.dotprod = sc("hw.optional.arm.FEAT_DotProd");
   f.fp16fml = sc("hw.optional.arm.FEAT_FHM");

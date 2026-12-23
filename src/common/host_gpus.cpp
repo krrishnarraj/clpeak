@@ -1,11 +1,12 @@
 #include <common/host_gpus.h>
 #include <common/hardware_link.h>   // the identifiers' one written form
 #include <common/host_info.h>       // SystemInfo
+#include <common/system_read.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <fstream>
 #include <tuple>
 
@@ -290,15 +291,6 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
 
 const char kPciDevices[] = "/sys/bus/pci/devices/";
 
-// One of sysfs' hex numbers ("0x10de"), which the kernel keeps from when it
-// found the device: reading it does not reach the hardware.
-std::uint32_t pciNumber(const std::string &path)
-{
-    std::ifstream f(path);
-    std::string text;
-    return f >> text ? static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 16)) : 0;
-}
-
 // Whether a GPU is in the CPU's package: 1, 0, or -1 where its place on the
 // bus does not say.  `slot` holds every function at its address, its own name
 // among them.
@@ -314,7 +306,7 @@ int integratedAt(const std::string &name, Vendor vendor, const std::vector<std::
         // arrangement.
         if (isVirtual) return -1;
         if (name == "0000:00:02.0") return 1;
-        return name.compare(0, 8, "0000:00:") == 0 ? -1 : 0;
+        return startsWith(name, "0000:00:") ? -1 : 0;
     case Vendor::Amd:
     {
         // An APU's GPU shares its slot with the processor's own functions (its
@@ -323,10 +315,10 @@ int integratedAt(const std::string &name, Vendor vendor, const std::vector<std::
         // functions are all 1002, and Navi's and later sit behind a switch on
         // the card that is 1002 too.  An older card looks like neither.
         for (const std::string &f : slot)
-            if (pciNumber(kPciDevices + f + "/vendor") == 0x1022) return 1;
+            if (readHexNumber(kPciDevices + f + "/vendor") == 0x1022) return 1;
         if (isVirtual) return -1;
-        if (name.compare(0, 8, "0000:00:") == 0) return 1;
-        return pciNumber(path + "/../vendor") == 0x1002 ? 0 : -1;   // the real parent: `path` is a link
+        if (startsWith(name, "0000:00:")) return 1;
+        return readHexNumber(path + "/../vendor") == 0x1002 ? 0 : -1;   // the real parent: `path` is a link
     }
     case Vendor::Nvidia:
         // Always a card beside an x86 CPU.  Its own ARM chips put the GPU on
@@ -385,14 +377,14 @@ void addAppleGpu(const SystemInfo &system, std::vector<HostGpu> &out)
     if (!dir) return;
     std::vector<std::string> nodes;
     while (const dirent *e = readdir(dir))
-        if (std::string(e->d_name).compare(0, 7, "renderD") == 0) nodes.push_back(e->d_name);
+        if (startsWith(e->d_name, "renderD")) nodes.push_back(e->d_name);
     closedir(dir);
     std::sort(nodes.begin(), nodes.end());
     for (const std::string &node : nodes)
     {
         std::ifstream f("/sys/class/drm/" + node + "/device/of_node/compatible");
         std::string compatible;
-        if (!std::getline(f, compatible, '\0') || compatible.compare(0, 10, "apple,agx-") != 0)
+        if (!std::getline(f, compatible, '\0') || !startsWith(compatible, "apple,agx-"))
             continue;
         HostGpu g;
         g.name               = system.soc;
@@ -424,8 +416,8 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
     for (const std::string &name : names)
     {
         const std::string   path  = kPciDevices + name;
-        const std::uint32_t cls   = pciNumber(path + "/class") >> 16;
-        const std::uint32_t maker = pciNumber(path + "/vendor");
+        const std::uint32_t cls   = readHexNumber(path + "/class") >> 16;
+        const std::uint32_t maker = readHexNumber(path + "/vendor");
         // AMD's Instinct MI300s are processing accelerators by class.
         if (cls != 0x03 && !(cls == 0x12 && maker == 0x1002)) continue;
         Vendor vendor = Vendor::COUNT;
@@ -438,13 +430,13 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
 
         std::vector<std::string> functions;
         for (const std::string &n : names)
-            if (n.compare(0, slot.size() + 1, slot + ".") == 0) functions.push_back(n);
+            if (startsWith(n, slot + ".")) functions.push_back(n);
         HostGpu g;
         g.identity.pciBus  = pciBusFromText(name);
         g.facts.vendorId   = pciIdText(maker);
-        g.facts.deviceId   = pciIdText(pciNumber(path + "/device"));
+        g.facts.deviceId   = pciIdText(readHexNumber(path + "/device"));
         if (std::ifstream(path + "/revision"))   // Linux 4.10 on
-            g.facts.revisionId = pciRevisionText(pciNumber(path + "/revision"));
+            g.facts.revisionId = pciRevisionText(readHexNumber(path + "/revision"));
         g.facts.integrated = integratedAt(name, vendor, functions, system.isVirtual);
         out.push_back(std::move(g));
     }

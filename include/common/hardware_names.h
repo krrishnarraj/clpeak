@@ -33,8 +33,9 @@ const NpuUnit *npuUnitOf(Vendor vendor);
 // "GPU", "CPU", "NPU"; "Accelerator" for anything else.
 const char *kindName(DeviceType type);
 
-// How much a device's name says of its hardware, from the name alone -- so a
-// file re-links as the run did, and no field of its own has to carry it.
+// How much a device's name says of its hardware, from the name alone: which of
+// several names a processor goes by (hardware_link.h, measures.h), and whether
+// a model key may be made of one (model_key.h).
 enum class NameWorth {
     Kind,   // empty, or the plain word for its kind: names nothing
     Unit,   // an NPU's from the table above: its vendor's unit, not which one

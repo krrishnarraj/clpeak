@@ -1,6 +1,7 @@
 #include <common/model_key.h>
 
 #include <common/hardware_names.h>
+#include <common/text.h>
 
 #include <set>
 
@@ -48,9 +49,7 @@ std::string systemFields(const SystemInfo &s)
 
 bool namesHardware(const std::string &name)
 {
-    const size_t b = name.find_first_not_of(" \t\r\n");
-    return b != std::string::npos &&
-           nameWorth(name.substr(b, name.find_last_not_of(" \t\r\n") - b + 1)) == NameWorth::Api;
+    return nameWorth(trimmed(name)) == NameWorth::Api;
 }
 
 const char *const kHostPackage = "pkg0";
@@ -183,7 +182,7 @@ std::string modelKey(const RunDocument &doc, const ProcessorMeasures &g)
     if (p && fieldText(p->package) == kHostPackage)
     {
         const std::string soc   = socFields(doc);
-        const bool        apple = soc.compare(0, 14, "|vendor=apple|") == 0;
+        const bool        apple = startsWith(soc, "|vendor=apple|");
         // One SoC name covers parts binned to fewer cores: Apple's, and on
         // Linux NVIDIA's tegra234, of 6, 8 and 12.  A phone's parks cores.
         if (kind == "cpu" && !soc.empty())
@@ -195,7 +194,7 @@ std::string modelKey(const RunDocument &doc, const ProcessorMeasures &g)
         if (kind != "cpu")
         {
             const std::string host   = soc.empty() ? x86HostFields(doc) : soc;
-            const bool        binned = apple || soc.compare(0, 15, "|vendor=nvidia|") == 0;
+            const bool        binned = apple || startsWith(soc, "|vendor=nvidia|");
             if (!host.empty())
                 return kind + host +
                        (binned && kind == "gpu" && f.computeUnits

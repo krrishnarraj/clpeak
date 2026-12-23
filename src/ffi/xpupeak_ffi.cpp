@@ -13,6 +13,7 @@
 #include <common/run_host.h>
 #include <common/run_log.h>
 #include <common/run_workers.h>
+#include <common/text.h>
 #include <version.h>
 
 // The setters of the three runtimes the app lets a person choose.
@@ -225,10 +226,7 @@ std::vector<BackendInventory> loggedScan(const std::string &path, InventoryHardw
     doc.meta.system      = probeSystem();
     RunLog log(doc);
     // The sidecar adds its own `.log`.
-    const std::string ext = ".log";
-    const bool named = path.size() > ext.size() &&
-                       path.compare(path.size() - ext.size(), ext.size(), ext) == 0;
-    log.openSidecar(named ? path.substr(0, path.size() - ext.size()) : path);
+    log.openSidecar(xpupeak::withoutEnd(path, ".log"));
 
     std::string setup;
     for (const std::string &a : runtimeSetupArgs())
@@ -250,8 +248,7 @@ std::vector<BackendInventory> loggedScan(const std::string &path, InventoryHardw
         for (BackendInventory &inv : one)
         {
             const std::string found =
-                inv.available ? std::to_string(inv.devices.size()) +
-                                    (inv.devices.size() == 1 ? " device" : " devices")
+                inv.available ? xpupeak::counted(inv.devices.size(), "device")
                               : "unavailable (" + inv.unavailableReason + ")";
             XPUPEAK_LOG(Debug, "device scan: %s ended after %.2f s, %s", name.c_str(),
                         log.elapsedS() - from, found.c_str());

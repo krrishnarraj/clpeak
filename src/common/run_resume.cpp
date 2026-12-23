@@ -4,6 +4,8 @@
 #include <common/logger.h>
 #include <common/run_checkpoint.h>
 #include <common/run_log.h>
+#include <common/system_read.h>
+#include <common/text.h>
 #include <version.h>
 
 #include <algorithm>
@@ -13,16 +15,13 @@
 
 namespace {
 
+using xpupeak::endsWith;
+
 // The line each part after the first starts with on the log; the app's
 // reading of the sidecar (CrashLog.read) knows it too.
 const char kResumedLine[] = "resumed the run started at ";
 
 const std::string kPartialExt = ".partial.json";
-
-bool endsWith(const std::string &s, const std::string &tail)
-{
-    return s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
-}
 
 // The -o file a checkpoint belongs to: `X.partial.json` is X.json's, or X's
 // for a run whose -o named no .json, which its command line says
@@ -133,7 +132,7 @@ double priorRunning(const ResumePlan &plan)
     double total = 0.0, start = 0.0, last = 0.0;
     for (const LogEntry &e : plan.priorLog)
     {
-        if (e.source.empty() && e.message.rfind(kResumedLine, 0) == 0)
+        if (e.source.empty() && xpupeak::startsWith(e.message, kResumedLine))
         {
             total += last - start;
             start = last = e.elapsedS;
@@ -171,15 +170,31 @@ void priorBackendTimes(const ResumePlan &plan, double runningS, RunDocument &doc
 // resume check compares, so a refusal shows what changed.
 std::string osDescription(const OsInfo &os)
 {
-    std::string s = os.name + " " + os.version, more;
-    auto add = [&more](const std::string &what) {
-        if (what.empty()) return;
-        more += (more.empty() ? "" : ", ") + what;
-    };
-    add(os.distribution);
-    if (!os.build.empty()) add("build " + os.build);
-    if (!os.kernel.empty()) add("kernel " + os.kernel);
+    const std::string s    = os.name + " " + os.version;
+    const std::string more = xpupeak::joined({os.distribution, os.build.empty() ? "" : "build " + os.build,
+                                              os.kernel.empty() ? "" : "kernel " + os.kernel});
     return more.empty() ? s : s + " (" + more + ")";
+}
+
+// Why there is nothing to continue at `path`, which has no checkpoint beside
+// it where `partial` would be: what the file itself is, if there is one.
+std::string whyNoCheckpoint(const std::string &path, const std::string &partial)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec))
+        return "nothing to resume at " + path + ": a run that did not finish leaves " + partial +
+               " beside it, and there is none";
+    std::string text, why;
+    if (!xpupeak::readFile(path, text)) return "cannot resume " + path + ": cannot open it";
+    RunDocument doc;
+    RunProgress progress;
+    if (parsePartialJson(text, path, doc, progress, why))
+        return path + " is a run's checkpoint under another name; rename it to " + partial +
+               " to continue the run";
+    bool newerMinor = false;
+    if (!parseRunJson(text, path, doc, why, newerMinor))
+        return "cannot resume " + path + ": " + why;
+    return path + " is a finished run; there is nothing to resume";
 }
 
 } // namespace
@@ -195,10 +210,7 @@ bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &erro
     {
         error = std::string(programName()) + ": " +
                 (byCheckpoint ? "nothing to resume at " + path + ": there is no such file"
-                 : std::filesystem::exists(path, ec)
-                     ? path + " is a finished run; there is nothing to resume"
-                     : "nothing to resume at " + path + ": a run that did not finish leaves " +
-                           partial + " beside it, and there is none");
+                              : whyNoCheckpoint(path, partial));
         return false;
     }
     std::string why;

@@ -1,6 +1,8 @@
 #include <common/host_cpu.h>
 #include <common/cpu_features.h>
 #include <common/host_info.h>
+#include <common/system_read.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <algorithm>
@@ -19,8 +21,6 @@
 
 #if defined(__APPLE__)
 #include <mach/machine.h>   // CPUFAMILY_ARM_*
-#include <sys/sysctl.h>
-#include <sys/types.h>
 namespace xpupeak {
 namespace apple {
 std::string gpuName();   // host_info_apple.mm: "Apple A17 Pro GPU" on iOS, "" on macOS
@@ -40,11 +40,6 @@ std::string gpuName();   // host_info_apple.mm: "Apple A17 Pro GPU" on iOS, "" o
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
 #define XPUPEAK_CPU_X86 1
-#if defined(_MSC_VER)
-#include <intrin.h>
-#else
-#include <cpuid.h>
-#endif
 #endif
 
 namespace xpupeak {
@@ -53,44 +48,7 @@ namespace xpupeak {
 // Small platform helpers
 // ---------------------------------------------------------------------------
 
-#if defined(__APPLE__)
-static uint64_t sysctlU64(const char *name)
-{
-  uint64_t v = 0;
-  size_t len = sizeof(v);
-  if (sysctlbyname(name, &v, &len, nullptr, 0) != 0)
-    return 0;
-  return v;
-}
-static std::string sysctlStr(const char *name)
-{
-  size_t len = 0;
-  if (sysctlbyname(name, nullptr, &len, nullptr, 0) != 0 || len == 0)
-    return {};
-  std::string s(len, '\0');
-  if (sysctlbyname(name, &s[0], &len, nullptr, 0) != 0)
-    return {};
-  if (!s.empty() && s.back() == '\0')
-    s.pop_back();
-  return s;
-}
-#endif
-
 #if defined(__linux__)
-// Read an entire small sysfs/procfs file into a string.
-static std::string readFile(const char *path)
-{
-  FILE *f = std::fopen(path, "rb");
-  if (!f)
-    return {};
-  std::string out;
-  char buf[4096];
-  size_t n;
-  while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
-    out.append(buf, n);
-  std::fclose(f);
-  return out;
-}
 // Parse a sysfs cache size string like "32K" / "1024K" / "36608K" -> bytes.
 static uint64_t parseCacheSize(const std::string &s)
 {
@@ -136,36 +94,11 @@ static std::string firstLineValue(const std::string &cpuinfo, const char *key)
   if (colon == std::string::npos)
     return {};
   size_t eol = cpuinfo.find('\n', colon);
-  std::string v = cpuinfo.substr(colon + 1, eol - colon - 1);
-  size_t a = v.find_first_not_of(" \t");
-  size_t b = v.find_last_not_of(" \t\r");
-  if (a == std::string::npos)
-    return {};
-  return v.substr(a, b - a + 1);
+  return trimmed(cpuinfo.substr(colon + 1, eol - colon - 1));
 }
 #endif
-
-[[maybe_unused]] static std::string trimmed(const std::string &s)
-{
-  const size_t a = s.find_first_not_of(" \t\r\n");
-  return a == std::string::npos ? std::string()
-                                : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
-}
 
 #if defined(XPUPEAK_CPU_X86)
-static inline void cpuid(uint32_t leaf, uint32_t sub, uint32_t regs[4])
-{
-#if defined(_MSC_VER)
-  int r[4];
-  __cpuidex(r, (int)leaf, (int)sub);
-  regs[0] = r[0];
-  regs[1] = r[1];
-  regs[2] = r[2];
-  regs[3] = r[3];
-#else
-  __cpuid_count(leaf, sub, regs[0], regs[1], regs[2], regs[3]);
-#endif
-}
 static std::string x86Brand()
 {
   uint32_t regs[4];
@@ -390,17 +323,17 @@ static std::vector<uint64_t> collectMidrs(const std::string &cpuinfo)
   {
     size_t eol = cpuinfo.find('\n', pos);
     std::string line = cpuinfo.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
-    if (line.rfind("CPU implementer", 0) == 0)
+    if (startsWith(line, "CPU implementer"))
     {
       size_t c = line.find(':');
       if (c != std::string::npos) imp = std::strtoull(line.c_str() + c + 1, nullptr, 16);
     }
-    else if (line.rfind("CPU variant", 0) == 0)
+    else if (startsWith(line, "CPU variant"))
     {
       size_t c = line.find(':');
       if (c != std::string::npos) variant = std::strtoull(line.c_str() + c + 1, nullptr, 16);
     }
-    else if (line.rfind("CPU part", 0) == 0)
+    else if (startsWith(line, "CPU part"))
     {
       size_t c = line.find(':');
       if (c != std::string::npos)
@@ -601,8 +534,7 @@ static void logClusters(HostCpu &host)
     const CpuCluster &c = f.clusters[k];
     std::string line = "cluster " + std::to_string(k) + ": " +
                        (c.kind.empty() ? std::string("one kind of core") : c.kind) + ", " +
-                       std::to_string(c.cores) + " cores x " + std::to_string(c.threadsPerCore) +
-                       (c.threadsPerCore == 1 ? " thread" : " threads");
+                       std::to_string(c.cores) + " cores x " + counted(c.threadsPerCore, "thread");
     if (c.maxMhz)
       line += ", " + std::to_string(c.maxMhz) + " MHz";
     if (!c.microarch.empty())
@@ -966,17 +898,16 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
     // cpu_capacity is the scheduler's own measure (arm64 / riscv: 1024 = the
     // biggest core at its top clock); x86 has none, and its hybrid parts
     // rank by maximum clock instead, as do favoured cores.
-    const uint64_t capacity =
-        std::strtoull(readFile((b + "cpu_capacity").c_str()).c_str(), nullptr, 10);
+    const uint64_t capacity = std::strtoull(readFile(b + "cpu_capacity").c_str(), nullptr, 10);
     const uint64_t maxKHz =
-        std::strtoull(readFile((b + "cpufreq/cpuinfo_max_freq").c_str()).c_str(), nullptr, 10);
+        std::strtoull(readFile(b + "cpufreq/cpuinfo_max_freq").c_str(), nullptr, 10);
     r.rank   = (capacity << 32) | (maxKHz & 0xffffffffull);
     r.maxMHz = (int)(maxKHz / 1000);
 
     CpuExtra x;
     {
-      const std::string coreId = readFile((b + "topology/core_id").c_str());
-      const std::string pkgId  = readFile((b + "topology/physical_package_id").c_str());
+      const std::string coreId = readFile(b + "topology/core_id");
+      const std::string pkgId  = readFile(b + "topology/physical_package_id");
       const long core = coreId.empty() ? -1 : std::strtol(coreId.c_str(), nullptr, 10);
       x.package = pkgId.empty() ? -1 : (int)std::strtol(pkgId.c_str(), nullptr, 10);
       if (core >= 0)
@@ -984,7 +915,7 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
 #if defined(__aarch64__)
       // Read per CPU: the list collectMidrs() keeps stops at the first CPU
       // without a register file, and an Android phone takes cores offline.
-      const std::string m = readFile((b + "regs/identification/midr_el1").c_str());
+      const std::string m = readFile(b + "regs/identification/midr_el1");
       x.midr = !m.empty() ? std::strtoull(m.c_str(), nullptr, 16)
                           : ((size_t)cpu < midrs.size() ? midrs[(size_t)cpu] : 0);
       r.part = armPartOf(x.midr);
@@ -1000,35 +931,34 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
     for (int idx = 0; idx < 16; idx++)
     {
       const std::string ip = b + "cache/index" + std::to_string(idx) + "/";
-      const std::string lvl = readFile((ip + "level").c_str());
+      const std::string lvl = readFile(ip + "level");
       if (lvl.empty())
         break;
       const int level = std::atoi(lvl.c_str());
-      const std::string type = readFile((ip + "type").c_str());
-      const bool data = type.rfind("Data", 0) == 0;
-      std::string shared = readFile((ip + "shared_cpu_list").c_str());
-      shared.erase(shared.find_last_not_of(" \t\r\n") + 1);
+      const std::string type = readFile(ip + "type");
+      const bool data = startsWith(type, "Data");
+      const std::string shared = readLine(ip + "shared_cpu_list");
       const std::string sharers = shared.empty() ? "cpu" + std::to_string(cpu) : shared;
-      const unsigned line = (unsigned)std::atoi(readFile((ip + "coherency_line_size").c_str()).c_str());
+      const unsigned line = (unsigned)std::atoi(readFile(ip + "coherency_line_size").c_str());
       // The instruction cache is a fact only: no row reads it.
-      if (level == 1 && type.rfind("Instruction", 0) == 0)
+      if (level == 1 && startsWith(type, "Instruction"))
       {
         x.l1i = "L1i:" + sharers;
         TopoCache &ic = l1i[x.l1i];
         ic.slot = 1;
         if (!ic.size)
-          ic.size = parseCacheSize(readFile((ip + "size").c_str()));
+          ic.size = parseCacheSize(readFile(ip + "size"));
         if (!ic.line)
           ic.line = line;
         ic.cpus.push_back(cpu);
         continue;
       }
-      if (level < 1 || level > 3 || !(data || (level > 1 && type.rfind("Unified", 0) == 0)))
+      if (level < 1 || level > 3 || !(data || (level > 1 && startsWith(type, "Unified"))))
         continue;
       r.key[level] = "L" + std::to_string(level) + ":" + sharers;
       if (line)
         lineOf[r.key[level]] = line;
-      sizes[level] = parseCacheSize(readFile((ip + "size").c_str()));
+      sizes[level] = parseCacheSize(readFile(ip + "size"));
       unsized = unsized || !sizes[level];
     }
     // arm64 lists a level without its `size` when the device tree handed to
@@ -1486,13 +1416,12 @@ static void commonFacts(HostCpu &host)
 // iOS simulator GPU"): a chip is a letter and its number.
 static std::string appleChipOfGpu(const std::string &gpu)
 {
-  static const std::string maker = "Apple ", unit = " GPU";
-  if (gpu.size() < maker.size() + 2 || gpu.compare(0, maker.size(), maker) != 0 ||
+  const std::string maker = "Apple ";
+  if (gpu.size() < maker.size() + 2 || !startsWith(gpu, maker) ||
       !std::isupper((unsigned char)gpu[maker.size()]) ||
       !std::isdigit((unsigned char)gpu[maker.size() + 1]))
     return {};
-  const size_t end = gpu.size() - unit.size();
-  return gpu.compare(end, unit.size(), unit) == 0 ? gpu.substr(0, end) : gpu;
+  return withoutEnd(gpu, " GPU");
 }
 #endif
 
@@ -1504,12 +1433,7 @@ std::string hostCpuBrand()
   const std::string brand = sysctlStr("machdep.cpu.brand_string");
   return brand == "Apple processor" ? appleChipOfGpu(xpupeak::apple::gpuName()) : brand;
 #elif defined(_WIN32)
-  char buf[256];
-  DWORD sz = sizeof(buf);
-  if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
-                   "ProcessorNameString", RRF_RT_REG_SZ, nullptr, buf, &sz) != ERROR_SUCCESS)
-    return {};
-  return trimmed(buf);
+  return regString("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString");
 #elif defined(__linux__)
   // A Mac's cores have no names in their MIDRs, and its device tree has the
   // chip's.
@@ -1667,7 +1591,7 @@ HostCpu probeHostCpu()
 #endif
 
   host.name = hostCpuName(midrName);
-  if (host.vendor.empty() && host.name.rfind("Apple", 0) == 0)
+  if (host.vendor.empty() && startsWith(host.name, "Apple"))
     host.vendor = "Apple";
   if (!host.physicalCores)
     host.physicalCores = host.logicalCores;

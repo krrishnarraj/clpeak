@@ -2,6 +2,7 @@
 
 #include <common/hardware_names.h>
 #include <common/json.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <algorithm>
@@ -22,14 +23,6 @@ extern const unsigned char kBundledCatalogJson[];
 extern const std::size_t   kBundledCatalogJsonSize;
 
 namespace {
-
-std::string trimmed(const std::string &s)
-{
-    const char *ws = " \t\r\n";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    return s.substr(b, s.find_last_not_of(ws) - b + 1);
-}
 
 // The shortest text that reads back as `n`, in the form Dart's
 // double.toString() gives: fixed between 1e-6 and 1e21, an exponent outside.
@@ -126,11 +119,6 @@ const FamilyInfo *familyOf(const std::string &family)
 {
     Benchmark b;
     return familyFromString(family, b) ? &familyInfo(b) : nullptr;
-}
-
-std::string quantityText(Quantity q, const std::string &word)
-{
-    return q == Quantity::Unknown && !word.empty() ? word : std::string(quantityString(q));
 }
 
 // A dims object from the catalog's JSON: every value that is not null, a
@@ -247,9 +235,9 @@ MeasureKey::MeasureKey(std::string family_, std::string quantity_, IdentityDims 
     for (const auto &kv : identity) id += "|" + kv.first + "=" + kv.second;
 }
 
-const std::string *MeasureKey::find(const std::string &key) const
+const std::string *identityValue(const IdentityDims &dims, const std::string &key)
 {
-    for (const auto &kv : identity)
+    for (const auto &kv : dims)
         if (kv.first == key) return &kv.second;
     return nullptr;
 }

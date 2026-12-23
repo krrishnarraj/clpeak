@@ -2,6 +2,7 @@
 
 #include "mtl_internal.h"
 
+#include <common/device_text.h>
 #include <common/hardware_link.h>
 
 // The newest Metal the device supports, by its MTLGPUFamilyMetal<N> family:
@@ -20,19 +21,6 @@ static std::string metalApiVersion(id<MTLDevice> device)
         if ([device supportsFamily:(MTLGPUFamily)5001])
             return "3";
     return "";
-}
-
-// GB (of 2^30 bytes) to one decimal, MB below one GB, as the presenter
-// writes a memory (docs/format-v4.md, Showing a device).
-static std::string memoryText(uint64_t bytes)
-{
-    const uint64_t gb = 1ull << 30, mb = 1ull << 20;
-    if (bytes >= gb)
-    {
-        const uint64_t tenths = (bytes * 10 + gb / 2) / gb;
-        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
-    }
-    return std::to_string((bytes + mb / 2) / mb) + " MB";
 }
 
 // The device, described once for the listing and the run
@@ -70,7 +58,7 @@ static DeviceDescription metalDescribe(int index, id<MTLDevice> device,
 
     // What only Metal has, and what caps the GEMM sizes (mtl_blas.mm).
     if (info.recommendedMaxWorkingSetSize)
-        desc.properties.push_back({"Working set", memoryText(info.recommendedMaxWorkingSetSize)});
+        desc.properties.push_back({"Working set", xpupeak::memoryText(info.recommendedMaxWorkingSetSize)});
     return desc;
 }
 

@@ -19,10 +19,9 @@
 
 #include <common/cpu_features.h>
 #include <common/host_cpu.h>
+#include <common/system_read.h>
 
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#elif defined(__linux__)
+#if defined(__linux__)
 #include <sched.h>
 #include <unistd.h>
 #elif defined(_WIN32)
@@ -36,14 +35,7 @@
 // the cache sizes a working set is cut to.
 
 #if defined(__APPLE__)
-static uint64_t sysctlU64(const char *name)
-{
-  uint64_t v = 0;
-  size_t len = sizeof(v);
-  if (sysctlbyname(name, &v, &len, nullptr, 0) != 0)
-    return 0;
-  return v;
-}
+using xpupeak::sysctlU64;
 #endif
 
 #if defined(__linux__) || defined(_WIN32)
