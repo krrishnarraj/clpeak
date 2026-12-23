@@ -778,12 +778,12 @@ Readings carry their dims as they are emitted.
 
 ### `revision`
 
-A test's methodology version, absent meaning `1`. It goes up whenever a
-change moves the test's numbers for a reason other than the hardware: a
-kernel fix (the Metal simdgroup fold that read 4× high), a counting rule
-(conv3x3 → stride 2), a different problem size, a new identity dim on its
-readings. Readings of two revisions of one test are not compared, and a
-ranking takes the newest.
+A test's methodology version, absent meaning `1`: every test is at 1 in
+4.0.0. It goes up when a later release moves the test's numbers for a reason
+other than the hardware: a kernel fix (a chain a compiler had folded, which
+read 4× high), a counting rule, a different problem size, a new identity dim
+on its readings. Readings of two revisions of one test are not compared, and
+a ranking takes the newest.
 
 ### `shape` — the one thing that cannot be inferred
 
@@ -1760,9 +1760,9 @@ only at the two values it sets side by side: readings of two backends' tests,
 or of two tests of one backend, compare whatever their revisions. A ranking
 keeps, for each backend's test, the newest revision it has seen, and ranks
 the readings at it alone: the others were measured another way, before a
-kernel fix or under another counting rule, and may be off by a factor (the
-Metal simdgroup fold read 4× high). The best of a key on one processor can
-still draw on several tests, each at its own revision.
+kernel fix or under another counting rule, and may be off by a factor. The
+best of a key on one processor can still draw on several tests, each at its
+own revision.
 
 ### Which runs rank
 
@@ -1914,9 +1914,10 @@ files written by development builds are not migrated.
 **Meaning stays put** — the part JSON can't enforce.
 
 - **Ids.** Test and reading ids never change meaning and are never reused.
-- **`revision`** on a test goes up whenever a change moves its numbers for a
-  reason other than the hardware. It is authored at the test's
-  `beginTest()`, beside the code that changed, and the commit says why.
+- **`revision`** on a test goes up when a release moves its numbers for a
+  reason other than the hardware, once however many changes led to it. It is
+  authored at the test's `beginTest()`, beside the code that changed, and the
+  commit says why.
 - **Dims.** A dim key's class and default never change; a correction
   becomes a new key. Giving an existing test's readings a new identity dim
   bumps its revision.

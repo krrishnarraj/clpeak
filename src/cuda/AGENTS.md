@@ -145,10 +145,6 @@ See `include/common/AGENTS.md` § `dims`.  CUDA specifics:
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `{memory: pinned}` and `direction`.
   Latency: `op`.
-- `revision` is 2 where a test's method changed, in a release after the test
-  first shipped (its history before a 3.0 rename included), in a way that
-  moved its numbers; the reason is beside the line that sets it.  1
-  otherwise.  The Vulkan and OpenCL backends count the same way.
 
 ## When You Change This Directory
 

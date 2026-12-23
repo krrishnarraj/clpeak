@@ -347,14 +347,6 @@ See `include/common/AGENTS.md` § `dims`.  LiteRT specifics:
   format's word, with the prompt's `acc` where it has one.
 - **The rest**: memory `{op: read, form}`, transfer `direction`, dispatch
   `{op: roundtrip, form: trivial_op | small_matmul}`.
-- **`revision`**: 3 for `gemm` and `convolution` (a cheap size does not end
-  the climb, 4.0.0; 2 was the sixteen-layer chain and the 3x3 at stride 2,
-  3.0.1), for `transformer-block.prefill` (ops rows count the projections
-  alone, 4.0.0; 2 was the prompt through a seed, 3.0.1) and for
-  `transformer-block.decode` (a GPU's fp16 cache counted at two bytes, 4.0.0;
-  2 was fp32 held at half width, 4.0.0), 2 for `numeric-error` (fp8 codes
-  round ties to even, 4.0.0) and `global-memory-bandwidth` (one reduction
-  depth at every rung, 4.0.0); 1 elsewhere, with the reason beside each line.
 
 ## When You Change This Directory
 
