@@ -834,7 +834,7 @@ class _TestLineState extends State<_TestLine> {
             insetFocus: true,
             focusRadius: shape,
             builder: (context, hovered, pressed) => Container(
-              color: hovered || pressed ? hoverWash(t, t.surface) : null,
+              color: hovered || pressed ? cWash(t, t.surface) : null,
               child: head,
             ),
           ),
@@ -1338,7 +1338,7 @@ class _UnavailableSection extends StatelessWidget {
           builder: (context, hovered, pressed) => Container(
             padding: const EdgeInsets.symmetric(vertical: 6),
             decoration: BoxDecoration(
-              color: hovered || pressed ? hoverWash(t, t.ground) : null,
+              color: hovered || pressed ? cWash(t, t.ground) : null,
               borderRadius: BorderRadius.circular(CP.rControl),
             ),
             child: Row(

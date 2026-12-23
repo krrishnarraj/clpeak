@@ -28,11 +28,6 @@ String descriptionPreview(String text) {
   return first.trim();
 }
 
-/// What hover and press do to a row or a pill: one flat step towards
-/// `surface2`, as the kit's own controls wash.
-Color hoverWash(CP t, Color over) =>
-    Color.alphaBlend(t.surface2.withValues(alpha: t.isDark ? 0.7 : 0.6), over);
-
 /// Facts as key over value -- a device's properties, the system's -- in a
 /// wrapping flow on a wide window and two columns on a phone.  On a kind
 /// card, [hue] gives the card's own ink.  Values wrap, never ellipsize: a
@@ -128,7 +123,7 @@ class QuietPill extends StatelessWidget {
           color: pressed
               ? t.surface2
               : hovered
-                  ? hoverWash(t, t.surface)
+                  ? cWash(t, t.surface)
                   : t.surface,
           border: Border.all(color: t.line),
           borderRadius: BorderRadius.circular(CP.rPill),

@@ -18,10 +18,6 @@ class _Item {
   final Key? key;
 }
 
-/// A hover wash over [over], as the kit's controls use.
-Color _wash(CP t, Color over) =>
-    Color.alphaBlend(t.surface2.withValues(alpha: t.isDark ? 0.7 : 0.6), over);
-
 /// How a row's values are set ([Standing]): the best one bold on its run's
 /// tint with how far it leads the next best, the others light.  Where the
 /// best two read the same, were measured another way, or are not like for
@@ -965,7 +961,7 @@ class _SwapButton extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: hovered || pressed ? _wash(t, fill) : fill,
+            color: hovered || pressed ? cWash(t, fill) : fill,
             border: Border.all(color: t.line),
           ),
           child: CGlyph(across ? CGlyphs.swap : _swapUpDown,
@@ -1243,7 +1239,7 @@ class _MeasureRow extends StatelessWidget {
           focusRadius: BorderRadius.zero,
           builder: (context, hovered, pressed) => Container(
             constraints: BoxConstraints(minHeight: wide ? 60 : 0),
-            color: hovered || pressed ? _wash(t, t.surface) : t.surface,
+            color: hovered || pressed ? cWash(t, t.surface) : t.surface,
             padding: wide
                 ? const EdgeInsets.symmetric(horizontal: 18, vertical: 10)
                 : const EdgeInsets.fromLTRB(16, 11, 12, 12),

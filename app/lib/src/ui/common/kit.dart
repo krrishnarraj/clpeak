@@ -32,8 +32,9 @@ const double cWideWidth = 900;
 bool cIsWide(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= cWideWidth;
 
-/// A hover wash over [over]: flat, one step towards `surface2`.
-Color _wash(CP t, Color over) =>
+/// What hover and press do to a control or a row over [over]: one flat step
+/// towards `surface2`.
+Color cWash(CP t, Color over) =>
     Color.alphaBlend(t.surface2.withValues(alpha: t.isDark ? 0.7 : 0.6), over);
 
 // ── Pressable base ─────────────────────────────────────────────────────────
@@ -1053,7 +1054,7 @@ class CIconButton extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: filled
-                ? (pressed || hovered ? _wash(t, t.surface2) : t.surface2)
+                ? (pressed || hovered ? cWash(t, t.surface2) : t.surface2)
                 : (pressed
                     ? t.surface2
                     : hovered
@@ -1128,7 +1129,7 @@ class CSwitch extends StatelessWidget {
               decoration: BoxDecoration(
                 color: value
                     ? t.ink
-                    : (hovered ? _wash(t, t.surface2) : t.surface2),
+                    : (hovered ? cWash(t, t.surface2) : t.surface2),
                 borderRadius: BorderRadius.circular(CP.rPill),
               ),
               alignment:
@@ -1245,7 +1246,7 @@ class CChip extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected
                 ? on
-                : (hovered || pressed ? _wash(t, t.surface2) : t.surface2),
+                : (hovered || pressed ? cWash(t, t.surface2) : t.surface2),
             borderRadius: BorderRadius.circular(CP.rPill),
           ),
           child: Row(
@@ -1308,13 +1309,13 @@ class CDeviceChip extends StatelessWidget {
       builder: (context, hovered, pressed) {
         final Color bg, fg, edge;
         if (h != null) {
-          bg = selected ? h.tint : (hovered ? _wash(t, t.surface) : t.surface);
+          bg = selected ? h.tint : (hovered ? cWash(t, t.surface) : t.surface);
           fg = selected ? h.tintInk : t.ink;
           edge = selected ? h.accent : t.line;
         } else {
           bg = selected
               ? t.surface2
-              : (hovered ? _wash(t, t.surface) : t.surface);
+              : (hovered ? cWash(t, t.surface) : t.surface);
           fg = t.ink;
           edge = selected ? t.ink : t.line;
         }
@@ -1492,7 +1493,7 @@ class CTabStrip extends StatelessWidget {
             color: on
                 ? t.ink
                 : scroll
-                    ? (hovered ? _wash(t, t.surface2) : t.surface2)
+                    ? (hovered ? cWash(t, t.surface2) : t.surface2)
                     : (hovered
                         ? t.surface2.withValues(alpha: 0.6)
                         : Colors.transparent),
@@ -1859,7 +1860,7 @@ class CRow extends StatelessWidget {
       cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
       builder: (context, hovered, pressed) => Container(
         decoration: BoxDecoration(
-          color: hovered || pressed ? _wash(t, t.surface) : t.surface,
+          color: hovered || pressed ? cWash(t, t.surface) : t.surface,
           border: Border(
             bottom: rule ? BorderSide(color: t.line) : BorderSide.none,
             left: accent == null
@@ -2067,7 +2068,7 @@ class _CFoldState extends State<CFold> {
             constraints: const BoxConstraints(minHeight: 54),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: hovered || pressed ? _wash(t, t.surface) : t.surface,
+              color: hovered || pressed ? cWash(t, t.surface) : t.surface,
               border: Border.all(color: t.line),
               borderRadius: BorderRadius.circular(CP.rPanel),
             ),
