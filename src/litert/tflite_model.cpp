@@ -256,18 +256,13 @@ enum class BuiltinOptionsType : uint8_t
 {
   None = 0,
   Conv2DOptions = 1,
-  DepthwiseConv2DOptions = 2,
   FullyConnectedOptions = 8,
   SoftmaxOptions = 9,
-  ConcatenationOptions = 10,
   AddOptions = 11,
   ReshapeOptions = 17,
   MulOptions = 21,
   ReducerOptions = 27,
-  SubOptions = 28,
-  CastOptions = 37,
   BatchMatMulOptions = 101,
-  GeluOptions = 116,
 };
 
 // schema.fbs `union BuiltinOptions2` (position 21: after nineteen
@@ -279,7 +274,8 @@ enum class BuiltinOptions2Type : uint8_t
 };
 
 // Writes one options table; returns its offset and which union it belongs
-// to.  Field ids are the schema's declaration order within each table.
+// to.  Field ids are the schema's declaration order within each table.  A
+// field listed but not written is at its default, which is an absent field.
 struct OptionsRef
 {
   BuiltinOptionsType type = BuiltinOptionsType::None;
@@ -300,10 +296,8 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
     // FullyConnectedOptions: fused_activation_function(0), weights_format(1),
     // keep_num_dims(2), asymmetric_quantize_inputs(3), quantized_bias_type(4)
     b.startTable();
-    b.addScalar<int8_t>(0, (int8_t)o.act, 0);
     b.addScalar<uint8_t>(2, o.keepNumDims ? 1 : 0, 0);
     b.addScalar<uint8_t>(3, o.asymmetricQuantizeInputs ? 1 : 0, 0);
-    b.addScalar<int8_t>(4, (int8_t)o.quantizedBiasType, 0);
     r.off = b.endTable();
     r.type = BuiltinOptionsType::FullyConnectedOptions;
     return r;
@@ -311,9 +305,7 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
   case K::BatchMatMul:
     // BatchMatMulOptions: adj_x(0), adj_y(1), asymmetric_quantize_inputs(2)
     b.startTable();
-    b.addScalar<uint8_t>(0, o.adjX ? 1 : 0, 0);
     b.addScalar<uint8_t>(1, o.adjY ? 1 : 0, 0);
-    b.addScalar<uint8_t>(2, o.asymmetricQuantizeInputs ? 1 : 0, 0);
     r.off = b.endTable();
     r.type = BuiltinOptionsType::BatchMatMulOptions;
     return r;
@@ -326,10 +318,6 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
     b.addScalar<int8_t>(0, (int8_t)o.padding, 0);
     b.addScalar<int32_t>(1, o.strideW, 0);
     b.addScalar<int32_t>(2, o.strideH, 0);
-    b.addScalar<int8_t>(3, (int8_t)o.act, 0);
-    b.addScalar<int32_t>(4, o.dilationW, 1);
-    b.addScalar<int32_t>(5, o.dilationH, 1);
-    b.addScalar<int8_t>(6, (int8_t)o.quantizedBiasType, 0);
     r.off = b.endTable();
     r.type = BuiltinOptionsType::Conv2DOptions;
     return r;
@@ -345,7 +333,6 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
   case K::Mul:
     // MulOptions: fused_activation_function(0)
     b.startTable();
-    b.addScalar<int8_t>(0, (int8_t)o.act, 0);
     r.off = b.endTable();
     r.type = BuiltinOptionsType::MulOptions;
     return r;
@@ -353,17 +340,8 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
   case K::Add:
     // AddOptions: fused_activation_function(0), pot_scale_int16(1)=true
     b.startTable();
-    b.addScalar<int8_t>(0, (int8_t)o.act, 0);
     r.off = b.endTable();
     r.type = BuiltinOptionsType::AddOptions;
-    return r;
-
-  case K::Sub:
-    // SubOptions: fused_activation_function(0), pot_scale_int16(1)=true
-    b.startTable();
-    b.addScalar<int8_t>(0, (int8_t)o.act, 0);
-    r.off = b.endTable();
-    r.type = BuiltinOptionsType::SubOptions;
     return r;
 
   case K::Reducer:
@@ -384,32 +362,6 @@ OptionsRef writeOptions(Builder &b, const TfOptions &o)
     r.type = BuiltinOptionsType::ReshapeOptions;
     return r;
   }
-
-  case K::Cast:
-    // CastOptions: in_data_type(0), out_data_type(1)
-    b.startTable();
-    b.addScalarAlways<int8_t>(0, (int8_t)o.castIn);
-    b.addScalarAlways<int8_t>(1, (int8_t)o.castOut);
-    r.off = b.endTable();
-    r.type = BuiltinOptionsType::CastOptions;
-    return r;
-
-  case K::Gelu:
-    // GeluOptions: approximate(0)
-    b.startTable();
-    b.addScalar<uint8_t>(0, o.approximate ? 1 : 0, 0);
-    r.off = b.endTable();
-    r.type = BuiltinOptionsType::GeluOptions;
-    return r;
-
-  case K::Concatenation:
-    // ConcatenationOptions: axis(0), fused_activation_function(1)
-    b.startTable();
-    b.addScalar<int32_t>(0, o.axis, 0);
-    b.addScalar<int8_t>(1, (int8_t)o.act, 0);
-    r.off = b.endTable();
-    r.type = BuiltinOptionsType::ConcatenationOptions;
-    return r;
 
   case K::Composite:
   {

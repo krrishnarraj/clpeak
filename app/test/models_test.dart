@@ -399,7 +399,7 @@ void main() {
       final fp = run.categories.first;
       expect(fp.category, BenchCategory.compute);
       expect(fp.tests.single.metrics, hasLength(2));
-      expect(fp.tests.single.peakValue, 120);
+      expect(fp.tests.single.peakMetric!.value, 120);
     });
 
     test('a reopened test appends rather than duplicating', () {
@@ -455,7 +455,7 @@ void main() {
           shape: TestShape.heterogeneous));
       t.metrics.add(const MetricResult(id: 'fp16', value: 2.9));
       expect(t.collapsible, isTrue);
-      expect(t.peakValue, 2.9);
+      expect(t.peakMetric!.value, 2.9);
     });
 
     test('documentation rides the header and the readings', () {
@@ -479,8 +479,7 @@ void main() {
         MetricResult(id: 'page_stride', value: 16.28),
       ]);
 
-      expect(t.hasInfo, isTrue);
-      expect(t.hasMetricNotes, isTrue);
+      expect(t.description, 'What the wait for one memory read costs.');
       expect(
           t.metrics
               .where((m) => m.description.isNotEmpty)
@@ -492,8 +491,8 @@ void main() {
       final doc = RunDocument();
       final t = doc.runFor('Metal', 'Metal', 'M1').openTest(header());
       t.metrics.add(const MetricResult(id: 'x1', value: 100));
-      expect(t.hasInfo, isFalse);
-      expect(t.hasMetricNotes, isFalse);
+      expect(t.description, isEmpty);
+      expect(t.metrics.single.description, isEmpty);
     });
 
     test('lower-is-better picks the minimum', () {
@@ -510,7 +509,7 @@ void main() {
         MetricResult(id: 'dispatch', value: 5.2),
         MetricResult(id: 'roundtrip', value: 188.0),
       ]);
-      expect(t.peakValue, 5.2);
+      expect(t.peakMetric!.value, 5.2);
     });
 
     test('all-skipped tests partition into unsupported', () {
@@ -528,7 +527,7 @@ void main() {
       final group = run.categories.single;
       expect(group.supported, hasLength(1));
       expect(group.unsupported, hasLength(1));
-      expect(group.unsupported.single.skipReason, 'nope');
+      expect(run.unavailable.single.reason, 'nope');
     });
 
     test('unavailable collects whole tests and individual readings', () {

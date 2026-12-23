@@ -571,17 +571,15 @@ void main() {
         final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
             live: true, doc: _liveDocument())
           ..currentBackend = 'CoreML'
-          ..currentTest = 'Single-precision GEMM'
           ..completedTests = 57;
         await _pump(tester, service, size: size, theme: ThemeMode.dark);
         await tester.pump(const Duration(seconds: 3));
 
-        // The bar says the state and the time, nothing more: the test, the
-        // device and the count are the results' to show.
+        // The bar says the state and the time, nothing more: the device and
+        // the count are the results' to show.
         expect(find.text('RUNNING · NPU'), findsOneWidget);
         expect(find.text('7m 42s'), findsOneWidget);
         expect(find.text('Benchmarking'), findsNothing);
-        expect(find.text('Single-precision GEMM'), findsNothing);
         expect(find.text('Apple Neural Engine'), findsOneWidget);
         expect(find.text('57'), findsNothing);
         // The device card is the saved one: titled with its processor,

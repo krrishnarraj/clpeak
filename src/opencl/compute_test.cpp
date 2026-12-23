@@ -8,7 +8,7 @@
 using xpupeak::Dim;
 
 // ---------------------------------------------------------------------------
-// Unified compute benchmark -- replaces compute_sp/hp/dp/integer/intfast/char/short
+// The compute families: float, integer and int8 dot product, one test each
 // ---------------------------------------------------------------------------
 
 int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,

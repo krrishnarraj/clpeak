@@ -561,13 +561,13 @@ int clPeak::runAll()
                        "without the matrix engine.", {{Dim::Dtype, DType::Int8}},
                        COMPUTE_INT8_DP_WORK_PER_WI, cfg.computeWgsPerCU, sizeof(cl_int));
 
-        // ---- Phase 3: bandwidth ----------------------------------------
+        // ---- Bandwidth -----------------------------------------------------
         runGlobalBandwidthTest(queue, prog(Benchmark::GlobalBW), devInfo, cfg);
         runLocalBandwidthTest(queue, prog(Benchmark::LocalBW), devInfo, cfg);
         runImageBandwidthTest(queue, prog(Benchmark::ImageBW), devInfo, cfg);
-        runTransferBandwidthTest(queue, none, devInfo, cfg);
+        runTransferBandwidthTest(queue, devInfo, cfg);
 
-        // ---- Phase 4: latency ------------------------------------------
+        // ---- Latency -------------------------------------------------------
         if (supportsProfilingQueue)
           runKernelLatency(queue, prog(Benchmark::KernelLatency), devInfo, cfg);
         else if (auto run = admit(Benchmark::KernelLatency))

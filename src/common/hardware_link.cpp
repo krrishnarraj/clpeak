@@ -1433,21 +1433,6 @@ HardwareLink Linker::run()
 
 } // namespace
 
-const ProcessorInfo *HardwareLink::processor(const std::string &id) const
-{
-    for (const ProcessorInfo &p : processors)
-        if (p.id == id) return &p;
-    return nullptr;
-}
-
-std::vector<size_t> HardwareLink::devicesOf(const std::string &processorId) const
-{
-    std::vector<size_t> out;
-    for (size_t i = 0; i < processorOf.size(); i++)
-        if (processorOf[i] == processorId) out.push_back(i);
-    return out;
-}
-
 HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,
                          const std::string &socName)
 {
@@ -1483,7 +1468,7 @@ void dropStaleTokens(std::vector<LinkGpu> &gpus, const std::vector<LinkDevice> &
 
 } // namespace
 
-void linkHardware(RunDocument &doc, HostFrom from)
+void linkHardware(RunDocument &doc)
 {
     std::vector<LinkDevice> devices;
     devices.reserve(doc.devices.size());
@@ -1497,56 +1482,19 @@ void linkHardware(RunDocument &doc, HostFrom from)
 
     LinkHost host;
     host.soc = systemIsSoc(doc.meta.system);
-    if (from == HostFrom::Probe)
-    {
-        HostCpu h       = probeHostCpu();
-        host.name       = std::move(h.name);
-        host.vendorName = std::move(h.vendor);
-        host.cpu        = std::move(h.facts);
-        host.soc        = host.soc || deviceTreeSoc();
-        // What its facts were drawn from, which the CPU backend logs where it
-        // ran.
-        if (!cpuBackend)
-            for (const std::string &line : h.topologyLines)
-                XPUPEAK_VLOG("hardware: host %s\n", line.c_str());
-        for (const HostGpu &g : probeHostGpus(doc.meta.system))
-            host.gpus.push_back({g.name, evidenceFrom(g.identity, doc.meta.evidenceKey), g.facts});
-        dropStaleTokens(host.gpus, devices);
-    }
-    else
-    {
-        // The file's own host CPU and package, as they were linked when it
-        // was written; a file nothing linked has the CPU backend's device.
-        for (const DeviceResult &d : doc.devices)
-            if (backendOrder(d.backend) == static_cast<int>(Backend::Cpu))
-            {
-                host.name       = d.name;
-                host.vendorName = d.facts.vendorName;
-                host.cpu        = d.facts.cpu;
-            }
-        for (const ProcessorInfo &p : doc.processors)
-            if (p.kind == toString(ProcessorKind::Cpu) && p.package == "pkg0")
-            {
-                host.name       = p.name;
-                host.vendorName = p.vendorName;
-                host.cpu        = p.facts.cpu;
-                break;
-            }
-        for (const PackageInfo &p : doc.packages)
-            host.soc = host.soc || (p.id == "pkg0" && p.kind == toString(PackageKind::Soc));
-        // The GPUs the OS listed, as their processors kept them: every one
-        // with evidence of its own, and those no device reached.
-        for (const ProcessorInfo &p : doc.processors)
-            if (p.kind == toString(ProcessorKind::Gpu) &&
-                (!p.evidence.empty() || devicesOf(doc, p.id).empty()))
-            {
-                LinkGpu g{p.name, p.evidence, p.facts};
-                g.facts.vendorName = p.vendorName;
-                host.gpus.push_back(std::move(g));
-            }
-        if (host.name.empty()) host.name = doc.meta.system.soc;
-        if (host.cpu.isa.empty()) host.cpu.isa = doc.meta.system.arch;
-    }
+    HostCpu h       = probeHostCpu();
+    host.name       = std::move(h.name);
+    host.vendorName = std::move(h.vendor);
+    host.cpu        = std::move(h.facts);
+    host.soc        = host.soc || deviceTreeSoc();
+    // What its facts were drawn from, which the CPU backend logs where it
+    // ran.
+    if (!cpuBackend)
+        for (const std::string &line : h.topologyLines)
+            XPUPEAK_VLOG("hardware: host %s\n", line.c_str());
+    for (const HostGpu &g : probeHostGpus(doc.meta.system))
+        host.gpus.push_back({g.name, evidenceFrom(g.identity, doc.meta.evidenceKey), g.facts});
+    dropStaleTokens(host.gpus, devices);
 
     HardwareLink link = linkDevices(devices, host, doc.meta.system.soc);
     doc.packages   = std::move(link.packages);
@@ -1558,7 +1506,7 @@ void linkHardware(RunDocument &doc, HostFrom from)
     }
 }
 
-// ── Reading a linked document ──────────────────────────────────────────────
+// ── Processor ids ──────────────────────────────────────────────────────────
 
 std::string processorIdFor(ProcessorKind kind, unsigned ordinal)
 {
@@ -1576,22 +1524,6 @@ bool parseProcessorId(const std::string &id, ProcessorKind &kind, unsigned &ordi
     if (!fromString(id.substr(0, digits), kind)) return false;
     ordinal = static_cast<unsigned>(std::stoul(number));
     return true;
-}
-
-const ProcessorInfo *processorOf(const RunDocument &doc, const DeviceResult &device)
-{
-    if (device.processor.empty()) return nullptr;
-    for (const ProcessorInfo &p : doc.processors)
-        if (p.id == device.processor) return &p;
-    return nullptr;
-}
-
-std::vector<const DeviceResult *> devicesOf(const RunDocument &doc, const std::string &processorId)
-{
-    std::vector<const DeviceResult *> out;
-    for (const DeviceResult &d : doc.devices)
-        if (d.processor == processorId) out.push_back(&d);
-    return out;
 }
 
 } // namespace xpupeak

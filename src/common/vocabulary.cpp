@@ -91,64 +91,33 @@ using DD = DimDefault;
 // Indexed by Dim.  A key's class and default never change; a correction is
 // a new key (docs/format-v4.md, Compatibility).
 const DimKeyInfo kDims[] = {
-    {"dtype", DC::Identity, DK::DataType, DD::FamilyDtype, "",
-     "the data type the operation computes on: its inputs'"},
-    {"weights", DC::Identity, DK::DataType, DD::SameAsDtype, "",
-     "the stored weights' type, where it is not the activations'"},
-    {"acc", DC::Identity, DK::DataType, DD::FamilyAcc, "",
-     "the accumulator's type"},
-    {"quant", DC::Variant, DK::Word, DD::None, "",
-     "how quantized weights are scaled: quantize-dequantize pairs, a lookup table, "
-     "a scale per block, a scale per output channel"},
-    {"sparsity", DC::Identity, DK::Word, DD::Value, "dense",
-     "structured sparsity"},
-    {"scope", DC::Identity, DK::Word, DD::Value, "device",
-     "how much of the processor ran it: one thread on one core, or all of it"},
-    {"threads_per_core", DC::Identity, DK::Integer, DD::None, "",
-     "threads per core, where SMT is what is measured"},
-    {"level", DC::Identity, DK::Word, DD::None, "",
-     "where the data lived"},
-    {"pattern", DC::Identity, DK::Word, DD::Value, "random",
-     "the access pattern; page_stride puts every read on another page, predictable "
-     "is a branch the CPU guesses right"},
-    {"in_flight", DC::Identity, DK::Integer, DD::Value, "1",
-     "independent accesses in flight at once"},
-    {"op", DC::Identity, DK::Word, DD::None, "",
-     "the operation"},
-    {"direction", DC::Identity, DK::Word, DD::None, "",
-     "which way the data moved between the host and the device"},
-    {"memory", DC::Identity, DK::Word, DD::None, "",
-     "the host memory a transfer used"},
-    {"pixel_format", DC::Identity, DK::Word, DD::None, "",
-     "an image's texel format"},
-    {"phase", DC::Identity, DK::Word, DD::None, "",
-     "a transformer block's phase"},
-    {"context", DC::Identity, DK::Integer, DD::None, "",
-     "tokens: a prefill's sequence length, a decode's KV-cache length"},
-    {"contention", DC::Identity, DK::Word, DD::Value, "none",
-     "whether every other thread competed for the same data"},
-    {"width", DC::Variant, DK::Integer, DD::None, "",
-     "vector width, in elements"},
-    {"chains", DC::Variant, DK::Integer, DD::None, "",
-     "independent dependency chains in flight"},
-    {"isa", DC::Variant, DK::Word, DD::None, "",
-     "the instruction set a CPU kernel was written in"},
-    {"simd_bits", DC::Variant, DK::Integer, DD::None, "",
-     "vector register width in bits: 128, 256, 512, or the SVE or SME vector length"},
-    {"impl", DC::Variant, DK::Word, DD::None, "",
-     "the library that ran it"},
-    {"form", DC::Variant, DK::Text, DD::None, "",
-     "a spelling of the same work: a race's winner, a layout, a graph form"},
-    {"tile", DC::Variant, DK::Text, DD::None, "",
-     "a matrix tile or instruction shape"},
-    {"problem_size", DC::Variant, DK::Integer, DD::None, "",
-     "a GEMM's edge, where a test sweeps sizes"},
-    {"bound", DC::Identity, DK::Word, DD::Value, "throughput",
-     "what limits a compute kernel: enough independent chains to fill every pipe, or "
-     "one chain whose every operation waits on the one before"},
-    {"precision", DC::Identity, DK::Word, DD::Value, "full",
-     "whether the arithmetic was as wide as the data type: reduced is an fp32 graph "
-     "the device multiplied in a narrower type, by the error of its answer"},
+    {"dtype", DC::Identity, DK::DataType, DD::FamilyDtype, ""},
+    {"weights", DC::Identity, DK::DataType, DD::SameAsDtype, ""},
+    {"acc", DC::Identity, DK::DataType, DD::FamilyAcc, ""},
+    {"quant", DC::Variant, DK::Word, DD::None, ""},
+    {"sparsity", DC::Identity, DK::Word, DD::Value, "dense"},
+    {"scope", DC::Identity, DK::Word, DD::Value, "device"},
+    {"threads_per_core", DC::Identity, DK::Integer, DD::None, ""},
+    {"level", DC::Identity, DK::Word, DD::None, ""},
+    {"pattern", DC::Identity, DK::Word, DD::Value, "random"},
+    {"in_flight", DC::Identity, DK::Integer, DD::Value, "1"},
+    {"op", DC::Identity, DK::Word, DD::None, ""},
+    {"direction", DC::Identity, DK::Word, DD::None, ""},
+    {"memory", DC::Identity, DK::Word, DD::None, ""},
+    {"pixel_format", DC::Identity, DK::Word, DD::None, ""},
+    {"phase", DC::Identity, DK::Word, DD::None, ""},
+    {"context", DC::Identity, DK::Integer, DD::None, ""},
+    {"contention", DC::Identity, DK::Word, DD::Value, "none"},
+    {"width", DC::Variant, DK::Integer, DD::None, ""},
+    {"chains", DC::Variant, DK::Integer, DD::None, ""},
+    {"isa", DC::Variant, DK::Word, DD::None, ""},
+    {"simd_bits", DC::Variant, DK::Integer, DD::None, ""},
+    {"impl", DC::Variant, DK::Word, DD::None, ""},
+    {"form", DC::Variant, DK::Text, DD::None, ""},
+    {"tile", DC::Variant, DK::Text, DD::None, ""},
+    {"problem_size", DC::Variant, DK::Integer, DD::None, ""},
+    {"bound", DC::Identity, DK::Word, DD::Value, "throughput"},
+    {"precision", DC::Identity, DK::Word, DD::Value, "full"},
 };
 XPUPEAK_VOCAB_LIST(Dim, kDims);
 
@@ -188,7 +157,6 @@ WordList wordsOf(Dim d)
 
 // ── Families ───────────────────────────────────────────────────────────────
 
-using FM = FamilyMethod;
 using AR = AccRule;
 
 // Indexed by Benchmark.  A flag is its family's name in every result file
@@ -200,101 +168,101 @@ using AR = AccRule;
 constexpr FamilyInfo kFamilies[] = {
     {Benchmark::ComputeSP,        "single-precision-compute",
         "Single-precision compute", Category::Compute,
-        FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
+        true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeHP,        "half-precision-compute",
         "Half-precision compute", Category::Compute,
-        FM::Vector,  true,  DType::Fp16,   AR::SameAsDtype, DType::Fp32},
+        true,  DType::Fp16,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeDP,        "double-precision-compute",
         "Double-precision compute", Category::Compute,
-        FM::Vector,  true,  DType::Fp64,   AR::SameAsDtype, DType::Fp32},
+        true,  DType::Fp64,   AR::SameAsDtype, DType::Fp32},
     // fp16 inputs, fp32 accumulate: what "mixed" means.
     {Benchmark::ComputeMP,        "mixed-precision-compute",
         "Mixed-precision compute", Category::Compute,
-        FM::Vector,  true,  DType::Fp16,   AR::Fixed,       DType::Fp32},
+        true,  DType::Fp16,   AR::Fixed,       DType::Fp32},
     {Benchmark::ComputeBF16,      "bfloat16-compute",
         "BF16 compute", Category::Compute,
-        FM::Vector,  true,  DType::Bf16,   AR::SameAsDtype, DType::Fp32},
+        true,  DType::Bf16,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeInt,       "integer-compute",
         "Integer compute", Category::Compute,
-        FM::Vector,  true,  DType::Int32,  AR::SameAsDtype, DType::Fp32},
+        true,  DType::Int32,  AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeIntFast,   "integer-compute-fast",
         "24-bit integer compute", Category::Compute,
-        FM::Vector,  true,  DType::Int24,  AR::SameAsDtype, DType::Fp32},
+        true,  DType::Int24,  AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeChar,      "integer-compute-char",
         "8-bit integer compute", Category::Compute,
-        FM::Vector,  true,  DType::Int8,   AR::SameAsDtype, DType::Fp32},
+        true,  DType::Int8,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeShort,     "integer-compute-short",
         "16-bit integer compute", Category::Compute,
-        FM::Vector,  true,  DType::Int16,  AR::SameAsDtype, DType::Fp32},
+        true,  DType::Int16,  AR::SameAsDtype, DType::Fp32},
     // Dot products sum into a wider accumulator.
     {Benchmark::ComputeInt8DP,    "int8-dot-product-compute",
         "INT8 dot-product compute", Category::Compute,
-        FM::Vector,  true,  DType::Int8,   AR::Usual,       DType::Fp32},
+        true,  DType::Int8,   AR::Usual,       DType::Fp32},
     {Benchmark::ComputeInt16DP,   "int16-dot-product-compute",
         "INT16 dot-product compute", Category::Compute,
-        FM::Vector,  true,  DType::Int16,  AR::Usual,       DType::Fp32},
+        true,  DType::Int16,  AR::Usual,       DType::Fp32},
     // E4M3 and E5M2 both: no one data type.
     {Benchmark::ComputeFP8DP,     "fp8-dot-product-compute",
         "FP8 dot-product compute", Category::Compute,
-        FM::Vector,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     // fp32 and fp64 rows.
     {Benchmark::ComputeDivSqrt,   "divide-sqrt-compute",
         "Divide and square-root compute", Category::Compute,
-        FM::Vector,  false, DType::Fp32,   AR::SameAsDtype, DType::Fp32},
+        false, DType::Fp32,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::ComputeIntDiv,    "integer-divide-compute",
         "Integer divide compute", Category::Compute,
-        FM::Vector,  true,  DType::Uint64, AR::SameAsDtype, DType::Fp32},
+        true,  DType::Uint64, AR::SameAsDtype, DType::Fp32},
     {Benchmark::MatrixCompute,    "matrix-compute",
         "Matrix compute", Category::Compute,
-        FM::Matrix,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::Gemm,             "gemm",
         "GEMM", Category::Compute,
-        FM::Library, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::Attention,        "attention",
         "Attention", Category::Compute,
-        FM::Library, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::Conv,             "convolution",
         "Convolution", Category::Compute,
-        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::NumericError,     "numeric-error",
         "Numeric error", Category::Compute,
-        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::SmtScaling,       "smt-scaling",
         "SMT scaling", Category::Compute,
-        FM::Vector,  true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
+        true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::GlobalBW,         "global-memory-bandwidth",
         "Global memory bandwidth", Category::Bandwidth,
-        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::LocalBW,          "local-memory-bandwidth",
         "Local memory bandwidth", Category::Bandwidth,
-        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::ImageBW,          "image-memory-bandwidth",
         "Image memory bandwidth", Category::Bandwidth,
-        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::TransferBW,       "transfer-bandwidth",
         "Transfer bandwidth", Category::Bandwidth,
-        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::CacheBandwidth,   "cache-bandwidth",
         "Cache bandwidth", Category::Bandwidth,
-        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::TextureSample,    "texture-sample",
         "Texture sample rate", Category::Bandwidth,
-        FM::Memory,  false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::KernelLatency,    "kernel-launch-latency",
         "Kernel launch latency", Category::Latency,
-        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::MemoryLatency,    "memory-latency",
         "Memory latency", Category::Latency,
-        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::Atomics,          "atomics",
         "Atomic latency", Category::Latency,
-        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::BranchPenalty,    "branch-penalty",
         "Branch mispredict penalty", Category::Latency,
-        FM::Latency, false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
     {Benchmark::TransformerBlock, "transformer-block",
         "Transformer block", Category::Ai,
-        FM::Graph,   false, DType::Fp32,   AR::Usual,       DType::Fp32},
+        false, DType::Fp32,   AR::Usual,       DType::Fp32},
 };
 static_assert(sizeof(kFamilies) / sizeof(kFamilies[0]) ==
                   static_cast<std::size_t>(Benchmark::COUNT),
@@ -307,9 +275,6 @@ constexpr bool familiesInEnumOrder()
     return true;
 }
 static_assert(familiesInEnumOrder(), "family rows must be in Benchmark enum order");
-
-const char *const kMethods[] = {"vector", "matrix", "library", "graph", "memory", "latency"};
-XPUPEAK_VOCAB_LIST(FamilyMethod, kMethods);
 
 const char *const kFacets[] = {"", "prefill", "decode"};
 XPUPEAK_VOCAB_LIST(TestFacet, kFacets);
@@ -555,9 +520,6 @@ std::string dimDefaultFor(const std::string &key, const std::string &family,
 
 // ── Families ───────────────────────────────────────────────────────────────
 
-const char *toString(FamilyMethod m) { return nameIn(kMethods, m); }
-bool fromString(const std::string &s, FamilyMethod &out) { return parseIn(kMethods, s, out); }
-
 const FamilyInfo &familyInfo(Benchmark b)
 {
     const std::size_t i = static_cast<std::size_t>(b);
@@ -588,37 +550,24 @@ bool fromString(const std::string &s, TestFacet &out)
 const char *toString(ProcessorKind k) { return nameIn(kProcessorKinds, k); }
 bool fromString(const std::string &s, ProcessorKind &out) { return parseIn(kProcessorKinds, s, out); }
 const char *toString(PackageKind k) { return nameIn(kPackageKinds, k); }
-bool fromString(const std::string &s, PackageKind &out) { return parseIn(kPackageKinds, s, out); }
 const char *toString(LinkEvidence e) { return nameIn(kLinks, e); }
-bool fromString(const std::string &s, LinkEvidence &out) { return parseIn(kLinks, s, out); }
 const char *toString(ClusterKind k) { return nameIn(kClusterKinds, k); }
-bool fromString(const std::string &s, ClusterKind &out) { return parseIn(kClusterKinds, s, out); }
 const char *toString(CacheLevel l) { return nameIn(kCacheLevels, l); }
-bool fromString(const std::string &s, CacheLevel &out) { return parseIn(kCacheLevels, s, out); }
 const char *toString(EngineKind k) { return nameIn(kEngineKinds, k); }
 const char *toString(EngineScope s) { return nameIn(kEngineScopes, s); }
 const char *toString(EngineReach r) { return nameIn(kEngineReaches, r); }
-bool fromString(const std::string &s, EngineKind &out) { return parseIn(kEngineKinds, s, out); }
-bool fromString(const std::string &s, EngineScope &out) { return parseIn(kEngineScopes, s, out); }
-bool fromString(const std::string &s, EngineReach &out) { return parseIn(kEngineReaches, s, out); }
 const char *toString(CpuFeature f) { return nameIn(kCpuFeatures, f); }
-bool fromString(const std::string &s, CpuFeature &out) { return parseIn(kCpuFeatures, s, out); }
 const char *toString(Vendor v) { return nameIn(kVendors, v); }
 bool fromString(const std::string &s, Vendor &out) { return parseIn(kVendors, s, out); }
 const char *toString(FormFactor f) { return nameIn(kFormFactors, f); }
-bool fromString(const std::string &s, FormFactor &out) { return parseIn(kFormFactors, s, out); }
 const char *toString(FormFactorDetail d) { return nameIn(kFormDetails, d); }
-bool fromString(const std::string &s, FormFactorDetail &out) { return parseIn(kFormDetails, s, out); }
 const char *toString(FormFactorEvidence e) { return nameIn(kFormEvidence, e); }
-bool fromString(const std::string &s, FormFactorEvidence &out) { return parseIn(kFormEvidence, s, out); }
 const char *toString(PowerSource p) { return nameIn(kPowerSources, p); }
 bool fromString(const std::string &s, PowerSource &out) { return parseIn(kPowerSources, s, out); }
 const char *toString(BackendKind k) { return nameIn(kBackendKinds, k); }
-bool fromString(const std::string &s, BackendKind &out) { return parseIn(kBackendKinds, s, out); }
 const char *toString(BackendStatus s) { return nameIn(kBackendStatuses, s); }
 bool fromString(const std::string &s, BackendStatus &out) { return parseIn(kBackendStatuses, s, out); }
 const char *toString(NativeApi a) { return nameIn(kNativeApis, a); }
-bool fromString(const std::string &s, NativeApi &out) { return parseIn(kNativeApis, s, out); }
 
 bool vendorFromPciId(std::uint32_t id, Vendor &out)
 {

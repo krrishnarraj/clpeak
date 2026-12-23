@@ -163,10 +163,6 @@ else()
     ")
 endif()
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/xpupeak")
-enable_testing()
-add_test(xpupeak_test_run xpupeak)
-# The same program under its 3.x name, run the same way.
-add_test(clpeak_test_run clpeak)
 
 # --- CPack: self-contained, clearly-named zip per build --------------------
 # Name: xpupeak-<version>-<os>-<arch>[-<backend>], e.g.

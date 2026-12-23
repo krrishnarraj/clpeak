@@ -178,11 +178,12 @@ Two things are easy to get wrong here:
 - **Skips need the unit as much as measurements do.** `skip()` has an
   `EmitOptions` overload for exactly this. An unsupported int8 row with no unit
   inherits its test's, and then claims to be flops.
-- **The reopening `TestSpec` still carries the unit of the readings it is about
-  to produce.** The test keeps the unit of its *first* open — that is what the
-  document records — and if the first open emits int rows, an `ops` reading that declared no unit would record the
-  whole test in flops. Both presenters print the unit per row, so no row is
-  mislabelled by the test header.
+- **A reopen takes only the key from its `TestSpec`.** The test keeps its first
+  open's unit, dims, shape, revision and description, and the second spec's are
+  dropped without a word. So a reading in another unit than the first open's
+  gives its own in `EmitOptions::unit`, whichever open it comes from: an `ops`
+  reading that gives none, in a test first opened in `flops`, is recorded as
+  flops. Both presenters print the unit per row.
 
 **A test's `XPUPEAK_VLOG` lines belong after its `beginTest()`.** The table
 streams per metric, and the run log stamps every diagnostic with the *open*
@@ -602,8 +603,8 @@ sit beside the code named here.
 | `host_cpu.h` | `probeHostCpu()` -- the host CPU as the OS, CPUID and MIDR say it: its one name, its `CpuFacts`, and the per-CPU topology both are drawn from; `hostCpuBrand()`, the OS's own string. The linker's `cpu0` in every run and listing, and what the CPU backend starts from |
 | `cpu_features.h` | `CpuFeatures`, `cpuFeatures()` -- the running CPU's instruction-set features, for its facts and for the CPU backend's kernel dispatch |
 | `host_gpus.h` | `probeHostGpus()` -- each GPU the OS lists: its identifiers, PCI ids and revision, `integrated` where the OS is sure, its name where it has one, Apple's core count. It orders the GPUs' ids, is evidence for the linker's rules, and gives every run the GPUs no device reached. `probeHostGpuUse()` (Windows) is the same list with the memory this process holds on each, and `gpuThatTook()` the one that took weights of a known size: how a runtime that names no adapter is told which GPU it is on |
-| `hardware_link.h` | The linker: `linkHardware()` (the run, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and the queries on a linked document: `processorOf()`, `devicesOf()`, `parseProcessorId()` |
-| `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: flag, title, category, method, data type, accumulator rule) and `TestFacet`, processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID, MIDR and brand-word tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
+| `hardware_link.h` | The linker: `linkHardware()` (the run, before the save), `linkDevices()` (any list of device views, a listing's included), the identifiers' one written form, `evidenceFrom()` / `evidenceToken()` (HMAC tokens under the run's key; `listingEvidence()`, a listed device's, under the process's), `scrubIdentifiers()` (a library's relayed words, identifiers as tokens), `vendorOf()` / `computeUnitName()` for facts, and a processor's id, `processorIdFor()` and back, `parseProcessorId()` |
+| `vocabulary.h` | The format's words, each list append-only: `DType`, `Dim` with each key's class, kind and default (`dimInfo()`, `dimDefaultFor()`) and the `dim::` value enums, the family table (`familyInfo()`: flag, title, category, data type, accumulator rule) and `TestFacet`, processor / package / cluster / cache / engine kinds, `LinkEvidence`, `Vendor` with the PCI, CPUID, MIDR and brand-word tables, form factors, `BackendKind` and `backendPortable()`, `NativeApi` (`software.native_api`). In `namespace xpupeak` |
 | `reading_id.h` | `readingId()` -- a reading's id, spelled from its dims in one fixed order, the keys that tell it apart in its test named by the call site (`fp16 acc_fp16`, `L1 ST`, `DRAM x8`); an accumulator at its family's default names nothing -- and `formatWord()`, a data type's word, or the word the ML backends share for a mixed format (`int8_weight`, `int4_weight` whatever its `quant`, `int8_qdq`, `int16x8`) |
 | `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix |
 | `json.h` | Minimal JSON DOM parser (the writers stream text), and `jsonSerialize()`, which writes a parsed value back: what keeps an `ext` whole |

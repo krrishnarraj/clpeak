@@ -49,12 +49,6 @@ uint64_t coremlElemBytes(int dtype, int64_t count);
 // "CoreML7", spec 9 (iOS 18) "CoreML8", spec 10 (iOS 26) "CoreML9".
 std::string coremlOpsetName(int specVersion);
 
-// The lowest specification version whose opset can express `dtype` as a
-// weight in the compression ops used here, or as an activation type.  The
-// caller compares it with coremlSpecVersion() and reports "needs macOS X"
-// instead of letting the compiler fail on an op it has never heard of.
-int coremlSpecForDtype(int dtype);
-
 // Human-readable OS floor for a specification version: "macOS 15 / iOS 18".
 std::string coremlOsForSpec(int specVersion);
 

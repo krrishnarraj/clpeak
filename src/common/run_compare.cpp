@@ -290,17 +290,6 @@ std::string describedAs(const DeviceResult &d)
            s.nativeApi + '\0' + s.provider + '\0' + s.accelerator;
 }
 
-const char *toString(PairedBy by)
-{
-    switch (by)
-    {
-    case PairedBy::Model:  return "model";
-    case PairedBy::Kind:   return "kind";
-    case PairedBy::Person: return "person";
-    }
-    return "person";
-}
-
 // ── The two sides ────────────────────────────────────────────────────────────
 
 CompareRun::CompareRun(const RunDocument &doc) : document(doc), measures(RunMeasures::of(doc))

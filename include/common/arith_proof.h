@@ -1081,7 +1081,6 @@ public:
 
   const std::string &invalid() const { return invalid_; }
   const WidthSpec &spec() const { return s_; }
-  double epsilon() const { return eps_; }
 
   double a(int64_t, int64_t k) const { return k % 2 ? -1.0 : k % 4 ? 1.0 : 1.0 + eps_; }
   double b(int64_t col, int64_t k) const

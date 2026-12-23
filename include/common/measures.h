@@ -128,8 +128,6 @@ struct MeasureBest {
 
     explicit MeasureBest(const MeasuredReading &first);
     void add(const MeasuredReading &r);
-    // The backends' bests, best first.
-    std::vector<MeasuredReading> ranked() const;
 };
 
 // ---- The headline catalog -------------------------------------------------------
@@ -176,9 +174,6 @@ struct HeadlineValue {
     const Headline              *headline = nullptr;
     MeasuredReading              best;
     std::vector<MeasuredReading> byBackend;   // first-measured order
-
-    // The backends' bests, best first.
-    std::vector<MeasuredReading> ranked() const;
 };
 
 // ---- Per processor ----------------------------------------------------------------
@@ -225,8 +220,6 @@ struct RunMeasures {
     std::vector<ProcessorMeasures> groups;
 
     static RunMeasures of(const RunDocument &doc);
-    // The group processor `id` is in; null for one no device reached.
-    const ProcessorMeasures *forProcessor(const std::string &id) const;
 };
 
 // A device's tests in the order the app walks them (DeviceRun.tests): by

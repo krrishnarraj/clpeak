@@ -10,8 +10,6 @@
 #include <memory>
 #include <vector>
 
-struct CliOptions;
-
 #define BUILD_OPTIONS " -cl-mad-enable "
 
 // Shared note for one reading of a vector-width sweep.
@@ -93,8 +91,8 @@ public:
     // compute throughput from the effective global size after clampToKernelWG.
     static uint64_t ndRangeTotal(const cl::NDRange &range);
 
-    // Unified compute benchmark helper — replaces 7 nearly-identical runCompute* methods.
-    // The test's id and title are `which`'s (its family's).  `description` is the test's one- or two-sentence explanation
+    // The compute families' shared test.  Its id and title are `which`'s (its
+    // family's).  `description` is the test's one- or two-sentence explanation
     // (logger::TestSpec::description), and `dims` what all its readings
     // share (logger::TestSpec::dims: the family's data type); the per-width
     // readings are documented by clWidthNote() (clChainNote() for int8_dp)
@@ -118,8 +116,8 @@ public:
                               device_info_t &devInfo, benchmark_config_t &cfg);
     int runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
                               device_info_t &devInfo, benchmark_config_t &cfg);
-    int runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
-                                 device_info_t &devInfo, benchmark_config_t &cfg);
+    int runTransferBandwidthTest(cl::CommandQueue &queue, device_info_t &devInfo,
+                                 benchmark_config_t &cfg);
     int runKernelLatency(cl::CommandQueue &queue, cl::Program &prog,
                          device_info_t &devInfo, benchmark_config_t &cfg);
 };

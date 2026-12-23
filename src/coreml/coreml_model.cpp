@@ -252,16 +252,6 @@ std::string coremlOpsetName(int specVersion)
   return "CoreML" + std::to_string(specVersion - 1);
 }
 
-int coremlSpecForDtype(int dtype)
-{
-  switch (dtype)
-  {
-  case CML_INT4: case CML_UINT4:       return 9;   // blockwise / LUT ops, iOS 18
-  case CML_FP8E4M3: case CML_FP8E5M2:  return 10;  // the type arrived with iOS 26
-  default:                             return 8;   // fp16 / fp32 / int8: iOS 17 floor
-  }
-}
-
 std::string coremlOsForSpec(int specVersion)
 {
   switch (specVersion)

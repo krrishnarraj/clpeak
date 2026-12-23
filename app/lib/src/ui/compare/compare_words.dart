@@ -188,19 +188,10 @@ String headWords(CompareValue v) {
   return dtype.isNotEmpty ? dataTypeLabel(dtype) : wordsOf(v);
 }
 
-/// Two runs of one machine: whether a headline's two values are readings of
-/// one measure key.  A headline is the best of every key it selects, so the
-/// two runs' values may be different measures (one run's INT8 peak against
-/// the other's INT16), which is then no compare of like with like.  Two
-/// machines' headlines are set side by side whatever their keys: that is
-/// what a headline is for.
-bool likeForLike(HeadlineCompare h) {
-  final a = h.a?.key, b = h.b?.key;
-  return a != null && b != null && a.id == b.id;
-}
-
-/// Why [likeForLike] is false, in a person's words: `INT8 against INT16`,
-/// by data type where the two differ in it, else by all they measured.
+/// Why a headline's two values are not one measure, in a person's words:
+/// `INT8 against INT16`, by data type where the two differ in it, else by all
+/// they measured.  A headline is the best of every key it selects, so two
+/// runs' values of it can be readings of different keys.
 String unlikeWhy(CompareValue a, CompareValue b) {
   final da = a.measured?.dtype ?? '', db = b.measured?.dtype ?? '';
   if (da.isNotEmpty && db.isNotEmpty && da != db) {
