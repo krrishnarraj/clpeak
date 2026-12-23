@@ -1,86 +1,70 @@
-# src/webgpu — WebGPU Backend Implementation
+# src/webgpu — WebGPU backend
 
-`WebgpuPeak` class implementation: dynamic WebGPU C API loader (`--webgpu-lib`
-or standard library search), adapter/device setup, WGSL compute shaders, and
-per-benchmark runners. Built as `peak_webgpu` static library with only the
-vendored standard `webgpu.h` header (`third_party/webgpu/webgpu.h`, the
-revision the pinned wgpu-native was built against) needed at build time.
+`WebgpuPeak`, built as `peak_webgpu`.  It loads whichever `webgpu.h`
+implementation is on the machine at run time, and needs only the vendored
+header (`third_party/webgpu/webgpu.h`) to build.
+
+## Quick Lookups
+
+- Which library loads, and what it is called? → `webgpu_runtime.cpp`
+- A call that aborts under wgpu-native? → *wgpu-native* below, and `NOTES.md`
+- What a kernel does? → `wgsl_shaders.h`, which generates every one
+- Why a compute peak has two spellings and two shapes? →
+  `include/common/kernel-rules.md` § Which backend races what
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `webgpu_runtime.h` / `webgpu_runtime.cpp` | `dlopen` loader for a `webgpu.h` implementation (or `--webgpu-lib` / `xpupeak_set_webgpu_library`, fixed per process by the first load: an `xpupeak::RuntimeLibrary`, `include/common/runtime_library.h`), `webgpuRuntimeStatus()` for the GUI's settings card, X-macro symbol resolution, and `wgpuWaitOne()` future waiter |
-| `webgpu_device.cpp` | `WebgpuDevice`: adapter info/limits/feature probing, device creation requesting full adapter limits and optional `ShaderF16` feature, error scopes, buffer/texture/pipeline helpers |
-| `webgpu_peak.h` | The backend's declarations: `WebgpuPeak`, `WebgpuDevice`, `wgpu_device_info_t`, the compute descriptors, `wgpuWidthNote()`, the runtime status; `webgpu.h`'s handle types only forward-declared. The public entry header, `include/webgpu/webgpu_backend.h`, declares `webgpuBackend()` and the setter the app calls, `webgpuSetLibraryOverride()` |
-| `webgpu_peak.cpp` | `WebgpuPeak`: instance/adapter enumeration (by power preference, then over D3D12 and Vulkan each, so a GPU an implementation reaches two ways is two devices, told apart by `native_api`), `runKernel()` calibrated timing, `runAll()`, `enumerate()`; `webgpuDescribe()`, each adapter's description (*Identity and description*); `webgpuBackend()`, the registry's entry |
-| `wgsl_shaders.h` | WGSL compute shader generators matching the exact MAD-chain, DP4a, bandwidth, and latency op/byte budgets in `include/common/kernel_constants.h` |
-| `compute_kernel.cpp` | Shared compute-peak runner (output storage + uniform seed buffer, squaring vs alt chain race with `MAX_ALT_CHAIN_RATIO` guard, and the float families' `fma()` vs `a*b + c` spelling race, a `FormRace`) |
-| `compute_float.cpp` | `runComputeSP`, `runComputeHP` (`f16`), `runComputeMP` (`f16 -> f32`) |
-| `compute_int.cpp` | `runComputeInt32`, `runComputeInt8DP` (`dot4I8Packed`) |
-| `global_bandwidth.cpp` | `runGlobalBandwidth` (fp32 widths `x1` / `x2` / `x4`) |
-| `local_bandwidth.cpp` | `runLocalBandwidth` (`var<workgroup>`) |
-| `image_bandwidth.cpp` | `runImageBandwidth` (`rgba32float` `textureLoad`, 4 walk shapes via WGSL `override` constants) |
-| `transfer_bandwidth.cpp` | `runTransferBandwidth` (`copyBufferToBuffer` H2D/D2H) |
-| `kernel_latency.cpp` | `runKernelLatency` (empty 1x1x1 dispatch roundtrip) |
+| `webgpu_runtime.{h,cpp}` | The loader: the library's choice (`include/common/runtime_library.h`), its symbols, who made it, and `wgpuWaitOne()` |
+| `webgpu_peak.h` | Every declaration: `WebgpuPeak`, `WebgpuDevice`, the compute descriptors, `wgpuWidthNote()` |
+| `webgpu_peak.cpp` | `runAll()`, the adapter list, `webgpuDescribe()`, and the timing (`runKernel()`) |
+| `webgpu_device.cpp` | `WebgpuDevice`: limits, features, error scopes, buffers and pipelines |
+| `wgsl_shaders.h` | The WGSL generators, written from the budgets of `include/common/kernel_constants.h` |
+| `compute_kernel.cpp` | `runComputeKernel()`, the one runner behind every compute peak |
+| `compute_float.cpp`, `compute_int.cpp` | The vector compute tests |
+| `global_bandwidth.cpp`, `local_bandwidth.cpp`, `image_bandwidth.cpp`, `transfer_bandwidth.cpp`, `kernel_latency.cpp` | One test each |
+| `cmake/configure.cmake` | The option |
+
+`include/webgpu/webgpu_backend.h` also declares `webgpuSetLibraryOverride()`,
+which the app's settings call.
 
 ## Identity and description
 
-Each adapter is described once, by `webgpuDescribe()` in `webgpu_peak.cpp`,
-from the runtime and the `WGPUAdapter` alone: `runAll()` hands the
-description to `beginDevice()` and `enumerate()` to the listing, so
-`--list-devices`, the app's catalog and the saved run show and link a device
-alike (`include/common/AGENTS.md` § What a backend describes at
-`beginDevice()`).  All of it comes from `WGPUAdapterInfo` and the adapter's
-limits.
+By `webgpuDescribe()`, from the adapter's info and limits.
 
-- **Identity**, read by `include/common/hardware_link.h`: `webgpu.h` names no
-  UUID, LUID, PCI address or registry ID, so nothing links strongly: a GPU
-  joins the other backends' views of it by the sole rule, by its vendor.  A
-  CPU adapter (lavapipe, SwiftShader, WARP) is the host CPU.
-- **Facts**: vendor and device ids (the API under it's: PCI ids on Vulkan and
-  D3D12), the implementation's `vendor` string unless it is the adapter's
-  name again (a Mali's), and integrated or discrete
-  from the adapter type.  wgpu-native over Metal gives no ids and no vendor;
-  on Apple silicon the description says Apple's PCI vendor id, as
-  `metalIdentify()` does, and the integrated adapter type puts the GPU in the
-  SoC package, so a WebGPU-only run on a Mac has `gpu0` there too.
-- **Software**: `implementation` and `version` as the loader found them
-  (`WebgpuRuntime::implementation`, set in `resolveApi()`): `webgpu.h` has no
-  query for it, so only a library that identifies itself is named --
-  wgpu-native, by its own `wgpuGetVersion()`, with `version` from it where
-  the build was stamped with one (a release's is; Homebrew's returns 0, and
-  no version is written).  Any other implementation (Dawn, …) has none
-  rather than a guessed one.  `native_api` is the adapter's backend type
-  (`webgpuNativeApi()`), and `driver` the adapter's description, where
-  wgpu-native puts the driver's own version.
-- **Properties**: `Architecture`, the implementation's own word, where it
-  gives one, and `Largest storage buffer` (`maxStorageBufferBindingSize`),
-  which bounds the bandwidth tests' buffers.  Never the library's path.
+- **Identity**: `webgpu.h` gives no identifier, so a GPU joins the other
+  backends' views as the only one of its vendor.  A CPU adapter is the host
+  CPU.
+- **Facts**: vendor and device ids, integrated or discrete.  Over Metal
+  wgpu-native gives neither id, and the description says Apple's.
+- **Software**: `implementation` and `version` only where the library
+  identifies itself, never a guess; the API under it as `native_api`; the
+  adapter's description as `driver`.
+- **Properties**: the implementation's architecture word, and the largest
+  storage buffer, which bounds the bandwidth buffers.  Never the library's
+  path.
 
-## Reading dims
+## Rules
 
-See `include/common/AGENTS.md` § `dims`.  WebGPU's are Vulkan's for the same
-measurement, so `webgpu` sits under the same measure keys:
-
-- `wgpu_compute_desc_t::dims` (the test: its `dtype`) and
-  `wgpu_compute_variant_t::dims` (one reading, beside its note: `width`, or
-  int8_dp's `chains`); `runComputeKernel()` forwards them on every path,
-  skips included, and spells each reading's id from them (`x4`).
-- Bandwidth: global `{op: read}` and `width`, local `width`, image
-  `pixel_format: rgba32f` (the walk shapes raced are Vulkan's, by Vulkan's
-  names, in the `--verbose` log), transfer `direction` and `memory: pinned`
-  (a mappable buffer the implementation allocated).  Latency: `op`.
-- int8_dp on a GPU without the instruction measures the implementation's
-  lowering of `dot4I8Packed`; why Apple's GPUs read below Vulkan's is beside
-  `runComputeInt8DP()`.
-
-A lost device (the device-lost callback, `WebgpuDevice::isLost()`) stops the
-device's remaining tests, with one error line in the log.
+- **A GPU reached over two APIs is two devices**, told apart by `native_api`.
+- **The readings' dims are Vulkan's** for the same measurement, so both sit
+  under one measure key.
+- **A test's text and dims ride its descriptor** (`wgpu_compute_desc_t`,
+  `wgpu_compute_variant_t`), which `runComputeKernel()` forwards on every path,
+  skips included.
+- **A lost device ends its remaining tests**, with one error in the log
+  (`WebgpuDevice::isLost()`).
 
 ## wgpu-native
 
-The runtime the mobile apps carry (`app/AGENTS.md`, Building), and Homebrew's
-on desktop.  It departs from `webgpu.h`: some calls abort the process and
-every future it returns is null.  `WebgpuRuntime::wgpuNative` marks it; the crash gates are in
-the root `NOTES.md`, and a new call into the runtime has to be tried against it.
+The implementation the mobile apps carry (`app/AGENTS.md`), and Homebrew's.
+It departs from `webgpu.h`: some calls end the process, and every future it
+returns is null.  `WebgpuRuntime::wgpuNative` marks it, `NOTES.md` lists the
+gates, and a new call into the runtime is tried against it first.
+
+## When You Change This Directory
+
+- A benchmark → `include/common/AGENTS.md` § Adding a benchmark.
+- The vendored header → `tools/update_runtimes.sh`: it is the revision the
+  pinned wgpu-native was built against.

@@ -29,6 +29,12 @@ using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 // costs, not throughput peaks, and they are the two numbers synchronization-
 // heavy (databases, browsers) and branchy (interpreters, parsers) code lives
 // and dies by.
+//
+// Two probes are left out on purpose.  Core-to-core latency needs hard
+// pinning, which macOS has not, to say which pair a number is for; the
+// contended atomics row shows the fabric's cost instead.  Taken-branch
+// throughput needs a jump chain made at run time: portable C++ would measure
+// loop overhead.
 
 // ---------------------------------------------------------------------------
 // Atomic fetch-add: uncontended (1 thread, line stays in its L1, measures the

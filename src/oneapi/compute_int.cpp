@@ -15,6 +15,13 @@ uint32_t pickComputeBlocks(const oneapi_device_info_t &info,
 float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
 }
 
+// No int8 dot-product test here.  SYCL has no intrinsic for the instruction:
+// sycl::ext::oneapi::dot_acc is portable C++ in the header, four multiply-adds
+// over a union of char[4], and IGC does not recognise it.  An Arc A380 read
+// 1.83 TOPS through it where Vulkan reads 16.  A real one needs a device
+// builtin under __SYCL_DEVICE_ONLY__ (IGC's __builtin_IB_dp4a_ss, or
+// OpSDotAccSat by a __spirv_ declaration), for Intel GPUs alone.
+
 // Integer MAD macros: shape mirrors compute_int32.hip exactly.  The alternating
 // read/write builds a dependency chain so the loop can't be hoisted.
 // Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
