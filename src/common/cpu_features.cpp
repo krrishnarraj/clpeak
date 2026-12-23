@@ -128,10 +128,6 @@ static CpuFeatures detect()
   f.sse41 = (r[2] >> 19) & 1;
   f.sse42 = (r[2] >> 20) & 1;
   bool fma = (r[2] >> 12) & 1;
-  // Crypto (SSE-class, no OS XSTATE dependency): leaf 1 ECX bit 25 = AES-NI.
-  // The CRC32 instruction is part of SSE4.2.
-  f.aes   = (r[2] >> 25) & 1;
-  f.crc32 = f.sse42;
 
   // OS must have enabled SSE+AVX (XCR0 bits 1,2) and AVX-512 (bits 5,6,7).
   bool osAvx = false, osAvx512 = false;
@@ -150,10 +146,6 @@ static CpuFeatures detect()
     bool avx2 = (ebx >> 5) & 1;
     f.avx2 = avx2 && osAvx && avxcpu;
     f.fma  = fma && osAvx && avxcpu;
-    // Crypto: leaf 7 sub-leaf 0 EBX[29] = SHA-NI; ECX[9] = VAES, whose 512-bit
-    // form needs the AVX-512 OS grant.
-    f.sha256 = (ebx >> 29) & 1;
-    f.vaes   = ((ecx >> 9) & 1) && osAvx512;
     // Leaf 7 sub-leaf 1 (bit positions per Intel ISA ref / klauspost-cpuid):
     //   EAX[4]=AVX-VNNI, EAX[5]=AVX512-BF16, EAX[21]=AMX-FP16;
     //   EDX[4]=AVX-VNNI-INT8, EDX[19]=AVX10.
@@ -167,8 +159,6 @@ static CpuFeatures detect()
       f.avxvnniint16 = ((edx1 >> 10) & 1) && osAvx && avxcpu;  // EDX[10] (Intel ISA ref / klauspost-cpuid)
       f.amx_fp16    = (eax1 >> 21) & 1;
       f.avx10       = (edx1 >> 19) & 1;
-      // Leaf 7 sub-leaf 1 EAX[0] = SHA512 (VEX; Arrow/Lunar Lake).
-      f.sha512      = ((eax1 >> 0) & 1) && osAvx && avxcpu;
       if (osAvx512) f.avx512bf16 = (eax1 >> 5) & 1;
       // AVX10.2 512-bit: leaf 0x24 EBX low byte = version (>=2), bit 18 = 512-bit
       // support.  512-bit AVX10 uses ZMM state, so require the AVX-512 OS grant.
@@ -228,11 +218,6 @@ static CpuFeatures detect()
   f.smeF64F64 = hw2 & (1UL << 25); // HWCAP2_SME_F64F64
   f.sme2      = hw2 & (1UL << 37); // HWCAP2_SME2
   f.fp8dot4   = hw2 & (1UL << 53); // HWCAP2_F8DP4
-  // Crypto extensions (all in the base HWCAP word)
-  f.aes    = hw & (1UL << 3);    // HWCAP_AES
-  f.sha256 = hw & (1UL << 6);    // HWCAP_SHA2
-  f.crc32  = hw & (1UL << 7);    // HWCAP_CRC32
-  f.sha512 = hw & (1UL << 21);   // HWCAP_SHA512
 #elif defined(__APPLE__)
   auto sc = [](const char *n) {
     int v = 0; size_t s = sizeof(v);
@@ -250,11 +235,6 @@ static CpuFeatures detect()
   f.smeF64F64 = sc("hw.optional.arm.FEAT_SME_F64F64");
   f.smeI16I64 = sc("hw.optional.arm.FEAT_SME_I16I64");
   f.fp8dot4   = sc("hw.optional.arm.FEAT_FP8DOT4");  // none ship it yet; future-proof
-  // Crypto extensions (present on every Apple Silicon part; keys verified on M1)
-  f.aes    = sc("hw.optional.arm.FEAT_AES");
-  f.sha256 = sc("hw.optional.arm.FEAT_SHA256");
-  f.sha512 = sc("hw.optional.arm.FEAT_SHA512");
-  f.crc32  = sc("hw.optional.arm.FEAT_CRC32");
 #elif defined(_WIN32)
   // Windows has no IsProcessorFeaturePresent() constant for most of these,
   // but the kernel exports the (sanitised) AArch64 ID registers as REG_QWORD
@@ -278,12 +258,6 @@ static CpuFeatures detect()
   f.fp16fml = ((isar0 >> 48) & 0xF) >= 1;  // ISAR0.FHM  (FEAT_FHM)
   f.bf16    = ((isar1 >> 44) & 0xF) >= 1;  // ISAR1.BF16 (FEAT_BF16)
   f.i8mm    = ((isar1 >> 52) & 0xF) >= 1;  // ISAR1.I8MM (FEAT_I8MM)
-  // Crypto: ISAR0.AES (>=1), ISAR0.SHA2 (1 = SHA-256, 2 = +SHA-512),
-  // ISAR0.CRC32.
-  f.aes     = ((isar0 >> 4) & 0xF) >= 1;
-  f.sha256  = ((isar0 >> 12) & 0xF) >= 1;
-  f.sha512  = ((isar0 >> 12) & 0xF) >= 2;
-  f.crc32   = ((isar0 >> 16) & 0xF) >= 1;
   // No SVE/SME on Windows: clang's MSVC C++ ABI can't mangle the SVE/SME
   // sizeless types, so <arm_sve.h>/<arm_sme.h> won't compile and no SVE/SME TU
   // is built (src/cpu/CMakeLists.txt).  Detecting them here would only make the

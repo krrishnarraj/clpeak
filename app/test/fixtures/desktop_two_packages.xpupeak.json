@@ -149,10 +149,7 @@
         "sse4_2",
         "avx",
         "avx2",
-        "fma",
-        "aes",
-        "sha",
-        "crc32"
+        "fma"
       ]
     },
     {

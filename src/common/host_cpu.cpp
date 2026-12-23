@@ -1445,12 +1445,11 @@ static void commonFacts(HostCpu &host)
       {F::Avx512Fp16, x.avx512fp16}, {F::AvxVnni, x.avxvnni}, {F::AvxVnniInt8, x.avxvnniint8},
       {F::AvxVnniInt16, x.avxvnniint16}, {F::Avx10, x.avx10}, {F::Avx10_2, x.avx10_2_512},
       {F::AmxTile, x.amx_tile}, {F::AmxInt8, x.amx_int8}, {F::AmxBf16, x.amx_bf16},
-      {F::AmxFp16, x.amx_fp16}, {F::AmxFp8, x.amx_fp8}, {F::Vaes, x.vaes},
+      {F::AmxFp16, x.amx_fp16}, {F::AmxFp8, x.amx_fp8},
       {F::Neon, x.neon}, {F::Fp16, x.fp16}, {F::Fhm, x.fp16fml}, {F::Dotprod, x.dotprod},
       {F::Bf16, x.bf16}, {F::I8mm, x.i8mm}, {F::Sve, x.sve}, {F::Sve2, x.sve2},
       {F::Sme, x.sme}, {F::Sme2, x.sme2}, {F::SmeF64f64, x.smeF64F64},
       {F::SmeI16i64, x.smeI16I64}, {F::Fp8dot4, x.fp8dot4},
-      {F::Aes, x.aes}, {F::Sha256, x.sha256}, {F::Sha512, x.sha512}, {F::Crc32, x.crc32},
   };
   for (const auto &h : has)
     if (h.second)

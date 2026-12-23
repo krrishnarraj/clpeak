@@ -177,11 +177,7 @@
         "neon",
         "fp16",
         "dotprod",
-        "fhm",
-        "aes",
-        "sha256",
-        "sha512",
-        "crc32"
+        "fhm"
       ]
     },
     {

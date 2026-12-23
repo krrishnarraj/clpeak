@@ -285,21 +285,18 @@ const char *toString(EngineScope s);
 const char *toString(EngineReach r);
 
 // A CPU feature, as a processor's facts list them (`features`): one word per
-// capability, the same on every OS, and on both architectures where the
-// capability is one (`aes`, `sha256`, `sha512`, `crc32`).  x86 words follow
-// the Linux kernel's flag names where it has one; Arm's are the
-// architecture's FEAT_ names in lower case, AdvSIMD being `neon`.
+// capability, the same on every OS.  x86 words follow the Linux kernel's flag
+// names where it has one; Arm's are the architecture's FEAT_ names in lower
+// case, AdvSIMD being `neon`.
 enum class CpuFeature : unsigned char {
     // x86
     Sse2, Ssse3, Sse4_1, Sse4_2, Avx, Avx2, Fma,
     Avx512f, Avx512bw, Avx512vl, Avx512dq, Avx512Vnni, Avx512Bf16, Avx512Fp16,
     AvxVnni, AvxVnniInt8, AvxVnniInt16, Avx10, Avx10_2,
-    AmxTile, AmxInt8, AmxBf16, AmxFp16, AmxFp8, Vaes,
+    AmxTile, AmxInt8, AmxBf16, AmxFp16, AmxFp8,
     // Arm
     Neon, Fp16, Fhm, Dotprod, Bf16, I8mm, Sve, Sve2, Sme, Sme2, SmeF64f64, SmeI16i64,
     Fp8dot4,
-    // Both
-    Aes, Sha256, Sha512, Crc32,
     COUNT
 };
 const char *toString(CpuFeature f);

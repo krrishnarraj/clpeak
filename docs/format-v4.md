@@ -90,7 +90,7 @@ Abbreviated; the values are illustrative.
       "clusters": [ { "kind": "performance", "cores": 8, "max_mhz": 3228 },
                     { "kind": "efficiency", "cores": 2, "max_mhz": 2064 } ],
       "engines": [ {"kind": "matrix", "name": "AMX", "scope": "cluster", "reached_by": "library"} ],
-      "features": [ "neon", "fp16", "dotprod", "fhm", "aes", "sha256", "sha512", "crc32" ] },
+      "features": [ "neon", "fp16", "dotprod", "fhm" ] },
     { "id": "gpu0", "kind": "gpu", "package": "pkg0", "vendor": "apple", "name": "Apple M1 Pro",
       "arch": "Apple7", "integrated": true, "compute_units": 16, "compute_unit": "core" },
     { "id": "npu0", "kind": "npu", "package": "pkg0", "vendor": "apple",
@@ -1038,7 +1038,7 @@ mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 | cluster kind | `prime`, `performance`, `efficiency`, `low_power` |
 | cache level | `l1d`, `l1i`, `l2`, `l3`, `slc` |
 | engine | `kind`: `matrix`; `scope`: `core`, `cluster`; `reached_by`: `instructions`, `library` |
-| CPU feature | x86: `sse2`, `ssse3`, `sse4_1`, `sse4_2`, `avx`, `avx2`, `fma`, `avx512f`, `avx512bw`, `avx512vl`, `avx512dq`, `avx512_vnni`, `avx512_bf16`, `avx512_fp16`, `avx_vnni`, `avx_vnni_int8`, `avx_vnni_int16`, `avx10`, `avx10_2`, `amx_tile`, `amx_int8`, `amx_bf16`, `amx_fp16`, `amx_fp8`, `vaes`; Arm: `neon`, `fp16`, `fhm`, `dotprod`, `bf16`, `i8mm`, `sve`, `sve2`, `sme`, `sme2`, `sme_f64f64`, `sme_i16i64`, `fp8dot4`; both: `aes`, `sha256`, `sha512`, `crc32`. One word per capability on every OS, the same word on both architectures where the capability is one; x86 words follow the Linux kernel's flags, Arm's are the FEAT_ names in lower case (`neon` for AdvSIMD) |
+| CPU feature | x86: `sse2`, `ssse3`, `sse4_1`, `sse4_2`, `avx`, `avx2`, `fma`, `avx512f`, `avx512bw`, `avx512vl`, `avx512dq`, `avx512_vnni`, `avx512_bf16`, `avx512_fp16`, `avx_vnni`, `avx_vnni_int8`, `avx_vnni_int16`, `avx10`, `avx10_2`, `amx_tile`, `amx_int8`, `amx_bf16`, `amx_fp16`, `amx_fp8`; Arm: `neon`, `fp16`, `fhm`, `dotprod`, `bf16`, `i8mm`, `sve`, `sve2`, `sme`, `sme2`, `sme_f64f64`, `sme_i16i64`, `fp8dot4`. One word per capability on every OS; x86 words follow the Linux kernel's flags, Arm's are the FEAT_ names in lower case (`neon` for AdvSIMD) |
 | form factor | `mobile`, `laptop`, `desktop`, `server` |
 | form factor detail | `phone`, `tablet`, `embedded` |
 | `form_factor_from` | `model`, `os`, `characteristics`, `battery`, `platform_role`, `chassis`, `device_tree`, `default` |
