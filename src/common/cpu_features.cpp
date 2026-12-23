@@ -150,9 +150,8 @@ static CpuFeatures detect()
     bool avx2 = (ebx >> 5) & 1;
     f.avx2 = avx2 && osAvx && avxcpu;
     f.fma  = fma && osAvx && avxcpu;
-    // Crypto: leaf 7 sub-leaf 0 EBX[29] = SHA-NI; ECX[9] = VAES (the 512-bit
-    // form additionally needs the AVX-512 OS grant -- checked via f.avx512f
-    // at the menu push, so gate it on osAvx512 here).
+    // Crypto: leaf 7 sub-leaf 0 EBX[29] = SHA-NI; ECX[9] = VAES, whose 512-bit
+    // form needs the AVX-512 OS grant.
     f.sha256 = (ebx >> 29) & 1;
     f.vaes   = ((ecx >> 9) & 1) && osAvx512;
     // Leaf 7 sub-leaf 1 (bit positions per Intel ISA ref / klauspost-cpuid):
@@ -168,9 +167,7 @@ static CpuFeatures detect()
       f.avxvnniint16 = ((edx1 >> 10) & 1) && osAvx && avxcpu;  // EDX[10] (Intel ISA ref / klauspost-cpuid)
       f.amx_fp16    = (eax1 >> 21) & 1;
       f.avx10       = (edx1 >> 19) & 1;
-      // Leaf 7 sub-leaf 1 EAX[0] = SHA512 (EVEX; Arrow/Lunar Lake).  No x86
-      // SHA-512 kernel yet: a feature of the CPU, and kernelMenu()'s skip
-      // reason (src/cpu/cpu_dispatch.cpp).
+      // Leaf 7 sub-leaf 1 EAX[0] = SHA512 (VEX; Arrow/Lunar Lake).
       f.sha512      = ((eax1 >> 0) & 1) && osAvx && avxcpu;
       if (osAvx512) f.avx512bf16 = (eax1 >> 5) & 1;
       // AVX10.2 512-bit: leaf 0x24 EBX low byte = version (>=2), bit 18 = 512-bit

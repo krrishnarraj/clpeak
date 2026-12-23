@@ -180,7 +180,7 @@ static const TestFlag testFlags[] = {
     {Benchmark::MatrixCompute, "matrix engine via intrinsics: tensor cores, MFMA/WMMA,\n"
                                "coopmat, simdgroup_matrix, joint_matrix, AMX/SME"},
     {Benchmark::Gemm, "the vendor library's tuned matmul: cuBLASLt, hipBLASLt,\n"
-                      "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML"},
+                      "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML, LiteRT"},
     {Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
     {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
     {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
