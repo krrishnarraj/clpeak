@@ -27,9 +27,6 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   logger::TestSpec spec{"bps",
                         "Image read bandwidth, reading each pixel once.",
                         TestShape::Homogeneous};
-  // 2: both walk orders race, and fetches stride by the global size, since
-  // 2.1.4; the walks race without divides since 3.0.2.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // RGBA float image, so one fetch returns a whole pixel: four 32-bit values,

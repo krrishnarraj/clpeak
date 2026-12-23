@@ -50,13 +50,6 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
   logger::TestSpec spec = {"s",
     "Time to launch an empty kernel, the fixed cost every dispatch pays.",
     TestShape::Heterogeneous};
-  // Revision 2: since it first shipped, the launch has become an empty kernel
-  // at one work-item, as in every other backend, where it was global
-  // bandwidth's float kernel over numCUs x maxWGSize work-items and the
-  // roundtrip carried its run time; and dispatch has read the event stamps in
-  // the unit the host clock times them in, where it took them as nanoseconds
-  // and so read Apple's OpenCL 41.7x short (4.0.0).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   const char *dispatchNote = "Host submit to kernel start, one way.";

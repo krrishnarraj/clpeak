@@ -18,9 +18,6 @@ int RocmPeak::runComputeInt32(RocmDevice &dev, benchmark_config_t &cfg)
   };
   int A = 3;
   rocm_compute_desc_t d = {};
-  // 2: its MAD chain went from two ping-ponged registers to one accumulator
-  // (2.1.0) after it first shipped, which moved its numbers.
-  d.revision = 2;
   d.dims = {{Dim::Dtype, DType::Int32}};
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
@@ -53,9 +50,6 @@ int RocmPeak::runComputeInt8DP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   int A = 4;
   rocm_compute_desc_t d = {};
-  // 2: its chain stopped issuing an op beside each dot that the budget did not
-  // count (2.1.4), which had read it low.
-  d.revision = 2;
   d.dims = {{Dim::Dtype, DType::Int8}};
   d.shape = TestShape::Homogeneous;
   // Independent DP4a chains, not wider vectors: each reading gives the

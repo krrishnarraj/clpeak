@@ -286,12 +286,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
                            "matrix engine where it has one.",
                            TestShape::Heterogeneous, "data type"};
   spec.variant = "cooperative matrix";
-  // Revision 2: since this test first shipped (3.0.0, when the per-type tests
-  // became its rows), llvmpipe stopped folding tiles built from one scalar --
-  // it had read above its CPU's peak -- and each row came to race a
-  // four-accumulator run and, where the driver named no width, narrower
-  // subgroups (3.0.2).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // Measure one data type at the first of its advertised tiles the driver will

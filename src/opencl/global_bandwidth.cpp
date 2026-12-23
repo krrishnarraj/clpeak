@@ -28,10 +28,6 @@ int clPeak::runGlobalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, d
   // A read, said as the CPU backend's STREAM rows say theirs, so a CPU device
   // (PoCL, Intel's CPU runtime) lines up with that backend's read row.
   spec.dims = {{Dim::Op, dim::Op::Read}};
-  // Revision 2: since it first shipped, the working set has been sized past
-  // the last-level cache the device reports, where a large cache used to
-  // hold the whole buffer (2.1.4).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // The one number that decides whether this test measured memory or cache:

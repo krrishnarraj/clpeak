@@ -359,9 +359,6 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
     spec.variant = "MPS";
     // MPSMatrixMultiplication runs fp32 and fp16; bf16 says it took MPSGraph.
     spec.dims = {{Dim::Impl, dim::Impl::Mps}};
-    // 2: its problem size is measured per device since 2.1.0, no longer derived
-    // from the GPU core count.
-    spec.revision = 2;
     auto test = currentDeviceScope->beginTest(spec);
 
     // One note and one set of dims per dtype row, threaded through every skip

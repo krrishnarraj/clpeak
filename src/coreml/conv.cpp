@@ -130,14 +130,6 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
       "best.  Set against the matmul rows, it shows how well this compute unit "
       "handles convolution.",
       TestShape::Heterogeneous, "data type"};
-  // Revision 2 (3.0.1): the dense 3x3 at stride 2, where 3.0.0 ran it at
-  // stride 1 -- the GPU then read 6.0 TFLOPS against a 5.3 peak (above).
-  // The race of the two (4.0.0) needs no revision: a row without `layer` is
-  // a key of its own.
-  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
-  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
-  // peak lies past two flat sizes now reaches it.
-  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const DType &dt : kDTypes)

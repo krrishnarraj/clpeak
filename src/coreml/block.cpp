@@ -880,11 +880,6 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       test.skip(metric, pt->status, pt->error, o);
   };
 
-  // Revision 2 (3.0.1) for the prompt test: a prompt longer than the seed
-  // enters through a 64-wide seed widened by one uncounted multiply, where
-  // 3.0.0 scaled the whole input.  Decode's one row never had a seed.
-  // Revision 3 (4.0.0): an ops row counts its integer projections alone, 4%
-  // under the whole layer, whose attention is floating point.
   // A pass is fixed work, so the description states it: a duration is the
   // count over the rate.
   char passOps[32], projectionOps[32];
@@ -901,22 +896,16 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
                      : "Attention is explicit matmul, softmax and matmul") +
           ", and the compute plan confirms the block ran on this unit.",
       TestShape::Heterogeneous, "data type"};
-  prefillSpec.revision = 3;
   prefillSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec prefillOpsSpec = {"ops",
       prefillSpec.description, TestShape::Heterogeneous, "data type"};
-  prefillOpsSpec.revision = 3;
   prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
-  // Revision 2 (3.0.1): every point races the two weight layouts
-  // (CoremlLayoutRace), where 3.0.0 stored one per unit -- the M1 Pro GPU's
-  // blockwise int4 decode went from 18.7 GB/s to 48.6.
   logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 context, counting "
       "the bytes each format's weights and cache are stored in.  A row is named for that storage "
       "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
       "compute unit unpacks the weights to full width first.",
       TestShape::Heterogeneous, "data type"};
-  decodeSpec.revision = 2;
   decodeSpec.facet = xpupeak::TestFacet::Decode;
 
   // ---- Prefill, flops and ops ----------------------------------------------

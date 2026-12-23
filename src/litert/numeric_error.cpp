@@ -566,10 +566,6 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
       "multiplies the exact values this accelerator was given, so only the "
       "arithmetic and the width the answer was kept in remain.",
       TestShape::Heterogeneous, "model format"};
-  // Revision 2 (4.0.0): fp8_weight's codes round ties to even
-  // (include/common/float_formats.h), where they rounded away from zero --
-  // a few codes in a million, the fp8_weight row's operands.
-  testSpec.revision = 2;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // What another form of the same product read, for the clause that quotes

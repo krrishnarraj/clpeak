@@ -13,8 +13,6 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
                           "Read bandwidth through the texture units, reading each pixel of an "
                           "image once.",
                           TestShape::Heterogeneous, "pixel format"};
-    // 2: both walk orders race since 2.1.4, the faster reported.
-    spec.revision = 2;
     auto test = currentDeviceScope->beginTest(spec);
 
     const NSUInteger imgW = 4096, imgH = 4096;

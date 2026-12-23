@@ -35,10 +35,6 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   // A read, said as the CPU backend's STREAM rows say theirs, so a CPU driver
   // (llvmpipe) lines up with that backend's read row.
   testSpec.dims  = {{Dim::Op, dim::Op::Read}};
-  // Revision 2: since it first shipped, a barrier keeps consecutive dispatches
-  // from overlapping two passes over the buffer, which NVIDIA ran at once
-  // (2.1.4).
-  testSpec.revision = 2;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The one number that decides whether this test measured memory or cache:

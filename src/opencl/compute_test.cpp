@@ -47,13 +47,6 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
   logger::TestSpec spec = {unit, description, TestShape::Homogeneous,
                            chains ? "chains in flight" : "vector width"};
   spec.dims = dims;
-  // Revision 2: every family routed here has moved since it first shipped,
-  // for reasons that were not the hardware -- its chains went from ping-pong
-  // to one accumulator and then raced in two shapes (2.1.0, 2.1.3), the float
-  // families' affine chain raced at sub-group 16 too (3.0.2), mp amortised its
-  // fp16 round trip (2.1.4), and int8_dp's chain stopped issuing an op its
-  // budget did not count (2.1.4) and raced a four-accumulator cycle (3.0.2).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // Feature gates

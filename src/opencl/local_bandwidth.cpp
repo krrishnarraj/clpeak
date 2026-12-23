@@ -47,10 +47,6 @@ int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
   logger::TestSpec spec = {"bps",
                            "Bandwidth of local memory, the scratchpad a work-group shares.",
                            TestShape::Homogeneous, "vector width"};
-  // Revision 2: since it first shipped, a device with no local memory of its
-  // own has skipped it (2.1.4), and the float8 row has moved its value as two
-  // float4 planes, where one float8 per slot timed bank conflicts (4.0.0).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   const int widths[] = {1, 2, 4, 8};

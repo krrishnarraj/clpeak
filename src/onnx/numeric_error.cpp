@@ -770,12 +770,6 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       "the width the answer was kept in remain.",
       // Lower is better, which the `ppm` unit already says.
       TestShape::Heterogeneous, "data type"};
-  // Revision 2 (4.0.0): fp16 and fp8 round to nearest even with subnormals
-  // kept (include/common/float_formats.h), where fp16 truncated, e5m2 rounded
-  // twice and e4m3 sent values under 2^-17 to its smallest subnormal.  The
-  // fp16 operands and the weight-only rows' fp16 scales differ, and an M1
-  // Pro's CPU provider read fp16 at 207.49 ppm against 207.39.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   for (const Variant &v : kVariants)

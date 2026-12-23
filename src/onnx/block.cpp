@@ -1213,27 +1213,13 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       std::to_string(kPrefillSeq) + "-token prompt is " + passOps +
       " billion operations, every matmul's multiplies and adds; a row in OPS counts the " + projectionOps +
       " billion of its integer projections, as attention stays in floating point.";
-  // Revision 2 (3.0.1) for both prompt units: a prompt longer than the seed
-  // enters through a 64-wide seed widened by one uncounted multiply, where
-  // 3.0.0 scaled the whole input.
-  // Revision 2 (4.0.0) for the prompt and the token: on a CPU provider the
-  // thread that calls the runtime takes the core its pool leaves it
-  // (onnx_threads.h).  On a Threadripper PRO 3955WX, against that thread
-  // left to the scheduler, the fp32 512-token prompt went from 0.67-0.69 to
-  // 1.22 TFLOPS (its pass from 78-81 to 44 ms) and the int8 decode from 34
-  // to 38 GB/s.
-  // Revision 3 (4.0.0) for both prompt units: an ops row counts its integer
-  // projections alone, 4% under the whole layer, whose attention is floating
-  // point.
   logger::TestSpec prefillFlopsSpec = {"flops",
       prefillDescription,
       TestShape::Heterogeneous, "data type"};
-  prefillFlopsSpec.revision = 3;
   prefillFlopsSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec prefillOpsSpec = {"ops",
       prefillDescription,
       TestShape::Heterogeneous, "data type"};
-  prefillOpsSpec.revision = 3;
   prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 context, counting "
@@ -1241,7 +1227,6 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
       "provider unpacks the weights to full width first.",
       TestShape::Heterogeneous, "data type"};
-  decodeSpec.revision = 2;
   decodeSpec.facet = xpupeak::TestFacet::Decode;
 
   // ---- Prefill: flops vs ops split, single header per unit, per-variant ----

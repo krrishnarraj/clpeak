@@ -248,12 +248,6 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       "format LiteRT hands back to the CPU, or whose answer is not the arithmetic "
       "it is named for, reports unsupported.",
       TestShape::Heterogeneous, "data type"};
-  // Revision 2 (3.0.1): the sixteen-layer chain from a live seed, where
-  // 3.0.0 timed one multiply per dispatch (the header says what moved).
-  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
-  // the climb (LadderPlateau, include/common/ml_ladder.h), so a row whose
-  // peak lies past two flat sizes now reaches it.
-  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The cost of asking, measured once: a 64^3 multiply whose arithmetic is

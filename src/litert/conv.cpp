@@ -139,14 +139,6 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
       "handles convolution.  A format whose answer is not the arithmetic it is "
       "named for reports unsupported.",
       TestShape::Heterogeneous, "format"};
-  // Revision 2 (3.0.1): the dense 3x3 at stride 2, where 3.0.0 ran it at
-  // stride 1 and the GPU read 12.8 TFLOPS of Winograd on a 5.3 TFLOPS M1 Pro
-  // (src/onnx/conv.cpp, kShapes).  The race of the two shapes (4.0.0) needs
-  // no revision: a row without `layer` is a key of its own.
-  // Revision 3 (4.0.0): a size that was cheap to run and build no longer ends
-  // the climb (LadderPlateau, include/common/ml_ladder.h).  Counting it read
-  // the CPU's rows up to 18% low in some runs and not in others.
-  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const Format &fmt : kFormats)

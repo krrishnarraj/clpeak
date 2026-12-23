@@ -227,8 +227,6 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
                         TestShape::Heterogeneous, "data type"};
   spec.variant = "oneMKL";
   spec.dims = {{Dim::Impl, xpupeak::dim::Impl::Onemkl}};
-  // 2: each data type races oneMKL's overloads and layouts since 3.0.2.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // A row's description, dims and unit, on every emit and skip path below.

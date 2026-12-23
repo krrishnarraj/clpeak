@@ -71,9 +71,6 @@ measurement, so `webgpu` sits under the same measure keys:
   `pixel_format: rgba32f` (the walk shapes raced are Vulkan's, by Vulkan's
   names, in the `--verbose` log), transfer `direction` and `memory: pinned`
   (a mappable buffer the implementation allocated).  Latency: `op`.
-- `revision` 2 on the float families (fp32, fp16, mixed precision): since
-  3.1.0 shipped them they race the spelling of their multiply-add
-  (`compute_float.cpp`'s header).  The rest have none: no method has changed.
 - int8_dp on a GPU without the instruction measures the implementation's
   lowering of `dot4I8Packed`; why Apple's GPUs read below Vulkan's is beside
   `runComputeInt8DP()`.

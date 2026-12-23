@@ -46,10 +46,6 @@ int vkPeak::runLocalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
       "Bandwidth of shared memory, the scratchpad a workgroup shares.";
   testSpec.shape = TestShape::Homogeneous;
   testSpec.axis  = "vector width";
-  // Revision 2: since it first shipped, a barrier went in between consecutive
-  // dispatches (2.1.4) and came out again (4.0.0).  It held MoltenVK's float
-  // reading a tenth low, and guarded nothing here: see runKernel's call below.
-  testSpec.revision = 2;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   struct V { const uint32_t *spv; size_t sz; uint32_t width; };

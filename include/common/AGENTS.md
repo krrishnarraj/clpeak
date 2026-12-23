@@ -69,7 +69,7 @@ table somewhere else, because none of them can be recovered from anywhere else.
 | `description` | what the test measures (below) |
 | `unit` | the token the unit table resolves (`src/common/units.cpp`) |
 | `dims` | the coordinates every reading shares, from `vocabulary.h` (below) |
-| `revision` | the method's version: raised when a change moves the numbers for a reason other than the hardware (below) |
+| `revision` | the method's version, 1 until it changes (below) |
 
 The test's family — the document's `benchmark` — is not authored at all, and
 neither are its id, title and category, which are the family's:
@@ -126,10 +126,12 @@ Rules that span every backend:
 - **A missing word goes at the end of its list** in `vocabulary.h` and
   `src/common/vocabulary.cpp`, in a commit of its own, and in the spec's
   tables. A key's class and default never change: a correction is a new key.
-- **A new identity dim on an existing test's readings raises its
-  `revision`**, as any change does that moves its numbers for a reason other
-  than the hardware — authored on the `TestSpec`, with the commit saying
-  why.
+- **Every test's `revision` is 1 in 4.0.0**, the default, so none sets it.
+  Raise it on the `TestSpec`, with the commit saying why, when a change after
+  a release moves the test's numbers for a reason other than the hardware: a
+  kernel fix, a counting rule, a problem size, a new identity dim on its
+  readings. Count from the last release: more changes before the next one
+  raise it no further, and a test no release has had stays at 1.
 
 ### `shape` — homogeneous or heterogeneous
 

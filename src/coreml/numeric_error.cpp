@@ -407,14 +407,6 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
       "multiplies the exact values this compute unit was given, so only the "
       "arithmetic and the width the answer was kept in remain.",
       TestShape::Heterogeneous, "weight format"};
-  // Revision 2 (3.0.1): the answer read is the faster weight layout's
-  // (CoremlLayoutRace), where 3.0.0 read one layout per unit -- the M1 Pro
-  // CPU's int4_weight went from 272 ppm to 3218, its fast kernel
-  // accumulating in fp16.
-  // Revision 3 (4.0.0): fp16 operands under 2^-14 are subnormals rather than
-  // zero, and fp8 rounds to nearest even (include/common/float_formats.h):
-  // the M1 Pro's figures moved by 0.01 ppm.
-  testSpec.revision = 3;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   for (const Variant &v : kVariants)
