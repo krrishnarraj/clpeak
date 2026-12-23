@@ -5,6 +5,7 @@
 #include <common/common.h>
 #include <common/console_mute.h>
 #include <common/ml/ml_build.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <cctype>
@@ -61,9 +62,9 @@ void installSink(const LitertRuntime &rt)
 // LiteRT prefixes each sink line with its severity name and "[file:line]".
 xpupeak::LogLevel levelOf(const std::string &line)
 {
-  if (line.rfind("ERROR", 0) == 0)
+  if (xpupeak::startsWith(line, "ERROR"))
     return xpupeak::LogLevel::Error;
-  if (line.rfind("WARNING", 0) == 0)
+  if (xpupeak::startsWith(line, "WARNING"))
     return xpupeak::LogLevel::Warning;
   return xpupeak::LogLevel::Debug;
 }
@@ -165,7 +166,7 @@ std::vector<Said> warningsAndErrors(const std::string &log)
       nl = log.size();
     std::string l = log.substr(pos, nl - pos);
     pos = nl + 1;
-    if (l.rfind(kCause, 0) == 0)
+    if (xpupeak::startsWith(l, kCause))
     {
       const std::string cause = withoutLocations(l.substr(sizeof(kCause) - 1));
       if (!open || cause.empty())
@@ -286,15 +287,9 @@ std::string lastLines(const std::string &log, LitertAccel accel, int keep = 3)
     said.erase(std::remove(said.begin(), said.end(), l.text), said.end());
     said.push_back(l.text);
   }
-  std::string out;
-  const size_t from = said.size() > (size_t)keep ? said.size() - keep : 0;
-  for (size_t i = from; i < said.size(); i++)
-  {
-    if (!out.empty())
-      out += "; ";
-    out += said[i];
-  }
-  return out;
+  if (said.size() > (size_t)keep)
+    said.erase(said.begin(), said.end() - keep);
+  return xpupeak::joined(said, "; ");
 }
 
 // What a compiler plugin took of the graph, from LiteRT's account of its

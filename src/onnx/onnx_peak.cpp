@@ -13,6 +13,7 @@
 #include <common/hardware_names.h>
 #include <common/json_writer.h>
 #include <common/options.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <cctype>
@@ -412,7 +413,7 @@ static bool metadataBytes(const std::string &v, unsigned char *out, size_t n)
       hex += c;
     else if (c != '-' && c != ':' && c != ' ' && c != '{' && c != '}')
       return false;
-  if (hex.size() > 2 * n && hex.compare(0, 2, "0x") == 0)
+  if (hex.size() > 2 * n && xpupeak::startsWith(hex, "0x"))
     hex.erase(0, 2);
   if (hex.size() != 2 * n)
     return false;
@@ -479,10 +480,8 @@ static std::string onnxHardwareName(const onnx_ep_info_t &ep, const HardwareFact
         if (kv.first != key)
           continue;
         std::string name = kv.second;
-        for (const std::string suffix : {" (iGPU)", " (dGPU)"})
-          if (name.size() > suffix.size() &&
-              name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
-            name.erase(name.size() - suffix.size());
+        for (const char *suffix : {" (iGPU)", " (dGPU)"})
+          name = xpupeak::withoutEnd(name, suffix);
         if (xpupeak::nameWorth(name) != xpupeak::NameWorth::Kind)
           return name;
       }
@@ -520,11 +519,7 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
   sw.provider = ep.providerKey;
   sw.version  = rt.versionString;
   if (!ep.epDevicePtr && ep.providerKey == "OpenVINOExecutionProvider")
-  {
-    sw.accelerator = ep.epDevice;   // its device_type
-    for (char &c : sw.accelerator)
-      c = (char)std::tolower(static_cast<unsigned char>(c));
-  }
+    sw.accelerator = xpupeak::lower(ep.epDevice);   // its device_type
   if (ep.epDevicePtr)
     sw.driver = ep.pluginVersion;
 

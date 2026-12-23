@@ -24,12 +24,11 @@
 
 #include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
+#include <common/text.h>
 #include "litert_peak.h"
 #include "litert_model.h"
 #include "litert_session.h"
 
-#include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -162,8 +161,7 @@ inline std::string litertNonFiniteReason(LitertSession &s, xpupeak_tflite::TfTyp
 // the layers, as many as they are, and "conv" is in "convert".
 inline bool litertKernelMultiplies(const std::string &tag)
 {
-  std::string l = tag;
-  std::transform(l.begin(), l.end(), l.begin(), ::tolower);
+  const std::string l = xpupeak::lower(tag);
   if (l.find("convert") != std::string::npos)
     return false;
   return l.find("fully") != std::string::npos || l.find("conv") != std::string::npos ||

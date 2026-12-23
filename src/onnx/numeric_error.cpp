@@ -47,6 +47,7 @@
 #include "onnx_session.h"
 
 #include <common/reading_id.h>
+#include <common/text.h>
 
 #include <cctype>
 #include <cmath>
@@ -410,15 +411,6 @@ bool referenceProduct(const OrtRuntime &rt, const std::vector<float> &aRef,
   return true;
 }
 
-// Every kernel a profiled run executed, in order, repeats included.
-std::string joinRan(const std::vector<std::string> &ops)
-{
-  std::string joined;
-  for (const auto &op : ops)
-    joined += (joined.empty() ? "" : ", ") + op;
-  return joined;
-}
-
 // The reason a quantized run that did not fuse gives, for the row.
 std::string unfusedReason(const Variant &v, const std::string &tried)
 {
@@ -551,11 +543,11 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
         isFused = true;
         break;
       }
-      const std::string joined = joinRan(ops);
-      if (tried.empty() && !joined.empty())
-        tried = joined;
+      const std::string ran = xpupeak::joined(ops);
+      if (tried.empty())
+        tried = ran;
       XPUPEAK_VLOG("numeric-error[%s/%s]: %s executed %s (no fused quantized matmul)\n",
-                   ep.providerKey.c_str(), what, qs.name, joined.c_str());
+                   ep.providerKey.c_str(), what, qs.name, ran.c_str());
       // Symmetry requires a fused kernel, so an unfused success is not kept.
       raw.clear();
       if (firstErr.empty())
@@ -635,9 +627,9 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
     if (!onnxOpsRanQuantizedMatMul(ops))
     {
       XPUPEAK_VLOG("numeric-error[%s/%s]: executed %s (no fused quantized matmul)\n",
-                   ep.providerKey.c_str(), what, joinRan(ops).c_str());
+                   ep.providerKey.c_str(), what, xpupeak::joined(ops).c_str());
       c.status = ResultStatus::Unsupported;
-      c.error = unfusedReason(v, joinRan(ops));
+      c.error = unfusedReason(v, xpupeak::joined(ops));
       return;
     }
     got = widen(std::string(reinterpret_cast<const char *>(raw.data()), raw.size()),

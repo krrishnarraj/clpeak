@@ -10,10 +10,10 @@
 #include <common/console_mute.h>
 #include <common/dynlib.h>
 #include <common/ml/ml_build.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -200,9 +200,7 @@ bool onnxReasonIsOutOfMemory(const std::string &reason)
       "not enough memory",   "insufficient memory",
       "cudaerrormemoryallocation",
   };
-  std::string lower(reason);
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return (char)std::tolower(c); });
+  const std::string lower = xpupeak::lower(reason);
   for (const char *m : kMarkers)
     if (lower.find(m) != std::string::npos)
       return true;
@@ -1147,16 +1145,11 @@ size_t onnxCountOp(const std::vector<std::string> &ops, const char *name)
 
 std::string onnxJoinOps(const std::vector<std::string> &ops)
 {
-  std::string out;
   std::vector<std::string> seen;
   for (const auto &op : ops)
-  {
-    if (std::find(seen.begin(), seen.end(), op) != seen.end())
-      continue;
-    seen.push_back(op);
-    out += (out.empty() ? "" : ", ") + op;
-  }
-  return out;
+    if (std::find(seen.begin(), seen.end(), op) == seen.end())
+      seen.push_back(op);
+  return xpupeak::joined(seen);
 }
 
 // The kernels that do the multiply in integer arithmetic, across providers.

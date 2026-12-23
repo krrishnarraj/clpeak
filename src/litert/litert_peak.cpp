@@ -13,6 +13,7 @@
 #include <common/hardware_names.h>
 #include <common/json_writer.h>
 #include <common/options.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <algorithm>
@@ -94,7 +95,7 @@ std::vector<const NpuVendor *> findNpuVendors(const std::string &dir)
     }
     for (const auto &v : kNpuVendors)
       for (const std::string &name : names)
-        if ((name.rfind("libLiteRtDispatch_", 0) == 0 || name.rfind("LiteRtDispatch", 0) == 0) &&
+        if ((xpupeak::startsWith(name, "libLiteRtDispatch_") || xpupeak::startsWith(name, "LiteRtDispatch")) &&
             name.find(v.fileTag) != std::string::npos)
         {
           found.push_back(&v);
@@ -119,12 +120,9 @@ std::vector<const NpuVendor *> findNpuVendors(const std::string &dir)
 // dropped from both sides before comparing.
 bool nameCarriesTag(const std::string &name, const std::string &tag)
 {
-  auto squash = [](const std::string &in) {
-    std::string out;
-    for (char c : in)
-      if (c != '_')
-        out += (char)std::tolower((unsigned char)c);
-    return out;
+  auto squash = [](std::string s) {
+    s.erase(std::remove(s.begin(), s.end(), '_'), s.end());
+    return xpupeak::lower(s);
   };
   return squash(name).find(squash(tag)) != std::string::npos;
 }
@@ -147,8 +145,8 @@ std::string npuShimLoadFailure(const std::string &dir, const NpuVendor &v)
   for (; !ec && it != end; it.increment(ec))
   {
     const std::string name = it->path().filename().string();
-    const bool dispatch = name.rfind("libLiteRtDispatch_", 0) == 0;
-    const bool plugin = name.rfind("libLiteRtCompilerPlugin_", 0) == 0;
+    const bool dispatch = xpupeak::startsWith(name, "libLiteRtDispatch_");
+    const bool plugin = xpupeak::startsWith(name, "libLiteRtCompilerPlugin_");
     if ((!dispatch && !plugin) || !nameCarriesTag(name, v.fileTag))
       continue;
     const int flags = dispatch ? RTLD_NOW | RTLD_LOCAL : RTLD_LAZY | RTLD_LOCAL | RTLD_NODELETE;
@@ -177,9 +175,7 @@ const NpuVendor *vendorOfThisSoc(std::string *socModel)
   buf[0] = 0;
   if (__system_property_get("ro.soc.manufacturer", buf) <= 0)
     return nullptr;
-  std::string maker;
-  for (const char *c = buf; *c; c++)
-    maker += (char)std::tolower((unsigned char)*c);
+  const std::string maker = xpupeak::lower(buf);
   using xpupeak::Vendor;
   struct { const char *needle; Vendor vendor; } const kMakers[] = {
       {"google", Vendor::Google},     {"qti", Vendor::Qualcomm},    {"qualcomm", Vendor::Qualcomm},
@@ -253,8 +249,8 @@ void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
   for (; !ec && it != end; it.increment(ec))
   {
     const std::string name = it->path().filename().string();
-    const bool shim = name.rfind("libLiteRtDispatch_", 0) == 0 ||
-                      name.rfind("libLiteRtCompilerPlugin_", 0) == 0;
+    const bool shim = xpupeak::startsWith(name, "libLiteRtDispatch_") ||
+                      xpupeak::startsWith(name, "libLiteRtCompilerPlugin_");
     if (!shim || !nameCarriesTag(name, pick->fileTag))
       continue;
     std::error_code lec;
