@@ -988,7 +988,7 @@ const partialSchema = 'xpupeak/run-partial';
 /// Every schema clpeak 3.x wrote starts clpeak/run.  4.0 reads none of
 /// them -- no import, no converter -- and says which program wrote the file
 /// rather than only that its version is not this one's.  The CLI refuses
-/// with the same words (run_document.cpp).
+/// with the same words (run_document_reader.cpp).
 bool writtenBy3x(Map<String, dynamic> doc) {
   final schema = doc['schema'];
   return schema is String && schema.startsWith('clpeak/run');

@@ -272,7 +272,7 @@ another or says there is none.
 |------|---------|
 | `run_host.h` | `runBenchmarks()`, the one run the CLI and the app both drive |
 | `run_workers.h` | One process per backend on desktop: the argv, the frames, both sides.  Source: `run_workers.cpp`, the supervisor; `run_workers_worker.cpp`, the worker; `run_workers_wire.cpp`, what the two send; `run_workers_posix.cpp` and `run_workers_win.cpp`, the process on each system |
-| `run_document.h` | The result tree, and its one JSON writer and reader |
+| `run_document.h` | The result tree, and its one JSON writer and reader.  Source: `run_document.cpp`, the tree; `run_document_writer.cpp`; `run_document_reader.cpp` |
 | `run_log.h` | The run's diagnostic stream and its `<output>.log` sidecar |
 | `run_checkpoint.h` | `<output>.partial.json`: what a run has finished |
 | `run_resume.h` | `--resume`: continuing a run from its checkpoint |

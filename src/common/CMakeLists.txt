@@ -26,6 +26,8 @@ add_library(peak_common STATIC
     run_compare.cpp
     run_cancel.cpp
     run_document.cpp
+    run_document_reader.cpp
+    run_document_writer.cpp
     run_log.cpp
     run_host.cpp
     run_resume.cpp
