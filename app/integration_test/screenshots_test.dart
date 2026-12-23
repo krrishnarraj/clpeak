@@ -16,7 +16,6 @@
 //   XPUPEAK_SHOTS_REPO     the repository root (required)
 //   XPUPEAK_SHOTS_VERSION  the version label on the shots (default: 3.0.1)
 import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -32,13 +31,14 @@ import 'package:xpupeak/src/services/settings_service.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:xpupeak/src/ui/app.dart';
 import 'package:xpupeak/src/ui/run_config/run_config_screen.dart';
-import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../test/harness.dart';
 
 final _env = Platform.environment;
 final _outDir = _env['XPUPEAK_SHOTS_OUT'] ?? '';
@@ -48,69 +48,6 @@ final _version = _env['XPUPEAK_SHOTS_VERSION'] ?? '3.0.1';
 /// The desktop app's default window (app/AGENTS.md), captured at 2x.
 const _desktop = Size(1280, 860);
 const _pixelRatio = 2.0;
-
-class _StubBindings implements XpuPeakBindings {
-  _StubBindings(this._catalog);
-
-  final Map<String, dynamic> _catalog;
-
-  // The desktop app's: each backend in a worker process.
-  @override
-  bool runsInWorkers() => true;
-
-  @override
-  XpuPeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  XpuPeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  void setHostFacts(Map<String, Object> facts) {}
-
-  @override
-  String version() => _version;
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => _catalog;
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => const OnnxStatus.unavailable('screenshot');
-
-  @override
-  void setWebgpuLibrary(String path) {}
-
-  // No WebGPU backend in these builds: the settings screen offers no card.
-  @override
-  WebgpuStatus webgpuStatus() =>
-      WebgpuStatus.fromJson(const {'builtIn': false});
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => const LitertStatus.unavailable('screenshot');
-}
 
 /// The service in a fixed state: a loaded catalog, and either idle (the
 /// dashboard) or a finished run showing [run].  Only the getters the screens
@@ -264,7 +201,13 @@ void main() {
 
     final catalogJson = _readJson('tools/screenshots/m1_pro_catalog.json');
     final catalog = BackendCatalog.fromJson(catalogJson);
-    final bindings = _StubBindings(catalogJson);
+    final bindings = StubBindings(
+        version: _version,
+        catalog: catalogJson,
+        // The desktop app's: each backend in a worker process.
+        workers: true,
+        onnx: const OnnxStatus.unavailable('screenshot'),
+        litert: const LitertStatus.unavailable('screenshot'));
 
     final m1 = _run('results/Apple/M1_Pro.json', '20261004_115444');
     final rtx =

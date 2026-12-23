@@ -7,86 +7,18 @@
 // Pure Dart + real files, no native bridge: HistoryScreen is fed a
 // BenchmarkService built on stub bindings and a temp runs directory.
 import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:io';
 
-import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
-import 'package:xpupeak/src/ffi/xpupeak_bindings.dart';
 import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/model/run_summary.dart';
-import 'package:xpupeak/src/services/benchmark_service.dart';
-import 'package:xpupeak/src/services/export_service.dart';
 import 'package:xpupeak/src/services/run_history_store.dart';
-import 'package:xpupeak/src/theme/xpupeak_theme.dart';
-import 'package:xpupeak/src/ui/history/history_screen.dart';
 
-class _StubBindings implements XpuPeakBindings {
-  @override
-  bool runsInWorkers() => false;
-
-  @override
-  XpuPeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  XpuPeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  void setHostFacts(Map<String, Object> facts) {}
-
-  @override
-  String version() => 'test';
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => const {'backends': []};
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => const OnnxStatus.unavailable('test');
-
-  @override
-  void setWebgpuLibrary(String path) {}
-
-  // No WebGPU backend in these builds: the settings screen offers no card.
-  @override
-  WebgpuStatus webgpuStatus() =>
-      WebgpuStatus.fromJson(const {'builtIn': false});
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => const LitertStatus.unavailable('test');
-}
-
-Map<String, dynamic> _fixture(String name) =>
-    jsonDecode(File('test/fixtures/$name.xpupeak.json').readAsStringSync())
-        as Map<String, dynamic>;
+import 'harness.dart';
 
 /// The laptop fixture, continued once after the app was closed part-way.
-Map<String, dynamic> _resumedLaptop() => _fixture('soc_laptop')
+Map<String, dynamic> _resumedLaptop() => fixture('soc_laptop')
   ..['resumed'] = [
     {
       'at': '2026-11-09T14:20:00Z',
@@ -145,7 +77,7 @@ void main() {
     final once = RunSummary.fromDocument(
       id: 'once',
       fileName: 'once.xpupeak.json',
-      doc: RunDocument.fromJson(_fixture('soc_laptop')),
+      doc: RunDocument.fromJson(fixture('soc_laptop')),
       startedAt: DateTime(2026, 11, 9),
       durationMs: 1000,
       cancelled: false,
@@ -159,13 +91,12 @@ void main() {
 
   test('list() takes resumed from the file for old rows and adopted ones',
       () async {
-    final dir = Directory.systemTemp.createTempSync('xpupeak_hist_resumed');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    final dir = tempRuns('xpupeak_hist_resumed');
     await _store(
       dir,
       {
         'parts': _resumedLaptop(),
-        'once': _fixture('soc_laptop'),
+        'once': fixture('soc_laptop'),
         'adopted': _resumedLaptop(),
       },
       indexed: ['parts', 'once'],
@@ -189,39 +120,16 @@ void main() {
   });
 
   testWidgets('History tags a resumed run "Resumed"', (tester) async {
-    tester.view.physicalSize = const Size(1280, 2000);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(1280, 2000));
 
-    final dir = Directory.systemTemp.createTempSync('xpupeak_hist_resumed');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    final dir = tempRuns('xpupeak_hist_resumed');
     await tester.runAsync(() => _store(dir, {
           'parts': _resumedLaptop(),
-          'desktop': _fixture('desktop_two_packages'),
+          'desktop': fixture('desktop_two_packages'),
         }, indexed: ['parts']));
 
-    final history = RunHistoryStore(directoryOverride: dir);
-    final service = BenchmarkService(_StubBindings(), history);
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          Provider.value(value: history),
-          Provider(create: (_) => ExportService()),
-          ChangeNotifierProvider.value(value: service),
-        ],
-        child: MaterialApp(
-          theme: XpuPeakTheme.light(),
-          home: const Scaffold(body: HistoryScreen()),
-        ),
-      ),
-    );
-    final desktop = find.text('Threadripper workstation');
-    for (var i = 0; i < 60 && desktop.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)));
-      await tester.pump();
-    }
-    await tester.pump();
+    await pumpHistory(tester, dir);
+    await settle(tester, find.text(desktopName));
 
     expect(find.text('2 runs'), findsOneWidget);
     // The laptop run alone was measured in parts.
