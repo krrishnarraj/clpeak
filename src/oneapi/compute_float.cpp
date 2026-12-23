@@ -390,9 +390,6 @@ int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
                         "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.",
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp32}};
-  // 2: its MAD chain went to one accumulator (2.1.0) and races other shapes
-  // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   const uint32_t blockSize = 256;
@@ -423,9 +420,6 @@ int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
                         "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp16}};
-  // 2: its MAD chain went to one accumulator (2.1.0) and races other shapes
-  // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   if (!dev.info.fp16Supported)
@@ -463,9 +457,6 @@ int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
                         "Peak fp64 arithmetic rate.",
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp64}};
-  // 2: its MAD chain went to one accumulator (2.1.0) and races other shapes
-  // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   if (!dev.info.fp64Supported)
@@ -544,10 +535,6 @@ int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
      TestShape::Homogeneous, "vector width"};
   // The family's own accumulator is fp32, so the data type says it all.
   spec.dims = {{Dim::Dtype, DType::Fp16}};
-  // 2: its MAD chain went to one accumulator (2.1.0), races other shapes (2.1.3,
-  // 3.0.2), and its fp16 round trip left the chain (2.1.4), since it first
-  // shipped.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
   // Its one reading is the scalar width: `x1`.
   const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
@@ -684,9 +671,6 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
      TestShape::Homogeneous, "vector width"};
   // bfloat16-compute's own accumulator is bf16: this one is fp32.
   spec.dims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}};
-  // 2: its MAD chain went to one accumulator (2.1.0) and races other shapes
-  // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
   // Its one reading is the scalar width: `x1`.
   const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
@@ -808,9 +792,6 @@ int OneapiPeak::runComputeBF16(OneapiDevice &, benchmark_config_t &)
      TestShape::Homogeneous, "vector width"};
   // bfloat16-compute's own accumulator is bf16: this one is fp32.
   spec.dims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}};
-  // 2: its MAD chain went to one accumulator (2.1.0) and races other shapes
-  // (2.1.3, 3.0.2) since it first shipped, which moved its numbers.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
   // Its one reading is the scalar width: `x1`.
   const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});

@@ -176,13 +176,6 @@ int CoreMLPeak::runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_co
                         "weight doubles until time over bytes is a straight line.",
                         TestShape::Heterogeneous, "operation"};
   spec.dims = {{Dim::Op, dim::Op::Read}};
-  // Revision 2 (4.0.0): every rung has one reduction depth
-  // (mlStreamRungShape(), ml_stream.h), where a square weight grew deeper
-  // with the rungs and a runtime that threads by depth changed kernels on
-  // the way up.  Core ML's CPU unit on an M1 Pro read one core's 44-51 GB/s,
-  // four cores' 90 GB/s or no plateau, run to run; the GPU and the Neural
-  // Engine read what they did.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   std::vector<std::string> names;

@@ -38,10 +38,6 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   testSpec.description =
       "Time to launch an empty kernel, the fixed cost every dispatch pays.";
   testSpec.shape = TestShape::Heterogeneous;
-  // Revision 2 (4.0.0): dispatch pairs the clocks on both sides of the
-  // launches, the tightest of several pairs, and is withheld where they do not
-  // line up; one loose pair read 5.3 to 5.7 us where this reads 6.6.
-  testSpec.revision = 2;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   const char *dispatchNote = "Host submit to kernel start, one way.";

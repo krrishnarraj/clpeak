@@ -16,11 +16,6 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
   logger::TestSpec spec = {"bps",
                            "Image read bandwidth, reading each pixel once.",
                            TestShape::Homogeneous};
-  // Revision 2: since it first shipped, the dispatch has been sized from the
-  // image so each pixel is read once (2.0.9), and the row has been the
-  // fastest of several walk orders (2.1.4, with the Vulkan backend's blocked
-  // walks from 3.0.2).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // The image is RGBA float, so one fetch returns a whole pixel: four 32-bit

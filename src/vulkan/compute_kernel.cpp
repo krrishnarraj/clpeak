@@ -39,13 +39,6 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
     if (d.axis)
       testSpec.axis = d.axis;
     testSpec.dims = d.dims;
-    // Revision 2: every family this runner opens has moved since it first
-    // shipped, for reasons that were not the hardware -- its chains went from
-    // ping-pong to one accumulator and then raced in two shapes (2.1.0,
-    // 2.1.3), its pipelines were pinned to the device's subgroup width
-    // (3.0.1) and the affine chain raced at half of it (3.0.2), and
-    // int8_dp's chain stopped issuing an op its budget did not count (2.1.4).
-    testSpec.revision = 2;
     ownTest.reset(new logger::TestScope(currentDeviceScope->beginTest(testSpec)));
   }
   logger::TestScope &test = d.scope ? *d.scope : *ownTest;

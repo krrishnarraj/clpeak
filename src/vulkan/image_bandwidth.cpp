@@ -29,10 +29,6 @@ int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   testSpec.description =
       "Image read bandwidth, reading each pixel once.";
   testSpec.shape = TestShape::Homogeneous;
-  // Revision 2: since it first shipped, consecutive dispatches stopped
-  // overlapping and the row became the fastest of several walk orders
-  // (2.1.4), fetched by texel rather than sampled (3.0.0).
-  testSpec.revision = 2;
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The image is RGBA32F, so one fetch returns a whole pixel: four 32-bit

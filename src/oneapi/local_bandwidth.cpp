@@ -65,9 +65,6 @@ int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   logger::TestSpec spec{"bps",
                         "Bandwidth of local memory, the scratchpad a work-group shares.",
                         TestShape::Homogeneous, "vector width"};
-  // 2: a device with no local memory of its own skips it since 2.1.4, instead
-  // of timing global memory under its name.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // local_mem_type == global: the device has no scratchpad and the runtime

@@ -156,9 +156,6 @@ int OneapiPeak::runComputeInt32(OneapiDevice &dev, benchmark_config_t &cfg)
      TestShape::Homogeneous, "vector width"};
   // Its readings are vector widths of int32 (`x8`), as their dims say.
   spec.dims = {{Dim::Dtype, DType::Int32}};
-  // 2: its MAD chain went to one accumulator (2.1.0) and races a rotating one
-  // (2.1.3) since it first shipped, which moved its numbers.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   const uint32_t blockSize = 256;

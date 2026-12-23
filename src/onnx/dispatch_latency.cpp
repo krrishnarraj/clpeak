@@ -202,10 +202,6 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       "one-node graph and a small matmul.  It is why a chip rated at tens of "
       "TOPS can still lose to the host on small work.",
       TestShape::Heterogeneous, "operation"};
-  // Revision 2 (4.0.0): on a CPU provider the thread that calls the runtime
-  // takes the core its pool leaves it (onnx_threads.h).  On a Threadripper
-  // PRO 3955WX that took small_matmul from 41-43 to 35-36 us.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   using xpupeak::Dim;

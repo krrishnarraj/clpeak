@@ -13,8 +13,6 @@ int CudaPeak::runImageBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
                         "Read bandwidth through the texture units, reading each pixel of an "
                         "image once.",
                         TestShape::Homogeneous};
-  // 2: both walk orders race since 2.1.4, the faster reported.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // RGBA float image, so one fetch returns a whole pixel: four 32-bit values,

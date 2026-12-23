@@ -23,10 +23,6 @@ int MetalPeak::runComputeSP(MetalDevice &dev, benchmark_config_t &cfg)
     };
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    // 2: its chain changed shape after it first shipped -- one accumulator
-    // (2.1.0), raced shapes (2.1.3), 128-deep trips (3.0.2) -- which moved its
-    // numbers.
-    d.revision    = 2;
     d.unit        = "flops";
     d.description = "Peak fp32 arithmetic rate of the GPU's ALUs, with no memory "
                     "traffic.";
@@ -56,10 +52,6 @@ int MetalPeak::runComputeHP(MetalDevice &dev, benchmark_config_t &cfg)
     };
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    // 2: its chain changed shape after it first shipped -- one accumulator
-    // (2.1.0), raced shapes (2.1.3), 128-deep trips (3.0.2) -- which moved its
-    // numbers.
-    d.revision    = 2;
     d.unit        = "flops";
     d.description = "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.";
     d.shape       = TestShape::Homogeneous;
@@ -86,10 +78,6 @@ int MetalPeak::runComputeMP(MetalDevice &dev, benchmark_config_t &cfg)
     };
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    // 2: its chain changed shape after it first shipped -- one accumulator
-    // (2.1.0), raced shapes (2.1.3), 128-deep trips (3.0.2) -- which moved its
-    // numbers.
-    d.revision    = 2;
     d.unit        = "flops";
     d.description = "Peak rate of fp16 multiplies accumulated in fp32, "
                     "without the matrix engine.";

@@ -27,9 +27,6 @@ int CudaPeak::runGlobalBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   // Only the bytes read are counted: the CPU backend's read row is the same
   // measurement, which `op` is what tells apart from its copy and triad.
   spec.dims = {{Dim::Op, dim::Op::Read}};
-  // 2: its working set is sized past the last-level cache since 2.1.4, which
-  // some caches had been answering.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // The one number that decides whether this test measured memory or cache:

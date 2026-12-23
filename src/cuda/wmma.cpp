@@ -161,12 +161,6 @@ int CudaPeak::runWmma(CudaDevice &dev, benchmark_config_t &cfg)
                         "Peak matrix-multiply rate of the tensor cores.",
                         TestShape::Heterogeneous, "data type"};
   spec.variant = "WMMA / mma.sync";
-  // 2: the fp16, bf16, tf32, int8 and fp64 kernels once folded their four
-  // accumulator chains through mma_sync's destination, which dead-coded three
-  // of them while the host counted all four -- up to 4x high (fp16 165.9
-  // TFLOPS on an RTX 5060, against 42.7 since).  tf32 also moved from the
-  // fragment's 16x16x8 to mma.sync's native 16x8x8 then.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   const float fp32Arg = 1.3f;

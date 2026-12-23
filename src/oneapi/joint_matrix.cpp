@@ -617,9 +617,6 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
                         "row per input-type pair and tile shape the device advertises.",
                         TestShape::Heterogeneous, "data type"};
   spec.variant = "joint_matrix";
-  // 2: it runs the tiles the device advertises since 2.1.4, and races its
-  // chain against spread tiles and sixteen-product blocks since 3.0.2.
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // Note for the int8 row, used by the paths that skip before any enumeration

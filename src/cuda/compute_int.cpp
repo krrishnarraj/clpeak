@@ -16,9 +16,6 @@ int CudaPeak::runComputeInt32(CudaDevice &dev, benchmark_config_t &cfg)
   // in GOPS.
   int A = 3;
   cuda_compute_desc_t d = {};
-  // 2: its MAD chain went from two ping-ponged registers to one accumulator
-  // (2.1.0) after it first shipped, which moved its numbers.
-  d.revision = 2;
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
   d.unit = "ops";
@@ -48,9 +45,6 @@ int CudaPeak::runComputeInt8DP(CudaDevice &dev, benchmark_config_t &cfg)
   };
   int A = 4;
   cuda_compute_desc_t d = {};
-  // 2: its chain stopped issuing an op beside each dot that the budget did not
-  // count (2.1.4), which had read it low.
-  d.revision = 2;
   d.shape = TestShape::Homogeneous;
   // Independent __dp4a chains, not wider vectors: each reading gives the
   // hardware more dot products to have in flight at once.

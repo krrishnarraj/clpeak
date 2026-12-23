@@ -9,9 +9,9 @@ using xpupeak::Dim; using xpupeak::DType;
 // ---------------------------------------------------------------------------
 // Floating-point compute benchmarks (WebGPU / WGSL).
 //
-// Revision 2: each family races its multiply-add spelled as fma() and as the
-// contracted a*b + c, where it had one spelling -- fp32 and mixed precision
-// read half their rate under fma() on Dawn over D3D12 (wgsl_shaders.h).
+// Each family races its multiply-add spelled as fma() and as the contracted
+// a*b + c: fp32 and mixed precision read half their rate under fma() on Dawn
+// over D3D12 (wgsl_shaders.h).
 // ---------------------------------------------------------------------------
 
 namespace
@@ -44,7 +44,6 @@ int WebgpuPeak::runComputeSP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
   d.dims = {{Dim::Dtype, DType::Fp32}};
-  d.revision = 2;
   d.spelling[0] = kFmaFirst[0];
   d.spelling[1] = kFmaFirst[1];
   auto make = [](uint32_t w, bool alt, bool fma)
@@ -70,7 +69,6 @@ int WebgpuPeak::runComputeHP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
   d.dims = {{Dim::Dtype, DType::Fp16}};
-  d.revision = 2;
   d.spelling[0] = kContractedFirst[0];
   d.spelling[1] = kContractedFirst[1];
   auto make = [](uint32_t w, bool alt, bool fma)
@@ -99,7 +97,6 @@ int WebgpuPeak::runComputeMP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.axis = "vector width";
   // The fp32 accumulator is what the family means, so it is its default.
   d.dims = {{Dim::Dtype, DType::Fp16}};
-  d.revision = 2;
   d.spelling[0] = kFmaFirst[0];
   d.spelling[1] = kFmaFirst[1];
   auto make = [](uint32_t w, bool alt, bool fma)

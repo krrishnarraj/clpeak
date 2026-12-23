@@ -574,7 +574,6 @@ int clPeak::runAll()
         {
           logger::TestSpec spec = {
             "s", "Time to launch an empty kernel, the fixed cost every dispatch pays."};
-          spec.revision = 2; // runKernelLatency's (kernel_latency.cpp says why)
           auto test = deviceScope.beginTest(spec);
           // One skip each, not skipAll: `op` is what tells the two apart,
           // and a skipped reading still says which measurement is missing.

@@ -280,10 +280,6 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
                         TestShape::Heterogeneous, "data type"};
   spec.variant = "hipBLASLt";
   spec.dims = {{Dim::Impl, dim::Impl::Hipblaslt}};
-  // 2: the race used to time each algorithm's first launch, and so its
-  // kernel's loading, and could settle on a slower one, as cuBLASLt's did
-  // (cuda_blas.cpp).
-  spec.revision = 2;
   auto test = currentDeviceScope->beginTest(spec);
 
   // A row's words: its operands' name, which its description opens with, and a

@@ -16,9 +16,6 @@ int RocmPeak::runComputeSP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  // 2: its MAD chain went from two ping-ponged registers to one accumulator
-  // (2.1.0) after it first shipped, which moved its numbers.
-  d.revision = 2;
   d.dims = {{Dim::Dtype, DType::Fp32}};
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
@@ -43,9 +40,6 @@ int RocmPeak::runComputeHP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  // 2: its MAD chain went from two ping-ponged registers to one accumulator
-  // (2.1.0) after it first shipped, which moved its numbers.
-  d.revision = 2;
   d.dims = {{Dim::Dtype, DType::Fp16}};
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
@@ -74,9 +68,6 @@ int RocmPeak::runComputeDP(RocmDevice &dev, benchmark_config_t &cfg)
   };
   double A = 1.3;
   rocm_compute_desc_t d = {};
-  // 2: its MAD chain went from two ping-ponged registers to one accumulator
-  // (2.1.0) after it first shipped, which moved its numbers.
-  d.revision = 2;
   d.dims = {{Dim::Dtype, DType::Fp64}};
   d.shape = TestShape::Homogeneous;
   d.axis = "vector width";
@@ -96,9 +87,6 @@ int RocmPeak::runComputeMP(RocmDevice &dev, benchmark_config_t &cfg)
 {
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  // 2: its MAD chain went to one accumulator (2.1.0) and its fp16 round trip
-  // out of the chain (2.1.4) after it first shipped, which moved its numbers.
-  d.revision = 2;
   // The family's own accumulator is fp32, so the data type says it all.
   d.dims = {{Dim::Dtype, DType::Fp16}};
   d.shape = TestShape::Homogeneous;
@@ -122,9 +110,6 @@ int RocmPeak::runComputeBF16(RocmDevice &dev, benchmark_config_t &cfg)
 {
   float A = 1.3f;
   rocm_compute_desc_t d = {};
-  // 2: its MAD chain went from two ping-ponged registers to one accumulator
-  // (2.1.0) after it first shipped, which moved its numbers.
-  d.revision = 2;
   // bfloat16-compute's own accumulator is bf16: this one is fp32.
   d.dims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}};
   d.shape = TestShape::Homogeneous;

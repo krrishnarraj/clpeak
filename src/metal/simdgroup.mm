@@ -49,11 +49,6 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
     d.shape            = TestShape::Heterogeneous;
     d.axis             = "data type";
     d.dims             = {{Dim::Tile, "8x8x8"}};
-    // 2: the kernels once folded their accumulator chains through the
-    // multiply-accumulate's destination, which dead-coded three of every four
-    // while the host counted all of them -- 4x high (15.8 TFLOPS fp16 on an
-    // M1 Pro, against 5.1 since).  Every chain stays live now.
-    d.revision         = 2;
     d.variants         = variants;
     d.numVariants      = sizeof(variants) / sizeof(variants[0]);
     d.workPerWI        = MTL_SIMDGROUP_WORK_PER_WI;

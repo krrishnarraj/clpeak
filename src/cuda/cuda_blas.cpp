@@ -404,7 +404,6 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                               TestShape::Heterogeneous, "data type"};
         spec.variant = "cuBLASLt";
         spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
-        spec.revision = 2; // as below
         auto t = currentDeviceScope->beginTest(spec);
         const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
         t.skip(xpupeak::readingId(fp32Dims, {Dim::Dtype}), ResultStatus::Unsupported,
@@ -864,10 +863,6 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                           TestShape::Heterogeneous, "data type"};
     spec.variant = "cuBLASLt";
     spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
-    // 2: the race used to time each algorithm's first launch, and so its
-    // kernel's loading, and could settle on a slower one (RTX 5060: int8 read
-    // 133 TOPS against 153 since).
-    spec.revision = 2;
     auto test = currentDeviceScope->beginTest(spec);
     blasTest = &test;
 

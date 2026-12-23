@@ -801,11 +801,6 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       test.skip(metric, pt->status, pt->error, o);
   };
 
-  // Revision 2 (3.0.1) for the prompt test: a prompt longer than the seed
-  // enters through a 64-wide seed widened by one uncounted multiply, where
-  // 3.0.0 scaled the whole input.  Decode's one row never had a seed.
-  // Revision 3 (4.0.0): an ops row counts its integer projections alone, 4%
-  // under the whole layer, whose attention is floating point.
   // A pass is fixed work, so the description states it: a duration is the
   // count over the rate.
   char passOps[32], projectionOps[32];
@@ -820,11 +815,9 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
           " billion of its integer projections, as attention stays in floating point.  LiteRT confirms every "
           "operation ran on this accelerator.",
       TestShape::Heterogeneous, "format"};
-  prefillSpec.revision = 3;
   prefillSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec prefillOpsSpec = {"ops",
       prefillSpec.description, TestShape::Heterogeneous, "format"};
-  prefillOpsSpec.revision = 3;
   prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
   logger::TestSpec decodeSpec = {"bps",
       "Weight-streaming rate of the same block generating one token at 2048 context, counting "
@@ -832,13 +825,6 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
       "accelerator unpacks the weights to full width first.",
       TestShape::Heterogeneous, "format"};
-  // Revision 2 (4.0.0): an fp32 row on an accelerator that holds fp32 at
-  // half width is credited the two bytes an element it moves, where it was
-  // credited four -- MediaTek's APU read 31.9 GB/s for a 16 GB/s memory.
-  // Revision 3 (4.0.0): so is the cache of a weight-only or int8 row, on a GPU,
-  // which holds it in fp16, and on such an accelerator -- the APU's int8 row
-  // read 17.8 GB/s beside fp16's 16.1.
-  decodeSpec.revision = 3;
   decodeSpec.facet = xpupeak::TestFacet::Decode;
 
   // ---- Prefill, flops and ops ----------------------------------------------
