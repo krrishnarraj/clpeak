@@ -28,87 +28,16 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   host beside itself at the build root (`src/ffi/engine.cpp`); without it,
   every backend runs in the app's process, as on a phone.
 - Android: `flutter build apk --release` / `flutter build appbundle --release`
-  (Gradle drives `src/ffi/android/CMakeLists.txt`; needs
-  `git submodule update --init`). The bundle includes ONNX Runtime and
-  LiteRT (`libLiteRt.so` + its OpenCL GPU accelerator, 8.6 MB) for
-  **arm64-v8a** (devices) and **x86_64** (emulator / Chromebooks) —
-  `armeabi-v7a`/`x86` are excluded as legacy 32-bit ABIs; see the packaging
-  block in `android/app/build.gradle.kts`. With AAB Play serves a split APK
-  per ABI, so per-device size stays bounded.  The WebGPU runtime and the NPU libraries are
-  not part of that: `tools/fetch_android_libs.sh` stages both before a
-  build that should have them, and the build packages whatever is staged.
-  wgpu-native's `libwgpu_native.so` (7-8 MB per ABI once stripped) goes into
-  `android/webgpu/jniLibs/<abi>/` (git-ignored), which the base packages for
-  both ABIs; nothing staged, the WebGPU backend lists no runtime.  Every
-  vendor's NPU libraries go into the NPU modules under `android/npu/`
-  (git-ignored `jniLibs/`), and the build packages each module staged -- LiteRT's vendor shims (with several vendors present the app
-  picks the SoC's at launch) and, for Qualcomm, the QNN runtime both
-  backends load and ONNX Runtime's QNN plugin.  Staging any switches the
-  build to extracting native libraries at install (LiteRT finds the shim
-  by listing a directory, which an APK's internal `lib/` is not), and
-  Gradle refuses an incomplete Qualcomm set or libraries an older script
-  left in the base.  MediaTek's and Google Tensor's runtimes are system
-  libraries on the device; Samsung's shims are published nowhere.  See NPU
-  delivery below and `src/litert/AGENTS.md`, Packaging.
-- NPU delivery (Android, Play): each NPU module is a dynamic feature
-  module -- `android/npu/<module>/AndroidManifest.xml` names its device
-  groups, `android/npu/module.gradle.kts` builds them all, and
-  `settings.gradle.kts` includes those staged -- that Play installs with
-  the app only on the chipsets of its groups: `qualcomm_runtime` (the QNN
-  runtime and both stacks' Qualcomm libraries) on every whitelisted
-  Snapdragon, `qualcomm_runtime_vNN` (one Hexagon generation's Skel/Stub) on
-  that generation's, `google_tensor_runtime` on Tensor G3–G6 and
-  `mediatek_runtime` on the Dimensity chipsets LiteRT's MediaTek plugin
-  names; any other phone downloads none.  The whitelist is
-  `android/app/device_targeting_configuration.xml`.
-  Play matches the exact pair the phone reports (`ro.soc.manufacturer`,
-  `ro.soc.model`) and has no vendor-wide selector, so a chipset missing
-  there gets no NPU libraries and lists no NPU, silently.  **Keep the
-  whitelist current, from time to time as new chipsets reach phones and at
-  every LiteRT bump**: diff it against LiteRT's
-  `litert/vendors/qualcomm/supported_soc.csv` (chipset → Hexagon
-  generation), the Tensor models in
-  `litert/python/aot/vendors/google_tensor/target.py` and the MediaTek
-  models in `kPluginSocModels` (`litert/vendors/mediatek/compiler/
-  compiler_plugin.cc`) and `litert/vendors/mediatek/supported_soc.csv`,
-  at the release `third_party/runtimes.properties` pins, and add each new
-  Snapdragon to its generation's group under both "QTI" and "Qualcomm"
-  (Play cannot tell them apart), each MediaTek under "Mediatek".  A
-  chipset with no published generation stays out until one is published
-  (SM8735, SM7750 and SM7635 at LiteRT 2.4.1) -- the wrong Skel loads
-  nothing.  A new generation needs a module directory and
-  a group of its own; `fetch_android_libs.sh` stops on a Skel with no
-  module.  bundletool refuses a bundle whose modules carry native
-  libraries for different ABI sets, so each module also builds an empty
-  library for every ABI of the base (`android/npu/stub/`), keeping the
-  32-bit and x86_64 splits; and it decides extraction per module, so
-  `module.gradle.kts` copies the base's `useLegacyPackaging`.  Device
-  targeting is an experimental AGP API
-  (`android.experimental.enableDeviceTargetingConfigApi`).  A universal APK
-  built from the bundle (bundletool `--mode=universal`) fuses every module;
-  `flutter build apk` carries none.
-- iOS: `tools/build_ios_native.sh` first (stages
-  `ios/xpupeak_native/xpupeak_ffi.xcframework` + optional Vulkan pieces), then
-  `flutter build ios` / `flutter run`.  That script also fetches ONNX
-  Runtime (Microsoft's NuGet package at the vendored headers' release, its
-  iOS xcframework cached under `build-ios/`) and links it in; `--no-onnx`
-  skips it.  It fetches LiteRT too -- Google's iOS dylibs of the runtime
-  and its Metal accelerator, device and simulator slices, ~42 MB, from its
-  litert bucket -- and stages them under `ios/xpupeak_native/embed-{device,
-  simulator}/`, from where the Runner's embed phase copies and signs them
-  into `Frameworks/` to be dlopen'd; `--no-litert` leaves the backend out,
-  `XPUPEAK_IOS_LITERT_DIR` points at your own slices.  See
-  `src/litert/AGENTS.md`, Packaging.  WebGPU's runtime comes the same way:
-  wgpu-native's iOS release builds of `libwgpu_native.dylib` (device and
-  simulator, 7 MB each, SHA-256 pinned, cached under `build-ios/`), staged
-  beside LiteRT's for the embed phase; `--no-webgpu` leaves the backend out.
+  (needs `git submodule update --init`).  A build that should have WebGPU or
+  an NPU runs `tools/fetch_android_libs.sh` first; what the app packages and
+  NPU delivery on Play: `android/AGENTS.md`.
+- iOS: `tools/build_ios_native.sh` first, then `flutter build ios` /
+  `flutter run`.  The script stages the engine and the runtimes under
+  `ios/xpupeak_native/`, which the Runner's embed phase copies and signs;
+  its header says what it fetches, and the `--no-*` flags that leave a
+  backend out.
 - Tests: `flutter test` (pure Dart) or
   `XPUPEAK_FFI_PATH=… flutter test` to include the native-bridge tests.
-  A test finds a tooltip or the back button through `test/finders.dart`,
-  never `find.byTooltip` or `tester.pageBack()`: those know only
-  `package:flutter/material.dart`'s `Tooltip`, not `material_ui`'s, and
-  find nothing in this app.  A name with an info glyph ends in U+FFFC, the
-  glyph's `WidgetSpan` (`_NameWithInfo`): match it with `find.textContaining`.
 - Screenshots: `integration_test/screenshots_test.dart` is not a test but the
   renderer behind `tools/screenshots.sh` -- the real shell over stub bindings,
   fed `results/` runs.  It runs on the desktop engine because flutter_tester's
@@ -140,6 +69,8 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 - A backend's or a headline's name on screen? → `backendTitle` (`device_text.dart`),
   `headlineLabel` (`lib/src/ui/common/format.dart`); what a device was reached through,
   beside its name → `throughText` (there too)
+- The dashboard's launcher, and the custom run? → `lib/src/ui/dashboard/`,
+  `RunConfigScreen` (`lib/src/ui/run_config/run_config_screen.dart`)
 - Argv? → `RunConfig.toArgs` (`lib/src/model/run_config.dart`); `--verbose` is
   `SettingsService.verbose`, passed to `BenchmarkService.start`
 - The run document? → `RunDocument` (`lib/src/model/run_document.dart`), with
@@ -159,13 +90,29 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   (`lib/src/ui/compare/compare_backends.dart`), History's row menu
   (`compareBackendsOf`); what tells two views of one backend apart:
   `backendNames` (`lib/src/ui/common/format.dart`)
-- The compare screen, and picking its runs? → `CompareScreen` (`lib/src/ui/compare/`,
-  `allSameHardware` and `sideLabels` in `compare_words.dart`); History's `_PickBar`
-  (`history_screen.dart`)
+- The compare screen? → `CompareScreen`, one library in `lib/src/ui/compare/`:
+  - `compare_screen.dart`: the page, its header and which compare it is
+  - `compare_same.dart`: one machine several times, reading by reading
+  - `compare_cross.dart`: different machines, by processor or by backend
+  - `compare_backends.dart`: one run's backends
+  - `compare_runs.dart`: the run cards, the swap button, the banner
+  - `compare_rows.dart`: the lazy list, its rows, the folds
+  - `compare_values.dart`: a value's cell and tile, and the mark on the best
+  - `compare_pairing.dart`: the dialog that pairs a processor by hand
+  - `compare_words.dart` (a library of its own): run names, family titles,
+    captions; `allSameHardware`, `sideLabels`
+- Picking a compare's runs? → History's `_PickBar` (`history_bars.dart`)
+- History's list? → `lib/src/ui/history/`: `history_screen.dart` (the state:
+  pick, select, import), `history_rows.dart` (a run's row, a dead run's, their
+  menus), `history_bars.dart` (search, filters, the floating bars)
 - The results screen? → `LiveResultsScreen` / `SavedResultsScreen`
-  (`lib/src/ui/results/results_screen.dart`) over `ResultsBody`; Summary: `summary_view.dart`
-- A test's explanation, readings not taken, diagnostics? → `_InfoGlyph`,
-  `_UnavailableSection`, `_DiagnosticsSection` (`lib/src/ui/results/results_body.dart`)
+  (`lib/src/ui/results/results_screen.dart`) over `ResultsBody` (`results_body.dart`:
+  the tabs and what each lists); Summary: `summary_view.dart`
+- A device's card, a test's row, its explanation? → `_DeviceCard`
+  (`results_device.dart`), `_TestLine`, `_InfoGlyph` (`results_rows.dart`)
+- Readings not taken, diagnostics? → `_UnavailableSection`, `_DiagnosticsSection`
+  (`results_foot.dart`)
+- Pieces only the results use (fact grid, quiet pill, group heading)? → `results_kit.dart`
 - Saved runs, the index, where each came from? → `RunHistoryStore`
   (`lib/src/services/run_history_store.dart`); index rows: `RunSummary` (`run_summary.dart`)
 - A run the app died in? → `RunHistoryStore.listCrashLogs` / `CrashLog`; Android's
@@ -176,12 +123,19 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 - A phone's screen sleeping mid-run? → `ScreenWake` (`lib/src/services/screen_wake.dart`)
 - A run's annotations (History's Details)? → `lib/src/ui/history/details_editor.dart`,
   written by `withAnnotations` (`lib/src/model/document_edit.dart`)
+- What is kept between launches? → `SettingsService` (`lib/src/services/settings_service.dart`):
+  the theme, the runtimes' libraries, verbose, the runs opened last
+- Sharing or saving a run's file? → `ExportService` (`lib/src/services/export_service.dart`)
 - Which ONNX Runtime, LiteRT and WebGPU libraries load; plugin EPs; Windows ML? →
-  `SettingsScreen` (`lib/src/ui/settings/settings_screen.dart`), `SettingsService`, `main()`
+  `SettingsScreen` (`lib/src/ui/settings/settings_screen.dart`; its cards:
+  `settings_runtimes.dart`, `settings_cards.dart`), `SettingsService`, `main()`
+- The version, the source, the licences? → `AboutScreen`, `LicensesScreen` (`lib/src/ui/about/`)
 - Screens, the shell, where a screen opens? → `lib/src/ui/`; `XpuPeakShell`
   (`ui/app.dart`), `savedRunRoute` (`ui/common/run_route.dart`)
 - Colours, type, geometry? → `CP.of(context)` (`lib/src/theme/xpupeak_theme.dart`)
 - Buttons, cards, tabs, chips, switches, rows? → `lib/src/ui/common/kit.dart`
+  (Design language, below)
+- Which test covers what? → Tests, below
 
 ## Rules that span files
 
@@ -222,13 +176,21 @@ decorative icons inside cards.  Both palettes are fixed in `CP` --
 `ColorScheme.fromSeed` is deliberately not used -- and the appearance is
 Settings' (System, Light or Dark; System by default).
 
-Build screens from `ui/common/kit.dart` (`CPanel`, `CKindCard`,
-`CKindLabel`, `CSectionHeader`, `CSection`, `CRow`, `CButton`,
-`CIconButton`, `CBackButton`, `CTabStrip`, `CSegmented`, `CChip`,
-`CDeviceChip`, `CSearchField`, `CSwitch`, `CCheckbox`, `CTag`, `CValue`,
-`CValueTile`, `CLetterBadge`, `CFold`, `CEmptyBox`, `CHeader`, `CDialog`,
-`CGlyph`, …), not from `Card` / `Chip` / `Switch` / `AppBar` /
-`NavigationRail` / `ListTile`.  The kit is built on raw `GestureDetector` +
+Build screens from the kit, not from `Card` / `Chip` / `Switch` / `AppBar` /
+`NavigationRail` / `ListTile`.  Import `ui/common/kit.dart`; the pieces are in
+`ui/common/kit/`:
+
+- `tap.dart`: `CTap`, `cWash`, `cIsWide`
+- `glyphs.dart`: `CGlyph`, `CGlyphs`
+- `surfaces.dart`: `CPanel`, `CKindCard`, `CSection`, `CSectionHeader`, `CFloatingBar`
+- `values.dart`: `CValue`, `CTag`, `CKindLabel`, `CCount`, `CLetterBadge`
+- `buttons.dart`: `CButton`, `CIconButton`, `CBackButton`
+- `controls.dart`: `CSwitch`, `CCheckbox`, `CChip`, `CDeviceChip`, `CSearchField`
+- `tabs.dart`: `CTabStrip`, `CSegmented`
+- `rows.dart`: `CRow`, `CFold`, `CExpander`
+- `page.dart`: `CHeader`, `CFormPage`, `CFormSection`, `CEmpty`, `CEmptyBox`, `CDialog`
+
+The kit is built on raw `GestureDetector` +
 `MouseRegion` under `CTap`, which adds keyboard focus and the control's
 semantics, so nothing splashes -- which is also why the theme sets
 `NoSplash.splashFactory` (see the animation trap below).
@@ -245,6 +207,43 @@ semantics, so nothing splashes -- which is also why the theme sets
   builds rows lazily. Cutting frame rate, not CPU work, is what recovers the
   score. Rationale is at each site (`live_run_screen.dart`,
   `benchmark_service.dart`).
+
+## Tests
+
+`test/harness.dart` holds what the widget tests stand on: the native library's
+stub, a window of a size, a folder of runs, and History over it.
+`test/fixtures/` holds two hand-written format 4 runs, an SoC laptop and a
+desktop with a discrete card.
+
+- `models_test.dart`: argv, event and document decoding, the index's rows, how
+  a value is written
+- `measures_test.dart`, `compare_test.dart`: the measure engine and the compare,
+  against answers worked out by hand
+- `document_edit_test.dart`: an annotation's write keeps the file's other bytes
+- `diagnostics_test.dart`: `log` events, run-log sidecars, the verbose setting
+- `resume_offer_test.dart`: whether a stopped run is offered to be continued
+- `history_location_test.dart`, `history_v4_filter_test.dart`: where the runs
+  are kept, and which files are listed
+- `history_pick_test.dart`, `history_select_test.dart`: picking runs to
+  compare, selecting runs to delete
+- `history_resumed_test.dart`, `history_overflow_test.dart`: the Resumed tag; a
+  dead run's row on a phone
+- `run_screens_test.dart`: the dashboard, the custom run, Settings and About in
+  both sizes and themes; the live run, which never animates
+- `results_summary_test.dart`, `results_info_test.dart`,
+  `results_overflow_test.dart`: the Summary and header; explanations and the
+  best mark; long names
+- `compare_screen_test.dart`, `compare_backends_test.dart`: the two compare
+  screens
+- `onnx_pending_runtime_test.dart`: Settings' setup for the next launch
+- `ffi_integration_test.dart`, `app_smoke_test.dart`: the native bridge and the
+  app over it; skipped without `XPUPEAK_FFI_PATH`
+
+A test finds a tooltip or the back button through `test/finders.dart`, never
+`find.byTooltip` or `tester.pageBack()`: those know only
+`package:flutter/material.dart`'s `Tooltip`, not `material_ui`'s, and find
+nothing in this app.  A name with an info glyph ends in U+FFFC, the glyph's
+`WidgetSpan` (`_NameWithInfo`): match it with `find.textContaining`.
 
 ## Hand-edited generated files
 
@@ -304,5 +303,5 @@ the platform dirs:
   `src/common/options.cpp`.
 - versionCode continues the retired native app's sequence (pubspec
   `version: x.y.z+N`).
-- New Snapdragon or Tensor chipsets in phones, or a LiteRT bump → update
-  the NPU whitelist (NPU delivery, above) before the next Play release.
+- New Snapdragon, Tensor or Dimensity chipsets in phones, or a LiteRT bump →
+  update the NPU whitelist (`android/AGENTS.md`, NPU delivery).

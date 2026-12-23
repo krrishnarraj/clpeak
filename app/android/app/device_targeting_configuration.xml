@@ -5,7 +5,7 @@
   chipset missing here gets no NPU libraries and lists no NPU.  Play matches
   the exact pair the phone reports (ro.soc.manufacturer, ro.soc.model, API
   31+): no wildcard, no vendor-only selector.  Keep it current, as
-  app/AGENTS.md (NPU delivery) says.
+  app/android/AGENTS.md (NPU delivery) says.
 
   Qualcomm: one group per Hexagon generation, which picks the Skel/Stub
   module (qualcomm_runtime_vNN) beside the shared qualcomm_runtime.  The

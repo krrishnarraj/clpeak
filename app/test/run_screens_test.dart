@@ -5,10 +5,8 @@
 //
 // Pure Dart: the shell is pumped over stub bindings and a service pinned in
 // the state each case needs.
-import 'dart:ffi' hide Size;
 import 'dart:io';
 
-import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
@@ -31,6 +29,7 @@ import 'package:xpupeak/src/ui/dashboard/processor_groups.dart';
 import 'package:xpupeak/src/ui/run_config/run_config_screen.dart';
 
 import 'finders.dart';
+import 'harness.dart';
 
 /// An Apple M1 Pro as the native catalog lists it: three processors, each
 /// reached by several backends, and a backend that found nothing.
@@ -159,71 +158,22 @@ Map<String, dynamic> _device(int index, String name, String type,
         },
     };
 
-class _StubBindings implements XpuPeakBindings {
-  @override
-  bool runsInWorkers() => false;
-
-  @override
-  XpuPeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  XpuPeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  void setHostFacts(Map<String, Object> facts) {}
-
-  @override
-  String version() => '4.0.0';
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => _catalogJson;
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => OnnxStatus.fromJson(const {
-        'available': true,
-        'version': '1.31.0',
-        'path': '/opt/homebrew/lib/libonnxruntime.1.31.0.dylib',
-        'error': '',
-        'epLibraries': [],
-        'winml': {'enabled': false, 'path': '', 'error': ''},
-      });
-
-  @override
-  void setWebgpuLibrary(String path) {}
-
-  // No WebGPU backend in these builds: the settings screen offers no card.
-  @override
-  WebgpuStatus webgpuStatus() =>
-      WebgpuStatus.fromJson(const {'builtIn': false});
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() =>
-      const LitertStatus.unavailable('LiteRT library (libLiteRt) not found');
-}
+/// The library behind the screens: the M1 Pro's catalog, an ONNX Runtime that
+/// loaded and a LiteRT that did not.
+final _bindings = StubBindings(
+  version: '4.0.0',
+  catalog: _catalogJson,
+  onnx: OnnxStatus.fromJson(const {
+    'available': true,
+    'version': '1.31.0',
+    'path': '/opt/homebrew/lib/libonnxruntime.1.31.0.dylib',
+    'error': '',
+    'epLibraries': [],
+    'winml': {'enabled': false, 'path': '', 'error': ''},
+  }),
+  litert:
+      const LitertStatus.unavailable('LiteRT library (libLiteRt) not found'),
+);
 
 /// The service pinned in one state; what the screens call is recorded
 /// rather than run.
@@ -237,7 +187,7 @@ class _PinnedService extends BenchmarkService {
         _pinnedCatalog = failure != null
             ? BackendCatalog(const [])
             : BackendCatalog.fromJson(_catalogJson),
-        super(_StubBindings(), history) {
+        super(_bindings, history) {
     _pinnedConfig = RunConfig.allDevices(_pinnedCatalog);
   }
 
@@ -315,9 +265,7 @@ late Directory _tmp;
 
 Future<void> _pump(WidgetTester tester, BenchmarkService service,
     {required Size size, ThemeMode theme = ThemeMode.light}) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
+  setWindow(tester, size);
   final settings = await SettingsService.load();
   final history = RunHistoryStore(directoryOverride: _tmp);
   await tester.pumpWidget(MultiProvider(

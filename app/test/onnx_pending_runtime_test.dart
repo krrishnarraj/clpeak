@@ -5,7 +5,6 @@
 //
 // Pure Dart, no native bridge: the status JSON is decoded directly, and the
 // settings screen is pumped over stub bindings that report a pending setup.
-import 'dart:ffi' hide Size;
 import 'dart:io';
 
 import 'package:xpupeak/src/ffi/xpupeak_bindings.dart';
@@ -14,11 +13,12 @@ import 'package:xpupeak/src/services/run_history_store.dart';
 import 'package:xpupeak/src/services/settings_service.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:xpupeak/src/ui/settings/settings_screen.dart';
-import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'harness.dart';
 
 const _active = r'C:\ort\dml-1.24.4\onnxruntime.dll';
 const _next = r'C:\ort\ms-1.30\onnxruntime.dll';
@@ -42,76 +42,11 @@ Map<String, dynamic> _litertJson({String? pendingPath}) => {
       if (pendingPath != null) 'pendingRuntime': {'path': pendingPath},
     };
 
-class _StubBindings implements XpuPeakBindings {
-  _StubBindings(this.onnx, this.litert);
-
-  final OnnxStatus onnx;
-  final LitertStatus litert;
-
-  // The backends in this process: a runtime choice waits for the next
-  // launch once one has loaded.
-  @override
-  bool runsInWorkers() => false;
-
-  @override
-  XpuPeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  XpuPeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  void setHostFacts(Map<String, Object> facts) {}
-
-  @override
-  String version() => 'test';
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => const {'backends': []};
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => onnx;
-
-  @override
-  void setWebgpuLibrary(String path) {}
-
-  // No WebGPU backend in these builds: the settings screen offers no card.
-  @override
-  WebgpuStatus webgpuStatus() =>
-      WebgpuStatus.fromJson(const {'builtIn': false});
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => litert;
-}
-
 Future<void> _pumpSettings(
     WidgetTester tester, OnnxStatus onnx, LitertStatus litert) async {
   SharedPreferences.setMockInitialValues({'onnxLibraryPath': _next});
   final settings = await SettingsService.load();
-  final service = BenchmarkService(_StubBindings(onnx, litert),
+  final service = BenchmarkService(StubBindings(onnx: onnx, litert: litert),
       RunHistoryStore(directoryOverride: Directory.systemTemp));
   await tester.pumpWidget(
     MultiProvider(
@@ -152,9 +87,7 @@ void main() {
   testWidgets('the panel shows the active setup and the next launch\'s',
       (tester) async {
     // A narrow window: the long paths must wrap.
-    tester.view.physicalSize = const Size(420, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(420, 2400));
 
     await _pumpSettings(
       tester,
@@ -181,9 +114,7 @@ void main() {
   });
 
   testWidgets('no next-launch block when nothing waits', (tester) async {
-    tester.view.physicalSize = const Size(1280, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(1280, 2400));
 
     await _pumpSettings(tester, OnnxStatus.fromJson(_onnxJson()),
         LitertStatus.fromJson(_litertJson()));

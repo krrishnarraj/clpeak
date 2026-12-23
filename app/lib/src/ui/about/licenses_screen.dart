@@ -53,22 +53,12 @@ class _LicensesScreenState extends State<LicensesScreen> {
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final wide = cIsWide(context);
-    final side = wide ? 34.0 : 16.0;
     return Scaffold(
       body: SafeArea(
         child: FutureBuilder<List<_Package>>(
           future: _packages,
           builder: (context, snapshot) {
             final packages = snapshot.data;
-            final header = CHeader(
-              title: 'Licenses',
-              subtitle: packages == null
-                  ? 'XpuPeak v${widget.version}'
-                  : 'XpuPeak v${widget.version} · ${packages.length} '
-                      '${packages.length == 1 ? 'package' : 'packages'}',
-              onBack: () => Navigator.of(context).pop(),
-            );
             final Widget body;
             if (packages == null) {
               // Static words, no spinner: reading the list takes a moment.
@@ -92,21 +82,14 @@ class _LicensesScreenState extends State<LicensesScreen> {
                 ),
               );
             }
-            return ListView(
-              padding: EdgeInsets.only(bottom: wide ? 44 : 28),
-              children: [
-                header,
-                Padding(
-                  padding: EdgeInsets.fromLTRB(side, wide ? 14 : 12, side, 0),
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 780),
-                      child: body,
-                    ),
-                  ),
-                ),
-              ],
+            return CFormPage(
+              title: 'Licenses',
+              subtitle: packages == null
+                  ? 'XpuPeak v${widget.version}'
+                  : 'XpuPeak v${widget.version} · ${packages.length} '
+                      '${packages.length == 1 ? 'package' : 'packages'}',
+              onBack: () => Navigator.of(context).pop(),
+              sections: [body],
             );
           },
         ),

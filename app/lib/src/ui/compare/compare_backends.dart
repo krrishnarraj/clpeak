@@ -348,7 +348,7 @@ class _BackendChip extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(l == null ? 16 : 11, 8, 16, 8),
         decoration: BoxDecoration(
           color: hue?.tint ??
-              (hovered || pressed ? _wash(t, t.surface) : t.surface),
+              (hovered || pressed ? cWash(t, t.surface) : t.surface),
           border: Border.all(color: hue?.fill ?? t.line),
           borderRadius: BorderRadius.circular(CP.rPill),
         ),

@@ -7,77 +7,13 @@
 // BenchmarkService built on stub bindings, and a temp runs directory holding
 // crash-log sidecars shaped like the ones in the report.
 import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:io';
 
-import 'package:xpupeak/src/ffi/xpupeak_bindings.dart';
-import 'package:xpupeak/src/services/benchmark_service.dart';
-import 'package:xpupeak/src/services/export_service.dart';
-import 'package:xpupeak/src/services/run_history_store.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
-import 'package:xpupeak/src/ui/history/history_screen.dart';
-import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 
-class _StubBindings implements XpuPeakBindings {
-  @override
-  bool runsInWorkers() => false;
-
-  @override
-  XpuPeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  XpuPeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  void setHostFacts(Map<String, Object> facts) {}
-
-  @override
-  String version() => 'test';
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => const {'backends': []};
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => const OnnxStatus.unavailable('test');
-
-  @override
-  void setWebgpuLibrary(String path) {}
-
-  // No WebGPU backend in these builds: the settings screen offers no card.
-  @override
-  WebgpuStatus webgpuStatus() =>
-      WebgpuStatus.fromJson(const {'builtIn': false});
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => const LitertStatus.unavailable('test');
-}
+import 'harness.dart';
 
 /// One `<id>.xpupeak.log` sidecar: a JSON header line plus NDJSON entries.
 Future<void> _writeSidecar(
@@ -111,12 +47,9 @@ void main() {
   testWidgets('unfinished-run footers wrap on a phone instead of overflowing',
       (tester) async {
     // A phone, where the footer is widest relative to the screen.
-    tester.view.physicalSize = const Size(1125, 2436);
-    tester.view.devicePixelRatio = 3.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(1125, 2436), pixelRatio: 3);
 
-    final dir = Directory.systemTemp.createTempSync('xpupeak_hist_overflow');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    final dir = tempRuns('xpupeak_hist_overflow');
 
     // Disk IO hangs in the widget-test fake-async zone; run it for real.
     await tester.runAsync(() async {
@@ -162,32 +95,8 @@ void main() {
       }));
     });
 
-    final history = RunHistoryStore(directoryOverride: dir);
-    final service = BenchmarkService(_StubBindings(), history);
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          Provider.value(value: history),
-          Provider(create: (_) => ExportService()),
-          ChangeNotifierProvider.value(value: service),
-        ],
-        child: MaterialApp(
-          theme: XpuPeakTheme.dark(),
-          home: const Scaffold(body: HistoryScreen()),
-        ),
-      ),
-    );
-
-    // The list loads off disk; settle until it renders.
-    for (var i = 0;
-        i < 50 && find.text('DID NOT FINISH').evaluate().isEmpty;
-        i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-    }
-    await tester.pump();
+    await pumpHistory(tester, dir, theme: XpuPeakTheme.dark());
+    await settle(tester, find.text('DID NOT FINISH'));
 
     expect(find.text('DID NOT FINISH'), findsNWidgets(2));
     expect(find.text('20260918_151958'), findsOneWidget);

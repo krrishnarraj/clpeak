@@ -127,14 +127,21 @@ class MeasuredReading {
 /// unique there, since those four are a reading's identity in a run.  It
 /// settles what value cannot, so a best never depends on how the readings
 /// were walked, here or in any other engine.
-int readingOrder(MeasuredReading a, MeasuredReading b) {
-  var c = a.backend.compareTo(b.backend);
+int readingOrder(MeasuredReading a, MeasuredReading b) => placeOrder(
+    (a.device, a.test, a.metric), (b.device, b.test, b.metric));
+
+/// [readingOrder] over where each reading stands, keyed or not.
+int placeOrder((DeviceRun, TestResult, MetricResult) a,
+    (DeviceRun, TestResult, MetricResult) b) {
+  final (deviceA, testA, metricA) = a;
+  final (deviceB, testB, metricB) = b;
+  var c = deviceA.backend.compareTo(deviceB.backend);
   if (c != 0) return c;
-  c = a.device.index.compareTo(b.device.index);
+  c = deviceA.index.compareTo(deviceB.index);
   if (c != 0) return c;
-  c = a.test.key.compareTo(b.test.key);
+  c = testA.key.compareTo(testB.key);
   if (c != 0) return c;
-  return a.metric.id.compareTo(b.metric.id);
+  return metricA.id.compareTo(metricB.id);
 }
 
 /// Whether [a] is a better reading than [b] of one measure: by direction --

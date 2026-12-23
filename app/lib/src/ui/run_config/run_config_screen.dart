@@ -323,7 +323,6 @@ class _AllCheck extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = CP.of(context);
     return CTap(
       onTap: () => onChanged(!value),
       button: false,
@@ -331,23 +330,40 @@ class _AllCheck extends StatelessWidget {
       builder: (context, hovered, pressed) => SizedBox.square(
         dimension: 44,
         child: Center(
-          child: Container(
-            width: 22,
-            height: 22,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: value
-                  ? t.ink
-                  : (hovered || pressed ? hue.rule : Colors.transparent),
-              border: Border.all(color: value ? t.ink : hue.tintSub, width: 2),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: value
-                ? CGlyph(CGlyphs.check, size: 16, color: t.inkOn, stroke: 3)
-                : null,
-          ),
+          child:
+              _CheckBox(hue: hue, value: value, lit: hovered || pressed),
         ),
       ),
+    );
+  }
+}
+
+/// The kit's check box in a processor's hue, drawn rather than made a
+/// control: what holds it is the control.
+class _CheckBox extends StatelessWidget {
+  const _CheckBox({required this.hue, required this.value, required this.lit});
+
+  final KindHue hue;
+  final bool value;
+
+  /// Hovered or pressed.
+  final bool lit;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    return Container(
+      width: 22,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: value ? t.ink : (lit ? hue.rule : Colors.transparent),
+        border: Border.all(color: value ? t.ink : hue.tintSub, width: 2),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: value
+          ? CGlyph(CGlyphs.check, size: 16, color: t.inkOn, stroke: 3)
+          : null,
     );
   }
 }
@@ -386,29 +402,12 @@ class _DeviceCheck extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           children: [
-            // The kit's check box, drawn here so the row is one control
-            // rather than a box inside a button.
             SizedBox.square(
               dimension: 44,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: value
-                        ? t.ink
-                        : (hovered || pressed ? hue.rule : Colors.transparent),
-                    border:
-                        Border.all(color: value ? t.ink : hue.tintSub, width: 2),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: value
-                      ? CGlyph(CGlyphs.check,
-                          size: 16, color: t.inkOn, stroke: 3)
-                      : null,
-                ),
+                child:
+                    _CheckBox(hue: hue, value: value, lit: hovered || pressed),
               ),
             ),
             Expanded(
