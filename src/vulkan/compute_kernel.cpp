@@ -262,10 +262,9 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   // Alchemist runs fp16 at double rate only at SIMD32: an Arc A380's half
   // read 4.93 TFLOPS unpinned and at SIMD16, 2.47 at SIMD8 and 9.50 at SIMD32
   // (half2/half4 9.46) against a 10.04 peak, whatever the chain shape, chain
-  // count, work-group size or MAD spelling.  vkpeak reads 9.49 because ncnn
-  // pins every pipeline to the reported width.  A no-op on NVIDIA, which
-  // offers only 32, and wherever the device has no subgroup-size control.  A
-  // group that would need more subgroups than the device allows runs unpinned.
+  // count, work-group size or MAD spelling.  A no-op on NVIDIA, which offers
+  // only 32, and wherever the device has no subgroup-size control.  A group
+  // that would need more subgroups than the device allows runs unpinned.
   uint32_t subgroup = d.requiredSubgroupSize ? d.requiredSubgroupSize
                                              : dev.info.subgroupSize;
   if (subgroup && dev.info.maxComputeWorkgroupSubgroups &&

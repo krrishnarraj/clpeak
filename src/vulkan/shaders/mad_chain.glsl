@@ -73,7 +73,7 @@
 // spelling is not what limits them: an Arc A380 read 4.94 TFLOPS both ways at
 // the SIMD16 Intel's driver picks, and 9.50 once the pipeline asked for SIMD32
 // (see runComputeKernel).  It stays contracted because that is the form measured
-// at full rate there, beside vkpeak's contracted chain at 9.49.
+// at full rate there.
 
 #ifndef MAD_CHAIN_GLSL
 #define MAD_CHAIN_GLSL
