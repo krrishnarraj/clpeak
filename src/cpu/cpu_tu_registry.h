@@ -15,7 +15,7 @@
 //
 // Adding a new TU is therefore three edits:
 //   1. add XPUPEAK_TU(<tag>) below,
-//   2. add a xpupeak_add_isa_tu(<tag> <flags>) call in CMakeLists.txt,
+//   2. add a xpupeak_add_isa_tu(<tag> FLAGS <flags>) line in cmake/isa_tus.cmake,
 //   3. wire the merge (kernels(), bandwidth; under #if XPUPEAK_TU_<tag>) + push
 //      (kernelMenu(), one row per supported ISA; through TU(<tag>), never under
 //      #if, so its predicate runs in every build) in cpu_dispatch.cpp.

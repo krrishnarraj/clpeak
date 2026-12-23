@@ -429,7 +429,7 @@ static double runInt16DpChain(uint64_t outer)
 // of the unrolled inner loop, then issues FP8_NACC x CPU_UNROLL_K back-to-back
 // fdot (verified; the msr is not hoisted out of the loop).  The clangs without
 // the ACLE macro below set it before every fdot, so the CMake probe demands the
-// macro (see src/cpu/CMakeLists.txt).  Inputs are the nonzero constant 0x38
+// macro (see cmake/isa_tus.cmake).  Inputs are the nonzero constant 0x38
 // (0.5 in e5m2, the format __arm_fpm_init() selects); throughput is
 // format-independent, and like the int8/bf16 dot chains the intrinsic is opaque
 // enough that the accumulate loop isn't scalar-evolved -- re-verify with
