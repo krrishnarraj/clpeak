@@ -25,13 +25,13 @@ extern "C" __global__ void wmma_tf32(float *out, float A)
     unsigned int a0 = packed, a1 = packed, a2 = packed, a3 = packed;
     unsigned int b0 = packed, b1 = packed;
 
-    MMA_8_ACCUMULATORS;
+    MMA_8_ACCUMULATORS(float);
 
     #pragma unroll 1
     for (int i = 0; i < 256; i++)
         asm(MMA_8_CHAINS("mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32",
                          "{%36,%37}", "")
-            : MMA_8_OUTPUTS
+            : MMA_8_OUTPUTS("+f")
             : "r"(a0),"r"(a1),"r"(a2),"r"(a3), "r"(b0),"r"(b1));
 
     MMA_FOLD_AND_STORE(out);

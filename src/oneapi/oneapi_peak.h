@@ -8,8 +8,10 @@
 #include <common/inventory.h>
 #include <common/logger.h>
 #include <common/peak.h>
+#include <common/reading_id.h>
 #include <oneapi/oneapi_backend.h>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,17 @@ static inline const char *oneapiWidthNote(int width)
   case 16: return "16-wide vector per work-item.";
   default: return "";
   }
+}
+
+// Rows of a vector-width sweep, skipped for one reason: each with its dims, and
+// its id spelled from them.
+static inline void oneapiSkipWidths(logger::TestScope &test, std::initializer_list<int> widths,
+                                    ResultStatus status, const std::string &reason)
+{
+  using xpupeak::Dim;
+  for (int w : widths)
+    test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), status, reason,
+              oneapiWidthNote(w), {{Dim::Width, w}});
 }
 
 struct CliOptions;
@@ -75,6 +88,15 @@ public:
   // device's default context stay valid across this reset.  Returns success.
   bool resetQueue();
 };
+
+// compute_kernel.cpp: how many work-groups a compute test launches, and the rate
+// its time comes to.
+namespace xpupeak_oneapi {
+uint32_t pickComputeBlocks(const oneapi_device_info_t &info,
+                           uint32_t blockSize, uint32_t outElemsPerBlock,
+                           uint32_t elemSize);
+float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
+}
 
 class OneapiPeak : public Peak
 {

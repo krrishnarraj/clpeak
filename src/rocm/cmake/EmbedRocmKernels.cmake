@@ -25,6 +25,7 @@
 # reported from its bundle header (RocmDevice::getKernel).
 
 set(_XPUPEAK_EMBED_ROCM_DIR "${CMAKE_CURRENT_LIST_DIR}")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cuda_rocm/cmake/KernelIncludes.cmake")
 
 # -parallel-jobs runs one hipcc call's per-arch device compiles side by side;
 # without it they run one after another, and with ~30 targets in a group that
@@ -223,7 +224,7 @@ function(embed_rocm_kernels)
   set(_codir  "${CMAKE_CURRENT_BINARY_DIR}/rocm_codeobjs")
   set(_gendir "${CMAKE_CURRENT_BINARY_DIR}/rocm_kernels_gen")
   file(MAKE_DIRECTORY "${_codir}" "${_gendir}")
-  set(_embed "${_XPUPEAK_EMBED_ROCM_DIR}/EmbedBin.cmake")
+  get_filename_component(_embed "${_XPUPEAK_EMBED_ROCM_DIR}/../../common/cmake/EmbedBin.cmake" ABSOLUTE)
 
   _xpupeak_hipcc_env_wrap(_wrap)
 
@@ -234,6 +235,7 @@ function(embed_rocm_kernels)
       message(FATAL_ERROR "embed_rocm_kernels: source not found: ${_hip}")
     endif()
     set(_gen "${_gendir}/${_kn}.cpp")
+    xpupeak_kernel_includes(_headers "${_hip}")
 
     if(_final)
       set(_co "${_codir}/${_kn}.co")
@@ -241,7 +243,7 @@ function(embed_rocm_kernels)
         OUTPUT  "${_co}"
         COMMAND ${_wrap} "${XPUPEAK_HIPCC}" --genco ${_flags} ${_XPUPEAK_HIPCC_JOBS}
                 -O3 -o "${_co}" "${_hip}"
-        DEPENDS "${_hip}"
+        DEPENDS "${_hip}" ${_headers}
         JOB_POOL xpupeak_hipcc
         COMMENT "hipcc --genco ${_kn}.hip"
         VERBATIM)

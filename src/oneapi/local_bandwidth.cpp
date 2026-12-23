@@ -75,10 +75,8 @@ int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   // check.
   if (!dev.info.localMemDedicated)
   {
-    for (int w : {1, 2, 4})
-      test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), ResultStatus::Unsupported,
-                "Device has no dedicated local memory (SYCL local_mem_type is global)",
-                oneapiWidthNote(w), {{Dim::Width, w}});
+    oneapiSkipWidths(test, {1, 2, 4}, ResultStatus::Unsupported,
+                     "Device has no dedicated local memory (SYCL local_mem_type is global)");
     return 0;
   }
 
@@ -89,9 +87,7 @@ int OneapiPeak::runLocalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   float *outBuf = sycl::malloc_device<float>(globalThreads, dev.stream);
   if (!outBuf)
   {
-    for (int w : {1, 2, 4})
-      test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), ResultStatus::Error,
-                "Buffer alloc failed", oneapiWidthNote(w), {{Dim::Width, w}});
+    oneapiSkipWidths(test, {1, 2, 4}, ResultStatus::Error, "Buffer alloc failed");
     return -1;
   }
 

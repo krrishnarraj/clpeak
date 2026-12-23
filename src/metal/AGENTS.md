@@ -12,12 +12,12 @@ Metal Shading Language kernels embedded as source and compiled at run time.
 | `mtl_peak.mm` | `runAll()`, `enumerate()`, `metalDescribe()` |
 | `mtl_device.mm` | `MetalDevice`, the device list, and each capability a test asks |
 | `mtl_utils.mm` | Library and pipeline caching |
-| `compute_kernel.mm` | `runComputeKernel()`, the one runner behind every compute peak, and the GPU timing (`mtlRunDispatches()`) |
+| `compute_kernel.mm` | `runComputeKernel()`, the one runner behind every compute peak, and the GPU timing: `mtlTimeBatch()` for one batch of an `MtlDispatch`, `mtlCalibrate()` for its size, `mtlRunDispatches()` for both |
 | `compute_float.mm` | The vector compute tests |
 | `simdgroup.mm` | `matrix-compute@simdgroup_matrix` |
 | `mtl_blas.mm` | `gemm@MPS`, and `attention@MPSGraph` |
 | `global_bandwidth.mm`, `local_bandwidth.mm`, `kernel_latency.mm` | One test each |
-| `image_bandwidth.mm` | `image-memory-bandwidth`, and `texture-sample`, the filter units' rate from a cached texture (`mtl_kernels/texture_sample.metal` has why it is built so) |
+| `image_bandwidth.mm` | `image-memory-bandwidth`, and `texture-sample`, the filter units' rate from a cached texture (`mtl_kernels/texture_sample.metal` has why it is built so).  Both walk their formats in `runFormatRows()` |
 | `mtl_kernels/` | The `.metal` sources.  `mad_chain.metal` is put before every one of them, since a source compiled at run time cannot include a file |
 | `cmake/` | `configure.cmake`, the option and the framework search; `EmbedMetalKernels.cmake`, sources to strings |
 

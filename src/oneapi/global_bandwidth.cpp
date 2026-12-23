@@ -59,10 +59,6 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   if (numItems > cfg.globalBWMaxSize / sizeof(float))
     numItems = (cfg.globalBWMaxSize / sizeof(float) / (blockSize * FETCH_PER_WI)) * (blockSize * FETCH_PER_WI);
 
-  uint32_t numBlocks = (uint32_t)(numItems / FETCH_PER_WI / blockSize);
-  if (numBlocks == 0)
-    numBlocks = 1;
-
   // Opened before the sizing diagnostic below, so that line lands under
   // this test's header rather than under the previous test's readings.
   logger::TestSpec spec{"bps",
@@ -86,10 +82,7 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   float *outBuf = sycl::malloc_device<float>(numItems, dev.stream);
   if (!inBuf || !outBuf)
   {
-    const int widths[] = {1, 2, 4};
-    for (int i = 0; i < 3; i++)
-      test.skip(xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width}), ResultStatus::Error, "Failed to allocate buffers",
-                oneapiWidthNote(widths[i]), {{Dim::Width, widths[i]}});
+    oneapiSkipWidths(test, {1, 2, 4}, ResultStatus::Error, "Failed to allocate buffers");
     if (inBuf)  sycl::free(inBuf,  dev.stream);
     if (outBuf) sycl::free(outBuf, dev.stream);
     return -1;
@@ -103,11 +96,8 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     try { dev.stream.memcpy(inBuf, hInput, numItems * sizeof(float)).wait(); }
     catch (const sycl::exception &e)
     {
-      const int widths[] = {1, 2, 4};
-      for (int i = 0; i < 3; i++)
-        test.skip(xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width}), ResultStatus::Error,
-                  std::string("Failed to upload input buffer: ") + e.what(),
-                  oneapiWidthNote(widths[i]), {{Dim::Width, widths[i]}});
+      oneapiSkipWidths(test, {1, 2, 4}, ResultStatus::Error,
+                       std::string("Failed to upload input buffer: ") + e.what());
       delete[] hInput;
       sycl::free(inBuf,  dev.stream);
       sycl::free(outBuf, dev.stream);

@@ -6,7 +6,6 @@
 #include <common/inventory.h>
 #include <common/options.h>
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <ostream>
 #include <utility>
@@ -100,72 +99,6 @@ bool RocmPeak::initRuntime()
     devIndices.push_back(i);
   initialised = true;
   return true;
-}
-
-float RocmPeak::runKernel(RocmDevice &dev, hipFunction_t fn,
-                          uint32_t gridX, uint32_t blockX,
-                          void **args,
-                          unsigned int targetTimeUsLocal, unsigned int forcedIters)
-{
-  hipEvent_t start = nullptr, stop = nullptr;
-  if (hipEventCreate(&start) != hipSuccess || hipEventCreate(&stop) != hipSuccess)
-    return -1.0f;
-
-  auto runBatch = [&](unsigned int n) -> float {
-    hipError_t status = hipSuccess;
-    (void)hipEventRecord(start, dev.stream);
-    for (unsigned int i = 0; i < n; i++)
-    {
-      status = hipModuleLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1,
-                                     0, dev.stream, args, nullptr);
-      if (status != hipSuccess)
-        break;
-    }
-    if (status != hipSuccess)
-    {
-      XPUPEAK_VLOG("hipModuleLaunchKernel failed: %s\n", hipErrStr(status));
-      return -1.0f;
-    }
-    (void)hipEventRecord(stop, dev.stream);
-    status = hipEventSynchronize(stop);
-    if (status != hipSuccess)
-    {
-      XPUPEAK_VLOG("hipEventSynchronize failed: %s\n", hipErrStr(status));
-      return -1.0f;
-    }
-    float ms = 0.0f;
-    (void)hipEventElapsedTime(&ms, start, stop);
-    return ms * 1000.0f;
-  };
-
-  for (unsigned int w = 0; w < warmupCount; w++)
-  {
-    hipError_t lr = hipModuleLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1,
-                                          0, dev.stream, args, nullptr);
-    hipError_t sr = hipStreamSynchronize(dev.stream);
-    if (lr != hipSuccess || sr != hipSuccess)
-    {
-      (void)hipEventDestroy(start);
-      (void)hipEventDestroy(stop);
-      return -1.0f;
-    }
-  }
-
-  float probeUs = runBatch(1);
-  if (probeUs <= 0.0f)
-  {
-    (void)hipEventDestroy(start);
-    (void)hipEventDestroy(stop);
-    return -1.0f;
-  }
-
-  unsigned int iters = pickIters((double)probeUs, targetTimeUsLocal, forcedIters);
-  float totalUs = runBatch(iters);
-
-  (void)hipEventDestroy(start);
-  (void)hipEventDestroy(stop);
-
-  return totalUs > 0.0f ? totalUs / static_cast<float>(iters) : -1.0f;
 }
 
 void RocmPeak::runMatrixRow(RocmDevice &dev, benchmark_config_t &cfg, logger::TestScope &test,

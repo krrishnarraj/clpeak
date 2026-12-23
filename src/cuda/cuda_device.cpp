@@ -7,24 +7,13 @@
 #include <vector>
 #include <string>
 
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
-
-static const char *cuErrStr(CUresult r)
-{
-  const char *s = nullptr;
-  cuGetErrorString(r, &s);
-  return s ? s : "unknown CUDA error";
-}
-
 #define CU_CHECK(call)                                                                \
   do                                                                                  \
   {                                                                                   \
     CUresult _r = (call);                                                             \
     if (_r != CUDA_SUCCESS)                                                           \
     {                                                                                 \
-      XPUPEAK_VLOG("CUDA error at %s:%d: %s\n", __FILE__, __LINE__, cuErrStr(_r));     \
+      XPUPEAK_VLOG("CUDA error at %s:%d: %s\n", __FILE__, __LINE__, cudaErrStr(_r));   \
       return false;                                                                   \
     }                                                                                 \
   } while (0)
@@ -165,11 +154,11 @@ CudaKernel CudaDevice::getKernel(const cuda_kernels::Blob &blob,
     CUresult lr = cuModuleLoadData(&mod, blob.data);
     if (lr != CUDA_SUCCESS)
     {
-      XPUPEAK_VLOG("cuModuleLoadData(%s) failed: %s\n", blob.name, cuErrStr(lr));
+      XPUPEAK_VLOG("cuModuleLoadData(%s) failed: %s\n", blob.name, cudaErrStr(lr));
       if (lr == CUDA_ERROR_NO_BINARY_FOR_GPU)
         k.reason = std::string(blob.name) + " was not built for " + info.archName;
       else
-        k.reason = std::string("fatbin failed to load: ") + cuErrStr(lr);
+        k.reason = std::string("fatbin failed to load: ") + cudaErrStr(lr);
       return k;
     }
     moduleCache[blob.data] = mod;
@@ -179,9 +168,9 @@ CudaKernel CudaDevice::getKernel(const cuda_kernels::Blob &blob,
   if (r != CUDA_SUCCESS)
   {
     XPUPEAK_VLOG("cuModuleGetFunction(%s in %s) failed: %s\n",
-                 kernelName, blob.name, cuErrStr(r));
+                 kernelName, blob.name, cudaErrStr(r));
     k.fn = nullptr;
-    k.reason = std::string("kernel missing from its fatbin: ") + cuErrStr(r);
+    k.reason = std::string("kernel missing from its fatbin: ") + cudaErrStr(r);
     return k;
   }
   k.status = ResultStatus::Ok;

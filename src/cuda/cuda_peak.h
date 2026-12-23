@@ -117,6 +117,13 @@ private:
   std::unordered_map<const void *, CUmodule> moduleCache;
 };
 
+static inline const char *cudaErrStr(CUresult r)
+{
+  const char *s = nullptr;
+  cuGetErrorString(r, &s);
+  return s ? s : "unknown CUDA error";
+}
+
 // Shared note for one reading of a vector-width sweep.  NOT for packed half2,
 // the int8-dot or WMMA rows: those are a packed instruction, independent
 // chains and distinct instructions, documented where they are declared.
@@ -259,19 +266,18 @@ private:
   bool initDriver();
 
   // Time work batched on dev.stream: `submit` queues one launch or copy and
-  // returns the driver's answer, `call` is its name for the log.  The batch is
+  // returns the driver's answer, `what` is its name for the log.  The batch is
   // calibrated from one timed submit so it lands at ~targetTimeUs;
   // forcedIters != 0 short-circuits that (matches --iters).  Returns the mean
   // microseconds per submit, or -1 where the driver refused a call (its error is
   // on XPUPEAK_VLOG), which the caller reports as an Error row.
-  float timeOnStream(CudaDevice &dev, const char *call,
+  float timeOnStream(CudaDevice &dev, const char *what,
                      const std::function<CUresult()> &submit,
                      unsigned int targetTimeUs, unsigned int forcedIters);
 
   // timeOnStream() of one kernel's launches.
   float runKernel(CudaDevice &dev, CUfunction fn,
-                  uint32_t gridX, uint32_t blockX,
-                  void **args,
+                  uint32_t blocks, uint32_t blockSize, void **args,
                   unsigned int targetTimeUs, unsigned int forcedIters);
 
   int runComputeKernel(CudaDevice &dev, benchmark_config_t &cfg,

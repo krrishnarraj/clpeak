@@ -2,11 +2,56 @@
 
 #include "mtl_internal.h"
 
-// Time a kernel batched as `iters` dispatches inside one MTLCommandBuffer,
-// where `iters` is calibrated from a one-shot warmup so the timed phase lands
-// at ~targetTimeUs.  Returns mean per-iter GPU time in microseconds (uses
-// cmdBuf.GPUStartTime/GPUEndTime).  forcedIters != 0 short-circuits
-// calibration (matches --iters).
+// One command buffer of `n` dispatches, committed.
+static id<MTLCommandBuffer> submit(MetalDevice &dev, const MtlDispatch &d, unsigned int n)
+{
+    id<MTLCommandBuffer> cmdBuf = [dev.impl->queue commandBuffer];
+    id<MTLComputeCommandEncoder> enc = [cmdBuf computeCommandEncoder];
+    [enc setComputePipelineState:d.pso];
+    if (d.texture)   [enc setTexture:d.texture atIndex:0];
+    if (d.outBuf)    [enc setBuffer:d.outBuf    offset:0 atIndex:0];
+    if (d.secondBuf) [enc setBuffer:d.secondBuf offset:0 atIndex:1];
+    if (d.scalarArg && d.scalarSize > 0)
+        [enc setBytes:d.scalarArg length:d.scalarSize atIndex:1];
+    for (unsigned int i = 0; i < n; i++)
+        [enc dispatchThreadgroups:d.gridSize threadsPerThreadgroup:d.tgSize];
+    [enc endEncoding];
+    [cmdBuf commit];
+    return cmdBuf;
+}
+
+float mtlTimeBatch(MetalDevice &dev, const MtlDispatch &d, unsigned int n)
+{
+    NSProcessInfo *pi = [NSProcessInfo processInfo];
+    double t0 = pi.systemUptime;
+    id<MTLCommandBuffer> b = submit(dev, d, n);
+    [b waitUntilCompleted];
+    double t1 = pi.systemUptime;
+    CFTimeInterval gpuTime = b.GPUEndTime - b.GPUStartTime;
+    CFTimeInterval wallTime = t1 - t0;
+    // On the iOS simulator (or any configuration where the Metal driver
+    // does not implement GPU profiling timestamps), GPUStartTime /
+    // GPUEndTime may be zero or a tiny fraction of wall time.  Fall
+    // back to host wall-clock time when the GPU time looks implausible
+    // (< 1% of wall time, or zero).
+    if (gpuTime > 0.0 && gpuTime >= wallTime * 0.01)
+        return (float)(gpuTime * 1e6);
+    return (float)(wallTime * 1e6);
+}
+
+unsigned int mtlCalibrate(MetalDevice &dev, const MtlDispatch &d, unsigned int warmup,
+                          unsigned int targetTimeUs, unsigned int forcedIters)
+{
+    // Phase 1: untimed warmup. Keep each warmup as its own completed command
+    // buffer so slow kernels do not get batched before calibration.
+    for (unsigned int i = 0; i < warmup; i++)
+        [submit(dev, d, 1) waitUntilCompleted];
+
+    // Phase 2: timed calibration probe. Keep this to one dispatch so warmup
+    // does not force a multi-dispatch command buffer on slow kernels.
+    return pickIters((double)mtlTimeBatch(dev, d, 1), targetTimeUs, forcedIters);
+}
+
 float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
                            id<MTLBuffer> outBuf, const void *scalarArg, uint32_t scalarSize,
                            id<MTLBuffer> secondBuf,
@@ -14,57 +59,9 @@ float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
                            unsigned int warmup,
                            unsigned int targetTimeUs, unsigned int forcedIters)
 {
-    auto enqueue = [&](unsigned int n) -> id<MTLCommandBuffer> {
-        id<MTLCommandBuffer> cmdBuf = [dev.impl->queue commandBuffer];
-        id<MTLComputeCommandEncoder> enc = [cmdBuf computeCommandEncoder];
-        [enc setComputePipelineState:pso];
-        if (outBuf)    [enc setBuffer:outBuf    offset:0 atIndex:0];
-        if (secondBuf) [enc setBuffer:secondBuf offset:0 atIndex:1];
-        if (scalarArg && scalarSize > 0)
-            [enc setBytes:scalarArg length:scalarSize atIndex:1];
-        for (unsigned int i = 0; i < n; i++)
-            [enc dispatchThreadgroups:gridSize threadsPerThreadgroup:tgSize];
-        [enc endEncoding];
-        [cmdBuf commit];
-        return cmdBuf;
-    };
-
-    auto runBatch = [&](unsigned int n) -> float {
-        NSProcessInfo *pi = [NSProcessInfo processInfo];
-        double t0 = pi.systemUptime;
-        id<MTLCommandBuffer> b = enqueue(n);
-        [b waitUntilCompleted];
-        double t1 = pi.systemUptime;
-        CFTimeInterval gpuTime = b.GPUEndTime - b.GPUStartTime;
-        CFTimeInterval wallTime = t1 - t0;
-        // On the iOS simulator (or any configuration where the Metal driver
-        // does not implement GPU profiling timestamps), GPUStartTime /
-        // GPUEndTime may be zero or a tiny fraction of wall time.  Fall
-        // back to host wall-clock time when the GPU time looks implausible
-        // (< 1% of wall time, or zero).
-        if (gpuTime > 0.0 && gpuTime >= wallTime * 0.01)
-            return (float)(gpuTime * 1e6);
-        return (float)(wallTime * 1e6);
-    };
-
-    // Phase 1: untimed warmup. Keep each warmup as its own completed command
-    // buffer so slow kernels do not get batched before calibration.
-    for (unsigned int i = 0; i < warmup; i++)
-    {
-        id<MTLCommandBuffer> w = enqueue(1);
-        [w waitUntilCompleted];
-    }
-
-    // Phase 2: timed calibration probe. Keep this to one dispatch so warmup
-    // does not force a multi-dispatch command buffer on slow kernels.
-    unsigned int probeIters = 1;
-    float probeUs = runBatch(probeIters);
-    double per_iter_us = (double)probeUs / (double)probeIters;
-
-    // Phase 3: real timed run with calibrated iter count.
-    unsigned int iters = pickIters(per_iter_us, targetTimeUs, forcedIters);
-    float totalUs = runBatch(iters);
-    return totalUs / (float)iters;
+    const MtlDispatch d = {pso, nil, outBuf, secondBuf, scalarArg, scalarSize, gridSize, tgSize};
+    const unsigned int iters = mtlCalibrate(dev, d, warmup, targetTimeUs, forcedIters);
+    return mtlTimeBatch(dev, d, iters) / (float)iters;
 }
 
 // ---------------------------------------------------------------------------

@@ -133,13 +133,6 @@ namespace
     // Helpers
     // ---------------------------------------------------------------------------
 
-    const char *cuErrStrLocal(CUresult r)
-    {
-        const char *s = nullptr;
-        cuGetErrorString(r, &s);
-        return s ? s : "unknown CUDA error";
-    }
-
     // One-shot timing helper: run `n` cublasLtMatmul calls between an event pair.
     // Returns mean per-iter time in microseconds (or <0 on error).
     double timeCublasLt(cublasLtHandle_t lt, CUstream stream,
@@ -386,7 +379,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         auto failed = [&](CUresult r)
         {
             if (r != CUDA_SUCCESS && why.empty())
-                why = std::string("CUDA refused it: ") + cuErrStrLocal(r);
+                why = std::string("CUDA refused it: ") + cudaErrStr(r);
             return r != CUDA_SUCCESS;
         };
         // On the matmul's own stream, and waited for.  cuMemcpyHtoD can return
