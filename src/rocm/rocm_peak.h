@@ -113,6 +113,19 @@ static inline const char *rocmWidthNote(uint32_t width)
   }
 }
 
+static inline const char *hipErrStr(hipError_t r)
+{
+  const char *s = hipGetErrorString(r);
+  return s ? s : "unknown HIP error";
+}
+
+// The gfx processor in a gcnArchName or a bundle's target id, without the
+// feature flags after it: "gfx942" of "gfx942:sramecc+:xnack-".
+static inline std::string rocmArchBase(const std::string &archName)
+{
+  return archName.substr(0, archName.find(':'));
+}
+
 // The fp8 format a matrix instruction's "fp8" reads on `archBase` (gfx942,
 // no feature suffix): CDNA3 (gfx94x) has only the FNUZ encodings -- no
 // negative zero, NaN at 0x80, exponent bias one higher -- and CDNA4 and RDNA4
@@ -189,6 +202,19 @@ struct rocm_compute_desc_t
   int  revision = 1;
 };
 
+// The kernel behind one row of a matrix-core test: WMMA's, MFMA's or rocWMMA's.
+struct rocm_matrix_kernel_t
+{
+  const rocm_kernels::Blob *blob;
+  const char *kernelName;
+  // Why a GPU the kernel's arch group leaves out has no slice of it.
+  const char *notBuilt;
+  uint32_t M, N, K;         // the instruction's tile; K is dense-equivalent on a sparse row
+  uint32_t perWave;         // matrix instructions one wave issues
+  uint32_t blockSize;       // threads in a block, which is one wave
+  uint32_t outPerBlock;     // fp32 or int32 values a block writes
+};
+
 class RocmPeak : public Peak
 {
 public:
@@ -240,6 +266,12 @@ private:
 
   int runComputeKernel(RocmDevice &dev, benchmark_config_t &cfg,
                        const rocm_compute_desc_t &d);
+
+  // Size, launch and report one row of a matrix-core test: its rate, or why
+  // there is none, under `id` with `opts`.
+  void runMatrixRow(RocmDevice &dev, benchmark_config_t &cfg, logger::TestScope &test,
+                    const rocm_matrix_kernel_t &mk, const std::string &id,
+                    const logger::EmitOptions &opts);
 };
 
 // Embedded HIP kernel code objects (hipcc-compiled at build time, generated

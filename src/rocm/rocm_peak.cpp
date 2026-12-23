@@ -15,12 +15,6 @@
 #include <rocm-core/rocm_version.h>
 #endif
 
-static const char *hipErrStr(hipError_t r)
-{
-  const char *s = hipGetErrorString(r);
-  return s ? s : "unknown HIP error";
-}
-
 // A HIP version number (major * 10000000 + minor * 100000 + patch) as
 // written: "7.2.53211", or "7.2" without the patch.
 static std::string hipVersionText(int v, bool withPatch)
@@ -56,8 +50,7 @@ static DeviceDescription rocmDescribe(int index, const hipDeviceProp_t &props)
   HardwareFacts &facts = desc.facts;
   facts.vendorId = xpupeak::pciIdText(0x1002);   // HIP's devices here are AMD's
   facts.deviceId = xpupeak::pciDeviceIdAt(desc.identity.pciBus);   // HIP gives none
-  facts.arch = props.gcnArchName[0] ? std::string(props.gcnArchName) : std::string();
-  facts.arch = facts.arch.substr(0, facts.arch.find(':'));   // "gfx942:sramecc+:xnack-"
+  facts.arch = rocmArchBase(props.gcnArchName);
   if (props.multiProcessorCount > 0)
   {
     facts.computeUnits = (unsigned)props.multiProcessorCount;
@@ -175,6 +168,44 @@ float RocmPeak::runKernel(RocmDevice &dev, hipFunction_t fn,
   return totalUs > 0.0f ? totalUs / static_cast<float>(iters) : -1.0f;
 }
 
+void RocmPeak::runMatrixRow(RocmDevice &dev, benchmark_config_t &cfg, logger::TestScope &test,
+                            const rocm_matrix_kernel_t &mk, const std::string &id,
+                            const logger::EmitOptions &opts)
+{
+  const RocmKernel k = dev.getKernel(*mk.blob, mk.kernelName, mk.notBuilt);
+  if (!k)
+  {
+    test.skip(id, k.status, k.reason, opts);
+    return;
+  }
+
+  const uint64_t bytesPerBlock = (uint64_t)mk.outPerBlock * sizeof(float);
+  const uint64_t wantBlocks = targetGlobalThreads((uint32_t)dev.info.numCUs) / mk.blockSize;
+  const uint64_t maxBlocks = dev.info.totalGlobalMem / 4 / bytesPerBlock;
+  const uint32_t numBlocks = (uint32_t)std::max<uint64_t>(std::min<uint64_t>(wantBlocks, maxBlocks), 1);
+
+  void *outBuf = nullptr;
+  if (hipMalloc(&outBuf, numBlocks * bytesPerBlock) != hipSuccess)
+  {
+    test.skip(id, ResultStatus::Error, "Failed to allocate output buffer", opts);
+    return;
+  }
+  void *args[1] = {&outBuf};
+  const float us = runKernel(dev, k.fn, numBlocks, mk.blockSize, args,
+                             cfg.targetTimeUs, forceIters ? specifiedIters : 0);
+  (void)hipFree(outBuf);
+  if (us <= 0.0f)
+  {
+    test.skip(id, ResultStatus::Error, "kernel launch failed", opts);
+    return;
+  }
+
+  // Each instruction does 2*M*N*K operations.
+  const double ops = (double)numBlocks * (double)mk.perWave *
+                     2.0 * (double)mk.M * (double)mk.N * (double)mk.K;
+  test.emit(id, (float)(ops * 1.0e6 / us), opts);
+}
+
 // What a runtime that would not start, or that counts no device, comes to:
 // the same for a run and the listing.  HIP answers "no device" without the
 // kernel's GPU driver too.
@@ -242,7 +273,7 @@ int RocmPeak::runAll()
                   "ROCm %s: this XpuPeak build has no %s code, so its own kernels "
                   "cannot run on this GPU; the rocBLAS and hipBLASLt tests still can",
                   dev.info.deviceName.c_str(),
-                  dev.info.archName.substr(0, dev.info.archName.find(':')).c_str());
+                  rocmArchBase(dev.info.archName).c_str());
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
     if (auto run = admit(Benchmark::ComputeSP))
