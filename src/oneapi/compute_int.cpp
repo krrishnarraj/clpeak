@@ -8,13 +8,6 @@
 
 using xpupeak::Dim; using xpupeak::DType;
 
-namespace xpupeak_oneapi {
-uint32_t pickComputeBlocks(const oneapi_device_info_t &info,
-                           uint32_t blockSize, uint32_t outElemsPerBlock,
-                           uint32_t elemSize);
-float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
-}
-
 // No int8 dot-product test here.  SYCL has no intrinsic for the instruction:
 // sycl::ext::oneapi::dot_acc is portable C++ in the header, four multiply-adds
 // over a union of char[4], and IGC does not recognise it.  An Arc A380 read
@@ -171,9 +164,7 @@ int OneapiPeak::runComputeInt32(OneapiDevice &dev, benchmark_config_t &cfg)
   int *out = sycl::malloc_device<int>(totalThreads, dev.stream);
   if (!out)
   {
-    for (uint32_t w : {1u, 2u, 4u, 8u, 16u})
-      test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), ResultStatus::Error,
-                "Failed to allocate output buffer", oneapiWidthNote(w), {{Dim::Width, w}});
+    oneapiSkipWidths(test, {1, 2, 4, 8, 16}, ResultStatus::Error, "Failed to allocate output buffer");
     return -1;
   }
 

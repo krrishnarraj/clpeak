@@ -13,13 +13,6 @@
 
 using xpupeak::Dim; using xpupeak::DType;
 
-namespace xpupeak_oneapi {
-uint32_t pickComputeBlocks(const oneapi_device_info_t &info,
-                           uint32_t blockSize, uint32_t outElemsPerBlock,
-                           uint32_t elemSize);
-float    computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs);
-}
-
 // --------------------------------------------------------------------------
 // MAD macro shape matches the ROCm/CUDA/OpenCL backends: 16 fused mul-adds
 // per MAD_16, x = x*x + c, building a dependency chain the compiler cannot
@@ -101,6 +94,44 @@ static bool offersSubGroup16(const oneapi_device_info_t &info)
 #define MAD_16_AFF4(a, b)    MAD_G_AFF4(a, b) MAD_G_AFF4(a, b) \
                              MAD_G_AFF4(a, b) MAD_G_AFF4(a, b)
 
+// What every kernel of one test is launched with.
+struct ComputeRun
+{
+  OneapiPeak &peak;
+  OneapiDevice &dev;
+  logger::TestScope &test;
+  uint64_t totalThreads;
+  uint32_t blockSize;
+  uint32_t workPerWI;
+  unsigned int targetTimeUs, forced;
+
+  // The rate `shape` reaches, or 0 when it failed to launch.
+  float rateOf(const OneapiPeak::KernelSubmitter &shape) const
+  {
+    const float us = peak.runKernel(dev, shape, targetTimeUs, forced);
+    return us > 0.0f ? xpupeak_oneapi::computeFlops(totalThreads, workPerWI, us) : 0.0f;
+  }
+};
+
+// Time a second shape against the squaring chain's rate: its own, or 0 when it
+// failed to launch or the fold guard rejects it.  A failure here is not an
+// error -- the squaring chain already produced a reading.
+static float raceShape(const ComputeRun &run, const char *label, float squaring,
+                       const OneapiPeak::KernelSubmitter &shape, const char *what)
+{
+  const float rate = run.rateOf(shape);
+  if (rate <= 0.0f)
+    return 0.0f;
+  XPUPEAK_VLOG("%s: %s %.1f flops\n", label, what, rate);
+  if (rate > squaring * MAX_ALT_CHAIN_RATIO)
+  {
+    XPUPEAK_VLOG("%s: %s %.1fx faster -- rejecting it as a compiler fold\n",
+                 label, what, rate / squaring);
+    return 0.0f;
+  }
+  return rate;
+}
+
 // Per-family kernel-name tags (SYCL needs a unique type per parallel_for).
 namespace { struct SpTag; struct HpTag; struct DpTag; }
 template <typename Tag, typename T, int W> class compute_fp_vec_kernel;
@@ -108,35 +139,84 @@ template <typename Tag, typename T, int W> class compute_fp_aff_kernel;
 template <typename Tag, typename T, int W> class compute_fp_affu_kernel;
 template <typename Tag, typename T, int W> class compute_fp_aff16_kernel;
 
+// A work-item of the affine shapes: AffineChains<W>::N chains of x_k = a*x_k + b,
+// `STEPS` chain instructions a trip over all of them, with b per lane or uniform.
+// Stores the sum of every lane of every chain.
+//
+// Seeds in T arithmetic only: a double here would pull in the fp64 aspect and
+// make the kernel fail to launch on devices without fp64 (e.g. Intel Arc).
+//
+// Inlined by force, here and in narrowAffineChains(): left to itself DPC++ calls
+// it from some kernels, and unrolls it otherwise than it does the kernel's own
+// code.
+template <typename T, int W, int STEPS, bool UNIFORM_B>
+[[gnu::always_inline]] static inline void affineChains(sycl::nd_item<1> it, T A, int iters, T *out)
+{
+  using VecT = sycl::vec<T, W>;
+  constexpr int NCHAIN = AffineChains<W>::N;
+  VecT xs[NCHAIN], a, b;
+  #pragma unroll
+  for (int k = 0; k < W; k++)
+  {
+    a[k] = (T)it.get_local_id(0) + (T)k;
+    if constexpr (!UNIFORM_B) b[k] = a[k] + (T)2;
+  }
+  if constexpr (UNIFORM_B) b = VecT(A + (T)2);
+  // Chain n starts a whole vector width past chain n-1, not one past.
+  // Two scalar chains that start on the same value stay bitwise
+  // identical forever, and a compiler that scalarises the vector then
+  // CSEs one away, inflating the reading by NCHAIN/(NCHAIN-1).  At
+  // W=2 a +n spacing gives xs[0] = (A, A+1) and xs[1] = (A+1, A+2).
+  #pragma unroll
+  for (int n = 0; n < NCHAIN; n++)
+  {
+    #pragma unroll
+    for (int k = 0; k < W; k++) xs[n][k] = A + (T)k + (T)(n * W);
+  }
+
+  #pragma unroll 1
+  for (int i = 0; i < iters; i++)
+  {
+    #pragma unroll
+    for (int m = 0; m < STEPS / NCHAIN; m++)
+    {
+      #pragma unroll
+      for (int n = 0; n < NCHAIN; n++) xs[n] = sycl::fma(a, xs[n], b);
+    }
+  }
+
+  VecT r = xs[0];
+  #pragma unroll
+  for (int n = 1; n < NCHAIN; n++) r += xs[n];
+  T acc = (T)0;
+  #pragma unroll
+  for (int k = 0; k < W; k++) acc += r[k];
+  out[it.get_global_id(0)] = acc;
+}
+
 // One vector-width variant of an FP compute test.  Builds sycl::vec<T,W>
 // with distinct per-lane seeds (so the compiler can't collapse the vector to
 // a scalar broadcast), runs the FMA dependency chain, reduces lanes into the
-// output, times via runKernel, and emits the metric.  `widthRace` carries the
-// sub-group race from one vector width to the next: form `false` is the
-// compiler's width, `true` the pinned 16.
+// output, times via runKernel, and emits the metric.  A, the seed, reaches the
+// kernel as an argument, which the compiler cannot fold.  D is the uniform-b
+// shape's MAD_16s per trip.  `widthRace` carries the sub-group race from one
+// vector width to the next: form `false` is the compiler's width, `true` the
+// pinned 16.
 template <typename Tag, typename T, int W, int D>
-static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
-                       logger::TestScope &test,
-                       T *out, uint64_t totalThreads, uint32_t blockSize,
-                       int baseIters, double scalarA, uint32_t workPerWI,
-                       unsigned int targetTimeUs, unsigned int forced,
+static void runFpWidth(const ComputeRun &run, T *out, int baseIters, T A,
                        xpupeak::FormRace &widthRace)
 {
   using VecT = sycl::vec<T, W>;
-  int iters = baseIters / W;
-  if (iters < 1) iters = 1;
-  const T A = (T)scalarA;
+  const int iters  = std::max(baseIters / W, 1);
+  const int itersD = std::max(baseIters / (W * D), 1);
+  const sycl::nd_range<1> range(run.totalThreads, run.blockSize);
 
   auto submit = [=](sycl::queue &q) -> sycl::event {
     return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_fp_vec_kernel<Tag, T, W>>(
-        sycl::nd_range<1>(totalThreads, blockSize),
+      h.parallel_for<compute_fp_vec_kernel<Tag, T, W>>(range,
         [=](sycl::nd_item<1> it) {
           VecT x, c;
-          // Seeds in T arithmetic only: a double here would pull in the fp64
-          // aspect and make the kernel fail to launch on devices without fp64
-          // (e.g. Intel Arc). That only bit the vector widths, because the
-          // scalar W=1 case constant-folds the k==0 double term away.
+          // Seeds in T arithmetic only, as in affineChains().
           #pragma unroll
           for (int k = 0; k < W; k++)
           {
@@ -153,138 +233,31 @@ static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
         });
     });
   };
-
-  // Affine twin of the same kernel: N independent x_k = a*x_k + b chains,
-  // same 16 chain instructions per outer iteration.
-  constexpr int NCHAIN = AffineChains<W>::N;
+  // Second shape: as many chain instructions a trip as the squaring one.
   auto submitAff = [=](sycl::queue &q) -> sycl::event {
     return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_fp_aff_kernel<Tag, T, W>>(
-        sycl::nd_range<1>(totalThreads, blockSize),
+      h.parallel_for<compute_fp_aff_kernel<Tag, T, W>>(range,
         [=](sycl::nd_item<1> it) {
-          VecT xs[NCHAIN], a, b;
-          // Seeds in T arithmetic only, for the same fp64-aspect reason as
-          // the squaring kernel above.
-          #pragma unroll
-          for (int k = 0; k < W; k++)
-          {
-            a[k] = (T)it.get_local_id(0) + (T)k;
-            b[k] = a[k] + (T)2;
-          }
-          // Chain n starts a whole vector width past chain n-1, not one past.
-          // Two scalar chains that start on the same value stay bitwise
-          // identical forever, and a compiler that scalarises the vector then
-          // CSEs one away, inflating the reading by NCHAIN/(NCHAIN-1).  At
-          // W=2 a +n spacing gave xs[0] = (A, A+1) and xs[1] = (A+1, A+2).
-          #pragma unroll
-          for (int n = 0; n < NCHAIN; n++)
-          {
-            #pragma unroll
-            for (int k = 0; k < W; k++) xs[n][k] = A + (T)k + (T)(n * W);
-          }
-
-          #pragma unroll 1
-          for (int i = 0; i < iters; i++)
-          {
-            #pragma unroll
-            for (int m = 0; m < 16 / NCHAIN; m++)
-            {
-              #pragma unroll
-              for (int n = 0; n < NCHAIN; n++) xs[n] = sycl::fma(a, xs[n], b);
-            }
-          }
-
-          VecT r = xs[0];
-          #pragma unroll
-          for (int n = 1; n < NCHAIN; n++) r += xs[n];
-          T acc = (T)0;
-          #pragma unroll
-          for (int k = 0; k < W; k++) acc += r[k];
-          out[it.get_global_id(0)] = acc;
+          affineChains<T, W, 16, false>(it, A, iters, out);
         });
     });
   };
-
-  // Third shape: the affine chains with a uniform b, D MAD_16s a trip.
-  int itersU = baseIters / (W * D);
-  if (itersU < 1) itersU = 1;
+  // Third shape: a uniform b, D MAD_16s a trip.
   auto submitAffU = [=](sycl::queue &q) -> sycl::event {
     return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_fp_affu_kernel<Tag, T, W>>(
-        sycl::nd_range<1>(totalThreads, blockSize),
+      h.parallel_for<compute_fp_affu_kernel<Tag, T, W>>(range,
         [=](sycl::nd_item<1> it) {
-          VecT xs[NCHAIN], a;
-          #pragma unroll
-          for (int k = 0; k < W; k++) a[k] = (T)it.get_local_id(0) + (T)k;
-          const VecT b(A + (T)2);
-          #pragma unroll
-          for (int n = 0; n < NCHAIN; n++)
-          {
-            #pragma unroll
-            for (int k = 0; k < W; k++) xs[n][k] = A + (T)k + (T)(n * W);
-          }
-
-          #pragma unroll 1
-          for (int i = 0; i < itersU; i++)
-          {
-            #pragma unroll
-            for (int m = 0; m < 16 * D / NCHAIN; m++)
-            {
-              #pragma unroll
-              for (int n = 0; n < NCHAIN; n++) xs[n] = sycl::fma(a, xs[n], b);
-            }
-          }
-
-          VecT r = xs[0];
-          #pragma unroll
-          for (int n = 1; n < NCHAIN; n++) r += xs[n];
-          T acc = (T)0;
-          #pragma unroll
-          for (int k = 0; k < W; k++) acc += r[k];
-          out[it.get_global_id(0)] = acc;
+          affineChains<T, W, 16 * D, true>(it, A, itersD, out);
         });
     });
   };
-
   // Fourth shape: the second's per-lane b at the third's depth, pinned to a
   // sub-group of 16.  Submitted only where the device offers 16.
   auto submitAff16 = [=](sycl::queue &q) -> sycl::event {
     return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_fp_aff16_kernel<Tag, T, W>>(
-        sycl::nd_range<1>(totalThreads, blockSize),
+      h.parallel_for<compute_fp_aff16_kernel<Tag, T, W>>(range,
         [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] {
-          VecT xs[NCHAIN], a, b;
-          #pragma unroll
-          for (int k = 0; k < W; k++)
-          {
-            a[k] = (T)it.get_local_id(0) + (T)k;
-            b[k] = a[k] + (T)2;
-          }
-          #pragma unroll
-          for (int n = 0; n < NCHAIN; n++)
-          {
-            #pragma unroll
-            for (int k = 0; k < W; k++) xs[n][k] = A + (T)k + (T)(n * W);
-          }
-
-          #pragma unroll 1
-          for (int i = 0; i < itersU; i++)
-          {
-            #pragma unroll
-            for (int m = 0; m < 16 * D / NCHAIN; m++)
-            {
-              #pragma unroll
-              for (int n = 0; n < NCHAIN; n++) xs[n] = sycl::fma(a, xs[n], b);
-            }
-          }
-
-          VecT r = xs[0];
-          #pragma unroll
-          for (int n = 1; n < NCHAIN; n++) r += xs[n];
-          T acc = (T)0;
-          #pragma unroll
-          for (int k = 0; k < W; k++) acc += r[k];
-          out[it.get_global_id(0)] = acc;
+          affineChains<T, W, 16 * D, false>(it, A, itersD, out);
         });
     });
   };
@@ -294,44 +267,25 @@ static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
   // Its id is its dims' words (`x4`).
   const std::string id = xpupeak::readingId(dims, {Dim::Width});
   const char *label = id.c_str();
-  float us = peak.runKernel(dev, submit, targetTimeUs, forced);
-  if (us <= 0.0f)
+  const float squaring = run.rateOf(submit);
+  if (squaring <= 0.0f)
   {
-    test.skip(id, ResultStatus::Error, "kernel launch failed", note, dims);
+    run.test.skip(id, ResultStatus::Error, "kernel launch failed", note, dims);
     return;
   }
-  const float squaring = xpupeak_oneapi::computeFlops(totalThreads, workPerWI, us);
-  float value = squaring;
-
-  // Time a second shape against the squaring reading: its rate, or 0 when it
-  // failed to launch or the fold guard rejects it.  A failure here is not an
-  // error -- the squaring chain already produced a reading.
-  auto timeShape = [&](const OneapiPeak::KernelSubmitter &shape, const char *what) -> double {
-    float shapeUs = peak.runKernel(dev, shape, targetTimeUs, forced);
-    if (shapeUs <= 0.0f)
-      return 0.0;
-    float rate = xpupeak_oneapi::computeFlops(totalThreads, workPerWI, shapeUs);
-    XPUPEAK_VLOG("%s: %s %.1f flops\n", label, what, rate);
-    if (rate > squaring * MAX_ALT_CHAIN_RATIO)
-    {
-      XPUPEAK_VLOG("%s: %s %.1fx faster -- rejecting it as a compiler fold\n",
-                   label, what, rate / squaring);
-      return 0.0;
-    }
-    return rate;
-  };
 
   XPUPEAK_VLOG("%s: squaring chain %.1f flops\n", label, squaring);
-  const bool sg16 = offersSubGroup16(dev.info);
+  const bool sg16 = offersSubGroup16(run.dev.info);
   double raced[2] = {0.0, 0.0};
   if (widthRace.runs(false))
   {
-    raced[0] = timeShape(submitAff, "alt chain");
-    raced[0] = std::max(raced[0], timeShape(submitAffU, "uniform-b alt chain"));
+    raced[0] = raceShape(run, label, squaring, submitAff, "alt chain");
+    raced[0] = std::max<double>(raced[0], raceShape(run, label, squaring, submitAffU,
+                                                    "uniform-b alt chain"));
   }
   if (sg16 && widthRace.runs(true))
-    raced[1] = timeShape(submitAff16, "alt chain at sub-group 16");
-  value = std::max(value, (float)std::max(raced[0], raced[1]));
+    raced[1] = raceShape(run, label, squaring, submitAff16, "alt chain at sub-group 16");
+  const float value = std::max(squaring, (float)std::max(raced[0], raced[1]));
 
   if (sg16)
   {
@@ -347,40 +301,64 @@ static void runFpWidth(OneapiPeak &peak, OneapiDevice &dev,
     }
   }
 
-  test.emit(id, value, note, dims);
+  run.test.emit(id, value, note, dims);
 }
 
-// Drive the {1,2,4,8,16} sweep for one FP family.  D is the uniform-b shape's
-// MAD_16s per trip.
+// The output buffer of a compute test, one T per work-item, and what its kernels
+// are launched with; `body` runs them.  False when there was no memory for it.
+template <typename T, typename Body>
+static bool withComputeRun(OneapiPeak &peak, OneapiDevice &dev, const benchmark_config_t &cfg,
+                           logger::TestScope &test, uint32_t workPerWI, Body body)
+{
+  const uint32_t blockSize = 256;
+  const uint32_t numBlocks = xpupeak_oneapi::pickComputeBlocks(dev.info, blockSize, blockSize,
+                                                               sizeof(T));
+  const ComputeRun run = {peak, dev, test, (uint64_t)numBlocks * blockSize, blockSize, workPerWI,
+                          cfg.targetTimeUs, peak.forceIters ? peak.specifiedIters : 0};
+  T *out = sycl::malloc_device<T>(run.totalThreads, dev.stream);
+  if (!out)
+    return false;
+  body(run, out);
+  sycl::free(out, dev.stream);
+  return true;
+}
+
+// The {1,2,4,8,16} sweep of one FP family.  `unsupported` is why the device has
+// none of it, or null.
 template <typename Tag, typename T, int D>
-static void runFpSweep(OneapiPeak &peak, OneapiDevice &dev,
-                       logger::TestScope &test,
-                       T *out, uint64_t totalThreads, uint32_t blockSize,
-                       int baseIters, double scalarA, uint32_t workPerWI,
-                       unsigned int targetTimeUs, unsigned int forced)
+static int runFpSweep(OneapiPeak &peak, OneapiDevice &dev, const benchmark_config_t &cfg,
+                      logger::TestScope &test, const char *unsupported,
+                      int baseIters, uint32_t workPerWI)
 {
-  xpupeak::FormRace widthRace;
-  runFpWidth<Tag, T, 1, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  runFpWidth<Tag, T, 2, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  runFpWidth<Tag, T, 4, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  runFpWidth<Tag, T, 8, D>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-  // 16-wide keeps one MAD_16 a trip -- already 256 lane-FMAs -- like OpenCL's
-  // float16, which as one straight-line trip Intel's CPU runtime stopped
-  // vectorising across work-items.
-  runFpWidth<Tag, T, 16, 1>(peak, dev, test, out, totalThreads, blockSize, baseIters, scalarA, workPerWI, targetTimeUs, forced, widthRace);
-}
-
-// Every width of a sweep skipped for one reason, each row with its dims and
-// its id spelled from them.
-static void skipSweep(logger::TestScope &test, ResultStatus status, const char *reason)
-{
-  for (uint32_t w : {1u, 2u, 4u, 8u, 16u})
-    test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), status, reason,
-              oneapiWidthNote(w), {{Dim::Width, w}});
+  if (unsupported)
+  {
+    oneapiSkipWidths(test, {1, 2, 4, 8, 16}, ResultStatus::Unsupported, unsupported);
+    return 0;
+  }
+  const bool ran = withComputeRun<T>(peak, dev, cfg, test, workPerWI,
+                                     [&](const ComputeRun &run, T *out) {
+    const T A = (T)1.3;
+    xpupeak::FormRace widthRace;
+    runFpWidth<Tag, T, 1, D>(run, out, baseIters, A, widthRace);
+    runFpWidth<Tag, T, 2, D>(run, out, baseIters, A, widthRace);
+    runFpWidth<Tag, T, 4, D>(run, out, baseIters, A, widthRace);
+    runFpWidth<Tag, T, 8, D>(run, out, baseIters, A, widthRace);
+    // 16-wide keeps one MAD_16 a trip -- already 256 lane-FMAs -- like OpenCL's
+    // float16, which as one straight-line trip Intel's CPU runtime stopped
+    // vectorising across work-items.
+    runFpWidth<Tag, T, 16, 1>(run, out, baseIters, A, widthRace);
+  });
+  if (!ran)
+  {
+    oneapiSkipWidths(test, {1, 2, 4, 8, 16}, ResultStatus::Error,
+                     "Failed to allocate output buffer");
+    return -1;
+  }
+  return 0;
 }
 
 // --------------------------------------------------------------------------
-// Single precision — vector widths x1 / x2 / x4 / x8 / x16
+// Single, half and double precision — vector widths x1 / x2 / x4 / x8 / x16
 // --------------------------------------------------------------------------
 int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
@@ -389,29 +367,10 @@ int OneapiPeak::runComputeSP(OneapiDevice &dev, benchmark_config_t &cfg)
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp32}};
   auto test = currentDeviceScope->beginTest(spec);
-
-  const uint32_t blockSize = 256;
-  uint32_t numBlocks = xpupeak_oneapi::pickComputeBlocks(dev.info, blockSize, blockSize, sizeof(float));
-  uint64_t totalThreads = (uint64_t)numBlocks * blockSize;
-
-  float *out = sycl::malloc_device<float>(totalThreads, dev.stream);
-  if (!out)
-  {
-    skipSweep(test, ResultStatus::Error, "Failed to allocate output buffer");
-    return -1;
-  }
-
-  runFpSweep<SpTag, float, 8>(*this, dev, test, out, totalThreads, blockSize,
-                           /*baseIters=*/128, /*A=*/1.3, COMPUTE_FP_WORK_PER_WI,
-                           cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-
-  sycl::free(out, dev.stream);
-  return 0;
+  return runFpSweep<SpTag, float, 8>(*this, dev, cfg, test, nullptr,
+                                     /*baseIters=*/128, COMPUTE_FP_WORK_PER_WI);
 }
 
-// --------------------------------------------------------------------------
-// Half precision — vector widths x1 / x2 / x4 / x8 / x16
-// --------------------------------------------------------------------------
 int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
   logger::TestSpec spec{"flops",
@@ -419,36 +378,12 @@ int OneapiPeak::runComputeHP(OneapiDevice &dev, benchmark_config_t &cfg)
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp16}};
   auto test = currentDeviceScope->beginTest(spec);
-
-  if (!dev.info.fp16Supported)
-  {
-    skipSweep(test, ResultStatus::Unsupported, "fp16 not supported by this oneAPI device");
-    return 0;
-  }
-
-  const uint32_t blockSize = 256;
-  uint32_t numBlocks = xpupeak_oneapi::pickComputeBlocks(dev.info, blockSize, blockSize, sizeof(sycl::half));
-  uint64_t totalThreads = (uint64_t)numBlocks * blockSize;
-
-  sycl::half *out = sycl::malloc_device<sycl::half>(totalThreads, dev.stream);
-  if (!out)
-  {
-    skipSweep(test, ResultStatus::Error, "Failed to allocate output buffer");
-    return -1;
-  }
-
-  runFpSweep<HpTag, sycl::half, 8>(*this, dev, test, out, totalThreads, blockSize,
-                                /*baseIters=*/128, /*A=*/1.3, COMPUTE_FP_WORK_PER_WI,
-                                cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-
-  sycl::free(out, dev.stream);
-  return 0;
+  return runFpSweep<HpTag, sycl::half, 8>(
+      *this, dev, cfg, test,
+      dev.info.fp16Supported ? nullptr : "fp16 not supported by this oneAPI device",
+      /*baseIters=*/128, COMPUTE_FP_WORK_PER_WI);
 }
 
-// --------------------------------------------------------------------------
-// Double precision — vector widths x1 / x2 / x4 / x8 / x16
-// workPerWI = 512 (COMPUTE_DP_WORK_PER_WI), baseIters = 16.
-// --------------------------------------------------------------------------
 int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
   logger::TestSpec spec{"flops",
@@ -456,74 +391,129 @@ int OneapiPeak::runComputeDP(OneapiDevice &dev, benchmark_config_t &cfg)
                         TestShape::Homogeneous, "vector width"};
   spec.dims = {{Dim::Dtype, DType::Fp64}};
   auto test = currentDeviceScope->beginTest(spec);
+  return runFpSweep<DpTag, double, 1>(
+      *this, dev, cfg, test,
+      dev.info.fp64Supported ? nullptr : "fp64 not supported by this oneAPI device",
+      /*baseIters=*/16, COMPUTE_DP_WORK_PER_WI);
+}
 
-  if (!dev.info.fp64Supported)
+// --------------------------------------------------------------------------
+// The scalar families, whose fp32 accumulator round-trips through a Narrow type
+// once per outer iteration: mp (sycl::half) and bf16.  16 trips of 128 fused
+// mul-adds, 4096 ops/WI.
+// --------------------------------------------------------------------------
+template <typename Narrow> class compute_narrow_kernel;
+template <typename Narrow> class compute_narrow_alt_kernel;
+template <typename Narrow> class compute_narrow_altu_kernel;
+template <typename Narrow> class compute_narrow_alt16_kernel;
+
+// A work-item of the affine shapes, with b per work-item or uniform.  Stores the
+// sum of its chains.
+template <typename Narrow, bool UNIFORM_B>
+[[gnu::always_inline]] static inline void narrowAffineChains(sycl::nd_item<1> it, float A, float *out)
+{
+  float a = (float)(Narrow)(float)it.get_local_id(0);
+  float b = a + 2.0f;
+  float x0 = (float)(Narrow)A;
+  if constexpr (UNIFORM_B) b = x0 + 2.0f;
+  float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
+  #pragma unroll 1
+  for (int i = 0; i < 16; i++) {
+    // MAD_128 = 8 * MAD_16_AFF4 = 256 ops
+    MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
+    MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
+    x0 = (float)(Narrow)x0; x1 = (float)(Narrow)x1;
+    x2 = (float)(Narrow)x2; x3 = (float)(Narrow)x3;
+  }
+  out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
+}
+
+// The one row of such a family.  `unsupported` is why the device has none of
+// it, or null.
+template <typename Narrow>
+static int runNarrow(OneapiPeak &peak, OneapiDevice &dev, const benchmark_config_t &cfg,
+                     logger::TestScope &test, const char *unsupported)
+{
+  // Its one reading is the scalar width: `x1`.
+  const Dims dims = {{Dim::Width, 1}};
+  const std::string id = xpupeak::readingId(dims, {Dim::Width});
+  if (unsupported)
   {
-    skipSweep(test, ResultStatus::Unsupported, "fp64 not supported by this oneAPI device");
+    test.skip(id, ResultStatus::Unsupported, unsupported, "", dims);
     return 0;
   }
 
-  const uint32_t blockSize = 256;
-  uint32_t numBlocks = xpupeak_oneapi::pickComputeBlocks(dev.info, blockSize, blockSize, sizeof(double));
-  uint64_t totalThreads = (uint64_t)numBlocks * blockSize;
+  const bool ran = withComputeRun<float>(peak, dev, cfg, test, COMPUTE_FP_WORK_PER_WI,
+                                         [&](const ComputeRun &run, float *out) {
+    float A = 1.3f;   // not const: the seed has to reach the kernels as an argument
+    const sycl::nd_range<1> range(run.totalThreads, run.blockSize);
 
-  double *out = sycl::malloc_device<double>(totalThreads, dev.stream);
-  if (!out)
+    auto submit = [=](sycl::queue &q) -> sycl::event {
+      return q.submit([&](sycl::handler &h) {
+        h.parallel_for<compute_narrow_kernel<Narrow>>(range,
+          [=](sycl::nd_item<1> it) {
+            float x = (float)(Narrow)A;
+            float c = (float)(Narrow)(float)it.get_local_id(0);
+            #pragma unroll 1
+            for (int i = 0; i < 16; i++) {
+              // MAD_128 = 8 * MAD_16 = 256 ops
+              MAD_16(x, c) MAD_16(x, c) MAD_16(x, c) MAD_16(x, c)
+              MAD_16(x, c) MAD_16(x, c) MAD_16(x, c) MAD_16(x, c)
+              x = (float)(Narrow)x;
+            }
+            out[it.get_global_id(0)] = x;
+          });
+      });
+    };
+    auto submitAlt = [=](sycl::queue &q) -> sycl::event {
+      return q.submit([&](sycl::handler &h) {
+        h.parallel_for<compute_narrow_alt_kernel<Narrow>>(range,
+          [=](sycl::nd_item<1> it) {
+            narrowAffineChains<Narrow, false>(it, A, out);
+          });
+      });
+    };
+    auto submitAltU = [=](sycl::queue &q) -> sycl::event {
+      return q.submit([&](sycl::handler &h) {
+        h.parallel_for<compute_narrow_altu_kernel<Narrow>>(range,
+          [=](sycl::nd_item<1> it) {
+            narrowAffineChains<Narrow, true>(it, A, out);
+          });
+      });
+    };
+    auto submitAlt16 = [=](sycl::queue &q) -> sycl::event {
+      return q.submit([&](sycl::handler &h) {
+        h.parallel_for<compute_narrow_alt16_kernel<Narrow>>(range,
+          [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] {
+            narrowAffineChains<Narrow, false>(it, A, out);
+          });
+      });
+    };
+
+    const float squaring = run.rateOf(submit);
+    if (squaring <= 0.0f)
+    {
+      test.skip(id, ResultStatus::Error, "kernel launch failed", "", dims);
+      return;
+    }
+    // Every shape races, and the fastest reading the fold guard accepts wins.
+    const char *label = id.c_str();
+    XPUPEAK_VLOG("%s: squaring chain %.1f flops\n", label, squaring);
+    float value = squaring;
+    value = std::max(value, raceShape(run, label, squaring, submitAlt, "alt chain"));
+    value = std::max(value, raceShape(run, label, squaring, submitAltU, "uniform-b alt chain"));
+    if (offersSubGroup16(dev.info))
+      value = std::max(value, raceShape(run, label, squaring, submitAlt16,
+                                        "alt chain at sub-group 16"));
+    test.emit(id, value, nullptr, dims);
+  });
+  if (!ran)
   {
-    skipSweep(test, ResultStatus::Error, "Failed to allocate output buffer");
+    test.skip(id, ResultStatus::Error, "Failed to allocate output buffer", "", dims);
     return -1;
   }
-
-  runFpSweep<DpTag, double, 1>(*this, dev, test, out, totalThreads, blockSize,
-                            /*baseIters=*/16, /*A=*/1.3, COMPUTE_DP_WORK_PER_WI,
-                            cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-
-  sycl::free(out, dev.stream);
   return 0;
 }
-
-// The scalar families' race (mp, bf16), from the squaring chain's time: the
-// affine chain, its uniform-b twin and, where the device offers a sub-group
-// of 16, the affine chain pinned to it.  The fastest reading the fold guard
-// accepts wins.
-static float raceScalarShapes(OneapiPeak &peak, OneapiDevice &dev, const char *label,
-                              uint64_t totalThreads, float squaringUs,
-                              const OneapiPeak::KernelSubmitter &alt,
-                              const OneapiPeak::KernelSubmitter &altU,
-                              const OneapiPeak::KernelSubmitter &alt16,
-                              unsigned int targetTimeUs, unsigned int forced)
-{
-  const float squaring = xpupeak_oneapi::computeFlops(totalThreads, COMPUTE_FP_WORK_PER_WI, squaringUs);
-  XPUPEAK_VLOG("%s: squaring chain %.1f flops\n", label, squaring);
-  float value = squaring;
-  auto race = [&](const OneapiPeak::KernelSubmitter &shape, const char *what) {
-    float shapeUs = peak.runKernel(dev, shape, targetTimeUs, forced);
-    if (shapeUs <= 0.0f)
-      return;
-    float rate = xpupeak_oneapi::computeFlops(totalThreads, COMPUTE_FP_WORK_PER_WI, shapeUs);
-    XPUPEAK_VLOG("%s: %s %.1f flops\n", label, what, rate);
-    if (rate > squaring * MAX_ALT_CHAIN_RATIO)
-      XPUPEAK_VLOG("%s: %s %.1fx faster -- rejecting it as a compiler fold\n",
-                   label, what, rate / squaring);
-    else if (rate > value)
-      value = rate;
-  };
-  race(alt, "alt chain");
-  race(altU, "uniform-b alt chain");
-  if (offersSubGroup16(dev.info))
-    race(alt16, "alt chain at sub-group 16");
-  return value;
-}
-
-// --------------------------------------------------------------------------
-// Mixed precision (fp16 multiply -> fp32 accumulate).  Mirrors compute_mp.hip:
-// round-trip through half to force the lower-precision multiply, accumulate
-// in float.  Scalar only (the round-trip is inherently per-element).  4096 ops/WI.
-// --------------------------------------------------------------------------
-class compute_mp_kernel;
-class compute_mp_alt_kernel;
-class compute_mp_altu_kernel;
-class compute_mp_alt16_kernel;
 
 int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
 {
@@ -534,134 +524,15 @@ int OneapiPeak::runComputeMP(OneapiDevice &dev, benchmark_config_t &cfg)
   // The family's own accumulator is fp32, so the data type says it all.
   spec.dims = {{Dim::Dtype, DType::Fp16}};
   auto test = currentDeviceScope->beginTest(spec);
-  // Its one reading is the scalar width: `x1`.
-  const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
-
-  if (!dev.info.fp16Supported)
-  {
-    test.skip(rowId, ResultStatus::Unsupported, "fp16 not supported by this oneAPI device", "",
-              {{Dim::Width, 1}});
-    return 0;
-  }
-
-  const uint32_t blockSize = 256;
-  uint32_t numBlocks = xpupeak_oneapi::pickComputeBlocks(dev.info, blockSize, blockSize, sizeof(float));
-  uint64_t totalThreads = (uint64_t)numBlocks * blockSize;
-
-  float *out = sycl::malloc_device<float>(totalThreads, dev.stream);
-  if (!out)
-  {
-    test.skip(rowId, ResultStatus::Error, "Failed to allocate output buffer", "",
-              {{Dim::Width, 1}});
-    return -1;
-  }
-  const float A = 1.3f;
-
-  auto submit = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_mp_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize),
-        [=](sycl::nd_item<1> it) {
-          float x = (float)(sycl::half)A;
-          float c = (float)(sycl::half)(float)it.get_local_id(0);
-          #pragma unroll 1
-          for (int i = 0; i < 16; i++) {
-            // MAD_128 = 8 * MAD_16 = 256 ops
-            MAD_16(x, c) MAD_16(x, c) MAD_16(x, c) MAD_16(x, c)
-            MAD_16(x, c) MAD_16(x, c) MAD_16(x, c) MAD_16(x, c)
-            x = (float)(sycl::half)x;
-          }
-          out[it.get_global_id(0)] = x;
-        });
-    });
-  };
-
-  // The affine chain, built twice: at the compiler's sub-group size and
-  // pinned to 16.
-  auto altChain = [=](sycl::nd_item<1> it) {
-    float a = (float)(sycl::half)(float)it.get_local_id(0);
-    float b = a + 2.0f;
-    float x0 = (float)(sycl::half)A;
-    float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
-    #pragma unroll 1
-    for (int i = 0; i < 16; i++) {
-      // MAD_128 = 8 * MAD_16_AFF4 = 256 ops
-      MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-      MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-      x0 = (float)(sycl::half)x0; x1 = (float)(sycl::half)x1;
-      x2 = (float)(sycl::half)x2; x3 = (float)(sycl::half)x3;
-    }
-    out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
-  };
-  auto submitAlt = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_mp_alt_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize), altChain);
-    });
-  };
-  auto submitAlt16 = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_mp_alt16_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize),
-        [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] { altChain(it); });
-    });
-  };
-
-  // The same chains with b uniform, raced beside them.
-  auto submitAltU = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_mp_altu_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize),
-        [=](sycl::nd_item<1> it) {
-          float a = (float)(sycl::half)(float)it.get_local_id(0);
-          float x0 = (float)(sycl::half)A;
-          float b = x0 + 2.0f;   // uniform: see the third shape above
-          float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
-          #pragma unroll 1
-          for (int i = 0; i < 16; i++) {
-            // MAD_128 = 8 * MAD_16_AFF4 = 256 ops
-            MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-            MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-            x0 = (float)(sycl::half)x0; x1 = (float)(sycl::half)x1;
-            x2 = (float)(sycl::half)x2; x3 = (float)(sycl::half)x3;
-          }
-          out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
-        });
-    });
-  };
-
-  float us = runKernel(dev, submit, cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-  if (us <= 0.0f)
-  {
-    test.skip(rowId, ResultStatus::Error, "kernel launch failed", "",
-              {{Dim::Width, 1}});
-    sycl::free(out, dev.stream);
-    return 0;
-  }
-  const float mp = raceScalarShapes(*this, dev, rowId.c_str(), totalThreads, us, submitAlt, submitAltU,
-                                    submitAlt16, cfg.targetTimeUs,
-                                    forceIters ? specifiedIters : 0);
-  test.emit(rowId, mp, nullptr, {{Dim::Width, 1}});
-
-  sycl::free(out, dev.stream);
-  return 0;
+  return runNarrow<sycl::half>(
+      *this, dev, cfg, test,
+      dev.info.fp16Supported ? nullptr : "fp16 not supported by this oneAPI device");
 }
 
-// --------------------------------------------------------------------------
-// BF16 compute (bf16xbf16 -> fp32 accumulate).  Gated by aspect probe;
-// emulated on iGPUs without native bf16, hardware on Arc/PVC/Battlemage.
-// Scalar only.  16 outer iters * MAD_128 (256 ops) = 4096 ops/WI.
-// --------------------------------------------------------------------------
-#if __has_include(<sycl/ext/oneapi/bfloat16.hpp>)
-class compute_bf16_kernel;
-class compute_bf16_alt_kernel;
-class compute_bf16_altu_kernel;
-class compute_bf16_alt16_kernel;
-
+// Gated by aspect probe; emulated on iGPUs without native bf16, hardware on
+// Arc/PVC/Battlemage.
 int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  using bfloat16 = sycl::ext::oneapi::bfloat16;
-
   logger::TestSpec spec =
     {"flops",
      "Peak rate of bf16 multiplies accumulated in fp32, without the matrix engine.  "
@@ -670,134 +541,14 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
   // bfloat16-compute's own accumulator is bf16: this one is fp32.
   spec.dims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}};
   auto test = currentDeviceScope->beginTest(spec);
-  // Its one reading is the scalar width: `x1`.
-  const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
-
-  if (!dev.info.bf16Supported)
-  {
-    test.skip(rowId, ResultStatus::Unsupported, "bf16 not supported by this oneAPI device", "",
-              {{Dim::Width, 1}});
-    return 0;
-  }
-
-  const uint32_t blockSize = 256;
-  uint32_t numBlocks = xpupeak_oneapi::pickComputeBlocks(dev.info, blockSize, blockSize, sizeof(float));
-  uint64_t totalThreads = (uint64_t)numBlocks * blockSize;
-
-  float *out = sycl::malloc_device<float>(totalThreads, dev.stream);
-  if (!out)
-  {
-    test.skip(rowId, ResultStatus::Error, "Failed to allocate output buffer", "",
-              {{Dim::Width, 1}});
-    return -1;
-  }
-  const float A = 1.3f;
-
-  auto submit = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_bf16_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize),
-        [=](sycl::nd_item<1> it) {
-          float x = (float)bfloat16(A);
-          float c = (float)bfloat16((float)it.get_local_id(0));
-          #pragma unroll 1
-          for (int i = 0; i < 16; i++) {
-            // MAD_128 = 8 * MAD_16 = 256 ops
-            MAD_16(x, c) MAD_16(x, c) MAD_16(x, c) MAD_16(x, c)
-            MAD_16(x, c) MAD_16(x, c) MAD_16(x, c) MAD_16(x, c)
-            x = (float)bfloat16(x);
-          }
-          out[it.get_global_id(0)] = x;
-        });
-    });
-  };
-
-  // The affine chain, built twice: at the compiler's sub-group size and
-  // pinned to 16.
-  auto altChain = [=](sycl::nd_item<1> it) {
-    float a = (float)bfloat16((float)it.get_local_id(0));
-    float b = a + 2.0f;
-    float x0 = (float)bfloat16(A);
-    float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
-    #pragma unroll 1
-    for (int i = 0; i < 16; i++) {
-      MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-      MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-      x0 = (float)bfloat16(x0); x1 = (float)bfloat16(x1);
-      x2 = (float)bfloat16(x2); x3 = (float)bfloat16(x3);
-    }
-    out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
-  };
-  auto submitAlt = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_bf16_alt_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize), altChain);
-    });
-  };
-  auto submitAlt16 = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_bf16_alt16_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize),
-        [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] { altChain(it); });
-    });
-  };
-
-  // The same chains with b uniform, raced beside them.
-  auto submitAltU = [&](sycl::queue &q) -> sycl::event {
-    return q.submit([&](sycl::handler &h) {
-      h.parallel_for<compute_bf16_altu_kernel>(
-        sycl::nd_range<1>(totalThreads, blockSize),
-        [=](sycl::nd_item<1> it) {
-          float a = (float)bfloat16((float)it.get_local_id(0));
-          float x0 = (float)bfloat16(A);
-          float b = x0 + 2.0f;   // uniform: see the third shape at the top
-          float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
-          #pragma unroll 1
-          for (int i = 0; i < 16; i++) {
-            MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-            MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-            x0 = (float)bfloat16(x0); x1 = (float)bfloat16(x1);
-            x2 = (float)bfloat16(x2); x3 = (float)bfloat16(x3);
-          }
-          out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
-        });
-    });
-  };
-
-  float us = runKernel(dev, submit, cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-  if (us <= 0.0f)
-  {
-    test.skip(rowId, ResultStatus::Error, "kernel launch failed", "",
-              {{Dim::Width, 1}});
-    sycl::free(out, dev.stream);
-    return 0;
-  }
-  const float bf16 = raceScalarShapes(*this, dev, rowId.c_str(), totalThreads, us, submitAlt,
-                                      submitAltU, submitAlt16, cfg.targetTimeUs,
-                                      forceIters ? specifiedIters : 0);
-  test.emit(rowId, bf16, nullptr, {{Dim::Width, 1}});
-
-  sycl::free(out, dev.stream);
-  return 0;
-}
+#if __has_include(<sycl/ext/oneapi/bfloat16.hpp>)
+  return runNarrow<sycl::ext::oneapi::bfloat16>(
+      *this, dev, cfg, test,
+      dev.info.bf16Supported ? nullptr : "bf16 not supported by this oneAPI device");
 #else
-int OneapiPeak::runComputeBF16(OneapiDevice &, benchmark_config_t &)
-{
-  logger::TestSpec spec =
-    {"flops",
-     "Peak rate of bf16 multiplies accumulated in fp32, without the matrix engine.  "
-     "Devices without bf16 hardware emulate it, at a lower rate.",
-     TestShape::Homogeneous, "vector width"};
-  // bfloat16-compute's own accumulator is bf16: this one is fp32.
-  spec.dims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Fp32}};
-  auto test = currentDeviceScope->beginTest(spec);
-  // Its one reading is the scalar width: `x1`.
-  const std::string rowId = xpupeak::readingId({{Dim::Width, 1}}, {Dim::Width});
-  test.skip(rowId, ResultStatus::Unsupported,
-            "SYCL bfloat16 header not available in this oneAPI toolchain", "",
-            {{Dim::Width, 1}});
-  return 0;
-}
+  return runNarrow<sycl::half>(
+      *this, dev, cfg, test, "SYCL bfloat16 header not available in this oneAPI toolchain");
 #endif
+}
 
 #endif // ENABLE_ONEAPI
