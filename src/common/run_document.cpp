@@ -4,6 +4,8 @@
 #include <common/json_writer.h>
 #include <common/options.h>
 #include <common/path_scrub.h>
+#include <common/system_read.h>
+#include <common/text.h>
 #include <version.h>
 
 #include <algorithm>
@@ -132,13 +134,6 @@ std::string numberText(double n)
     ss.precision(17);
     ss << n;
     return ss.str();
-}
-
-// A quantity as a file spells it: the word this build knows, else the one
-// a read file had (TestResult::quantityWord), else "unknown".
-std::string quantityText(Quantity q, const std::string &word)
-{
-    return q == Quantity::Unknown && !word.empty() ? word : std::string(quantityString(q));
 }
 
 // What a reader keeps of a quantity word it did not resolve: the word, when
@@ -435,33 +430,27 @@ std::vector<unsigned char> randomBytes(size_t n)
     return out;
 }
 
-std::string hexOf(const std::vector<unsigned char> &bytes, size_t from, size_t count)
-{
-    static const char digits[] = "0123456789abcdef";
-    std::string out;
-    for (size_t i = from; i < from + count && i < bytes.size(); i++)
-    {
-        out += digits[bytes[i] >> 4];
-        out += digits[bytes[i] & 0xf];
-    }
-    return out;
-}
-
 } // namespace
+
+std::string quantityText(Quantity q, const std::string &word)
+{
+    return q == Quantity::Unknown && !word.empty() ? word : std::string(quantityString(q));
+}
 
 std::string newRunId()
 {
     std::vector<unsigned char> b = randomBytes(16);
     b[6] = static_cast<unsigned char>((b[6] & 0x0f) | 0x40);   // version 4
     b[8] = static_cast<unsigned char>((b[8] & 0x3f) | 0x80);   // RFC 4122 variant
-    return hexOf(b, 0, 4) + "-" + hexOf(b, 4, 2) + "-" + hexOf(b, 6, 2) + "-" +
-           hexOf(b, 8, 2) + "-" + hexOf(b, 10, 6);
+    const std::string h = xpupeak::hexOf(b.data(), b.size());
+    return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) +
+           "-" + h.substr(20);
 }
 
 std::string newEvidenceKey()
 {
     const std::vector<unsigned char> b = randomBytes(32);
-    return hexOf(b, 0, b.size());
+    return xpupeak::hexOf(b.data(), b.size());
 }
 
 bool parseIsoTimestampUtc(const std::string &iso, long long &secondsSinceEpoch)
@@ -1243,38 +1232,23 @@ void writeDeviceJson(JsonWriter &w, const DeviceResult &d, DeviceJson how)
     writeDevice(w, d, how);
 }
 
-namespace {
-
-// Driver-reported names come as the driver spells them, padding included:
-// Intel's OpenCL runtime returns "AMD Ryzen Threadripper PRO 3955WX 16-Cores"
-// with five trailing spaces.  That padding reached the document, the device's
-// identity key and the GUI, where it is at best untidy and at worst two names
-// for one device if a driver ever changes how much of it there is.  Trimmed
-// once here rather than in every backend.
-std::string trimmed(const std::string &s)
-{
-    const char *ws = " \t\n\r";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    return s.substr(b, s.find_last_not_of(ws) - b + 1);
-}
-
-} // namespace
-
 DeviceResult deviceFromDescription(const std::string &backend, const DeviceDescription &desc)
 {
     DeviceResult d;
     d.backend         = backend;
-    d.platform        = trimmed(desc.platform);
+    // Trimmed here, once, rather than in every backend: a driver may pad a
+    // name (Intel's OpenCL runtime ends the CPU's with five spaces), and two
+    // paddings would be two names of one device.
+    d.platform        = xpupeak::trimmed(desc.platform);
     if (d.platform.empty()) d.platform = backend;
-    d.name            = trimmed(desc.name);
+    d.name            = xpupeak::trimmed(desc.name);
     d.type            = desc.type;
     d.platformIndex   = desc.platformIndex;
     d.deviceIndex     = desc.index;
     d.properties      = desc.properties;
     d.facts           = desc.facts;
     d.software        = desc.software;
-    d.software.driver = trimmed(desc.software.driver);
+    d.software.driver = xpupeak::trimmed(desc.software.driver);
     d.ext             = extFromJson(desc.ext);
     return d;
 }
@@ -1812,22 +1786,12 @@ void readDocument(const JsonValue &root, RunDocument &out)
 // rather than only that its version is not this one's.
 bool writtenBy3x(const JsonValue &root)
 {
-    return root.str("schema").rfind("clpeak/run", 0) == 0;
+    return xpupeak::startsWith(root.str("schema"), "clpeak/run");
 }
 
 std::string refusal3x(const std::string &filename)
 {
     return filename + " was written by clpeak 3.x, which this version does not read";
-}
-
-bool readFile(const std::string &filename, std::string &text)
-{
-    std::ifstream f(filename, std::ios::binary);
-    if (!f.is_open()) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    text = ss.str();
-    return true;
 }
 
 } // namespace
@@ -1886,7 +1850,7 @@ void silenceNewerFormatNotes()
 bool loadRunJson(const std::string &filename, RunDocument &out)
 {
     std::string text;
-    if (!readFile(filename, text))
+    if (!xpupeak::readFile(filename, text))
     {
         std::cerr << programName() << ": cannot open result file: " << filename << "\n";
         return false;
@@ -1932,7 +1896,7 @@ bool loadPartialJson(const std::string &filename, RunDocument &out,
                      RunProgress &progress, std::string &error)
 {
     std::string text;
-    if (!readFile(filename, text))
+    if (!xpupeak::readFile(filename, text))
     {
         error = "cannot open " + filename;
         return false;

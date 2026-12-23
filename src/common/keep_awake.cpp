@@ -20,6 +20,7 @@
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #elif defined(XPUPEAK_KEEP_AWAKE_LINUX)
 #include <common/dynlib.h>
+#include <common/text.h>
 
 #include <cerrno>
 #include <cstdint>
@@ -271,14 +272,6 @@ int takeLogindInhibitor(const SdBus &sd, std::string &mode, std::string &why)
     }
     sd.closeBus(bus);
     return fd;
-}
-
-std::string joined(const std::vector<std::string> &items)
-{
-    std::string s;
-    for (const auto &i : items)
-        s += (s.empty() ? "" : ", ") + i;
-    return s;
 }
 
 } // namespace

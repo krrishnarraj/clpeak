@@ -1,6 +1,7 @@
 #include <common/run_checkpoint.h>
 #include <common/diagnostics.h>
 #include <common/benchmark_enums.h>   // benchmarkFlag
+#include <common/text.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -35,11 +36,7 @@ RunCheckpoint *RunCheckpoint::current()
 
 std::string RunCheckpoint::pathFor(const std::string &outputFile)
 {
-    const std::string ext = ".json";
-    if (outputFile.size() > ext.size() &&
-        outputFile.compare(outputFile.size() - ext.size(), ext.size(), ext) == 0)
-        return outputFile.substr(0, outputFile.size() - ext.size()) + ".partial.json";
-    return outputFile + ".partial.json";
+    return xpupeak::withoutEnd(outputFile, ".json") + ".partial.json";
 }
 
 void RunCheckpoint::open(const std::string &outputFile)

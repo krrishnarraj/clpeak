@@ -2,6 +2,8 @@
 #include <common/host_cpu.h>
 #include <common/host_resources.h>
 #include <common/json.h>
+#include <common/system_read.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <algorithm>
@@ -9,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -22,7 +23,6 @@
 #include <powrprof.h>
 #elif defined(__APPLE__)
 #include <TargetConditionals.h>
-#include <sys/sysctl.h>
 #include <sys/utsname.h>
 #else
 #include <dirent.h>
@@ -81,30 +81,15 @@ using xpupeak::FormFactorDetail;
 using xpupeak::FormFactorEvidence;
 using xpupeak::toString;
 
+using xpupeak::endsWith;
+using xpupeak::lower;
+using xpupeak::startsWith;
+using xpupeak::trimmed;
+
 [[maybe_unused]] bool binaryIsX86()
 {
     const std::string a = hostArch();
     return a == "x86_64" || a == "x86";
-}
-
-[[maybe_unused]] std::string trim(const std::string &s)
-{
-    const char *ws = " \t\r\n";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    const size_t e = s.find_last_not_of(ws);
-    return s.substr(b, e - b + 1);
-}
-
-[[maybe_unused]] std::string lower(std::string s)
-{
-    for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-[[maybe_unused]] bool startsWith(const std::string &s, const char *prefix)
-{
-    return s.compare(0, std::strlen(prefix), prefix) == 0;
 }
 
 [[maybe_unused]] bool contains(const std::string &s, const char *needle)
@@ -135,7 +120,7 @@ void setForm(SystemInfo &s, FormFactor f, FormFactorEvidence from)
 // digit in it at all is one too.
 bool isPlaceholder(const std::string &raw)
 {
-    const std::string s = lower(trim(raw));
+    const std::string s = lower(trimmed(raw));
     if (std::none_of(s.begin(), s.end(),
                      [](unsigned char c) { return std::isalnum(c) != 0; }))
         return true;
@@ -160,7 +145,7 @@ bool isPlaceholder(const std::string &raw)
 // sets it on bare metal there.
 bool namesVirtualMachine(const std::string &vendorRaw, const std::string &productRaw)
 {
-    const std::string vendor = lower(trim(vendorRaw)), product = lower(trim(productRaw));
+    const std::string vendor = lower(trimmed(vendorRaw)), product = lower(trimmed(productRaw));
     static const char *const kVendors[] = {
         "qemu", "vmware", "innotek", "xen", "parallels", "bochs", "bhyve",
         "openstack", "digitalocean", "ovirt", "nutanix", "red hat",
@@ -169,8 +154,7 @@ bool namesVirtualMachine(const std::string &vendorRaw, const std::string &produc
     for (const char *v : kVendors)
         if (startsWith(vendor, v)) return true;
     // EC2's bare-metal instances report the same maker as its VMs.
-    if (startsWith(vendor, "amazon ec2") &&
-        !(product.size() > 6 && product.compare(product.size() - 6, 6, ".metal") == 0))
+    if (startsWith(vendor, "amazon ec2") && !endsWith(product, ".metal"))
         return true;
     // "Virtual Machine" (Hyper-V), "VMware Virtual Platform", "VirtualBox",
     // "Parallels ARM Virtual Machine", "Apple Virtualization …".
@@ -189,10 +173,10 @@ bool namesVirtualMachine(const std::string &vendorRaw, const std::string &produc
 // version is a version ("1.0", "A01"), never a name.
 std::string lenovoName(const std::string &vendor, const std::string &version)
 {
-    if (lower(trim(vendor)) != "lenovo" || isPlaceholder(version)) return "";
+    if (lower(trimmed(vendor)) != "lenovo" || isPlaceholder(version)) return "";
     const auto letters = std::count_if(version.begin(), version.end(),
                                        [](unsigned char c) { return std::isalpha(c) != 0; });
-    return letters >= 3 ? trim(version) : "";
+    return letters >= 3 ? trimmed(version) : "";
 }
 
 // The system's identity from the SMBIOS strings.  A custom build's product
@@ -204,11 +188,11 @@ void fromSmbios(SystemInfo &s, const std::string &vendor, const std::string &pro
                 const std::string &family, const std::string &version,
                 const std::string &boardVendor, const std::string &boardName)
 {
-    if (!isPlaceholder(vendor)) s.manufacturer = trim(vendor);
-    else if (!isPlaceholder(boardVendor)) s.manufacturer = trim(boardVendor);
-    if (!isPlaceholder(product)) s.model = trim(product);
-    if (!isPlaceholder(boardName)) s.board = trim(boardName);
-    if (!isPlaceholder(family)) s.family = trim(family);
+    if (!isPlaceholder(vendor)) s.manufacturer = trimmed(vendor);
+    else if (!isPlaceholder(boardVendor)) s.manufacturer = trimmed(boardVendor);
+    if (!isPlaceholder(product)) s.model = trimmed(product);
+    if (!isPlaceholder(boardName)) s.board = trimmed(boardName);
+    if (!isPlaceholder(family)) s.family = trimmed(family);
     // A Mac under another OS than its own: its firmware's word, and under Linux
     // on Apple silicon its boot loader's.  One maker, as macOS has it.
     if (s.manufacturer == "Apple Inc.") s.manufacturer = "Apple";
@@ -258,45 +242,18 @@ bool formFromPlatformRole(int role, SystemInfo &s)
 
 #if defined(__APPLE__)
 
-std::string sysctlStr(const char *name)
-{
-    size_t len = 0;
-    if (sysctlbyname(name, nullptr, &len, nullptr, 0) != 0 || len == 0)
-        return "";
-    std::string out(len, '\0');
-    if (sysctlbyname(name, &out[0], &len, nullptr, 0) != 0)
-        return "";
-    // sysctl reports the length including the terminator.
-    while (!out.empty() && out.back() == '\0')
-        out.pop_back();
-    return out;
-}
-
-[[maybe_unused]] int sysctlInt(const char *name)
-{
-    int v = 0;
-    size_t len = sizeof(v);
-    if (sysctlbyname(name, &v, &len, nullptr, 0) != 0) return -1;
-    return v;
-}
+using xpupeak::sysctlStr;
+using xpupeak::sysctlU64;
 
 [[maybe_unused]] std::string envStr(const char *name)
 {
     const char *v = std::getenv(name);
-    return v ? trim(v) : "";
+    return v ? trimmed(v) : "";
 }
 
 #elif defined(_WIN32)
 
-std::string regString(const char *subkey, const char *value)
-{
-    char  buf[512];
-    DWORD size = sizeof(buf);
-    if (RegGetValueA(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_SZ,
-                     nullptr, buf, &size) != ERROR_SUCCESS)
-        return "";
-    return trim(std::string(buf));
-}
+using xpupeak::regString;
 
 bool regDword(const char *subkey, const char *value, DWORD &out)
 {
@@ -420,20 +377,8 @@ bool windowsTranslated()
 
 #else  // Linux, Android and the other POSIX systems
 
-std::string readFile(const std::string &path)
-{
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return "";
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
-
-// One sysfs value: a single line.
-std::string readLine(const std::string &path)
-{
-    return trim(readFile(path));
-}
+using xpupeak::readFile;
+using xpupeak::readLine;
 
 // A device-tree property: NUL-separated strings.
 [[maybe_unused]] std::vector<std::string> readDtStrings(const std::string &path)
@@ -445,7 +390,7 @@ std::string readLine(const std::string &path)
     {
         size_t e = text.find('\0', b);
         if (e == std::string::npos) e = text.size();
-        const std::string s = trim(text.substr(b, e - b));
+        const std::string s = trimmed(text.substr(b, e - b));
         if (!s.empty()) out.push_back(s);
         b = e + 1;
     }
@@ -462,7 +407,7 @@ std::string readLine(const std::string &path)
     while (at != std::string::npos && at + 1 < product.size())
     {
         const size_t end  = product.find_first_of("(,)", at + 1);
-        const std::string word = trim(product.substr(at + 1, end == std::string::npos ? end : end - at - 1));
+        const std::string word = trimmed(product.substr(at + 1, end == std::string::npos ? end : end - at - 1));
         const std::string first = word.substr(0, word.find(' '));
         if (first.size() > 1 && std::isupper(static_cast<unsigned char>(first[0])) &&
             first.find_first_not_of("0123456789", 1) == std::string::npos)
@@ -650,7 +595,7 @@ std::string prop(const char *name)
 {
     char buf[PROP_VALUE_MAX] = {0};
     if (__system_property_get(name, buf) <= 0) return "";
-    return trim(buf);
+    return trimmed(buf);
 }
 
 // The build a person sees in Settings: ro.build.display.id on a production
@@ -716,7 +661,7 @@ std::map<std::string, std::string> osRelease()
     std::string line;
     while (std::getline(in, line))
     {
-        line = trim(line);
+        line = trimmed(line);
         if (line.empty() || line[0] == '#') continue;
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -839,13 +784,13 @@ OsInfo probeOs()
     const auto rel = osRelease();
     auto field = [&](const char *k) {
         const auto it = rel.find(k);
-        return it == rel.end() ? std::string() : trim(it->second);
+        return it == rel.end() ? std::string() : trimmed(it->second);
     };
     os.version        = field("VERSION_ID");
     os.distributionId = field("ID");
     os.distribution   = field("PRETTY_NAME");
     if (os.distribution.empty())
-        os.distribution = trim(field("NAME") + " " + field("VERSION"));
+        os.distribution = trimmed(field("NAME") + " " + field("VERSION"));
     os.kernel = unameRelease();
 
 #else
@@ -898,8 +843,8 @@ SystemInfo probeSystem()
     const int battery = xpupeak::apple::internalBattery();
     if (battery >= 0)
         setForm(s, battery ? FormFactor::Laptop : FormFactor::Desktop, FormFactorEvidence::Battery);
-    s.isVirtual  = sysctlInt("kern.hv_vmm_present") == 1;
-    s.translated = sysctlInt("sysctl.proc_translated") == 1;
+    s.isVirtual  = sysctlU64("kern.hv_vmm_present") == 1;
+    s.translated = sysctlU64("sysctl.proc_translated") == 1;
 #else
     // The model id names the device; iOS gives no marketing name.  In the
     // simulator the hardware is the Mac's, which is what `virtual` says --
@@ -950,8 +895,8 @@ SystemInfo probeSystem()
         if (!s.name.empty()) break;
     }
     // Android 12 and later: "QTI" + "SM8650", "Google" + "GS201".
-    s.soc      = trim(prop("ro.soc.manufacturer") + " " + prop("ro.soc.model"));
-    s.socModel = trim(prop("ro.soc.model"));
+    s.soc      = trimmed(prop("ro.soc.manufacturer") + " " + prop("ro.soc.model"));
+    s.socModel = trimmed(prop("ro.soc.model"));
     if (lower(s.socModel) == "unknown") s.socModel.clear();
     const std::string characteristics = lower(prop("ro.build.characteristics"));
     setForm(s, FormFactor::Mobile, characteristics.empty() ? FormFactorEvidence::Os

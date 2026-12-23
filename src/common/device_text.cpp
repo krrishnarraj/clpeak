@@ -1,6 +1,7 @@
 // The presenter of processors and devices: docs/format-v4.md § Showing a
 // device.  Its twin is app/lib/src/model/device_text.dart, step for step.
 #include <common/device_text.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <map>
@@ -9,42 +10,7 @@ namespace xpupeak {
 
 namespace {
 
-std::string joined(const std::vector<std::string> &parts, const char *sep = " · ")
-{
-    std::string out;
-    for (const std::string &p : parts)
-    {
-        if (p.empty()) continue;
-        if (!out.empty()) out += sep;
-        out += p;
-    }
-    return out;
-}
-
-// GHz to one decimal, rounded half up in whole tenths, so both presenters
-// round alike: 2450 MHz is "2.5 GHz".
-std::string clockText(unsigned mhz)
-{
-    const unsigned tenths = (mhz + 50) / 100;
-    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GHz";
-}
-
-// GB (of 2^30 bytes) to one decimal, MB below one GB, rounded as clockText.
-std::string memoryText(std::uint64_t bytes)
-{
-    const std::uint64_t gb = 1ull << 30, mb = 1ull << 20;
-    if (bytes >= gb)
-    {
-        const std::uint64_t tenths = (bytes * 10 + gb / 2) / gb;
-        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
-    }
-    return std::to_string((bytes + mb / 2) / mb) + " MB";
-}
-
-std::string counted(unsigned n, const std::string &unit)
-{
-    return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
-}
+const char kDot[] = " · ";
 
 std::string kindWord(const std::string &kind)
 {
@@ -172,11 +138,7 @@ SoftwareParts softwareParts(const DeviceResult &d)
 
     if (!s.provider.empty())
     {
-        std::string p = s.provider;
-        const std::string suffix = "ExecutionProvider";
-        if (p.size() > suffix.size() && p.compare(p.size() - suffix.size(), suffix.size(), suffix) == 0)
-            p.erase(p.size() - suffix.size());
-        out.provider = p + " provider";
+        out.provider = withoutEnd(s.provider, "ExecutionProvider") + " provider";
         // A plugin provider's own version goes with its name: ONNX Runtime
         // keeps it in `driver`, and a built-in provider has none.
         if (d.backend == "ONNX" && !s.driver.empty()) out.provider += " " + s.driver;
@@ -202,6 +164,23 @@ SoftwareParts softwareParts(const DeviceResult &d)
 
 } // namespace
 
+std::string clockText(unsigned mhz)
+{
+    const unsigned tenths = (mhz + 50) / 100;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GHz";
+}
+
+std::string memoryText(std::uint64_t bytes)
+{
+    const std::uint64_t gb = 1ull << 30, mb = 1ull << 20;
+    if (bytes >= gb)
+    {
+        const std::uint64_t tenths = (bytes * 10 + gb / 2) / gb;
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
+    }
+    return std::to_string((bytes + mb / 2) / mb) + " MB";
+}
+
 std::string backendTitle(const std::string &backend)
 {
     if (backend == "CoreML") return "Core ML";
@@ -216,7 +195,7 @@ std::string deviceExtrasTitle(const std::string &backend)
 
 std::string processorLabel(const ProcessorInfo &p)
 {
-    return joined({kindWord(p.kind), unitsCount(p.kind, p.facts)});
+    return joined({kindWord(p.kind), unitsCount(p.kind, p.facts)}, kDot);
 }
 
 std::string processorLine(const ProcessorInfo &p, const PackageInfo *package,
@@ -225,7 +204,7 @@ std::string processorLine(const ProcessorInfo &p, const PackageInfo *package,
     std::vector<std::string> parts = factParts(p.kind, p.facts, systemMemoryBytes);
     if (package && !package->name.empty() && package->name != p.name)
         parts.push_back("in " + package->name);
-    return joined(parts);
+    return joined(parts, kDot);
 }
 
 bool driverInLine(const DeviceResult &d)
@@ -239,7 +218,7 @@ std::string deviceLine(const DeviceResult &d, bool withIndex)
     std::vector<std::string> parts = {s.api, s.platform, s.implementation, s.provider,
                                       s.accelerator};
     if (withIndex) parts.push_back("#" + std::to_string(d.deviceIndex));
-    return joined(parts);
+    return joined(parts, kDot);
 }
 
 std::vector<std::string> deviceLines(const std::vector<const DeviceResult *> &devices)
@@ -269,7 +248,7 @@ std::vector<std::string> deviceTitles(const std::vector<const DeviceResult *> &d
         for (const std::string &t : out) seen[t]++;
         for (size_t i = 0; i < devices.size(); i++)
             if (seen[out[i]] > 1)
-                out[i] = joined({devices[i]->name, deviceLine(*devices[i], withIndex)});
+                out[i] = joined({devices[i]->name, deviceLine(*devices[i], withIndex)}, kDot);
     }
     return out;
 }
@@ -285,12 +264,12 @@ std::vector<DeviceRow> deviceRows(const DeviceResult &d, const ProcessorInfo *pr
     std::string hardware;
     if (processor)
         hardware = joined({unitsCount(processor->kind, processor->facts),
-                           processorLine(*processor, package, systemMemoryBytes)});
+                           processorLine(*processor, package, systemMemoryBytes)}, kDot);
     else
     {
         const std::string kind = deviceTypeString(d.type);
         hardware = joined({unitsCount(kind, d.facts),
-                           joined(factParts(kind, d.facts, systemMemoryBytes))});
+                           joined(factParts(kind, d.facts, systemMemoryBytes), kDot)}, kDot);
     }
     row("Hardware", hardware);
     row("Processor", d.processor);

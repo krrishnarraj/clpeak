@@ -6,6 +6,7 @@
 #include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <chrono>
@@ -189,14 +190,6 @@ struct InstanceHolder
   }
 };
 
-std::string trimmed(const std::string &s)
-{
-  const size_t b = s.find_first_not_of(" \t\r\n");
-  if (b == std::string::npos)
-    return {};
-  return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
-}
-
 } // namespace
 
 // The API the implementation runs this adapter on, as a NativeApi word:
@@ -257,7 +250,7 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
     desc.name = wgpuAdapterDisplayName(ai);
     desc.type = wgpuDeviceType(ai.adapterType);
     desc.software.nativeApi = webgpuNativeApi(ai.backendType);
-    desc.software.driver = trimmed(wgpuToStdString(ai.description));
+    desc.software.driver = xpupeak::trimmed(wgpuToStdString(ai.description));
     // wgpu-native has one GL backend and reports it as OpenGL whether the
     // context is desktop GL or ES (Android's EGL is always ES).  Its
     // description is the context's GL_VERSION, which on an ES context must
@@ -265,7 +258,7 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
     if (ai.backendType == WGPUBackendType_OpenGL &&
         desc.software.driver.rfind("OpenGL ES", 0) == 0)
       desc.software.nativeApi = xpupeak::toString(xpupeak::NativeApi::Opengles);
-    const std::string arch = trimmed(wgpuToStdString(ai.architecture));
+    const std::string arch = xpupeak::trimmed(wgpuToStdString(ai.architecture));
     if (!arch.empty())
       desc.properties.push_back({"Architecture", arch});
 
@@ -283,8 +276,8 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
       facts.vendorId = xpupeak::pciIdText(0x106b);
 #endif
     // wgpu-native on a Mali answers the adapter's name for its vendor too.
-    facts.vendorName = trimmed(wgpuToStdString(ai.vendor));
-    if (facts.vendorName == trimmed(desc.name))
+    facts.vendorName = xpupeak::trimmed(wgpuToStdString(ai.vendor));
+    if (facts.vendorName == xpupeak::trimmed(desc.name))
       facts.vendorName.clear();
     xpupeak::makerFromName(facts, desc.name);
     switch (ai.adapterType)

@@ -1,4 +1,5 @@
 #include <common/hardware_names.h>
+#include <common/text.h>
 
 namespace xpupeak {
 
@@ -32,11 +33,6 @@ const char *const kMesaCodenameDrivers[] = {"Intel open-source Mesa driver", "ra
 // parentheses -- Dozen and Venus.  turnip, panvk, v3dv and KosmicKrisp append
 // nothing.
 const char *const kMesaWrappers[] = {"Microsoft Direct3D12 (", "Virtio-GPU Venus ("};
-
-bool startsWith(const std::string &s, const std::string &prefix)
-{
-    return s.compare(0, prefix.size(), prefix) == 0;
-}
 
 bool mesaAppendsCodename(const std::string &name, const SoftwareInfo &software)
 {

@@ -2,6 +2,7 @@
 #include <common/hardware_link.h>   // scrubIdentifiers
 #include <common/logger.h>
 #include <common/path_scrub.h>
+#include <common/text.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -79,11 +80,7 @@ double RunLog::partElapsedS() const
 
 std::string RunLog::sidecarPathFor(const std::string &outputFile)
 {
-    const std::string ext = ".json";
-    if (outputFile.size() > ext.size() &&
-        outputFile.compare(outputFile.size() - ext.size(), ext.size(), ext) == 0)
-        return outputFile.substr(0, outputFile.size() - ext.size()) + ".log";
-    return outputFile + ".log";
+    return xpupeak::withoutEnd(outputFile, ".json") + ".log";
 }
 
 void RunLog::openSidecar(const std::string &outputFile, bool append)

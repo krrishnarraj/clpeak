@@ -6,13 +6,14 @@
 #include <common/host_info.h>   // systemIsSoc, deviceTreeSoc
 #include <common/options.h>     // backendFromName, backendInfo
 #include <common/run_checkpoint.h>  // the run's evidence key
+#include <common/system_read.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <set>
 
@@ -21,20 +22,6 @@ namespace xpupeak {
 // ── Identifiers ────────────────────────────────────────────────────────────
 
 namespace {
-
-const char kHex[] = "0123456789abcdef";
-
-std::string hexOf(const unsigned char *bytes, size_t n)
-{
-    std::string out;
-    out.reserve(n * 2);
-    for (size_t i = 0; i < n; i++)
-    {
-        out += kHex[bytes[i] >> 4];
-        out += kHex[bytes[i] & 0xf];
-    }
-    return out;
-}
 
 bool allZero(const unsigned char *bytes, size_t n)
 {
@@ -49,6 +36,11 @@ int hexDigit(char c)
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
+}
+
+std::string withoutHexPrefix(const std::string &s)
+{
+    return s.size() > 2 && (startsWith(s, "0x") || startsWith(s, "0X")) ? s.substr(2) : s;
 }
 
 // The hex digits of `s`, lower-case, with every separator dropped; "" when
@@ -75,8 +67,7 @@ bool isZeroText(const std::string &hex)
 std::string canonicalIdentifier(const std::string &kind, const std::string &raw)
 {
     if (kind == "pci_bus") return pciBusFromText(raw);
-    const bool prefixed = raw.size() > 2 && raw[0] == '0' && (raw[1] == 'x' || raw[1] == 'X');
-    std::string hex = hexDigitsOf(prefixed ? raw.substr(2) : raw);
+    std::string hex = hexDigitsOf(withoutHexPrefix(raw));
     if (hex.empty() || isZeroText(hex)) return "";
     // A number written short ("1f2") is the same number written long.
     if (kind == "luid" || kind == "registry")
@@ -198,10 +189,7 @@ std::string pciDeviceIdAt(const std::string &pciBus)
 {
 #if defined(__linux__)
     if (pciBus.empty()) return "";
-    std::ifstream f("/sys/bus/pci/devices/" + pciBus + "/device");
-    std::string id;
-    if (!(f >> id)) return "";
-    return pciIdText(static_cast<std::uint32_t>(std::strtoul(id.c_str(), nullptr, 16)));
+    return pciIdText(readHexNumber("/sys/bus/pci/devices/" + pciBus + "/device"));
 #else
     (void)pciBus;
     return "";
@@ -525,8 +513,7 @@ std::string scrubIdentifiers(const std::string &message)
             }
             if (matchUuid(message, i, len, hex))
             {
-                for (char &c : hex) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                out += token("uuid", hex);
+                out += token("uuid", lower(hex));
                 i += len;
                 continue;
             }
@@ -567,12 +554,6 @@ const char *kindWords(const std::string &kind)
     if (kind == "pci_bus") return "PCI bus addresses";
     if (kind == "registry") return "registry IDs";
     return "UUIDs";
-}
-
-std::string lower(std::string s)
-{
-    for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
 }
 
 bool pciIdOf(const std::string &hex, std::uint32_t &out)
@@ -1261,11 +1242,10 @@ bool cpuVendor(const HardwareFacts &f, const std::string &name, Vendor &out)
     if (!f.cpu.cpuidVendor.empty() && vendorFromCpuid(f.cpu.cpuidVendor, out)) return true;
     for (const CpuCluster &c : f.cpu.clusters)
     {
-        std::string hex = c.midr;
-        if (hex.size() > 2 && (hex.compare(0, 2, "0x") == 0 || hex.compare(0, 2, "0X") == 0))
-            hex.erase(0, 2);
         std::uint32_t midr = 0;
-        if (pciIdOf(hex, midr) && vendorFromMidrImplementer((midr >> 24) & 0xffu, out)) return true;
+        if (pciIdOf(withoutHexPrefix(c.midr), midr) &&
+            vendorFromMidrImplementer((midr >> 24) & 0xffu, out))
+            return true;
     }
     return vendorFromName(f.vendorName, out) || vendorFromName(name, out);
 }

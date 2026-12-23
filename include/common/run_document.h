@@ -644,6 +644,10 @@ std::string isoTimestampUtc();
 // The same form back to seconds since the epoch; false when it is not one.
 bool parseIsoTimestampUtc(const std::string &iso, long long &secondsSinceEpoch);
 
+// A quantity as a file spells it: the word this build knows, else the one a
+// read file had (MetricResult::quantityWord), else "unknown".
+std::string quantityText(Quantity q, const std::string &word);
+
 // A new run's `run_id`: a random (version 4) UUID, "6f1c2e8a-0d4b-4a59-…".
 std::string newRunId();
 

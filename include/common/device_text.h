@@ -88,6 +88,12 @@ std::vector<DeviceRow> deviceRows(const DeviceResult &d, const ProcessorInfo *pr
                                   const PackageInfo *package = nullptr,
                                   std::uint64_t systemMemoryBytes = 0);
 
+// A clock in GHz to one decimal, rounded half up in whole tenths so that both
+// presenters round alike: 2450 MHz is "2.5 GHz".  A memory in GB (of 2^30
+// bytes) the same way, and in whole MB below one.
+std::string clockText(unsigned mhz);
+std::string memoryText(std::uint64_t bytes);
+
 // A backend's name as a person reads it: "Core ML", "ONNX Runtime";
 // the document's own name for the rest.
 std::string backendTitle(const std::string &backend);

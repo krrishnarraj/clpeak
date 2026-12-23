@@ -60,6 +60,9 @@ bool isIdentityDim(const std::string &key, const std::map<std::string, std::stri
 IdentityDims identityDims(const Dims &dims, const std::string &family,
                           const std::map<std::string, std::string> &declared = {});
 
+// The value of one of them, or nullptr.
+const std::string *identityValue(const IdentityDims &dims, const std::string &key);
+
 // What a reading measured, in words every backend shares: its family, its
 // quantity, and its identity dims away from their defaults.
 struct MeasureKey {
@@ -74,8 +77,7 @@ struct MeasureKey {
 
     bool operator==(const MeasureKey &o) const { return id == o.id; }
     bool operator!=(const MeasureKey &o) const { return id != o.id; }
-    // The value of one identity dim, or nullptr.
-    const std::string *find(const std::string &key) const;
+    const std::string *find(const std::string &key) const { return identityValue(identity, key); }
 };
 
 // The quantity a reading counts, as its file spells it: its own unit's, else

@@ -1,10 +1,10 @@
 #include <common/host_resources.h>
+#include <common/system_read.h>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #elif defined(__APPLE__)
-#include <sys/sysctl.h>
 #include <dirent.h>
 #include <sys/resource.h>
 #else
@@ -24,11 +24,7 @@ uint64_t systemMemoryBytes()
     return (uint64_t)ms.ullTotalPhys;
   return 0;
 #elif defined(__APPLE__)
-  uint64_t v = 0;
-  size_t len = sizeof(v);
-  if (sysctlbyname("hw.memsize", &v, &len, nullptr, 0) == 0)
-    return v;
-  return 0;
+  return sysctlU64("hw.memsize");
 #else
   const long pages = sysconf(_SC_PHYS_PAGES);
   const long psz   = sysconf(_SC_PAGE_SIZE);
