@@ -4,10 +4,12 @@
 // How the ML runtimes bound a rung: the cap on a timed batch's iterations,
 // the caps on building a session, and the prediction of the next size's
 // build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share --
-// with the warm-up before a rung's probe (warmAndProbe), when a falling
-// ladder stops (ladderDropEnds) and one that no longer gains (LadderPlateau),
-// the cap on one run on a GPU (gpuRunCapUs) and whether a matmul ladder times
-// a scout first (mlLadderScouts).
+// with a rung's time budget and the cap on one pass of its work, the warm-up
+// before its probe (warmAndProbe), when a falling ladder stops
+// (ladderDropEnds) and one that no longer gains (LadderPlateau), the reason a
+// form gives for having no reading (LadderFailure), the cap on one run on a
+// GPU (gpuRunCapUs) and whether a matmul ladder times a scout first
+// (mlLadderScouts).
 //
 // Session creation -- writing, compiling and loading a model -- is capped,
 // not budgeted.  On a CPU or a GPU it is milliseconds of packing and shader
@@ -24,6 +26,8 @@
 
 #include <common/benchmark_enums.h>
 #include <common/calibration.h>
+
+#include <string>
 
 namespace xpupeak
 {
@@ -136,6 +140,26 @@ inline double mlPredictRowsCreateUs(double prevUs, double rowsFactor)
 
 } // namespace xpupeak
 
+// A gemm or convolution ladder's budget for one size's timed runs.  A ladder
+// measures several, so it is less than a single-size test would use.
+constexpr unsigned int kLadderSizeBudgetUs = 2000000;
+
+// The longest one pass of a size's work may be predicted to take, from the rate
+// of the size before; a size that measures longer ends the ladder outright.  So
+// a slow device stops early instead of spending minutes on one size, and the
+// bound scales itself: hardware fast enough to make a bigger size cheap is
+// exactly the hardware that should try it.
+//
+// A pass is one convolution, or one multiply of a gemm chain and not its run.
+// A run holds sixteen, and bounding their sum stopped slow devices four times
+// narrower than one multiply would have: ONNX Runtime's CPU provider on a Zen 2
+// Threadripper, whose kernels are fastest at 8192, stopped at 2048 and read
+// int4_weight 0.79 TFLOPS against the single multiply's 1.18.  Held to one
+// multiply it climbs to 4096-8192 and reads 1.37, int8 1.80 TOPS against 1.47
+// -- at the price of iterations of up to half a minute there.  What one run may
+// hold a GPU for is bounded apart (gpuRunCapUs).
+constexpr double kLadderMaxPassUs = 2.0e6;
+
 // A run this long is its own warm-up.  An ML runtime's rung warms its graph
 // before the probe that sizes the timed batch: one run for the runtime's
 // lazy compilation, then --warmup more for clocks and caches.  At the top of
@@ -188,6 +212,20 @@ inline bool ladderDropEnds(double rate, double best, double nextRunUs)
   return rate < best * kLadderDropShare && nextRunUs >= kLadderDropRunUs;
 }
 
+// What a size has to beat the best so far by to count as a gain, on Core ML's
+// and LiteRT's ladders.  ONNX Runtime's ask for 1.10 (kOnnxPlateauGain,
+// src/onnx/onnx_peak.h): how far a row climbs, and so what it reads, follows
+// from this, so neither takes the other's.
+constexpr double kLadderGain = 1.03;
+
+// How many sizes in a row without one end a climb, on all three.  The grace of
+// one is not optional: a size that lands badly and the next that recovers is
+// ordinary -- QNN's unsigned int8 matmul read 3.98, 3.66, 13.2 TOPS across
+// 2048..8192, and ONNX Runtime's CPU EP 1.01, 1.02, 1.27, 1.49 across
+// 1024..8192 -- and a ladder stopped at the first flat step reports a third of
+// the device.
+constexpr int kLadderStrikes = 2;
+
 // When an ML runtime's ladder stops climbing at sizes that do not gain:
 // after `strikes` of them in a row, not counting one that was cheap -- run in
 // under kLadderShortRunUs and built in under kMlCreateGrowthFloor.  A flat
@@ -227,6 +265,36 @@ struct LadderPlateau
     return counted >= strikes || (slowBuild && flat >= strikes);
   }
 };
+
+// Why a ladder, or one form's climb in a race, has no reading: the first
+// reason it met, at the smallest size that did not run.
+struct LadderFailure
+{
+  std::string firstErr;
+  ResultStatus errStatus = ResultStatus::Unsupported;
+
+  void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
+  {
+    if (firstErr.empty())
+    {
+      firstErr = why;
+      errStatus = status;
+    }
+  }
+};
+
+// The one a row gives whose forms all have none: a run's failure over a
+// refusal, else the first form's.  Empty where no form said why.
+template <class Lanes>
+LadderFailure ladderFailure(const Lanes &lanes)
+{
+  const LadderFailure *said = nullptr;
+  for (const LadderFailure &l : lanes)
+    if (!l.firstErr.empty() &&
+        (!said || (l.errStatus == ResultStatus::Error && said->errStatus != ResultStatus::Error)))
+      said = &l;
+  return said ? *said : LadderFailure();
+}
 
 // The longest one run of an ML runtime's graph -- an ONNX Runtime Run, a
 // LiteRT invoke, a Core ML prediction -- may be predicted to take on a device

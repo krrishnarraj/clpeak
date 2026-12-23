@@ -445,13 +445,6 @@ CoremlSession::~CoremlSession()
 namespace
 {
 
-// "ios17.matmul" -> "matmul": the version prefix says nothing a reader needs.
-std::string bareOp(const std::string &opType)
-{
-  const size_t dot = opType.find('.');
-  return dot == std::string::npos ? opType : opType.substr(dot + 1);
-}
-
 // The operations of `placement` off `kind`, joined, either those worth
 // `significant` cost or the rest.
 std::string joinOps(const std::vector<CoremlPlacement> &placement, CoremlDeviceKind kind,
@@ -462,10 +455,10 @@ std::string joinOps(const std::vector<CoremlPlacement> &placement, CoremlDeviceK
   {
     if (pl.preferred == kind)
       continue;
-    const bool big = pl.weight < 0.0 || pl.weight > kCoremlOffDeviceShare;
+    const bool big = pl.weight < 0.0 || pl.weight > xpupeak::kCoremlOffDeviceShare;
     if (big != significant)
       continue;
-    const std::string t = bareOp(pl.opType);
+    const std::string t = xpupeak::coremlBareOp(pl.opType);
     if (s.find(t) != std::string::npos)
       continue;
     if (!s.empty())
@@ -485,7 +478,7 @@ bool CoremlSession::onDevice() const
   for (const auto &pl : placement)
     if (pl.preferred != impl->dev.kind)
       off += pl.weight < 0.0 ? 1.0 : pl.weight;
-  return off <= kCoremlOffDeviceShare;
+  return off <= xpupeak::kCoremlOffDeviceShare;
 }
 
 bool CoremlSession::offDeviceCapable() const

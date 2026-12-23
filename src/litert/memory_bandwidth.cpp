@@ -22,13 +22,10 @@
 #include "litert_session.h"
 
 #include <common/ml/ml_stream.h>
-#include <common/reading_id.h>
 
 #include <cstdint>
 #include <string>
 #include <vector>
-
-using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 namespace
 {
@@ -46,10 +43,6 @@ const Form kForms[] = {
     {false, "fp16 matmul"},
     {true, "fp16 conv1x1"},
 };
-
-// The budget one rung's timed batch is sized against: the mean of a
-// second's invokes, or the probe alone when one takes that long.
-constexpr unsigned int kRungBudgetUs = 1000000;
 
 // Build the product over `bytes` of weights in `form`, prove where it runs,
 // and time one invoke.
@@ -95,7 +88,7 @@ xpupeak::MlStreamTiming timeRung(const LitertRuntime &rt, const litert_device_in
     t.reason = err;
     return t;
   }
-  const LitertMeasurement m = litertMeasure(*s, warmup, kRungBudgetUs, forceIters, forced);
+  const LitertMeasurement m = litertMeasure(*s, warmup, xpupeak::kMlStreamRungBudgetUs, forceIters, forced);
   if (m.meanUs <= 0.0)
   {
     t.status = m.status;
@@ -106,11 +99,6 @@ xpupeak::MlStreamTiming timeRung(const LitertRuntime &rt, const litert_device_in
   return t;
 }
 
-// The memory gate's ceiling, for a host whose memory cannot be read: the
-// 4 GB top rung as the most a held session could need.  Anywhere memory is
-// known, memoryBudget()'s quarter of it is the bound.
-constexpr uint64_t kBudgetCeiling = 16ull << 30;
-
 } // namespace
 
 int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_info_t &dev,
@@ -120,13 +108,7 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
   // on it an fp32 graph whose fp16 constants its fp16 policy holds as half.
   const LitertPlan plan = litertPlanFor(LitertFormat::Fp16, dev.accel);
 
-  logger::TestSpec spec{"bps",
-                        "Main-memory read rate through LiteRT: a matrix-vector product against "
-                        "a resident fp16 weight, the shape of generating a token, timed as the "
-                        "weight doubles until time over bytes is a straight line.",
-                        TestShape::Heterogeneous, "operation"};
-  spec.dims = {{Dim::Op, dim::Op::Read}};
-  auto test = currentDeviceScope->beginTest(spec);
+  auto test = currentDeviceScope->beginTest(xpupeak::mlStreamSpec("LiteRT", "fp16 weight"));
 
   std::vector<std::string> names;
   for (const Form &f : kForms)
@@ -134,43 +116,20 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
 
   // Each rung's build is bounded as a gemm chain's is: the weights are as
   // large, and an NPU compiler's time grows with them.
-  const xpupeak::MlStreamBounds bounds{xpupeak::kMlMaxChainCreateUs, gpuRunCapUs(dev.deviceType, cfg)};
-  const uint64_t budget = xpupeak::memoryBudget(kBudgetCeiling);
-  const xpupeak::MlStreamResult r = xpupeak::mlStreamPlateau(
-      names, bounds,
+  xpupeak::mlStreamRow(
+      test, names, {xpupeak::kMlMaxChainCreateUs, gpuRunCapUs(dev.deviceType, cfg)},
       [&](uint64_t bytes, size_t f, const xpupeak::MlBuildPlan &buildPlan) {
         return timeRung(rt, dev, plan, bytes, kForms[f], warmupCount, forceIters, specifiedIters, buildPlan);
       },
       [&](uint64_t bytes, size_t) {
-        // The vectors are nothing beside the weight.
         int64_t K = 0, N = 0;
         xpupeak::mlStreamRungShape(bytes, 2, K, N);
         LitertHeld graph;
         graph.weights = (uint64_t)(N * K);
         graph.weightBytes = litertWeightBytes(plan, N, K);
-        const uint64_t held = litertHeldBytes(plan, dev.accel, graph);
-        if (held <= budget)
-          return std::string();
-        return "a model would hold " + std::to_string(held >> 20) + " MB of a " +
-               std::to_string(budget >> 20) + " MB memory budget";
+        return xpupeak::mlStreamOverBudget("a model", litertHeldBytes(plan, dev.accel, graph));
       },
       dev.displayName.c_str());
-
-  const Dims dims{{Dim::Op, dim::Op::Read}};
-  const std::string id = xpupeak::readingId(dims, {Dim::Op});
-  if (r.cancelled)
-    ;
-  else if (r.measured)
-  {
-    Dims d = dims;
-    d.set({Dim::Form, kForms[r.form].name});
-    test.emit(id, (float)r.bps, xpupeak::mlStreamNote(r).c_str(), d);
-  }
-  else
-    test.skip(id, r.status, r.reason,
-              "Main-memory read rate of a resident weight through a matrix-vector product.", dims);
-
-  test.end();
   return 0;
 }
 

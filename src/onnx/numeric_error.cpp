@@ -59,6 +59,12 @@
 namespace
 {
 
+// gemm's own values and output scale (gemm_setup.h), so the two tests describe
+// the same work.  This file's Variant and findVariant() are its own.
+using onnxgemm::dtypeSize;
+using onnxgemm::fillTensor;
+using onnxgemm::qdqOutputScale;
+
 // Fixed size for every provider: the error being measured depends on the
 // accumulation depth K, so it has to be the same K everywhere or the rows
 // are not comparable.  1024 is deep enough for fp16 accumulation error to
@@ -187,48 +193,6 @@ Dims gemmDims(const char *label)
     if (std::strcmp(onnxgemm::kIntVariants[i].label, label) == 0)
       return onnxgemm::kIntVariants[i].dims;
   return Dims();
-}
-
-// Only ever asked about the types that cross the graph boundary, which are
-// fp32 and the plain float widths -- the quantized ones are handed over as
-// fp32 and quantized on device.  Sub-byte types need onnxElemBytes(), which
-// can express a half; this cannot.
-size_t dtypeSize(int dtype)
-{
-  switch (dtype)
-  {
-  case ONNX_DT_FLOAT:                          return 4;
-  case ONNX_DT_FLOAT16: case ONNX_DT_BFLOAT16: return 2;
-  default:                                     return 1;
-  }
-}
-
-// Same generator as the GEMM test, so the two tests describe the same work.
-void fillTensor(std::string &raw, int dtype, int64_t count, uint32_t seed)
-{
-  uint32_t s = seed;
-  raw.assign((size_t)onnxElemBytes(dtype, count), '\0');
-  float    *f = reinterpret_cast<float *>(&raw[0]);
-  uint16_t *h = reinterpret_cast<uint16_t *>(&raw[0]);
-  for (int64_t i = 0; i < count; i++)
-  {
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-    float v = (float)(s >> 8) / 16777216.0f - 0.5f;
-    switch (dtype)
-    {
-    case ONNX_DT_FLOAT:    f[i] = v; break;
-    case ONNX_DT_FLOAT16:  h[i] = xpupeak::floatToHalf(v); break;
-    case ONNX_DT_BFLOAT16: h[i] = xpupeak::floatToBf16(v); break;
-    default:               onnxStoreQuantElem(&raw[0], i, dtype, v * 2.0f);
-                           break;
-    }
-  }
-}
-
-float qdqOutputScale(int64_t K, int outDtype)
-{
-  const double top = (outDtype == ONNX_DT_FLOAT4E2M1) ? 6.0 : 127.0;
-  return (float)(4.0 * std::sqrt((double)K) / 3.0 / top);
 }
 
 // Exact widening of a stored tensor to fp32 -- these are the values the

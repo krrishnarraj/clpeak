@@ -36,7 +36,7 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
-#include <common/reading_id.h>
+#include <common/ml/ml_transfer.h>
 
 #include <cstring>
 #include <string>
@@ -48,8 +48,7 @@ namespace
 // x[rows, kK] * W[kK, kN]: 2 KB per row in and out.
 constexpr int64_t kK = 1024;
 constexpr int64_t kN = 1024;
-constexpr int64_t kMinRows = 8192;   // 16 MB of fp16
-uint64_t maxTensorBytes() { return xpupeak::memoryBudget(128ull << 20); }
+constexpr int64_t kMinRows = xpupeak::kMlTransferMinElems / kK;
 constexpr unsigned int kSizeBudgetUs = 500000;
 
 // A resident graph whose time is less than this share of the input-fed one
@@ -57,12 +56,7 @@ constexpr unsigned int kSizeBudgetUs = 500000;
 // the whole multiply rather than the transfer.
 constexpr double kFoldShare = 0.25;
 
-struct Run
-{
-  double us = -1.0;
-  std::string error;
-  ResultStatus status = ResultStatus::Ok;
-};
+using Run = xpupeak::MlTransferRun;
 
 Run measure(const coreml_device_info_t &dev, int spec, CoremlTransfer dir, int64_t rows,
             bool resultScaled, unsigned warmup, bool forceIters, unsigned forced)
@@ -151,14 +145,8 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   auto mb = [](int64_t rows, int64_t width) {
     return std::to_string(((uint64_t)rows * (uint64_t)width * 2) >> 20) + " MB";
   };
-  using xpupeak::Dim;
-  namespace dim = xpupeak::dim;
-  const Dims h2dDims{{Dim::Direction, dim::Direction::H2d}};
-  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
-  const Dims rtDims{{Dim::Direction, dim::Direction::Roundtrip}};
-  const std::string rtId = xpupeak::readingId(rtDims, {Dim::Direction});
-  const Dims d2hDims{{Dim::Direction, dim::Direction::D2h}};
-  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
+  const xpupeak::MlTransferRow h2d(xpupeak::dim::Direction::H2d), roundtrip(xpupeak::dim::Direction::Roundtrip),
+      d2h(xpupeak::dim::Direction::D2h);
   std::string h2dNote = "Host to device: the input-fed matmul less the resident one, at the largest size";
   std::string d2hNote =
       "Device to host: returning the whole result less returning one row of it, at the largest size";
@@ -176,7 +164,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
     if (xpupeak::cancelRequested())
       break;
     const uint64_t bytes = (uint64_t)rows * kK * 2;
-    if (bytes > maxTensorBytes())
+    if (bytes > xpupeak::mlTransferMaxBytes())
       break;
 
     Run res = measure(dev, spec, CoremlTransfer::Resident, rows, true, warmupCount, forceIters, specifiedIters);
@@ -232,14 +220,14 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   d2hNote += ".";
 
   if (lastH2dBps > 0.0)
-    test.emit(h2dId, (float)lastH2dBps, h2dNote.c_str(), h2dDims);
+    test.emit(h2d.id, (float)lastH2dBps, h2dNote.c_str(), h2d.dims);
   else if (firstRows > 0)
-    test.skip(h2dId, ResultStatus::Error,
+    test.skip(h2d.id, ResultStatus::Error,
               "handing the input over cost no more than holding it resident, so no copy "
               "could be measured",
-              h2dNote, h2dDims);
+              h2dNote, h2d.dims);
   else
-    test.skip(h2dId, errStatus, firstErr.empty() ? "unsupported" : firstErr, h2dNote, h2dDims);
+    test.skip(h2d.id, errStatus, firstErr.empty() ? "unsupported" : firstErr, h2dNote, h2d.dims);
 
   if (firstRows > 0 && !xpupeak::cancelRequested())
   {
@@ -250,16 +238,16 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
                  dev.displayName.c_str(), rt.us, firstToDeviceUs, firstResidentUs);
     if (rt.us <= 0.0)
     {
-      test.skip(rtId, rt.status, rt.error.empty() ? "run failed" : rt.error, rtNote, rtDims);
-      test.skip(d2hId, ResultStatus::Error, "the round trip it is derived from could not be measured", d2hNote, d2hDims);
+      test.skip(roundtrip.id, rt.status, rt.error.empty() ? "run failed" : rt.error, rtNote, roundtrip.dims);
+      test.skip(d2h.id, ResultStatus::Error, "the round trip it is derived from could not be measured", d2hNote, d2h.dims);
     }
     else
     {
       if (rt.us > firstResidentUs)
-        test.emit(rtId, (float)((double)(inBytes + outBytes) / ((rt.us - firstResidentUs) * 1.0e-6)), rtNote.c_str(), rtDims);
+        test.emit(roundtrip.id, (float)((double)(inBytes + outBytes) / ((rt.us - firstResidentUs) * 1.0e-6)), rtNote.c_str(), roundtrip.dims);
       else
-        test.skip(rtId, ResultStatus::Error,
-                  "moving the tensors cost no more than keeping them resident", rtNote, rtDims);
+        test.skip(roundtrip.id, ResultStatus::Error,
+                  "moving the tensors cost no more than keeping them resident", rtNote, roundtrip.dims);
 
       // Does returning the result copy anything?  Core ML can hand an
       // output back in the buffer the unit wrote -- the Neural Engine's
@@ -291,20 +279,20 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
           d2hBps = (double)((uint64_t)lastRows * kN * 2) / (d2hLast * 1.0e-6);
       }
       if (copies && d2hBps > 0.0)
-        test.emit(d2hId, (float)d2hBps, d2hNote.c_str(), d2hDims);
+        test.emit(d2h.id, (float)d2hBps, d2hNote.c_str(), d2h.dims);
       else if (!copies)
-        test.skip(d2hId, ResultStatus::Unsupported,
+        test.skip(d2h.id, ResultStatus::Unsupported,
                   "the result is handed back without a copy -- the time did not grow with its size",
-                  d2hNote, d2hDims);
+                  d2hNote, d2h.dims);
       else
-        test.skip(d2hId, ResultStatus::Error,
-                  "returning the result cost no more than keeping it on device", d2hNote, d2hDims);
+        test.skip(d2h.id, ResultStatus::Error,
+                  "returning the result cost no more than keeping it on device", d2hNote, d2h.dims);
     }
   }
   else
   {
-    test.skip(rtId, errStatus, firstErr.empty() ? "no usable size" : firstErr, rtNote, rtDims);
-    test.skip(d2hId, errStatus, firstErr.empty() ? "no usable size" : firstErr, d2hNote, d2hDims);
+    test.skip(roundtrip.id, errStatus, firstErr.empty() ? "no usable size" : firstErr, rtNote, roundtrip.dims);
+    test.skip(d2h.id, errStatus, firstErr.empty() ? "no usable size" : firstErr, d2hNote, d2h.dims);
   }
 
   test.end();

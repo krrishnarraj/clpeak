@@ -8,6 +8,8 @@
 #include "coreml_peak.h"
 #include "coreml_model.h"
 
+#include <common/ml/coreml_plan.h>
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -31,14 +33,6 @@ struct CoremlPlacement
                           // (also when the whole plan is costed at zero, so that
                           // every operation counts whole -- see create())
 };
-
-// The share of a model's estimated cost that may run off its device before
-// the session is refused.  A [1, N] scalar multiply on the CPU after a
-// 2048-cube matmul on the Neural Engine is not a CPU measurement -- and the
-// plan never lists the GPU as able to run a standalone elementwise op at
-// all -- while a matmul moved off the device carries most of the cost and
-// fails whatever else stayed.
-constexpr double kCoremlOffDeviceShare = 0.05;
 
 class CoremlSession
 {
@@ -66,7 +60,7 @@ public:
   bool planKnown = false;
 
   // Did the work land on the device this session was created for -- every
-  // operation, or all but glue worth under kCoremlOffDeviceShare of the
+  // operation, or all but glue worth under xpupeak::kCoremlOffDeviceShare of the
   // plan's cost estimate?  Always true for the CPU.  When false, `offDevice()`
   // names the operations that moved, which is what the row reports instead
   // of a number: Core ML keeps the CPU as a fallback in every configuration,

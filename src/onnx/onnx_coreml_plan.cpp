@@ -1,5 +1,7 @@
 #include "onnx_coreml_plan.h"
 
+#include <common/ml/coreml_plan.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -15,13 +17,6 @@ size_t after(const std::string &line, const char *marker, size_t from = 0)
   if (at == std::string::npos)
     return at;
   return at + std::string(marker).size();
-}
-
-// "ios17.matmul" -> "matmul": the version prefix says nothing a reader needs.
-std::string bareOp(const std::string &op)
-{
-  const size_t dot = op.find('.');
-  return dot == std::string::npos ? op : op.substr(dot + 1);
 }
 
 // The friendly name of an MLComputeDevice class, for the reason.
@@ -112,9 +107,8 @@ std::string onnxCoremlPlanOffDeviceReason(const OnnxCoremlPlan &plan,
                                           const std::string &unitName)
 {
   // The same rule as the native backend's onDevice(): the cost carried by
-  // operations placed elsewhere, against a 5% allowance for glue.
-  constexpr double kOffDeviceShare = 0.05;
-
+  // operations placed elsewhere, against an allowance for glue
+  // (xpupeak::kCoremlOffDeviceShare).
   if (!plan.known || unitClass.empty())
     return std::string();
 
@@ -138,7 +132,7 @@ std::string onnxCoremlPlanOffDeviceReason(const OnnxCoremlPlan &plan,
   const bool weightless = total <= 0.0;
   const double share = weightless ? (double)offOps / (double)plan.ops.size()
                                   : off / total;
-  if (share <= kOffDeviceShare)
+  if (share <= xpupeak::kCoremlOffDeviceShare)
     return std::string();
 
   // Name what moved, where it went, and how much of the work it was: the
@@ -148,7 +142,7 @@ std::string onnxCoremlPlanOffDeviceReason(const OnnxCoremlPlan &plan,
   for (const auto &op : plan.ops)
     if (op.device != unitClass)
     {
-      moved[bareOp(op.op)] += weightless ? 1.0 : op.cost;
+      moved[xpupeak::coremlBareOp(op.op)] += weightless ? 1.0 : op.cost;
       where[op.device]++;
     }
   std::string ops;

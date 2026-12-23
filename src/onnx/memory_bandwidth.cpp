@@ -27,19 +27,16 @@
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
+#include "gemm_setup.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
 #include <common/ml/ml_stream.h>
-#include <common/reading_id.h>
 
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
-
-using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 namespace
 {
@@ -68,26 +65,10 @@ const Form kForms[] = {
 // magnitude and a K-deep fp16 dot product never saturates.
 std::string weightBytes(int64_t K, int64_t N, int dtype)
 {
-  std::string w((size_t)onnxElemBytes(dtype, K * N), '\0');
-  const float lim = std::sqrt(3.0f / (float)K);
-  float *f = reinterpret_cast<float *>(&w[0]);
-  uint16_t *h = reinterpret_cast<uint16_t *>(&w[0]);
-  uint32_t s = 0x243f6a88u;
-  for (int64_t i = 0; i < K * N; i++)
-  {
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-    const float v = ((float)(s >> 8) / 16777216.0f - 0.5f) * 2.0f * lim;
-    if (dtype == ONNX_DT_FLOAT)
-      f[i] = v;
-    else
-      h[i] = xpupeak::floatToHalf(v);
-  }
+  std::string w;
+  onnxgemm::fillTensor(w, dtype, K * N, 0x243f6a88u, 2.0f * std::sqrt(3.0f / (float)K));
   return w;
 }
-
-// The budget one run is sized against: the mean of a second's runs, or the
-// probe alone when one run takes that long.
-constexpr unsigned int kRungBudgetUs = 1000000;
 
 // Build the product over `bytes` of weights in `form`, and time one run.
 xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
@@ -162,22 +143,8 @@ xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     rt.api->ReleaseMemoryInfo(mi);
 
   std::string runError;
-  auto run = [&](unsigned int n) -> double {
-    static const char *ins[] = {"A"};
-    static const char *outs[] = {"C"};
-    const auto a = std::chrono::steady_clock::now();
-    for (unsigned int i = 0; i < n; i++)
-    {
-      OrtStatus *rs = rt.api->Run(session, nullptr, ins, (const OrtValue *const *)&inVal, 1,
-                                  outs, 1, &outVal);
-      if (rs)
-      {
-        runError = onnxStatusText(rt, rs);
-        return -1.0;
-      }
-    }
-    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - a).count() /
-           (double)n;
+  auto run = [&](unsigned int n) {
+    return onnxTimeRuns(rt, session, "A", inVal, "C", outVal, n, runError);
   };
 
   if (st)
@@ -187,7 +154,7 @@ xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const double probe = warmAndProbe(run, warmup);
     if (probe > 0.0)
     {
-      const unsigned int iters = pickIters(probe, kRungBudgetUs, forceIters ? forced : 0,
+      const unsigned int iters = pickIters(probe, xpupeak::kMlStreamRungBudgetUs, forceIters ? forced : 0,
                                            xpupeak::kMlMaxIters);
       // When the budget affords one run, the probe already is the measurement.
       t.us = (iters > 1) ? run(iters) : probe;
@@ -207,23 +174,12 @@ xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   return t;
 }
 
-// The memory gate's ceiling, for a host whose memory cannot be read: the
-// 4 GB top rung as the most a held session could need.  Anywhere memory is
-// known, memoryBudget()'s quarter of it is the bound.
-constexpr uint64_t kBudgetCeiling = 16ull << 30;
-
 } // namespace
 
 int OnnxPeak::runMemoryBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                  benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"bps",
-                        "Main-memory read rate through the provider: a matrix-vector product "
-                        "against a resident weight, the shape of generating a token, timed as "
-                        "the weight doubles until time over bytes is a straight line.",
-                        TestShape::Heterogeneous, "operation"};
-  spec.dims = {{Dim::Op, dim::Op::Read}};
-  auto test = currentDeviceScope->beginTest(spec);
+  auto test = currentDeviceScope->beginTest(xpupeak::mlStreamSpec("the provider", "weight"));
 
   // fp32 is no candidate where the provider holds it at half width
   // (onnxFp32Narrowed): there it would win every rung by moving half the
@@ -242,39 +198,16 @@ int OnnxPeak::runMemoryBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     XPUPEAK_VLOG("memory-bandwidth[%s]: fp32 is held at half width here; racing fp16 only\n",
                  ep.providerKey.c_str());
 
-  const xpupeak::MlStreamBounds bounds{kOnnxMaxCreateUs, gpuRunCapUs(ep.deviceType, cfg)};
-  const uint64_t budget = xpupeak::memoryBudget(kBudgetCeiling);
-  const xpupeak::MlStreamResult r = xpupeak::mlStreamPlateau(
-      names, bounds,
+  xpupeak::mlStreamRow(
+      test, names, {kOnnxMaxCreateUs, gpuRunCapUs(ep.deviceType, cfg)},
       [&](uint64_t bytes, size_t f, const xpupeak::MlBuildPlan &plan) {
         return timeRung(rt, ep, bytes, forms[f], warmupCount, forceIters, specifiedIters, plan);
       },
       [&](uint64_t bytes, size_t) {
-        // The weight is held as any constant is (onnxHeldBytes); the
-        // vectors are nothing beside it.
-        const uint64_t held = onnxHeldBytes(ep, bytes, 0);
-        if (held <= budget)
-          return onnxDeviceMemoryShortfall(ep, bytes, 0);
-        return "a session would hold " + std::to_string(held >> 20) + " MB of a " +
-               std::to_string(budget >> 20) + " MB memory budget";
+        const std::string over = xpupeak::mlStreamOverBudget("a session", onnxHeldBytes(ep, bytes, 0));
+        return over.empty() ? onnxDeviceMemoryShortfall(ep, bytes, 0) : over;
       },
       ep.providerKey.c_str());
-
-  const Dims dims{{Dim::Op, dim::Op::Read}};
-  const std::string id = xpupeak::readingId(dims, {Dim::Op});
-  if (r.cancelled)
-    ;
-  else if (r.measured)
-  {
-    Dims d = dims;
-    d.set({Dim::Form, forms[r.form].name});
-    test.emit(id, (float)r.bps, xpupeak::mlStreamNote(r).c_str(), d);
-  }
-  else
-    test.skip(id, r.status, r.reason,
-              "Main-memory read rate of a resident weight through a matrix-vector product.", dims);
-
-  test.end();
   return 0;
 }
 

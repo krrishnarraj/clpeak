@@ -211,6 +211,13 @@ inline MlGraphSize mlTransferSize(const std::string &format, double elems)
   return g;
 }
 
+// A product's word in a build's key: "64x4096x64", [rows, depth] by [depth,
+// cols].
+inline std::string mlProductKey(int64_t rows, int64_t depth, int64_t cols)
+{
+  return std::to_string(rows) + "x" + std::to_string(depth) + "x" + std::to_string(cols);
+}
+
 // What a build is: the test, as its log lines name it ("gemm",
 // "convolution", "transformer-block", "global-memory-bandwidth",
 // "transfer-bandwidth", ...); the format and spelling ("fp16", "fp16

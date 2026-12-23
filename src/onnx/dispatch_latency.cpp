@@ -1,34 +1,18 @@
 #ifdef ENABLE_ONNX
 
 // kernel-launch-latency through ONNX Runtime: what it costs to hand this
-// execution provider one piece of work and wait for its answer.
-//
-// NPUs are reached through a runtime, a driver and often an ahead-of-time
-// compiled graph, and every one of those layers charges a toll per
-// submission.  That toll is why a device advertising tens of TOPS can still
-// lose to a CPU on small work, and it is invisible in every throughput row
-// in this backend.  It is one reading, `{op: roundtrip}`: submit, and wait
-// for the result, which is what the native GPU backends' round trip times,
-// so the two share a key.
-//
-// Two workloads stand for "one piece of work", and they race
-// (xpupeak::FormRace): the smallest graph that can be expressed at all, a
-// multiply over 64 values, and a 256-cube matmul -- 34 MFLOP, which any
-// accelerator here finishes in well under a millisecond, so its time too is
-// overhead rather than arithmetic.  Neither is always the shorter: a
-// provider can take a matmul down a tuned path and an elementwise node down
-// a generic one.  The row is the shorter, and `form` names it.
+// execution provider one piece of work and wait for its answer.  What is
+// measured, and why two workloads race for it, is
+// include/common/ml/ml_launch.h.
 
 #include "onnx_peak.h"
+#include "gemm_setup.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
-#include <common/form_race.h>
-#include <common/reading_id.h>
-#include <common/units.h>
+#include <common/ml/ml_launch.h>
 
-#include <chrono>
 #include <cstring>
 #include <vector>
 
@@ -37,12 +21,6 @@ namespace
 
 constexpr int64_t kTrivialWidth = 64;    // smallest graph worth expressing
 constexpr int64_t kSmallMatMul  = 256;   // 34 MFLOP: arithmetic is negligible
-
-double nowUs()
-{
-  return std::chrono::duration<double, std::micro>(
-              std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 
 // The one-node elementwise graph lives in onnx_model as onnxTrivialMulModel
 // (shared with the viability probe, which compiles the cheapest possible
@@ -56,37 +34,18 @@ double nowUs()
 // arithmetic rather than the overhead the row is named for.
 std::string smallMatMulModel(int64_t d, int dtype)
 {
-  std::string w((size_t)onnxElemBytes(dtype, d * d), '\0');
-  float *f = reinterpret_cast<float *>(&w[0]);
-  uint16_t *h = reinterpret_cast<uint16_t *>(&w[0]);
-  uint32_t s = 0x243f6a88u;
-  for (int64_t i = 0; i < d * d; i++)
-  {
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-    const float v = (float)(s >> 8) / 16777216.0f - 0.5f;
-    if (dtype == ONNX_DT_FLOAT)
-      f[i] = v;
-    else
-      h[i] = xpupeak::floatToHalf(v);
-  }
+  std::string w;
+  onnxgemm::fillTensor(w, dtype, d * d, 0x243f6a88u);
   return onnxMatMulModel(d, d, d, dtype, w);
 }
 
-struct Timed
+xpupeak::MlLaunchForm timeGraph(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                const std::string &model,
+                                const char *inName, const char *outName,
+                                int64_t rows, int64_t cols, int dtype,
+                                unsigned int warmup, bool forceIters, unsigned int forced)
 {
-  double perRunUs = -1.0;
-  double createUs = -1.0;   // the race's tie rule weighs it
-  std::string error;
-  ResultStatus status = ResultStatus::Ok;
-};
-
-Timed timeGraph(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                const std::string &model,
-                const char *inName, const char *outName,
-                int64_t rows, int64_t cols, int dtype,
-                unsigned int warmup, bool forceIters, unsigned int forced)
-{
-  Timed t;
+  xpupeak::MlLaunchForm t;
 
   // A trivial graph: a first build, never capped.
   OnnxSessionResult ses;
@@ -130,22 +89,8 @@ Timed timeGraph(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         (ONNXTensorElementDataType)dtype, &outVal);
   if (mi) rt.api->ReleaseMemoryInfo(mi);
 
-  auto run = [&](unsigned int n) -> double {
-    const char *ins[]  = {inName};
-    const char *outs[] = {outName};
-    const double a = nowUs();
-    for (unsigned int i = 0; i < n; i++)
-    {
-      OrtStatus *rs = rt.api->Run(ses.session, nullptr, ins,
-                                  (const OrtValue *const *)&inVal, 1,
-                                  outs, 1, &outVal);
-      if (rs)
-      {
-        t.error = onnxStatusText(rt, rs);
-        return -1.0;
-      }
-    }
-    return (nowUs() - a) / (double)n;
+  auto run = [&](unsigned int n) {
+    return onnxTimeRuns(rt, ses.session, inName, inVal, outName, outVal, n, t.error);
   };
 
   if (!st && run(1 + warmup) > 0.0)
@@ -183,12 +128,6 @@ Timed timeGraph(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   return t;
 }
 
-std::string duration(double us)
-{
-  const ScaledValue v = formatScaledValue(us * 1e-6, unitInfo("s"));
-  return v.text + " " + v.unit;
-}
-
 } // namespace
 
 int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
@@ -204,13 +143,7 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       TestShape::Heterogeneous, "operation"};
   auto test = currentDeviceScope->beginTest(spec);
 
-  using xpupeak::Dim;
-  namespace dim = xpupeak::dim;
-  const Dims dims{{Dim::Op, dim::Op::Roundtrip}};
-  const std::string id = xpupeak::readingId(dims, {Dim::Op});
-
-  // The two forms, in the race's order: a tie keeps the first.
-  Timed timed[2];
+  xpupeak::MlLaunchForm timed[2];
   timed[0] = timeGraph(rt, ep, onnxTrivialMulModel(kTrivialWidth), "X", "Y",
                        1, kTrivialWidth, ONNX_DT_FLOAT16, warmupCount,
                        forceIters, specifiedIters);
@@ -230,7 +163,7 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       !xpupeak::cancelRequested())
   {
     const int otherDtype = mmDtype == ONNX_DT_FLOAT ? ONNX_DT_FLOAT16 : ONNX_DT_FLOAT;
-    Timed t = timeMatMul(otherDtype);
+    const xpupeak::MlLaunchForm t = timeMatMul(otherDtype);
     if (t.perRunUs > 0.0)
     {
       XPUPEAK_VLOG("kernel-launch-latency[%s]: small_matmul in %s: %s\n", ep.displayName.c_str(),
@@ -239,66 +172,18 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       mmDtype = otherDtype;
     }
   }
-  const char *mmWidth = mmDtype == ONNX_DT_FLOAT ? "fp32" : "fp16";
-  // A race cut short has no winner: file nothing, so a resumed run measures
-  // the test again.
-  if (xpupeak::cancelRequested())
-  {
-    test.end();
-    return 0;
-  }
-
-  // What each form is, as the row's description says it, and its `form`.
-  const std::string what[2] = {
-      "one multiply over 64 fp16 values",
-      std::string("a 256-cubed ") + mmWidth + " matmul",
-  };
-  const char *const formName[2] = {"trivial_op", "small_matmul"};
-  for (int f = 0; f < 2; f++)
-    if (timed[f].perRunUs <= 0.0)
-      XPUPEAK_VLOG("kernel-launch-latency[%s]: %s: %s\n", ep.displayName.c_str(),
-                   formName[f], timed[f].error.c_str());
-
-  const bool ran[2] = {timed[0].perRunUs > 0.0, timed[1].perRunUs > 0.0};
-  if (!ran[0] && !ran[1])
-  {
-    const bool error = timed[0].status == ResultStatus::Error ||
-                       timed[1].status == ResultStatus::Error;
-    std::string reason = timed[0].error;
-    if (timed[1].error != timed[0].error)
-      reason = std::string(formName[0]) + ": " + timed[0].error + "; " + formName[1] +
-               ": " + timed[1].error;
-    test.skip(id, error ? ResultStatus::Error : ResultStatus::Unsupported, reason,
-              "The shorter of a one-node graph and a small matmul, submitted and "
-              "waited for.",
-              dims);
-    test.end();
-    return 0;
-  }
-
-  int win = ran[0] ? 0 : 1;
-  if (ran[0] && ran[1])
-  {
-    const double rate[2] = {1.0 / timed[0].perRunUs, 1.0 / timed[1].perRunUs};
-    const double buildUs[2] = {timed[0].createUs, timed[1].createUs};
-    win = xpupeak::FormRace::pick(rate, buildUs) ? 1 : 0;
-  }
-  const int other = 1 - win;
-
-  std::string note = win == 0
-      ? "One multiply over 64 fp16 values, so nearly all of it is the cost of asking"
-      : std::string("A 256-cubed ") + mmWidth +
-            " matmul, 34 million operations, still mostly overhead on an accelerator";
-  if (ran[other])
-    note += "; " + what[other] + " read " + duration(timed[other].perRunUs) + ".";
-  else
-    note += "; " + what[other] + " did not run here.";
-
-  Dims d = dims;
-  d.set({Dim::Form, formName[win]});
-  test.emit(id, (float)(timed[win].perRunUs * 1e-6), note.c_str(), d);
-
-  test.end();
+  const std::string mmWidth = mmDtype == ONNX_DT_FLOAT ? "fp32" : "fp16";
+  timed[0].won = "One multiply over 64 fp16 values, so nearly all of it is the cost of asking";
+  timed[0].lost = "; one multiply over 64 fp16 values";
+  timed[1].won = "A 256-cubed " + mmWidth +
+                 " matmul, 34 million operations, still mostly overhead on an accelerator";
+  timed[1].lost = "; a 256-cubed " + mmWidth + " matmul";
+  for (xpupeak::MlLaunchForm &t : timed)
+    t.absent = t.lost + " did not run here.";
+  xpupeak::mlLaunchRow(test, timed, xpupeak::mlLaunchReason(timed),
+                       "The shorter of a one-node graph and a small matmul, submitted and "
+                       "waited for.",
+                       ep.displayName.c_str());
   return 0;
 }
 

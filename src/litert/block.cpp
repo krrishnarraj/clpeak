@@ -8,11 +8,10 @@
 //   prefill (a 512-token prompt at once)   compute-bound -> effective FLOPS
 //   decode  (1 token, 2048 of context)     memory-bound  -> effective B/s
 //
-// Geometry, points, formats and reporting are the ONNX backend's
-// (src/onnx/block.cpp), so a LiteRT row divides by an ONNX or Core ML one:
-// the block is 2048 wide, 16 heads of 128, a 5504-wide SwiGLU feed-forward
-// -- 50.6M parameters, 101 MB at fp16 -- timed at one prompt and one
-// context, one row each per format.  Attention is explicit batched matmul /
+// Geometry, points and reporting are the three ML backends'
+// (include/common/ml/ml_block.h), so a LiteRT row divides by an ONNX or Core
+// ML one: one prompt and one context, one row each per format.  Attention is
+// explicit batched matmul /
 // softmax / matmul, the primitive spelling every runtime accepts; the fp16
 // block also spells it as the odml.scaled_dot_product_attention composite AI
 // Edge Torch and LiteRT-LM ship, and what each accelerator makes of that --
@@ -38,41 +37,16 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
-#include <common/reading_id.h>
+#include <common/ml/ml_block.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
+using namespace xpupeak::ml_block;
+
 namespace
 {
-
-constexpr int64_t kDModel = 2048;
-constexpr int64_t kHeads = 16;
-constexpr int64_t kHeadDim = 128;
-constexpr int64_t kFfnHidden = 5504;
-// The two points: the prompt and the context every row is read at.
-constexpr int64_t kPrefillSeq = 512;
-constexpr int64_t kDecodeKv = 2048;
-constexpr unsigned int kBlockBudgetUs = 5000000;
-
-// On a GPU, the prompt a variant's 512-token pass may be predicted from, an
-// eighth of its arithmetic: timed first unless another format's rate leaves
-// kBorrowedRateMargin of room under --max-time-ml-gpu (src/onnx/block.cpp's
-// rule, which has the case).  Never a row.
-constexpr int64_t kScoutSeq = 64;
-constexpr double kBorrowedRateMargin = 8.0;
-
-// The width of the seed a prompt longer than it enters through
-// (LitertBlockShape::seedWidth), the ONNX block's kSeedWidth.  A prompt no
-// longer than the seed, and decode's one row, gain nothing from one: the
-// seed's widening weights would be as large as the input they replace.  The
-// 64-token scout keeps the plain input for its magnitudes too -- seeded, its
-// largest value would grow from 2073 to 3389 (litertBlockModel).
-constexpr int64_t kSeedWidth = 64;
 
 struct Variant
 {
@@ -131,50 +105,18 @@ uint64_t weightBytes(const LitertPlan &p)
          litertWeightBytes(p, kDModel, kFfnHidden);
 }
 
-// K and V, every head, at the width the accelerator holds the block's float
-// parts in, attention and its cache among them in every format.  On a GPU
-// under its fp16 policy that is half the width of the fp32 constant the
-// weight-only and int8 models store.
-uint64_t kvBytes(const LitertPlan &p, LitertAccel accel, int64_t kv)
+// The bytes an element of the cache is held in: the width the accelerator
+// holds the block's float parts in, attention and its cache among them in
+// every format.  On a GPU under its fp16 policy that is half the width of the
+// fp32 constant the weight-only and int8 models store.
+uint64_t cacheElemBytes(const LitertPlan &p, LitertAccel accel)
 {
-  return 2ull * (uint64_t)kHeads * (uint64_t)kv * (uint64_t)kHeadDim * (litertHeldInHalf(p, accel) ? 2ull : 4ull);
+  return litertHeldInHalf(p, accel) ? 2 : 4;
 }
 
-// Multiplies and adds of the seven projections, which are what a format
-// quantizes: an ops row counts these alone.
-double projectionFlops(int64_t seq)
+struct Point : RacedPoint
 {
-  const double S = (double)seq, d = (double)kDModel, ffn = (double)kFfnHidden;
-  return 4.0 * 2.0 * S * d * d + 3.0 * 2.0 * S * d * ffn;
-}
-
-// And of every matmul in the block, the attention scores and context with
-// them, floating point in every format.
-double blockFlops(int64_t seq, int64_t ctx)
-{
-  const double attn = 2.0 * 2.0 * (double)kHeads * (double)seq * (double)ctx * (double)kHeadDim;
-  return projectionFlops(seq) + attn;
-}
-
-struct Point
-{
-  double us = -1.0;
-  std::string error;
-  ResultStatus status = ResultStatus::Ok;
-  double createUs = 0.0;
-  // The form (VariantResult::forms) this point's time is.
-  size_t form = 0;
-  // The slowest form's time: every form runs at the prompt, so this, not
-  // `us`, is what a scout predicts a GPU is held for.
-  double slowestUs = -1.0;
-  bool nonFinite = false;   // the timed graph returned NaN or infinity
-  bool slow = false;        // not timed: one run predicted past its bound
-  // Not timed: its build was predicted past the cap, or went past it
-  // (xpupeak::MlBuild).  What it cost, not what the accelerator can run.
-  bool capped = false;
-  // No form ran, and the accelerator refused every one that was tried --
-  // a claim about the format, where a run that failed is one about the run.
-  bool refused = false;
+  size_t form = 0;   // which of the variant's forms this is (VariantResult::forms)
   // The kernel the projections ran as in that form, for a format whose
   // weights are integer: empty until profiled, and where a profile names none.
   bool profiled = false;
@@ -238,14 +180,8 @@ std::string variantFence(const BlockForm &form, const litert_device_info_t &dev)
 LitertBlockShape shapeFor(const BlockForm &form, bool decode, int64_t kvLen, int64_t prefillSeq)
 {
   LitertBlockShape sh;
-  sh.dModel = kDModel;
-  sh.heads = kHeads;
-  sh.headDim = kHeadDim;
-  sh.ffnHidden = kFfnHidden;
-  sh.seq = decode ? 1 : prefillSeq;
-  sh.kvLen = decode ? kvLen : 0;
+  setGeometry(sh, decode, kvLen, prefillSeq);
   sh.composite = form.composite;
-  sh.seedWidth = sh.seq > kSeedWidth ? kSeedWidth : 0;
   return sh;
 }
 
@@ -262,17 +198,6 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   for (const Variant &v : kVariants)
     plans.push_back(litertPlanFor(v.f, dev.accel));
 
-  // A point's graph, for the build guard's overrun rule (MlGraphSize): a
-  // prompt attends to its own rows, the token to a resident cache.
-  // `spelling` is the form's, an arithmetic of its own (mlGraphArith).
-  auto pointSize = [&](const Variant &v, const std::string &spelling, bool decode, int64_t kvLen,
-                       int64_t prefillSeq) {
-    const std::string arith = v.label + spelling;
-    return decode ? xpupeak::mlBlockSize(arith, kDModel, kHeads, kFfnHidden, 1, (double)kvLen, (double)kvLen)
-                  : xpupeak::mlBlockSize(arith, kDModel, kHeads, kFfnHidden, (double)prefillSeq,
-                                         (double)prefillSeq, 0.0);
-  };
-
   // Time one regime end to end: mean us per block, or negative with the
   // point's status and error set.
   auto measure = [&](const Variant &v, const LitertPlan &plan, const BlockForm &form, bool decode,
@@ -280,20 +205,10 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   {
     std::string err;
     const std::string spelling = (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
-    const std::string what =
-        (decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq)) + spelling;
-    // The build's plan: a 64-token scout is a first build, and predicts this
-    // form's 512-token prompt at eight times its own (the same weights over
-    // eight times the rows, mlPredictRowsCreateUs) and its token at its own;
-    // with no scout, nothing here predicts the point and it is a first build.
+    const std::string what = pointKey(decode, kvLen, prefillSeq) + spelling;
     xpupeak::MlBuild build(
-        {"transformer-block", v.label, what, pointSize(v, spelling, decode, kvLen, prefillSeq)},
-        (!decode && prefillSeq == kScoutSeq)
-            ? xpupeak::MlBuildPlan::first(xpupeak::kMlMaxBlockCreateUs)
-            : xpupeak::mlPlanFrom("transformer-block", v.label, "prefill_s" + std::to_string(kScoutSeq) + spelling,
-                                  decode ? 1.0
-                                         : xpupeak::mlPredictRowsCreateUs(1.0, (double)prefillSeq / kScoutSeq),
-                                  xpupeak::kMlMaxBlockCreateUs));
+        {"transformer-block", v.label, what, pointSize(v.label + spelling, decode, kvLen, prefillSeq)},
+        pointPlan(v.label, spelling, decode, prefillSeq, xpupeak::kMlMaxBlockCreateUs));
     if (build.refused())
     {
       pt.error = build.reason();
@@ -407,17 +322,12 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         pt.form = f;
         return;
       }
-    size_t w = nf, failed = nf;
-    for (size_t f = 0; f < nf; f++)
-    {
-      if (rate[f] > 0.0 && (w == nf || rate[f] > rate[w] * xpupeak::kFormRaceTie ||
-                            (rate[f] * xpupeak::kFormRaceTie >= rate[w] && build[w] >= build[f] * xpupeak::kFormRaceBuildGap)))
-        w = f;
-      if (failed == nf && !pts[f].error.empty())
-        failed = f;
-    }
+    const size_t w = xpupeak::MultiFormRace::pick(rate, build);
     if (w == nf)
     {
+      size_t failed = 0;
+      while (failed < nf && pts[failed].error.empty())
+        failed++;
       if (failed != nf)
       {
         pt = pts[failed];
@@ -515,13 +425,12 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     if (!vr.prefillRace.done())
       vr.unproven.clear();
     {
-      const uint64_t acts = (64ull << 20) * litertElemBytes(plan.act, 1) / 2;
-      const uint64_t needed = 2 * weightBytes(plan) + kvBytes(plan, dev.accel, kDecodeKv) + acts;
-      const uint64_t budget = xpupeak::memoryBudget(~0ull, 8);
+      const uint64_t needed =
+          2 * weightBytes(plan) + stateBytes(cacheElemBytes(plan, dev.accel), litertElemBytes(plan.act, 1));
+      const uint64_t budget = memoryLimit();
       if (budget && budget < needed)
       {
-        vr.skipReason = "not enough memory for the canonical block; its geometry is fixed so the "
-                        "numbers stay comparable, and a smaller layer would not be the same test";
+        vr.skipReason = kTooLarge;
         return false;
       }
     }
@@ -530,64 +439,17 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
   };
 
   double refPrefillRate = 0.0, refDecodeRate = 0.0;
-  // Why a point whose one pass is `flops` at `rate` (flops per microsecond,
-  // from the last point timed; 0 before any) is not worth timing, or empty
-  // when it is: past the whole budget for measuring it, or on a GPU past what
-  // one run may keep the device busy.  `what` is "one pass" or "one token".
-  auto tooSlow = [&](double flops, double rate, const char *what) -> std::string
-  {
-    if (rate <= 0.0)
-      return std::string();
-    const double us = flops / rate;
-    if (us > (double)kBlockBudgetUs)
-      return std::string(what) + " would take about " + std::to_string((long long)(us / 1.0e6)) +
-             " s on this accelerator, too slow to measure";
-    if (runCapUs > 0.0 && us > runCapUs)
-    {
-      char buf[32];
-      std::snprintf(buf, sizeof buf, "%.1f", us / 1.0e6);
-      return std::string(what) + " would keep this GPU busy for about " + buf +
-             " s, longer than --max-time-ml-gpu lets one run hold it -- a driver may reset a GPU held longer";
-    }
-    return std::string();
-  };
-
-  // The rate a prompt is predicted from.  Off a GPU, the last point timed,
-  // whichever variant's.  On a GPU that rate only with kBorrowedRateMargin
-  // of room under the cap: formats run several times apart, and so do
-  // forms, and a 512-token pass predicted from another's rate can hold a GPU
-  // far longer than one run may.  Nearer, or with no rate yet, the
-  // variant's own 64-token scout at its slowest form, since every form runs
-  // at the prompt.  A scout the accelerator refuses in every form settles
-  // the variant (`refused`); one that fails otherwise leaves the borrowed
-  // rate.
+  // The rate a prompt is predicted from (borrowsRate, scoutRate): the last
+  // point's, or the variant's own 64-token scout at its slowest form.  A scout
+  // the accelerator refuses in every form settles the variant (`refused`).
   auto promptRate = [&](size_t vi, Point &refused) -> double
   {
-    VariantResult &vr = results[vi];
-    const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
-    if (runCapUs <= 0.0 || xpupeak::cancelRequested() ||
-        (refPrefillRate > 0.0 && flops / refPrefillRate * kBorrowedRateMargin <= runCapUs))
+    if (borrowsRate(refPrefillRate, runCapUs))
       return refPrefillRate;
-    xpupeak::MultiFormRace scratch = vr.prefillRace;
+    xpupeak::MultiFormRace scratch = results[vi].prefillRace;
     Point scout;
     measureRaced(vi, false, kDecodeKv, kScoutSeq, scratch, nullptr, scout);
-    if (scout.us <= 0.0)
-    {
-      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout failed: %s\n", dev.displayName.c_str(),
-                   kVariants[vi].label, (long long)kScoutSeq, scout.error.c_str());
-      if (scout.refused)
-      {
-        refused = scout;
-        refused.error = "refused at the " + std::to_string(kScoutSeq) + "-token scout: " + scout.error;
-      }
-      return refPrefillRate;
-    }
-    const double rate = blockFlops(kScoutSeq, kScoutSeq) / scout.slowestUs;
-    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout %.1f ms at the slowest form, predicting %.2f s "
-                 "for prefill_s%lld\n",
-                 dev.displayName.c_str(), kVariants[vi].label, (long long)kScoutSeq, scout.slowestUs / 1.0e3,
-                 flops / rate / 1.0e6, (long long)kPrefillSeq);
-    return rate;
+    return scoutRate(scout, refPrefillRate, dev.displayName.c_str(), kVariants[vi].label, refused);
   };
 
   // The prompt, once per variant.  The accelerator refusing every form of
@@ -612,11 +474,10 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     const double rate = promptRate(vi, refused);
     if (!refused.error.empty())
       pt = refused;
-    else if (std::string slow = tooSlow(flops, rate, "one pass"); !slow.empty())
+    else if (std::string slow = tooSlow(flops, rate, runCapUs, "one pass", "this accelerator"); !slow.empty())
     {
       pt.status = ResultStatus::Error;
       pt.error = slow;
-      pt.slow = true;
     }
     else
     {
@@ -653,11 +514,11 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       sp.act = xpupeak_tflite::TfType::F32;
     // The same graph as the prompt just timed, whose build predicts it.
     const std::string spelling = (form.composite ? " composite" : "") + litertGpuFormWords(plan, form.gpu);
-    const std::string what = "prefill_s" + std::to_string(kPrefillSeq) + spelling;
+    const std::string what = pointKey(false, kDecodeKv, kPrefillSeq) + spelling;
     pt.kernel = litertProfiledKernel(
         rt, dev, [&] { return litertBlockModel(plan, shapeFor(form, false, kDecodeKv, kPrefillSeq)); },
         litertConfigFor(plan, form.gpu, true), sp,
-        {"transformer-block", v.label, what + " profiled", pointSize(v, spelling, false, kDecodeKv, kPrefillSeq)},
+        {"transformer-block", v.label, what + " profiled", pointSize(v.label + spelling, false, kDecodeKv, kPrefillSeq)},
         xpupeak::mlPlanFrom("transformer-block", v.label, what, 1.0, xpupeak::kMlMaxBlockCreateUs));
     XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld%s projections ran as '%s'\n", dev.displayName.c_str(),
                  v.label, (long long)kPrefillSeq, litertGpuFormWords(plan, form.gpu).c_str(), pt.kernel.c_str());
@@ -671,7 +532,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     vr.decodeDone = true;
     Point &pt = vr.decode;
     const double flops = blockFlops(1, kDecodeKv);
-    if (std::string slow = tooSlow(flops, refDecodeRate, "one token"); !slow.empty())
+    if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this accelerator"); !slow.empty())
     {
       pt.status = ResultStatus::Error;
       pt.error = slow;
@@ -705,29 +566,20 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     return s;
   };
 
-  // One reading's dims: its format's on this accelerator (litertFormatDims),
-  // its phase and context -- the prompt's tokens, or the cache's -- and how
-  // its winning form spells attention: matmul, softmax and matmul, or the
-  // odml.scaled_dot_product_attention composite.  A row with no winner takes
-  // the explicit form's.  A token's says nothing of an accumulator, which
-  // litertFormatDims names by the policy asked for.
-  auto pointDims = [&](size_t vi, const Point *pt, xpupeak::dim::Phase phase, int64_t context) {
+  // The dims of a row (pointDims): its format's on this accelerator
+  // (litertFormatDims), and its winning form's attention, the composite or
+  // the explicit form, which a row with no winner takes.  A token's says
+  // nothing of an accumulator, which litertFormatDims names by the policy
+  // asked for.
+  auto rowDims = [&](size_t vi, const Point *pt, xpupeak::dim::Phase phase, int64_t context) {
     const VariantResult &vr = results[vi];
     const bool composite = pt && pt->us > 0.0 && pt->form < vr.forms.size() && vr.forms[pt->form].composite;
     Dims d;
     for (const auto &e : litertFormatDims(kVariants[vi].f, plans[vi]))
       if (phase == xpupeak::dim::Phase::Prefill || e.key != xpupeak::toString(xpupeak::Dim::Acc))
         d.set(e);
-    d.set({xpupeak::Dim::Phase, phase});
-    d.set({xpupeak::Dim::Context, context});
-    d.set({xpupeak::Dim::Form, composite ? "sdpa" : "explicit"});
-    return d;
+    return pointDims(d, phase, context, composite);
   };
-
-  // One reading's id (reading_id.h): its format's word, with a prompt's
-  // accumulator where its answer names one.  Each test holds one point, which
-  // its title names, and the form is a race's winner, which names nothing.
-  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}); };
 
   // An fp32 row the accelerator multiplied in something narrower says so, by
   // the answer of the form that ran (xpupeak::markFp32Reduced).
@@ -749,7 +601,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
     const std::string prompt = promptNote(v, plan) + "  A " + std::to_string(kPrefillSeq) + "-token prompt";
     logger::EmitOptions o;
     o.description = prompt + ".";
-    o.dims = pointDims(vi, pt, xpupeak::dim::Phase::Prefill, kPrefillSeq);
+    o.dims = rowDims(vi, pt, xpupeak::dim::Phase::Prefill, kPrefillSeq);
     const std::string metric = pointId(o.dims);
     if (v.unit)
       o.unit = v.unit;
@@ -801,36 +653,11 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
       test.skip(metric, pt->status, pt->error, o);
   };
 
-  // A pass is fixed work, so the description states it: a duration is the
-  // count over the rate.
-  char passOps[32], projectionOps[32];
-  std::snprintf(passOps, sizeof passOps, "%.1f", blockFlops(kPrefillSeq, kPrefillSeq) / 1.0e9);
-  std::snprintf(projectionOps, sizeof projectionOps, "%.1f", projectionFlops(kPrefillSeq) / 1.0e9);
-  logger::TestSpec prefillSpec = {"flops",
-      std::string("Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
-                  "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
-                  "sets time to the first token.  One pass over a ") +
-          std::to_string(kPrefillSeq) + "-token prompt is " + passOps +
-          " billion operations, every matmul's multiplies and adds; a row in OPS counts the " + projectionOps +
-          " billion of its integer projections, as attention stays in floating point.  LiteRT confirms every "
-          "operation ran on this accelerator.",
-      TestShape::Heterogeneous, "format"};
-  prefillSpec.facet = xpupeak::TestFacet::Prefill;
-  logger::TestSpec prefillOpsSpec = {"ops",
-      prefillSpec.description, TestShape::Heterogeneous, "format"};
-  prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
-  logger::TestSpec decodeSpec = {"bps",
-      "Weight-streaming rate of the same block generating one token at 2048 context, counting "
-      "the bytes each format's weights are stored in and the cache is held in.  A row is named for that storage "
-      "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
-      "accelerator unpacks the weights to full width first.",
-      TestShape::Heterogeneous, "format"};
-  decodeSpec.facet = xpupeak::TestFacet::Decode;
-
   // ---- Prefill, flops and ops ----------------------------------------------
   for (const bool ops : {false, true})
   {
-    auto test = currentDeviceScope->beginTest(ops ? prefillOpsSpec : prefillSpec);
+    auto test = currentDeviceScope->beginTest(
+        prefillSpec(ops, "  LiteRT confirms every operation ran on this accelerator.", "format"));
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested())
@@ -853,7 +680,8 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
 
   // ---- Decode --------------------------------------------------------------
   {
-    auto test = currentDeviceScope->beginTest(decodeSpec);
+    auto test = currentDeviceScope->beginTest(
+        decodeSpec("are stored in and the cache is held in", "this accelerator", "format"));
     const Point *fp16Decode = nullptr;   // the reference row's point, once measured
     // Whether fp32 is held at half width here (xpupeak::fp32HeldNarrow), as
     // the clause that says so; empty where it is not, or could not be told.
@@ -894,7 +722,7 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         measureDecode(vi);
       const Point *pt = vr.decodeDone ? &vr.decode : nullptr;
       uint64_t wBytes = weightBytes(plan);
-      uint64_t kvB = kvBytes(plan, dev.accel, kDecodeKv);
+      uint64_t kvB = kvBytes(kDecodeKv, cacheElemBytes(plan, dev.accel));
       // The block's fp32 parts on an accelerator that holds them at half width
       // move two bytes an element, and that is what a row is credited with:
       // the fp32 row's weights and cache, and the cache alone of an int8 or
@@ -911,12 +739,9 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         }
       }
       logger::EmitOptions o;
-      const std::string head = std::string(v.stored) + "  One token at " + std::to_string(kDecodeKv) +
-                               " context: " + std::to_string((unsigned long long)(wBytes >> 20)) +
-                               " MB of weights, " + std::to_string((unsigned long long)(kvB >> 20)) +
-                               " MB of cache";
+      const std::string head = tokenNote(v.stored, wBytes, kvB);
       o.description = head + ".";
-      o.dims = pointDims(vi, pt, xpupeak::dim::Phase::Decode, kDecodeKv);
+      o.dims = rowDims(vi, pt, xpupeak::dim::Phase::Decode, kDecodeKv);
       const std::string metric = pointId(o.dims);
       if (!usable)
       {

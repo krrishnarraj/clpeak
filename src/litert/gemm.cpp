@@ -67,6 +67,7 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/ml/ml_gemm.h>
 #include <common/reading_id.h>
 
 #include <algorithm>
@@ -76,56 +77,16 @@
 #include <string>
 #include <vector>
 
+using namespace xpupeak::ml_gemm;
+
 namespace
 {
-
-constexpr int64_t kMinDim = 1024;
-constexpr int64_t kMaxDim = 32768;
-
-// Layers per chain, and the width of the seed the runtime scalar scales: the
-// ONNX backend's (src/onnx/gemm.cpp, gemm_setup.h), so the rows divide.
-constexpr int kChainLayers = 16;
-constexpr int64_t kSeedWidth = 64;
-
-// A size counts as an improvement only if it beats the best so far by this
-// much; two failures in a row end the search, not counting a cheap one
-// (LadderPlateau), and so does one that fell where the next size would cost
-// seconds (ladderDropEnds; both include/common/ml/ml_ladder.h).
-constexpr double kImproveFactor = 1.03;
-constexpr int kMaxStrikes = 2;
-
-// One multiply, predicted from the previous rung's rate, must not take
-// longer than this; a rung that measures slower ends the ladder outright.
-// One multiply, not one dispatch: bounding the sixteen together stops a slow
-// accelerator at a quarter of the width it would reach alone, as the ONNX
-// ladder found on a CPU provider.
-constexpr double kMaxIterUs = 2.0e6;
-
-// On a GPU one run is bounded too, at --max-time-ml-gpu (gpuRunCapUs).  Each
-// form's first rung, which has no rate to be predicted from, is predicted
-// from a chain this wide timed once beforehand (mlLadderScouts) -- the ONNX
-// ladder's rule, for its reason (src/onnx/gemm.cpp).  The scout is no rung:
-// the row neither publishes it nor counts it toward the plateau.  A form it
-// says is too slow for kMinDim climbs from kScoutDim instead.
-constexpr int64_t kScoutDim = 512;
-
-// Per-size budget for the timed phase.
-constexpr unsigned int kSizeBudgetUs = 2000000;
 
 // The size whose whole time is the cost of asking: 64^3 is 0.5 MFLOP.
 constexpr int64_t kFloorDim = 64;
 
-// A rung has to do at least this much work, as a share of the submission
-// cost, before it counts as having computed anything.
-constexpr double kFoldWorkFloor = 0.15;
-
-// Everything a rung holds at once (litertHeldBytes: the seed and every
-// layer's weights, and every layer's output), capped at a quarter of
-// physical memory (a fixed ceiling would be a crash on a phone and a
-// needless limit on a workstation) and at 8 GB, which still admits the
-// 8192-wide integer rungs XNNPACK and the Metal accelerator peak at.
-uint64_t maxRungBytes() { return xpupeak::memoryBudget(8ull << 30); }
-
+// Everything a rung holds at once (litertHeldBytes): the seed and every
+// layer's weights, and every layer's output.
 uint64_t rungBytes(const LitertPlan &p, LitertAccel accel, int64_t D)
 {
   const int64_t sw = std::min(kSeedWidth, D);
@@ -177,7 +138,7 @@ std::string formName(const LitertForm &form, const LitertPlan &plan)
 
 // One form's climb up the ladder: its own caps, compile history, fold
 // check, kernel and peak.
-struct Lane
+struct Lane : LadderFailure
 {
   std::string kernel;
   int64_t startDim = kMinDim;   // kScoutDim when the scout says kMinDim is too slow
@@ -190,22 +151,12 @@ struct Lane
   int64_t prevD = 0;
   double firstUs = 0.0, lastUs = 0.0;
   int64_t firstDim = 0, lastDim = 0;
-  std::string err;   // why it stopped, the first reason
-  ResultStatus errStatus = ResultStatus::Unsupported;
 
-  void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
-  {
-    if (err.empty())
-    {
-      err = why;
-      errStatus = status;
-    }
-  }
   // Caught computing nothing: whatever this form measured is void.
   void folded(const std::string &why)
   {
     best = 0.0;
-    err = why;
+    firstErr = why;
     errStatus = ResultStatus::Error;
   }
 };
@@ -384,7 +335,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         lanes[f].lastRate = 2.0 * (double)kScoutDim * (double)kScoutDim * (double)kScoutDim * kChainLayers / us;
         const double firstUs = 2.0 * (double)kMinDim * (double)kMinDim * (double)kMinDim * kChainLayers /
                                lanes[f].lastRate;
-        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / kChainLayers > kMaxIterUs)
+        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / kChainLayers > kLadderMaxPassUs)
           lanes[f].startDim = kScoutDim;
         XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s scout %.1f ms%s\n", dev.displayName.c_str(), label,
                      (long long)kScoutDim, kChainLayers, what(f).c_str(), us / 1.0e3,
@@ -431,7 +382,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         const std::string form = what(f);
         const double runUs = ln.lastRate > 0.0 ? layerOps * kChainLayers / ln.lastRate : 0.0;
         const bool runTooLong = runCapUs > 0.0 && runUs > runCapUs;
-        if (runTooLong || runUs / kChainLayers > kMaxIterUs)
+        if (runTooLong || runUs / kChainLayers > kLadderMaxPassUs)
         {
           if (runTooLong)
             XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s would keep the GPU busy ~%.2f s a run, past "
@@ -530,7 +481,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
           continue;
         }
 
-        auto m = litertMeasure(*s, warmupCount, kSizeBudgetUs, forceIters, specifiedIters);
+        auto m = litertMeasure(*s, warmupCount, kLadderSizeBudgetUs, forceIters, specifiedIters);
         // What the race weighs a form's build by: until it can run, the
         // first inference included -- constant sharing moves the GPU's
         // weight conversion out of creation and into that inference.
@@ -603,7 +554,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
         rate[f] = r;
         createUs[f] = readyUs;
 
-        if (r > ln.best * kImproveFactor)
+        if (r > ln.best * kLadderGain)
         {
           ln.plateau.gained();
           ln.best = r;
@@ -624,7 +575,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
                          8.0 * m.meanUs / 1.0e6);
             race.drop(f);
           }
-          else if (ln.plateau.ends(m.meanUs, bu, kMaxStrikes))
+          else if (ln.plateau.ends(m.meanUs, bu, kLadderStrikes))
           {
             XPUPEAK_VLOG("gemm[%s/%s]: %s: no further gain past %lld-wide layers\n",
                          dev.displayName.c_str(), label, form.c_str(), (long long)ln.bestDim);
@@ -634,7 +585,7 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
 
         // Measured, not predicted: an extrapolation cannot see a cliff, and
         // the next size is eight times the work.
-        if (race.runs(f) && m.probeUs / kChainLayers > kMaxIterUs)
+        if (race.runs(f) && m.probeUs / kChainLayers > kLadderMaxPassUs)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s measured %.1f s per multiply, stopping\n",
                        dev.displayName.c_str(), label, (long long)D, form.c_str(),
@@ -742,14 +693,11 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
       ResultStatus status = ResultStatus::Error;
       if (why.empty())
       {
-        const Lane *l = nullptr;
-        for (const Lane &ln : lanes)
-          if (!ln.err.empty() && (!l || (ln.errStatus == ResultStatus::Error && l->errStatus != ResultStatus::Error)))
-            l = &ln;
-        if (l)
+        const LadderFailure l = ladderFailure(lanes);
+        if (!l.firstErr.empty())
         {
-          why = l->err;
-          status = l->errStatus;
+          why = l.firstErr;
+          status = l.errStatus;
         }
       }
       test.skip(id, status, why.empty() ? "no size could be measured" : why, o);

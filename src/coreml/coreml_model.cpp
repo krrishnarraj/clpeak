@@ -2,53 +2,19 @@
 
 #include "coreml_model.h"
 
+#include <common/ml/protobuf_writer.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-// ---------------------------------------------------------------------------
-// Minimal protobuf wire-format writer.  Everything a Model / MILSpec.Program
-// needs is varints (wire type 0) and length-delimited fields (wire type 2).
-// Map fields are repeated entry messages with the key in field 1 and the
-// value in field 2, which is how protobuf spells map<string, X>.
-// ---------------------------------------------------------------------------
+using xpupeak::Pb;
 
 namespace
 {
 
-struct Pb
-{
-  std::string b;
-
-  void varint(uint64_t v)
-  {
-    while (v >= 0x80)
-    {
-      b.push_back((char)(0x80 | (v & 0x7f)));
-      v >>= 7;
-    }
-    b.push_back((char)v);
-  }
-  void tag(int field, int wire) { varint(((uint64_t)field << 3) | wire); }
-  void vint(int field, uint64_t v)
-  {
-    tag(field, 0);
-    varint(v);
-  }
-  void str(int field, const std::string &s)
-  {
-    tag(field, 2);
-    varint(s.size());
-    b += s;
-  }
-  void raw(int field, const void *p, size_t n)
-  {
-    tag(field, 2);
-    varint(n);
-    b.append(static_cast<const char *>(p), n);
-  }
-};
-
+// Map fields are repeated entry messages with the key in field 1 and the value
+// in field 2, which is how protobuf spells map<string, X>.
 std::string mapEntry(const std::string &key, const std::string &value)
 {
   Pb e;

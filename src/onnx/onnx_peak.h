@@ -31,18 +31,13 @@ enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
 // falls off a cliff -- once they do not.  Where that happens differs by an
 // order of magnitude between a phone and a workstation, so no fixed size or
 // time budget is right for both.  The ladder climbs while each size beats the
-// best so far by more than kOnnxPlateauGain, and stops once
-// kOnnxPlateauStrikes sizes in a row have not.  The grace of one is not
-// optional: a size that lands badly and the next that recovers is ordinary --
-// QNN's unsigned int8 matmul read 3.98, 3.66, 13.2 TOPS across 2048..8192,
-// and ONNX Runtime's CPU EP 1.01, 1.02, 1.27, 1.49 across 1024..8192 -- and a
-// ladder stopped at the first flat step reports a third of the device.  The
-// grace is withheld only from a size that fell where the next one would cost
-// seconds a run (ladderDropEnds, include/common/ml/ml_ladder.h), and a size that
-// was cheap to run and build does not use it up (LadderPlateau, same file).  A
-// slow device plateaus early and pays for fewer compiles.
+// best so far by more than kOnnxPlateauGain, and stops once kLadderStrikes
+// sizes in a row have not (include/common/ml/ml_ladder.h).  That grace is
+// withheld only from a size that fell where the next one would cost seconds a
+// run (ladderDropEnds), and a size that was cheap to run and build does not use
+// it up (LadderPlateau).  A slow device plateaus early and pays for fewer
+// compiles.  Core ML's and LiteRT's ladders ask for less (kLadderGain).
 constexpr double kOnnxPlateauGain = 1.10;
-constexpr int kOnnxPlateauStrikes = 2;
 
 // Every ONNX graph's compile cap, the block's included: the gemm chain's
 // (xpupeak::kMlMaxChainCreateUs, include/common/ml/ml_ladder.h), where Core ML

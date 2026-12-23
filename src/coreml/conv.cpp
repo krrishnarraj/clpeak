@@ -10,45 +10,24 @@
 // swept until its rate stops improving, the faster reported and named in
 // `form`.  Neither wins everywhere: the Neural Engine reads 4.66 TFLOPS as a
 // 1x1 against 4.24 as the 3x3, the CPU 1.32 against 2.00.  The recipe is the
-// ONNX backend's (src/onnx/conv.cpp, whose kShapes says why the 3x3's stride
-// is 2: at 1, Core ML's GPU ran it with fewer multiplies than counted and
-// read 6.0 TFLOPS on an M1 Pro whose GPU peaks at 5.3), so the two divide
-// row for row.
+// three ML backends' (include/common/ml/ml_conv.h, whose kShapes says why the
+// 3x3's stride is 2).
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
 #include "coreml_model.h"
 #include "coreml_session.h"
 
-#include <common/form_race.h>
+#include <common/ml/ml_conv.h>
 #include <common/reading_id.h>
 
-#include <algorithm>
 #include <string>
 #include <vector>
 
+using namespace xpupeak::ml_conv;
+
 namespace
 {
-
-constexpr int64_t kChannels = 256;
-constexpr int64_t kMinSpatial = 32;
-constexpr int64_t kMaxSpatial = 4096;
-// The gemm ladder's climb (gemm.cpp): a size gains by kImproveFactor, two
-// that do not end the climb, not counting a cheap one (LadderPlateau), and
-// so does one that fell where the next size would cost seconds
-// (ladderDropEnds).
-constexpr double kImproveFactor = 1.03;
-constexpr int kMaxStrikes = 2;
-constexpr double kMaxIterUs = 2.0e6;
-constexpr unsigned int kSizeBudgetUs = 2000000;
-
-// The shapes race only on feature maps large enough to be work, not
-// dispatch, as in src/onnx/conv.cpp: a size may drop a shape once each took
-// this many times as long a prediction there as at its first size.  On the
-// Neural Engine a small prediction is the cost of asking, some 0.6 ms,
-// which the 3x3 -- 2.25 times the arithmetic of a 1x1 on the same map --
-// would turn into 2.25 times the rate.
-constexpr double kRaceWorkFactor = 8.0;
 
 // Everything a rung holds at once (coremlHeldBytes), capped at a quarter of
 // physical memory and at 3 GB.
@@ -63,16 +42,6 @@ struct DType
   const char *note;
 };
 
-// A spelling of the row's work: the shape, its `form` word, and what the
-// row's description calls it.  The first listed is FormRace's first form.
-struct Shape
-{
-  int64_t kernel;
-  int64_t stride;
-  const char *form;
-  const char *note;
-};
-
 // A row's description is its type's note -- for fp16 with the type the
 // shape that won adds its products up in -- then a sentence on which shape
 // won and where it peaked.
@@ -81,38 +50,11 @@ const DType kDTypes[] = {
     {CML_FP32, xpupeak::DType::Fp32, "Full 32-bit precision."},
 };
 
-const Shape kShapes[2] = {
-    {3, 2, "conv3x3s2", "the stride-2 3x3"},
-    {1, 1, "conv1x1", "the 1x1"},
-};
-
-double convFlops(const Shape &v, int64_t spatial)
-{
-  const double out = (double)(spatial / v.stride);   // the output's side
-  return 2.0 * (double)kChannels * out * out * (double)kChannels * (double)(v.kernel * v.kernel);
-}
-
 // One shape's climb over feature-map sizes.
-struct ConvLane
+struct ConvLane : Climb
 {
-  double best = 0.0;
-  int64_t bestSp = 0;
-  double firstUs = 0.0;   // the mean prediction at its first size: what asking costs
-  std::string firstErr;
-  ResultStatus errStatus = ResultStatus::Unsupported;
-  double lastRate = 0.0, prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
-  int rungs = 0;
-  LadderPlateau plateau;
+  double prevPrevCreateUs = 0.0;
   std::string offDeviceNote, glueNote;
-
-  void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
-  {
-    if (firstErr.empty())
-    {
-      firstErr = why;
-      errStatus = status;
-    }
-  }
 };
 
 } // namespace
@@ -124,13 +66,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
   const int spec = coremlSpecVersion();
 
-  logger::TestSpec testSpec{"flops",
-      "2-D convolution rate on this compute unit at 256 channels: a stride-2 3x3 "
-      "raced against a 1x1 over feature-map size, the faster reported at its "
-      "best.  Set against the matmul rows, it shows how well this compute unit "
-      "handles convolution.",
-      TestShape::Heterogeneous, "data type"};
-  auto test = currentDeviceScope->beginTest(testSpec);
+  auto test = currentDeviceScope->beginTest(convSpec("this compute unit", "", "data type"));
 
   for (const DType &dt : kDTypes)
   {
@@ -170,9 +106,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
 
     const uint64_t elemBytes = coremlElemBytes(dt.dtype, 1);
     // The two shapes climb side by side, one size at a time, and a size at
-    // which both did work drops a clear loser.  Only a clear loser: the two
-    // are different programs, whose margin moves with the map, so a tie at
-    // one size says nothing about the next (FormRace::dropTrailing).
+    // which both did work drops a clear loser (dropTrailingShape).
     xpupeak::FormRace race;
     ConvLane lanes[2];
     std::string rowWrong;   // a non-finite read-back, which withholds the row
@@ -194,12 +128,8 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         const std::string tagText = dev.displayName + "/" + row + " " + v.form;
         const char *tag = tagText.c_str();
 
-        // The feature map and the filter are constants (coremlHeldBytes);
-        // the scaled copy of the map and the result, a quarter of it at
-        // stride 2, are activations.
-        const uint64_t map = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp * elemBytes;
-        const uint64_t filter = (uint64_t)kChannels * (uint64_t)kChannels * (uint64_t)(v.kernel * v.kernel) * elemBytes;
-        const uint64_t bytes = coremlHeldBytes(map + filter, map + map / (uint64_t)(v.stride * v.stride));
+        const Elements n = elementsOf(v, sp);
+        const uint64_t bytes = coremlHeldBytes((n.map + n.filter) * elemBytes, n.activations * elemBytes);
         const uint64_t budget = maxRungBytes();
         if (bytes > budget)
         {
@@ -208,7 +138,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(second);
           continue;
         }
-        if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kMaxIterUs)
+        if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kLadderMaxPassUs)
         {
           XPUPEAK_VLOG("convolution[%s]: %lld would take too long, stopping\n", tag, (long long)sp);
           race.drop(second);
@@ -228,8 +158,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         // (xpupeak::MlBuild, mlPredictCreateUs); the first size is a first
         // build.
         xpupeak::MlBuild build({"convolution", row + " " + v.form, std::to_string(sp),
-                                xpupeak::mlConvSize(row + " " + v.form, (double)kChannels, (double)sp, (double)v.kernel,
-                                                    (double)v.stride)},
+                                graphSize(row + " " + v.form, v, sp)},
                                xpupeak::MlBuildPlan::doubling(ln.prevCreateUs, ln.prevPrevCreateUs,
                                                               /*confirming=*/ln.plateau.flat > 0,
                                                               xpupeak::kMlMaxCreateUs));
@@ -279,14 +208,12 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(second);
           continue;
         }
-        auto m = coremlMeasure(*s, warmupCount, kSizeBudgetUs, forceIters, specifiedIters);
+        auto m = coremlMeasure(*s, warmupCount, kLadderSizeBudgetUs, forceIters, specifiedIters);
         std::string wrong;
         if (m.meanUs > 0.0)
         {
           ln.glueNote = coremlGlueNote(*s);
-          wrong = coremlNonFiniteReason(*s, "out", dt.dtype,
-                                        "on a " + std::to_string(sp) + "x" + std::to_string(sp) +
-                                            " feature map as " + v.note);
+          wrong = coremlNonFiniteReason(*s, "out", dt.dtype, whereRead(v, sp));
         }
         s.reset();
         if (m.meanUs <= 0.0)
@@ -306,28 +233,25 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           rowWrong = wrong;
           break;
         }
-        ln.rungs++;
-        if (ln.firstUs == 0.0)
-          ln.firstUs = m.meanUs;
-        workBound[f] = m.meanUs >= kRaceWorkFactor * ln.firstUs;
+        workBound[f] = ln.doesWork(m.meanUs);
         const double flops = convFlops(v, sp);
         const double r = flops * 1.0e6 / m.meanUs;
         ln.lastRate = flops / m.meanUs;
         rate[f] = r;
         XPUPEAK_VLOG("convolution[%s]: %lld -> %.3f (%.1f us)\n", tag, (long long)sp, r, m.meanUs);
 
-        if (r > ln.best * kImproveFactor)
+        if (r > ln.best * kLadderGain)
         {
           ln.plateau.gained();
           ln.best = r;
-          ln.bestSp = sp;
+          ln.bestSpatial = sp;
         }
         else
         {
           if (r > ln.best)
           {
             ln.best = r;
-            ln.bestSp = sp;
+            ln.bestSpatial = sp;
           }
           if (ladderDropEnds(r, ln.best, 4.0 * m.meanUs))
           {
@@ -337,13 +261,13 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
             race.drop(second);
             continue;
           }
-          if (ln.plateau.ends(m.meanUs, createUs, kMaxStrikes))
+          if (ln.plateau.ends(m.meanUs, createUs, kLadderStrikes))
           {
             race.drop(second);
             continue;
           }
         }
-        if (m.probeUs > kMaxIterUs)
+        if (m.probeUs > kLadderMaxPassUs)
         {
           race.drop(second);
           continue;
@@ -366,23 +290,14 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
           race.drop(second);
       }
 
-      if (rate[0] > 0.0 && rate[1] > 0.0 && workBound[0] && workBound[1])
-      {
-        const bool open[2] = {race.runs(false), race.runs(true)};
-        race.dropTrailing(rate);
-        for (int f = 0; f < 2; f++)
-          if (open[f] && !race.runs(f == 1))
-            XPUPEAK_VLOG("convolution[%s/%s]: %s trails %s by %.2fx at %lld, out of the race\n",
-                         dev.displayName.c_str(), row.c_str(), kShapes[f].form, kShapes[1 - f].form,
-                         rate[1 - f] / rate[f], (long long)sp);
-      }
+      dropTrailingShape(race, rate, workBound, dev.displayName + "/" + row, std::to_string(sp));
     }
 
     const int w = lanes[1].best > lanes[0].best ? 1 : 0;
     const ConvLane &win = lanes[w];
     XPUPEAK_VLOG("convolution[%s/%s]: %s best %.3f at %lld, %s best %.3f at %lld\n", dev.displayName.c_str(),
-                 row.c_str(), kShapes[0].form, lanes[0].best, (long long)lanes[0].bestSp, kShapes[1].form,
-                 lanes[1].best, (long long)lanes[1].bestSp);
+                 row.c_str(), kShapes[0].form, lanes[0].best, (long long)lanes[0].bestSpatial, kShapes[1].form,
+                 lanes[1].best, (long long)lanes[1].bestSpatial);
     if (rowWrong.empty() && win.best > 0.0)
     {
       o.dims.set({xpupeak::Dim::Form, kShapes[w].form});
@@ -391,8 +306,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         o.dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(*total[w], xpupeak::DType::Fp16)});
         o.description = xpupeak::totalClause(*total[w], "fp16") + ".";
       }
-      o.description += "  Fastest as " + std::string(kShapes[w].note) + ", at a " + std::to_string(win.bestSp) +
-                       "x" + std::to_string(win.bestSp) + " feature map" + win.offDeviceNote + win.glueNote + ".";
+      o.description += fastestAs(kShapes[w], win.bestSpatial) + win.offDeviceNote + win.glueNote + ".";
       xpupeak::markFp32Reduced(
           o.dims, o.description, dt.note,
           answerCheck(dev, format, /*conv1x1=*/true).layout[0],
@@ -402,20 +316,11 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
     }
     else
     {
-      // The reason a row gives is a non-finite read-back's, else a run's
-      // failure over a refusal, else the first shape's.
-      std::string why = rowWrong;
-      ResultStatus status = ResultStatus::Error;
-      if (why.empty())
-      {
-        const ConvLane &l = (lanes[1].errStatus == ResultStatus::Error &&
-                             lanes[0].errStatus != ResultStatus::Error) || lanes[0].firstErr.empty()
-                                ? lanes[1]
-                                : lanes[0];
-        why = l.firstErr;
-        status = l.errStatus;
-      }
-      test.skip(row, status, why.empty() ? "no size could be measured" : why, o);
+      // The reason a row gives is a non-finite read-back's, else its shapes'.
+      LadderFailure l = ladderFailure(lanes);
+      if (!rowWrong.empty())
+        l = {rowWrong, ResultStatus::Error};
+      test.skip(row, l.errStatus, l.firstErr.empty() ? "no size could be measured" : l.firstErr, o);
     }
   }
 

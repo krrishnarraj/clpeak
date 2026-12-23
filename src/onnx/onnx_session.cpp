@@ -269,6 +269,20 @@ std::string onnxNonFiniteReason(const void *data, int64_t count, int dtype,
                                   where);
 }
 
+double onnxTimeRuns(const OrtRuntime &rt, OrtSession *session, const char *const *inNames,
+                    const OrtValue *const *ins, size_t nIns, const char *outName, OrtValue *out,
+                    unsigned int n, std::string &error)
+{
+  const auto t0 = std::chrono::steady_clock::now();
+  for (unsigned int i = 0; i < n; i++)
+    if (OrtStatus *st = rt.api->Run(session, nullptr, inNames, ins, nIns, &outName, 1, &out))
+    {
+      error = onnxStatusText(rt, st);
+      return -1.0;
+    }
+  return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / (double)n;
+}
+
 std::string onnxStatusText(const OrtRuntime &rt, OrtStatus *st)
 {
   if (!st)

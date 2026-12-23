@@ -29,14 +29,11 @@
 #include "coreml_session.h"
 
 #include <common/ml/ml_stream.h>
-#include <common/reading_id.h>
 
 #include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
-
-using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 namespace
 {
@@ -101,10 +98,6 @@ CoremlProgram gemvModel(int64_t K, int64_t N, const Form &form)
   return p;
 }
 
-// The budget one rung's timed batch is sized against: the mean of a
-// second's predictions, or the probe alone when one takes that long.
-constexpr unsigned int kRungBudgetUs = 1000000;
-
 // Build the product over `bytes` of weights in `form`, prove where it runs,
 // and time one prediction.
 xpupeak::MlStreamTiming timeRung(const coreml_device_info_t &dev, uint64_t bytes, const Form &form,
@@ -150,7 +143,7 @@ xpupeak::MlStreamTiming timeRung(const coreml_device_info_t &dev, uint64_t bytes
   const uint16_t half = xpupeak::floatToHalf(0.5f);
   for (int64_t i = 0; i < K; i++)
     static_cast<uint16_t *>(x)[i] = half;
-  const CoremlMeasurement m = coremlMeasure(*s, warmup, kRungBudgetUs, forceIters, forced);
+  const CoremlMeasurement m = coremlMeasure(*s, warmup, xpupeak::kMlStreamRungBudgetUs, forceIters, forced);
   if (m.meanUs <= 0.0)
   {
     t.status = m.status;
@@ -161,22 +154,11 @@ xpupeak::MlStreamTiming timeRung(const coreml_device_info_t &dev, uint64_t bytes
   return t;
 }
 
-// The memory gate's ceiling, for a host whose memory cannot be read: the
-// 4 GB top rung as the most a held session could need.  Anywhere memory is
-// known, memoryBudget()'s quarter of it is the bound.
-constexpr uint64_t kBudgetCeiling = 16ull << 30;
-
 } // namespace
 
 int CoreMLPeak::runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"bps",
-                        "Main-memory read rate through Core ML: a matrix-vector product against "
-                        "a resident fp16 weight, the shape of generating a token, timed as the "
-                        "weight doubles until time over bytes is a straight line.",
-                        TestShape::Heterogeneous, "operation"};
-  spec.dims = {{Dim::Op, dim::Op::Read}};
-  auto test = currentDeviceScope->beginTest(spec);
+  auto test = currentDeviceScope->beginTest(xpupeak::mlStreamSpec("Core ML", "fp16 weight"));
 
   std::vector<std::string> names;
   for (const Form &f : kForms)
@@ -186,39 +168,13 @@ int CoreMLPeak::runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_co
   // large, and on the Neural Engine's compiler a 512 MB product builds in
   // about a minute, so Core ML's 30 s bound for its other graphs would end
   // the ladder before three rungs in a row.
-  const xpupeak::MlStreamBounds bounds{xpupeak::kMlMaxChainCreateUs, gpuRunCapUs(dev.deviceType, cfg)};
-  const uint64_t budget = xpupeak::memoryBudget(kBudgetCeiling);
-  const xpupeak::MlStreamResult r = xpupeak::mlStreamPlateau(
-      names, bounds,
+  xpupeak::mlStreamRow(
+      test, names, {xpupeak::kMlMaxChainCreateUs, gpuRunCapUs(dev.deviceType, cfg)},
       [&](uint64_t bytes, size_t f, const xpupeak::MlBuildPlan &plan) {
         return timeRung(dev, bytes, kForms[f], warmupCount, forceIters, specifiedIters, plan);
       },
-      [&](uint64_t bytes, size_t) {
-        // The weight is held as any constant is (coremlHeldBytes); the
-        // vectors are nothing beside it.
-        const uint64_t held = coremlHeldBytes(bytes, 0);
-        if (held <= budget)
-          return std::string();
-        return "a model would hold " + std::to_string(held >> 20) + " MB of a " +
-               std::to_string(budget >> 20) + " MB memory budget";
-      },
+      [&](uint64_t bytes, size_t) { return xpupeak::mlStreamOverBudget("a model", coremlHeldBytes(bytes, 0)); },
       dev.displayName.c_str());
-
-  const Dims dims{{Dim::Op, dim::Op::Read}};
-  const std::string id = xpupeak::readingId(dims, {Dim::Op});
-  if (r.cancelled)
-    ;
-  else if (r.measured)
-  {
-    Dims d = dims;
-    d.set({Dim::Form, kForms[r.form].name});
-    test.emit(id, (float)r.bps, xpupeak::mlStreamNote(r).c_str(), d);
-  }
-  else
-    test.skip(id, r.status, r.reason,
-              "Main-memory read rate of a resident weight through a matrix-vector product.", dims);
-
-  test.end();
   return 0;
 }
 

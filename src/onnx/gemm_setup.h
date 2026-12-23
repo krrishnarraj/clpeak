@@ -6,10 +6,14 @@
 // Everything the MatMul ladder (gemm.cpp) and the per-provider shape probe
 // (onnx_probe.cpp) share: the variant table, the operand generator, and how
 // a resident-operand session is built, bound and driven.  One definition,
-// so the probe cannot drift from the graph it is choosing a shape for.
+// so the probe cannot drift from the graph it is choosing a shape for.  The
+// convolution ladder (conv.cpp) builds and drives its session the same way,
+// and the other tests take their operands from the same generator.
 
 #include "onnx_model.h"
 #include "onnx_session.h"
+
+#include <common/ml/ml_gemm.h>
 
 #include <cstdint>
 #include <string>
@@ -30,9 +34,8 @@ constexpr int64_t kProbeDim = 32;
 // accident.
 constexpr float kNvfp4GlobalScale = 0.125f;
 
-// Width of the seed a chain's live pass runs over (OnnxLiveSeed): wide
-// enough for every matrix unit's tile, and 1/64 of a 4096-wide layer.
-constexpr int64_t kSeedWidth = 64;
+// Width of the seed a chain's live pass runs over (OnnxLiveSeed).
+using xpupeak::ml_gemm::kSeedWidth;
 
 struct Variant
 {
@@ -143,6 +146,8 @@ inline bool usesSeed(OnnxLiveShape shape, int layers)
   return layers > 1 && shape != OnnxLiveShape::ResultScaled;
 }
 
+// Bytes an element, of the types a graph's inputs and outputs have.  The types
+// under a byte need onnxElemBytes(), which can express a half.
 size_t dtypeSize(int dtype);
 
 // Deterministic values, generated once and reused for inputs and weights.
@@ -166,6 +171,7 @@ struct GemmSetup
   OrtValue *inVal = nullptr;  // the runtime scalar S
   OrtValue *zaVal = nullptr;  // Add forms only: the runtime zero ZA
   OrtValue *outVal = nullptr; // reduced row, or a probe's whole product
+  const char *outName = "Y";  // the graph's output
   std::vector<uint8_t> inBuf, zaBuf, outBuf;
   int outDtype = 0;           // outBuf's element type: fp32, fp16 or bf16
   int64_t outCount = 0;       // its elements: the row's D, or 1 (TwoStep)
@@ -223,7 +229,13 @@ GemmSetup makeProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                            int actDtype, bool reduceInFloat, int wgtDtype,
                            OnnxLiveShape shape);
 
-// The same for a convolution row's operator (onnxResidentConvModel): `x` is
+// A convolution rate row's graph (onnxResidentConvModel): `channels` in and
+// out over a `side`-square map, reduced to one value a channel.
+GemmSetup makeConvSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                        int dtype, int64_t channels, int64_t side,
+                        int64_t kernel, int64_t stride, bool profile);
+
+// makeProductSetup() for that operator: `x` is
 // [1, channels, side, side] and `w` [channels, channels, kernel, kernel].
 GemmSetup makeConvProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                int dtype, int64_t channels, int64_t side,
