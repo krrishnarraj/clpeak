@@ -64,9 +64,4 @@ int CudaPeak::runLocalBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Image (texture) bandwidth (CUDA -- cudaTextureObject_t via driver API)
-// ---------------------------------------------------------------------------
-
-
 #endif // ENABLE_CUDA

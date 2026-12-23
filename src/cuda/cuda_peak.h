@@ -14,8 +14,6 @@
 #include <common/inventory.h>
 #include <cuda/cuda_backend.h>
 
-struct CliOptions; // forward decl
-
 // One embedded kernel: a precompiled multi-arch fatbin (nvcc -fatbin at build
 // time) plus its file stem for diagnostics.  Defined fully at the bottom of
 // this header; forward-declared here so the descriptor structs can point at it.
@@ -202,9 +200,9 @@ struct cuda_compute_desc_t
 
 
   // Test to write into.  nullptr means "open one from the fields above" --
-  // the ordinary case.  A family measured in several descs (every data type
-  // its own #ifdef block) passes one scope instead, so the test opens and
-  // closes once rather than once per reading.
+  // the ordinary case.  A family measured in several descs (one per
+  // tensor-core row) passes one scope instead, so the test opens and closes
+  // once rather than once per reading.
   logger::TestScope *scope;
 
   // Optional gates / attributes

@@ -111,9 +111,4 @@ int CudaPeak::runTransferBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Kernel launch latency (CUDA)
-// ---------------------------------------------------------------------------
-
-
 #endif // ENABLE_CUDA

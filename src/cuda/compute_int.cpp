@@ -70,8 +70,4 @@ int CudaPeak::runComputeInt8DP(CudaDevice &dev, benchmark_config_t &cfg)
   return runComputeKernel(dev, cfg, d);
 }
 
-// ---------------------------------------------------------------------------
-// WMMA + FP8 mma.sync umbrella -- mirrors vkPeak::runCoopMatrix.
-// ---------------------------------------------------------------------------
-
 #endif // ENABLE_CUDA

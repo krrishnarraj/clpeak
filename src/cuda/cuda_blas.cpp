@@ -141,28 +141,6 @@ namespace
         return s ? s : "unknown CUDA error";
     }
 
-#define CU_TRY(call)                                                                         \
-    do                                                                                       \
-    {                                                                                        \
-        CUresult _r = (call);                                                                \
-        if (_r != CUDA_SUCCESS)                                                              \
-        {                                                                                    \
-            XPUPEAK_VLOG("CUDA error at %s:%d: %s\n", __FILE__, __LINE__, cuErrStrLocal(_r)); \
-            return -1;                                                                       \
-        }                                                                                    \
-    } while (0)
-
-#define LT_TRY(call)                                                                          \
-    do                                                                                        \
-    {                                                                                         \
-        cublasStatus_t _s = (call);                                                           \
-        if (_s != CUBLAS_STATUS_SUCCESS)                                                      \
-        {                                                                                     \
-            XPUPEAK_VLOG("cuBLASLt error at %s:%d: status=%d\n", __FILE__, __LINE__, (int)_s); \
-            return -1;                                                                        \
-        }                                                                                     \
-    } while (0)
-
     // Pick a square GEMM dim that scales with the device's compute budget so
     // small / large GPUs land in similar wall-clock windows.  Same shape as the
     // Metal version: 2048 + numSMs*256, clamped to [2048, 16384], 256-aligned,

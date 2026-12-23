@@ -109,9 +109,4 @@ int CudaPeak::runGlobalBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Host<->device transfer bandwidth (CUDA)
-// ---------------------------------------------------------------------------
-
-
 #endif // ENABLE_CUDA
