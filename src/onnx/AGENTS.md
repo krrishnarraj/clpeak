@@ -559,9 +559,10 @@ See `include/common/AGENTS.md` § `dims`.  ONNX specifics:
 - Adding a benchmark → new `.cpp` here, entry in `src/onnx/CMakeLists.txt`,
   a `phase()` in `runAll()` on a `Benchmark` value (its `admit()` gate), and a row in Key Files
   above.  Reuse an existing value when the measurement already has a name on
-  another backend (`include/common/benchmark_enums.h`); a new one needs a
-  flag row in `src/common/options.cpp` -- named for what it measures, never
-  for ONNX.
+  another backend (`include/common/benchmark_enums.h`); a new one needs its
+  row in `kFamilies` (`src/common/vocabulary.cpp`: flag, title, category,
+  defaults) -- named for what it measures, never for ONNX -- and its help
+  line in `src/common/options.cpp`.
 - Adding a dtype → its gemm variant (`gemm_setup.cpp`; a weight-only one
   is probed for the block and has no gemm row), its accuracy row
   and a `widen()` case (`numeric_error.cpp`), and its opset in

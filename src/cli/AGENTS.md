@@ -31,8 +31,9 @@ there, never a literal `xpupeak:`.
 ## When You Change This Directory
 
 - If you add a CLI flag → update `include/common/options.h` + `../common/options.cpp`.
-  A test flag names what is measured and applies to every backend that runs
-  (`--gemm`, not `--cuda-gemm`); a backend is a `Backend` enum value + a row in
+  A test flag is its family's (`kFamilies`, `../common/vocabulary.cpp`), names
+  what is measured and applies to every backend that runs (`--gemm`, not
+  `--cuda-gemm`); a backend is a `Backend` enum value + a row in
   the backend table, and `--devices backend:index` and the listing then work for it unasked.
 - If you change how backends are invoked → update `../common/run_host.cpp`, the one run both hosts drive; what differs for the CLI is its `RunHost` in `main.cpp`. Which backends exist and in what order is not this file's to decide: the run walks `backendRegistry()`.
 - If you change the text output format → update `../common/logger_text.cpp`. How a processor or a device reads is not the CLI's to change: it is `docs/format-v4.md` § Showing a device, written twice (`device_text.h`, `app/lib/src/model/device_text.dart`); what is laid around it -- columns, order, headings -- is.

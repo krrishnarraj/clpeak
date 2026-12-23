@@ -284,8 +284,9 @@ chain; portable C++ only measures loop overhead).
 - If you add a new benchmark → add it to the appropriate file, the `runAll()`
   dispatch (an `admit()` gate), the `CpuPeak` interface (`cpu_peak.h`), `CMakeLists.txt`,
   and this file. A measurement no other backend makes also needs a `Benchmark`
-  enum value + `categoryOf()` entry in `include/common/benchmark_enums.h` and
-  a flag row in `src/common/options.cpp`, named for what it measures (never
+  enum value (`include/common/benchmark_enums.h`), its row in `kFamilies`
+  (`src/common/vocabulary.cpp`: flag, title, category, defaults) and its help
+  line in `src/common/options.cpp`, the flag named for what it measures (never
   `--cpu-…`: the backend flag already says where).
 - If you add a new ISA capability gate → set it in `cpu_device.cpp::detectIsa()`
   and document it under `cpu_device_info_t`.
