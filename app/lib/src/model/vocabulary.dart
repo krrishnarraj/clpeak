@@ -202,10 +202,15 @@ enum AccRule {
 
 /// A family: a Benchmark, by its flag name.
 class FamilyInfo {
-  const FamilyInfo(this.flag, this.category,
+  const FamilyInfo(this.flag, this.title, this.category,
       {this.dtype = '', this.acc = AccRule.usual, this.accType = ''});
 
   final String flag;
+
+  /// What a person reads, in the words of `kFamilies` in
+  /// src/common/vocabulary.cpp, which a run writes as its tests' titles: the
+  /// two must agree.
+  final String title;
 
   /// The category its flag is listed under in `xpupeak --help`: `compute`,
   /// `string`, `bandwidth`, `latency` or `ai`, as `categoryOf()` in
@@ -225,56 +230,78 @@ class FamilyInfo {
 
 /// Every family this build knows, in the order of the `Benchmark` enum.
 const families = <String, FamilyInfo>{
-  'single-precision-compute': FamilyInfo('single-precision-compute', 'compute',
+  'single-precision-compute': FamilyInfo('single-precision-compute',
+      'Single-precision compute', 'compute',
       dtype: 'fp32', acc: AccRule.sameAsDtype),
-  'half-precision-compute': FamilyInfo('half-precision-compute', 'compute',
+  'half-precision-compute': FamilyInfo('half-precision-compute',
+      'Half-precision compute', 'compute',
       dtype: 'fp16', acc: AccRule.sameAsDtype),
-  'double-precision-compute': FamilyInfo('double-precision-compute', 'compute',
+  'double-precision-compute': FamilyInfo('double-precision-compute',
+      'Double-precision compute', 'compute',
       dtype: 'fp64', acc: AccRule.sameAsDtype),
   // fp16 inputs, fp32 accumulate: what "mixed" means.
-  'mixed-precision-compute': FamilyInfo('mixed-precision-compute', 'compute',
+  'mixed-precision-compute': FamilyInfo('mixed-precision-compute',
+      'Mixed-precision compute', 'compute',
       dtype: 'fp16', acc: AccRule.fixed, accType: 'fp32'),
-  'bfloat16-compute': FamilyInfo('bfloat16-compute', 'compute',
-      dtype: 'bf16', acc: AccRule.sameAsDtype),
-  'integer-compute': FamilyInfo('integer-compute', 'compute',
-      dtype: 'int32', acc: AccRule.sameAsDtype),
-  'integer-compute-fast': FamilyInfo('integer-compute-fast', 'compute',
+  'bfloat16-compute': FamilyInfo('bfloat16-compute',
+      'BF16 compute', 'compute', dtype: 'bf16', acc: AccRule.sameAsDtype),
+  'integer-compute': FamilyInfo('integer-compute',
+      'Integer compute', 'compute', dtype: 'int32', acc: AccRule.sameAsDtype),
+  'integer-compute-fast': FamilyInfo('integer-compute-fast',
+      '24-bit integer compute', 'compute',
       dtype: 'int24', acc: AccRule.sameAsDtype),
-  'integer-compute-char': FamilyInfo('integer-compute-char', 'compute',
+  'integer-compute-char': FamilyInfo('integer-compute-char',
+      '8-bit integer compute', 'compute',
       dtype: 'int8', acc: AccRule.sameAsDtype),
-  'integer-compute-short': FamilyInfo('integer-compute-short', 'compute',
+  'integer-compute-short': FamilyInfo('integer-compute-short',
+      '16-bit integer compute', 'compute',
       dtype: 'int16', acc: AccRule.sameAsDtype),
   // Dot products sum into a wider accumulator.
-  'int8-dot-product-compute': FamilyInfo('int8-dot-product-compute', 'compute',
-      dtype: 'int8'),
+  'int8-dot-product-compute': FamilyInfo('int8-dot-product-compute',
+      'INT8 dot-product compute', 'compute', dtype: 'int8'),
   'int16-dot-product-compute': FamilyInfo('int16-dot-product-compute',
-      'compute', dtype: 'int16'),
+      'INT16 dot-product compute', 'compute', dtype: 'int16'),
   // E4M3 and E5M2 both: no one data type.
-  'fp8-dot-product-compute': FamilyInfo('fp8-dot-product-compute', 'compute'),
+  'fp8-dot-product-compute': FamilyInfo('fp8-dot-product-compute',
+      'FP8 dot-product compute', 'compute'),
   // fp32 and fp64 rows.
-  'divide-sqrt-compute': FamilyInfo('divide-sqrt-compute', 'compute',
-      acc: AccRule.sameAsDtype),
-  'integer-divide-compute': FamilyInfo('integer-divide-compute', 'compute',
+  'divide-sqrt-compute': FamilyInfo('divide-sqrt-compute',
+      'Divide and square-root compute', 'compute', acc: AccRule.sameAsDtype),
+  'integer-divide-compute': FamilyInfo('integer-divide-compute',
+      'Integer divide compute', 'compute',
       dtype: 'uint64', acc: AccRule.sameAsDtype),
-  'matrix-compute': FamilyInfo('matrix-compute', 'compute'),
-  'gemm': FamilyInfo('gemm', 'compute'),
-  'attention': FamilyInfo('attention', 'compute'),
-  'convolution': FamilyInfo('convolution', 'compute'),
-  'numeric-error': FamilyInfo('numeric-error', 'compute'),
-  'smt-scaling': FamilyInfo('smt-scaling', 'compute',
-      dtype: 'fp32', acc: AccRule.sameAsDtype),
-  'global-memory-bandwidth': FamilyInfo('global-memory-bandwidth', 'bandwidth'),
-  'local-memory-bandwidth': FamilyInfo('local-memory-bandwidth', 'bandwidth'),
-  'image-memory-bandwidth': FamilyInfo('image-memory-bandwidth', 'bandwidth'),
-  'transfer-bandwidth': FamilyInfo('transfer-bandwidth', 'bandwidth'),
-  'cache-bandwidth': FamilyInfo('cache-bandwidth', 'bandwidth'),
-  'texture-sample': FamilyInfo('texture-sample', 'bandwidth'),
-  'kernel-launch-latency': FamilyInfo('kernel-launch-latency', 'latency'),
-  'memory-latency': FamilyInfo('memory-latency', 'latency'),
-  'atomics': FamilyInfo('atomics', 'latency'),
-  'branch-penalty': FamilyInfo('branch-penalty', 'latency'),
-  'transformer-block': FamilyInfo('transformer-block', 'ai'),
+  'matrix-compute': FamilyInfo('matrix-compute', 'Matrix engine', 'compute'),
+  'gemm': FamilyInfo('gemm', 'Matrix multiply', 'compute'),
+  'attention': FamilyInfo('attention', 'Attention', 'compute'),
+  'convolution': FamilyInfo('convolution', 'Convolution', 'compute'),
+  'numeric-error': FamilyInfo('numeric-error', 'Numeric error', 'compute'),
+  'smt-scaling': FamilyInfo('smt-scaling',
+      'SMT scaling', 'compute', dtype: 'fp32', acc: AccRule.sameAsDtype),
+  'global-memory-bandwidth': FamilyInfo('global-memory-bandwidth',
+      'Global memory bandwidth', 'bandwidth'),
+  'local-memory-bandwidth': FamilyInfo('local-memory-bandwidth',
+      'Local memory bandwidth', 'bandwidth'),
+  'image-memory-bandwidth': FamilyInfo('image-memory-bandwidth',
+      'Image memory bandwidth', 'bandwidth'),
+  'transfer-bandwidth': FamilyInfo('transfer-bandwidth',
+      'Transfer bandwidth', 'bandwidth'),
+  'cache-bandwidth': FamilyInfo('cache-bandwidth',
+      'Cache bandwidth', 'bandwidth'),
+  'texture-sample': FamilyInfo('texture-sample',
+      'Texture sample rate', 'bandwidth'),
+  'kernel-launch-latency': FamilyInfo('kernel-launch-latency',
+      'Kernel launch latency', 'latency'),
+  'memory-latency': FamilyInfo('memory-latency', 'Memory latency', 'latency'),
+  'atomics': FamilyInfo('atomics', 'Atomic latency', 'latency'),
+  'branch-penalty': FamilyInfo('branch-penalty',
+      'Branch mispredict penalty', 'latency'),
+  'transformer-block': FamilyInfo('transformer-block',
+      'Transformer block', 'ai'),
 };
+
+/// A family's title ([FamilyInfo.title]); a family this build does not know,
+/// as the file spells it.
+String familyTitle(String family) => families[family]?.title ?? family;
 
 /// A family's category ([FamilyInfo.category]).  Empty for a family this
 /// build does not know, whose readings' tests say instead.
