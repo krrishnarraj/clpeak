@@ -245,6 +245,9 @@ public:
   void proveArithmetic(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
 private:
+  // runAll()'s part on one provider.
+  void runProvider(const OrtRuntime &rt, const onnx_ep_info_t &ep, int idx, logger::BackendScope &backendScope);
+
   // (provider, device, label)
   std::map<std::string, AnswerCheck> answerChecks_;
   // (provider, device, label, live shape), and a scheme that is not gemm's

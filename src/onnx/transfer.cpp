@@ -145,35 +145,49 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   return r;
 }
 
-} // namespace
-
-int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
-                                   const onnx_ep_info_t &ep,
-                                   benchmark_config_t &cfg)
+// The rows on one provider.  Each trip leaves behind what the next needs: the
+// size the trip out was timed at, and the round trip's time.
+struct Trips
 {
-  (void)cfg;
+  OnnxPeak &peak;
+  const OrtRuntime &rt;
+  const onnx_ep_info_t &ep;
+  logger::TestScope &test;
 
-  auto test = currentDeviceScope->beginTest(
-      {"bps",
-       "How fast data reaches this provider and comes back -- the copy every "
-       "other test avoids by keeping tensors resident.  A device that shares "
-       "memory with the host makes no real transfer and says so.",
-       TestShape::Heterogeneous, "direction"});
+  int64_t firstElems = 0;   // the smallest tensor the trip out ran, or 0
+  bool transfers = true;    // whether anything is copied at all
+  double roundUs = 0.0;     // the round trip, 0 where it could not be measured
 
-  // ---- Trip out ----------------------------------------------------------
-  //
-  // Every rung is run and the largest is reported, rather than the best.  A
-  // provider may hand small tensors over by pointer and only copy the big
-  // ones -- Core ML does exactly that, costing nothing up to 64 MB and then
-  // copying at 19 GB/s -- so the peak across sizes can be a number for a
-  // transfer that never happened.  The largest size is the one that is
-  // certainly real, and it is also where any fixed overhead has been
-  // amortised away.
+  void tripOut();
+  void roundTrip();
+  void tripBack();
+
+  Run time(OnnxTransfer dir, int64_t elems, const xpupeak::MlBuildPlan &plan)
+  {
+    return measure(rt, ep, dir, elems, peak.warmupCount, peak.forceIters, peak.specifiedIters, plan);
+  }
+  // The tensor the round trip and the trip back are measured with.
+  int64_t roundElems() const { return firstElems > 0 ? firstElems : xpupeak::kMlTransferMinElems; }
+  std::string roundSize() const { return std::to_string((roundElems() * 2) >> 20) + " MB"; }
+};
+
+const char *const kSharedNote =
+    "this provider shares memory with the host -- the tensor is handed over "
+    "by pointer and no copy takes place";
+
+// Every rung is run and the largest is reported, rather than the best.  A
+// provider may hand small tensors over by pointer and only copy the big
+// ones -- Core ML does exactly that, costing nothing up to 64 MB and then
+// copying at 19 GB/s -- so the peak across sizes can be a number for a
+// transfer that never happened.  The largest size is the one that is
+// certainly real, and it is also where any fixed overhead has been
+// amortised away.
+void Trips::tripOut()
+{
   double  lastBps = 0.0;
   // The smallest rung is kept separately: the round trip is measured there
   // and the two have to be compared at one size.
   double  firstUs = 0.0;
-  int64_t firstElems = 0;
   double  lastUs = 0.0;
   int64_t lastElems = 0;
   std::string firstErr;
@@ -186,9 +200,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     if ((uint64_t)elems * 2ull > xpupeak::mlTransferMaxBytes())
       break;
 
-    Run r = measure(rt, ep, OnnxTransfer::ToDevice, elems, warmupCount,
-                    forceIters, specifiedIters,
-                    xpupeak::mlTransferPlan(elems, kOnnxMaxCreateUs));
+    Run r = time(OnnxTransfer::ToDevice, elems, xpupeak::mlTransferPlan(elems, kOnnxMaxCreateUs));
     if (r.us <= 0.0)
     {
       if (firstErr.empty())
@@ -220,7 +232,6 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   // 3437 us for 16 MB against 11169 us for 128 MB -- and demanding
   // proportionality declared its perfectly real copy to be no copy at all.
   // Where nothing is copied the time does not move at all: 4 us at both.
-  bool transfers = true;
   if (lastElems > firstElems && firstUs > 0.0)
   {
     transfers = (lastUs > firstUs * 2.0);
@@ -232,131 +243,138 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
                    (long long)((lastElems * 2) >> 20));
   }
 
-  const xpupeak::MlTransferRow h2d(xpupeak::dim::Direction::H2d), roundtrip(xpupeak::dim::Direction::Roundtrip),
-      d2h(xpupeak::dim::Direction::D2h);
-
-  const std::string h2dNote =
+  const xpupeak::MlTransferRow h2d(xpupeak::dim::Direction::H2d);
+  const std::string note =
       "Host to device: a tensor in, one row of it back.  Reported at the "
       "largest size" +
       (lastElems > 0 ? " (" + std::to_string((lastElems * 2) >> 20) + " MB)" : std::string()) +
       ", since some providers pass small tensors by pointer.";
-  const char *sharedNote =
-      "this provider shares memory with the host -- the tensor is handed over "
-      "by pointer and no copy takes place";
-
   if (lastBps > 0.0 && transfers)
-    test.emit(h2d.id, (float)lastBps, h2dNote.c_str(), h2d.dims);
+    test.emit(h2d.id, (float)lastBps, note.c_str(), h2d.dims);
   else if (lastBps > 0.0)
-    test.skip(h2d.id, ResultStatus::Unsupported, sharedNote, h2dNote, h2d.dims);
+    test.skip(h2d.id, ResultStatus::Unsupported, kSharedNote, note, h2d.dims);
   else
     test.skip(h2d.id, errStatus, firstErr.empty() ? "unsupported" : firstErr,
-              h2dNote, h2d.dims);
+              note, h2d.dims);
+}
 
-  // ---- Round trip: one measurement, at the smallest rung.
-  //
-  // Not swept, and deliberately at the small end.  A link saturates rather
-  // than improving with size, so a sweep buys nothing -- and the compilation
-  // this graph provokes does not scale gently: the ANE compiles a 16 MB
-  // elementwise graph in seconds and a 64 MB one in more than ten minutes.
-  //
-  // Attempted even when no trip-out size was usable.  The two graphs are
-  // placed differently by a runtime that decides per operation: Core ML
-  // keeps the trip-out's gather on the CPU under the Neural Engine
-  // configuration, which refuses that row, while the round trip's
-  // elementwise pass over 16 MB is exactly the smallest thing its planner
-  // sends to the Neural Engine.
-  const int64_t rtElems = (firstElems > 0) ? firstElems : xpupeak::kMlTransferMinElems;
-  const std::string rtSize = std::to_string((rtElems * 2) >> 20) + " MB";
+// One measurement, at the smallest rung.
+//
+// Not swept, and deliberately at the small end.  A link saturates rather
+// than improving with size, so a sweep buys nothing -- and the compilation
+// this graph provokes does not scale gently: the ANE compiles a 16 MB
+// elementwise graph in seconds and a 64 MB one in more than ten minutes.
+//
+// Attempted even when no trip-out size was usable.  The two graphs are
+// placed differently by a runtime that decides per operation: Core ML
+// keeps the trip-out's gather on the CPU under the Neural Engine
+// configuration, which refuses that row, while the round trip's
+// elementwise pass over 16 MB is exactly the smallest thing its planner
+// sends to the Neural Engine.
+void Trips::roundTrip()
+{
+  const xpupeak::MlTransferRow roundtrip(xpupeak::dim::Direction::Roundtrip);
   // Includes the elementwise pass, which dominates on hardware slow at that;
   // measured small where h2d is reported large, so the two rows are not one
   // subtraction apart.
-  const std::string rtNote =
+  const std::string note =
       "The whole cost of offloading a trivial operation: a tensor out, one "
-      "elementwise pass, the result back, at " + rtSize + ".";
-  double roundUs = 0.0;
-  if ((uint64_t)rtElems * 2ull <= xpupeak::mlTransferMaxBytes() && !xpupeak::cancelRequested())
+      "elementwise pass, the result back, at " + roundSize() + ".";
+  const int64_t elems = roundElems();
+  if ((uint64_t)elems * 2ull > xpupeak::mlTransferMaxBytes() || xpupeak::cancelRequested())
   {
-    // The same tensor's trip out predicts the round trip's build.
-    Run r = measure(rt, ep, OnnxTransfer::RoundTrip, rtElems, warmupCount,
-                    forceIters, specifiedIters,
-                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", xpupeak::mlTransferKey(rtElems), 1.0,
-                                        kOnnxMaxCreateUs));
-    if (r.us > 0.0)
-    {
-      roundUs = r.us;
-      const double bps = 2.0 * (double)rtElems * 2.0 / (r.us * 1.0e-6);
-      XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
-                   ep.providerKey.c_str(),
-                   (long long)((rtElems * 2) >> 20), bps / 1.0e9);
-      test.emit(roundtrip.id, (float)bps, rtNote.c_str(), roundtrip.dims);
-    }
-    else
-    {
-      test.skip(roundtrip.id, r.status,
-                r.error.empty() ? "run failed" : r.error, rtNote, roundtrip.dims);
-    }
+    test.skip(roundtrip.id, ResultStatus::Error, "no usable size", note, roundtrip.dims);
+    return;
   }
-  else
+  // The same tensor's trip out predicts the round trip's build.
+  Run r = time(OnnxTransfer::RoundTrip, elems,
+               xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", xpupeak::mlTransferKey(elems), 1.0,
+                                   kOnnxMaxCreateUs));
+  if (r.us <= 0.0)
   {
-    test.skip(roundtrip.id, ResultStatus::Error, "no usable size", rtNote, roundtrip.dims);
+    test.skip(roundtrip.id, r.status,
+              r.error.empty() ? "run failed" : r.error, note, roundtrip.dims);
+    return;
   }
+  roundUs = r.us;
+  const double bps = 2.0 * (double)elems * 2.0 / (r.us * 1.0e-6);
+  XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
+               ep.providerKey.c_str(),
+               (long long)((elems * 2) >> 20), bps / 1.0e9);
+  test.emit(roundtrip.id, (float)bps, note.c_str(), roundtrip.dims);
+}
 
-  // ---- Trip back, by difference ------------------------------------------
-  //
-  // Against a graph that does everything the round trip does except ship the
-  // result back, not against the trip out.  Subtracting the trip out would
-  // leave the elementwise pass in the answer, and that pass is not always
-  // cheap: the ANE applies a pointwise operation at about a seventh of the
-  // rate it reads memory.
-  const std::string d2hNote =
+// By difference, against a graph that does everything the round trip does
+// except ship the result back, not against the trip out.  Subtracting the
+// trip out would leave the elementwise pass in the answer, and that pass is
+// not always cheap: the ANE applies a pointwise operation at about a seventh
+// of the rate it reads memory.
+void Trips::tripBack()
+{
+  const xpupeak::MlTransferRow d2h(xpupeak::dim::Direction::D2h);
+  const std::string note =
       "Device to host: the round trip less the same graph keeping its result "
-      "on the device, at " + rtSize + ".";
-
+      "on the device, at " + roundSize() + ".";
   if (!transfers)
   {
-    test.skip(d2h.id, ResultStatus::Unsupported, sharedNote, d2hNote, d2h.dims);
+    test.skip(d2h.id, ResultStatus::Unsupported, kSharedNote, note, d2h.dims);
+    return;
   }
-  else
+
+  const int64_t elems = roundElems();
+  Run compute;
+  if (roundUs > 0.0 && !xpupeak::cancelRequested())
   {
-    double computeUs = 0.0;
-    Run compute;
-    if (roundUs > 0.0 && !xpupeak::cancelRequested())
-    {
-      compute = measure(rt, ep, OnnxTransfer::ComputeOnly, rtElems,
-                        warmupCount, forceIters, specifiedIters,
-                        xpupeak::mlPlanFrom("transfer-bandwidth", "roundtrip", xpupeak::mlTransferKey(rtElems), 1.0,
-                                            kOnnxMaxCreateUs));
-      if (compute.us > 0.0)
-        computeUs = compute.us;
-      XPUPEAK_VLOG("transfer-bandwidth[%s/compute-only]: %.0f us vs round trip "
-                   "%.0f us\n", ep.providerKey.c_str(), compute.us, roundUs);
-    }
-
-    if (computeUs > 0.0 && roundUs > computeUs)
-      test.emit(d2h.id,
-                (float)((double)rtElems * 2.0 /
-                        ((roundUs - computeUs) * 1.0e-6)),
-                d2hNote.c_str(), d2h.dims);
-    else if (roundUs <= 0.0)
-      test.skip(d2h.id, ResultStatus::Error,
-                "the round trip it is derived from could not be measured",
-                d2hNote, d2h.dims);
-    else if (computeUs <= 0.0)
-      // The graph that keeps the result on the device could not be run --
-      // on the CoreML provider because Core ML costs the one-row gather at
-      // half the plan and places it on the CPU, which is itself the return
-      // journey: the round trip cannot be separated into its halves there.
-      test.skip(d2h.id, compute.status,
-                "the graph that keeps its result on the device could not be measured, so "
-                "the return trip cannot be separated from the round trip: " +
-                    (compute.error.empty() ? std::string("run failed") : compute.error),
-                d2hNote, d2h.dims);
-    else
-      test.skip(d2h.id, ResultStatus::Error,
-                "returning the result cost no more than keeping it on device",
-                d2hNote, d2h.dims);
+    compute = time(OnnxTransfer::ComputeOnly, elems,
+                   xpupeak::mlPlanFrom("transfer-bandwidth", "roundtrip", xpupeak::mlTransferKey(elems), 1.0,
+                                       kOnnxMaxCreateUs));
+    XPUPEAK_VLOG("transfer-bandwidth[%s/compute-only]: %.0f us vs round trip "
+                 "%.0f us\n", ep.providerKey.c_str(), compute.us, roundUs);
   }
 
+  if (compute.us > 0.0 && roundUs > compute.us)
+    test.emit(d2h.id,
+              (float)((double)elems * 2.0 /
+                      ((roundUs - compute.us) * 1.0e-6)),
+              note.c_str(), d2h.dims);
+  else if (roundUs <= 0.0)
+    test.skip(d2h.id, ResultStatus::Error,
+              "the round trip it is derived from could not be measured",
+              note, d2h.dims);
+  else if (compute.us <= 0.0)
+    // The graph that keeps the result on the device could not be run --
+    // on the CoreML provider because Core ML costs the one-row gather at
+    // half the plan and places it on the CPU, which is itself the return
+    // journey: the round trip cannot be separated into its halves there.
+    test.skip(d2h.id, compute.status,
+              "the graph that keeps its result on the device could not be measured, so "
+              "the return trip cannot be separated from the round trip: " +
+                  (compute.error.empty() ? std::string("run failed") : compute.error),
+              note, d2h.dims);
+  else
+    test.skip(d2h.id, ResultStatus::Error,
+              "returning the result cost no more than keeping it on device",
+              note, d2h.dims);
+}
+
+} // namespace
+
+int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
+                                   const onnx_ep_info_t &ep,
+                                   benchmark_config_t &cfg)
+{
+  (void)cfg;
+
+  auto test = currentDeviceScope->beginTest(
+      {"bps",
+       "How fast data reaches this provider and comes back -- the copy every "
+       "other test avoids by keeping tensors resident.  A device that shares "
+       "memory with the host makes no real transfer and says so.",
+       TestShape::Heterogeneous, "direction"});
+  Trips trips{*this, rt, ep, test};
+  trips.tripOut();
+  trips.roundTrip();
+  trips.tripBack();
   test.end();
   return 0;
 }
