@@ -245,17 +245,6 @@ const DimValue *Dims::find(const std::string &key) const
     return nullptr;
 }
 
-bool Dims::operator==(const Dims &o) const
-{
-    if (entries.size() != o.entries.size()) return false;
-    for (const DimEntry &e : entries)
-    {
-        const DimValue *v = o.find(e.key);
-        if (!v || *v != e.value) return false;
-    }
-    return true;
-}
-
 Dims effectiveDims(const Dims &test, const Dims &reading)
 {
     Dims out = test;

@@ -146,8 +146,6 @@ class logger
 public:
   // ── Types ──────────────────────────────────────────────────────────────
 
-  using Prop = LogProp;
-
   // Who a device is, as its API says (include/common/device_info.h): the
   // evidence that links it to its processor, made into tokens as the device
   // opens under the run's key (xpupeak::evidenceFrom).

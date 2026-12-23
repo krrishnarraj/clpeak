@@ -139,10 +139,6 @@ struct onnx_ep_info_t
 // the device each names is part of it.
 std::string onnxDeviceKey(const onnx_ep_info_t &ep);
 
-// The set of plugin libraries onnxSetEpLibraries() last gave
-// (include/onnx/onnx_backend.h).
-const std::vector<OnnxEpLibrary> &onnxEpLibraries();
-
 // How each requested plugin library fared on the environment: registered,
 // or the runtime's reason.  Filled when the set is synced onto the
 // environment; empty until then.  Both the run's notes and a settings screen read it.

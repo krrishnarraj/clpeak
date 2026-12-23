@@ -169,9 +169,6 @@ struct Dims {
 
     std::vector<DimEntry>::const_iterator begin() const { return entries.begin(); }
     std::vector<DimEntry>::const_iterator end() const { return entries.end(); }
-
-    bool operator==(const Dims &o) const;
-    bool operator!=(const Dims &o) const { return !(*this == o); }
 };
 
 // A reading's dims as a consumer reads them: its test's, with its own added

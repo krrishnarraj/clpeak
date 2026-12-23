@@ -139,12 +139,6 @@ void onnxSetEpLibraries(std::vector<OnnxEpLibrary> libs)
   g_generation++;
 }
 
-const std::vector<OnnxEpLibrary> &onnxEpLibraries()
-{
-  std::lock_guard<std::mutex> lock(g_cfgMutex);
-  return g_libs;
-}
-
 static std::vector<OnnxEpLibrary> configuredLibraries()
 {
   std::lock_guard<std::mutex> lock(g_cfgMutex);
