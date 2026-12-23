@@ -372,7 +372,7 @@ struct vk_compute_desc_t
   // Single-variant path only: what this one reading means, and the unit it is
   // measured in when that differs from the test's.  The unit override is what
   // lets the integer members of a data-type family share the test with the
-  // floating-point ones instead of living in a `-int` twin.
+  // floating-point ones.
   const char *metricDescription;
   const char *metricUnit;
 

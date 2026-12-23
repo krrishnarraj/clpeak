@@ -7,7 +7,8 @@
 # base system: no create-dmg, no Homebrew, nothing for CI to install.
 #
 # The app is ad-hoc signed (see src/ffi/CMakeLists.txt), so a downloaded image
-# is quarantined by Gatekeeper — first launch needs right-click → Open, or
+# is quarantined by Gatekeeper — first launch needs Open Anyway in System
+# Settings → Privacy & Security, or
 # `xattr -dr com.apple.quarantine /Applications/XpuPeak.app`.  Shipping a
 # clean first-launch means a Developer ID identity + notarytool in CI.
 set -eu

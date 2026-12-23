@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONNX
 
-// onnx-gemm: MatMul peak through an ONNX Runtime execution provider.
+// gemm: MatMul peak through an ONNX Runtime execution provider.
 //
 // Both operands are model constants and the result is reduced to a single
 // row, so nothing large crosses the host boundary per run.  That shape is
@@ -229,11 +229,6 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   // peak lies past two flat sizes now reaches it.
   spec.revision = 3;
   auto test = currentDeviceScope->beginTest(spec);
-
-  // runAll also clears per EP before dispatching; this entry clear keeps
-  // direct runGemm callers (tests, future entry points) from inheriting a
-  // stale record from an earlier run in the same process.
-  onnxClearGemmFolded(ep);
 
   // Set once any ladder on this provider is caught folding its resident
   // product.  A compiler that evaluated one constant matmul at build time

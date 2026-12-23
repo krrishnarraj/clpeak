@@ -180,7 +180,7 @@ static const TestFlag testFlags[] = {
     {Benchmark::MatrixCompute, "matrix engine via intrinsics: tensor cores, MFMA/WMMA,\n"
                                "coopmat, simdgroup_matrix, joint_matrix, AMX/SME"},
     {Benchmark::Gemm, "the vendor library's tuned matmul: cuBLASLt, hipBLASLt,\n"
-                      "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML"},
+                      "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML, LiteRT"},
     {Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
     {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
     {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
@@ -512,9 +512,8 @@ static bool parseDeviceList(const char *arg, std::vector<DeviceSelector> &out,
 // ---- Parser ------------------------------------------------------------------------
 
 // Parse outcome of the exit-free core.  parseCliOptions maps Help/Version/
-// Error onto the historical print-and-exit behavior; parseCliOptionsNoExit
-// surfaces them as a bool + message so embedders (xpupeak_ffi) never die on
-// a bad argv.
+// Error onto print-and-exit; parseCliOptionsNoExit surfaces them as a bool +
+// message so embedders (xpupeak_ffi) never die on a bad argv.
 enum class ParseResult
 {
   Ok,

@@ -26,11 +26,10 @@ constexpr uint64_t kWmmaPerWave = kWmmaIters * kWmmaAcc;
 
 struct WmmaEntry
 {
-  const char *unit;     // "flops" or "ops"
   const rocm_kernels::Blob *blob;
   const char *kernelName;
   uint32_t M, N, K;
-  bool isInt;           // output buffer element type
+  bool isInt;           // output buffer element type, and the `ops` unit
   const char *description;  // what this row is, next to the name
   // The reading's data type; its tile is M x N x K above, and every row
   // accumulates in the usual type (fp32, int32), so says no `acc`.  RDNA4's
@@ -57,32 +56,27 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
 {
 
   static const WmmaEntry fpEntries[] = {
-    {"flops",
-     &rocm_kernels::wmma_fp16, "wmma_fp16",
+    {&rocm_kernels::wmma_fp16, "wmma_fp16",
      16, 16, 16, false,
      "fp16 inputs, fp32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Fp16},
-    {"flops",
-     &rocm_kernels::wmma_bf16, "wmma_bf16",
+    {&rocm_kernels::wmma_bf16, "wmma_bf16",
      16, 16, 16, false,
      "bf16 inputs, fp32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Bf16},
-    {"flops",
-     &rocm_kernels::wmma_fp8, "wmma_fp8_e4m3",
+    {&rocm_kernels::wmma_fp8, "wmma_fp8_e4m3",
      16, 16, 16, false,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
      "(WMMA 16x16x16).  RDNA4 only.",
      xpupeak::DType::Fp8E4m3},
-    {"flops",
-     &rocm_kernels::wmma_fp8, "wmma_fp8_e5m2",
+    {&rocm_kernels::wmma_fp8, "wmma_fp8_e5m2",
      16, 16, 16, false,
      "fp8 E5M2 inputs (more range, less precision), fp32 accumulator "
      "(WMMA 16x16x16).  RDNA4 only.",
      xpupeak::DType::Fp8E5m2},
   };
   static const WmmaEntry intEntries[] = {
-    {"ops",
-     &rocm_kernels::wmma_int8, "wmma_int8",
+    {&rocm_kernels::wmma_int8, "wmma_int8",
      16, 16, 16, true,
      "int8 inputs, int32 accumulator (WMMA 16x16x16).",
      xpupeak::DType::Int8},
@@ -103,7 +97,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
 
   // The reading's own note rides along on every path, and the integer reading
   // carries its own unit -- that override is what lets it share the test with
-  // the floating-point ones instead of needing a twin.
+  // the floating-point ones.
   const std::string archBase = archBaseOf(dev.info.archName);
   auto unitOpts = [&](const WmmaEntry &en) {
     logger::EmitOptions o;

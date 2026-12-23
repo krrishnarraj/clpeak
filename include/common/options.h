@@ -126,8 +126,8 @@ struct CliOptions {
   std::bitset<static_cast<size_t>(Benchmark::COUNT)>  enabledTests;
   std::bitset<static_cast<size_t>(Category::Unknown)> enabledCategories;
 
-  // Output / compare.  One format, one flag: `-o file` writes the v3 JSON
-  // document (run_document.h).
+  // Output / compare.  One format, one flag: `-o file` writes the run as a
+  // JSON document (run_document.h).
   bool        enableOutput = false;
   std::string outputFile;
   std::string compareFile;

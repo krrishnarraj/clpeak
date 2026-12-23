@@ -1,12 +1,12 @@
 #ifdef ENABLE_ONNX
 
-// onnx-conv: 2-D convolution peak through an ONNX Runtime execution provider.
+// convolution: 2-D convolution peak through an ONNX Runtime execution provider.
 //
 // Worth measuring separately from the matmul rows because neural accelerators
 // were built for convolution first, and many still reach a higher fraction of
 // their arithmetic peak on it than on a plain matrix multiply -- their fixed
 // dataflow was designed around sliding a small kernel over a feature map.
-// The gap between this and onnx-gemm is itself a comparable architectural
+// The gap between this and gemm is itself a comparable architectural
 // number: a device that convolves far faster than it multiplies is telling
 // you what its hardware was shaped for.
 //

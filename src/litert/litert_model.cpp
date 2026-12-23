@@ -817,7 +817,7 @@ std::vector<int32_t> convGrid(int64_t M, int64_t channels)
 // dimension and 2-D texture extent at most 4096 through 64M elements while
 // keeping BHWC/PHWC4 layout conversion coalesced (larger C strides across W in
 // the linear buffer and lowers transfer bandwidth).  Assumes a power-of-two
-// elems (as litert-transfer-bw uses): odd factors stay in W.
+// elems (as transfer.cpp uses): odd factors stay in W.
 std::vector<int32_t> transferShape(int64_t elems)
 {
   if (elems <= 0)

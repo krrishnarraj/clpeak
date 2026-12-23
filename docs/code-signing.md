@@ -7,6 +7,11 @@ title: Code signing policy
 Free code signing provided by [SignPath.io](https://about.signpath.io/),
 certificate by [SignPath Foundation](https://signpath.org/).
 
+**Signing has not started yet.** Releases ship unsigned Windows binaries until
+the release certificate is issued;
+[Running the release binaries]({{ '/' | relative_url }}#unsigned) says how to
+start them. The rest of this page is the policy for signed releases.
+
 ## What is signed
 
 The Windows release zips on the

@@ -1,9 +1,9 @@
 #ifdef ENABLE_COREML
 
-// coreml-conv: 2-D convolution peak through Core ML.
+// convolution: 2-D convolution peak through Core ML.
 //
 // Accelerators were built for convolution before they were asked to do
-// anything else, and the gap between this and coreml-gemm is an
+// anything else, and the gap between this and gemm is an
 // architectural number in its own right.  One row per data type, fp16 and
 // fp32, at a fixed 256 channels: a 3x3 at stride 2 raced against a 1x1
 // (arithmetically a matmul per pixel) at every feature-map size, each

@@ -402,10 +402,10 @@ overrun, whose gate stands likewise for an older ABI.
 
 - **Gate**: `int8Fence()` in `src/vulkan/coopmat.cpp`, on
   `VK_DRIVER_ID_ARM_PROPRIETARY` (`vk_device_info_t::driverID`).
-- **Withheld**: the `coopmat` row `int8` (int8 x int8 + int32), at every
-  tile -- the coopmat tile fallback moves on from a refusal, not a crash.
-  The other rows are still put to the driver: on the G720 it builds and
-  runs `fp32` (16x16x16) and `fp16` (16x32x32).
+- **Withheld**: the `matrix-compute@cooperative matrix` row `int8` (int8 x
+  int8 + int32), at every tile -- the coopmat tile fallback moves on from a
+  refusal, not a crash.  The other rows are still put to the driver: on the
+  G720 it builds and runs `fp32` (16x16x16) and `fp16` (16x32x32).
 - **Fault**: `vkCreateComputePipelines` ends the process with
   `LLVM ERROR: Do not know how to split this operator's operand!` and a
   SIGABRT from the driver's shader compiler, at the sint8 4x16x16 tile the
@@ -418,7 +418,7 @@ overrun, whose gate stands likewise for an older ABI.
   every Mali it drives.  One release has been seen and none is known to be
   fixed.  Keyed on the driver rather than the vendor ID because Mesa's
   PanVK drives the same GPUs with its own compiler.
-- **To lift**: delete the `if` and run `clpeak --vulkan --matrix-compute
+- **To lift**: delete the `if` and run `xpupeak --vulkan --matrix-compute
   --verbose` on a Mali with Arm's driver.  A measured `int8` row, or one
   failed as "Pipeline creation failed" -- the driver declining -- is a
   fixed compiler; a run that ends there is not.

@@ -1,6 +1,6 @@
 #ifdef ENABLE_LITERT
 
-// litert-gemm: matrix-multiply peak through LiteRT, on whichever of the NPU,
+// gemm: matrix-multiply peak through LiteRT, on whichever of the NPU,
 // the GPU and the CPU this device row names.
 //
 // The shape is the ONNX and Core ML backends' (src/onnx/gemm.cpp): sixteen

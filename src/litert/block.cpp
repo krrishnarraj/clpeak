@@ -1,6 +1,6 @@
 #ifdef ENABLE_LITERT
 
-// litert-block: one fixed transformer decoder block through LiteRT, run in
+// transformer-block: one fixed transformer decoder block through LiteRT, run in
 // the two regimes that bound all LLM inference, at each format a language
 // model ships in -- the rung above a raw matmul peak and below tokens per
 // second, on the accelerator this device row names.

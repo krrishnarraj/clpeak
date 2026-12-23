@@ -1,7 +1,7 @@
 #ifdef ENABLE_ONNX
 
-// onnx-dispatch-latency: what it costs to hand this execution provider one
-// piece of work and wait for its answer.
+// kernel-launch-latency through ONNX Runtime: what it costs to hand this
+// execution provider one piece of work and wait for its answer.
 //
 // NPUs are reached through a runtime, a driver and often an ahead-of-time
 // compiled graph, and every one of those layers charges a toll per

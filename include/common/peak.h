@@ -23,7 +23,7 @@ public:
     unsigned int targetTimeUs = DEFAULT_TARGET_TIME_US;
     bool forceIters = false;
 
-    // ---- Gating state (was BackendGating) -------------------------------
+    // ---- Gating state ---------------------------------------------------
     std::bitset<static_cast<size_t>(Benchmark::COUNT)> enabledTests;
     // Unknown is the sentinel and never gets a bit (isCategoryEnabled
     // rejects it), so it doubles as the count of real categories.

@@ -785,13 +785,13 @@ int vkPeak::runAll()
     if (auto run = admit(Benchmark::MatrixCompute))
         runCoopMatrix(dev, cfg);
 #endif
-    // ---- Phase 3: bandwidth (GBPS) ---------------------------------
+    // ---- Bandwidth (GBPS) ----------------------------------------------
     if (auto run = admit(Benchmark::GlobalBW))        runGlobalBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::LocalBW))         runLocalBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::ImageBW))         runImageBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::TransferBW))      runTransferBandwidth(dev, cfg);
 
-    // ---- Phase 4: latency (us) -------------------------------------
+    // ---- Latency (us) --------------------------------------------------
     if (auto run = admit(Benchmark::KernelLatency))   runKernelLatency(dev, cfg);
 
     currentDeviceScope = nullptr;

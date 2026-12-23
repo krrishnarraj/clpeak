@@ -77,7 +77,7 @@ public:
 
   logger::DeviceScope *currentDeviceScope = nullptr;
 
-  // coreml_numeric_error's measurement of one weight format on one compute
+  // numeric-error's measurement of one weight format on one compute
   // unit, memoised: the relative RMS error of its 1024-cubed answer against
   // the host's double-precision reference, in each of the two orders the
   // weights can be stored in, or why there is none

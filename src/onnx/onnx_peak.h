@@ -24,7 +24,7 @@ struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
 enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
 
-// How the doubling ladders (onnx-gemm, onnx-conv) decide to stop.
+// How the doubling ladders (gemm, convolution) decide to stop.
 //
 // Every device climbs to a plateau: the rate rises with size while dispatch
 // and the passes around the arithmetic still matter, and levels off -- or
@@ -139,10 +139,6 @@ struct onnx_ep_info_t
 // the device each names is part of it.
 std::string onnxDeviceKey(const onnx_ep_info_t &ep);
 
-// The set of plugin libraries onnxSetEpLibraries() last gave
-// (include/onnx/onnx_backend.h).
-const std::vector<OnnxEpLibrary> &onnxEpLibraries();
-
 // How each requested plugin library fared on the environment: registered,
 // or the runtime's reason.  Filled when the set is synced onto the
 // environment; empty until then.  Both the run's notes and a settings screen read it.
@@ -197,7 +193,7 @@ public:
 
   logger::DeviceScope *currentDeviceScope = nullptr;
 
-  // onnx_numeric_error's measurement of one format on one provider,
+  // numeric-error's measurement of one format on one provider,
   // memoised: the relative RMS error of the provider's 1024-cubed answer
   // against the CPU provider's fp32 one, or why there is none
   // (include/common/answer_check.h).  `label` is a gemm row's, or a

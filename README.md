@@ -35,34 +35,47 @@ Condensed from the saved runs in [`results/`](results/).
 $ xpupeak --cuda
 Backend: CUDA
   Device 0: NVIDIA GeForce RTX 5060
-    Tensor cores (WMMA / mma.sync)
-      fp16     : 42.6 TFLOPS
+    Hardware       : 30 SMs · discrete · sm_120 · 2.5 GHz · 7.6 GB
+    API            : CUDA 13.5
+    Driver         : 620.73.04
+
+    Matrix compute [WMMA / mma.sync]
+      fp16     : 42.4 TFLOPS
       fp8_e4m3 : 85.2 TFLOPS
-      nvf4_e2m1 : 328 TFLOPS
-      int8     : 84.7 TOPS
-    cuBLASLt GEMM peak
-      fp16     : 79.1 TFLOPS
-      nvf4_e2m1 : 300 TFLOPS
+      nvfp4    : 329 TFLOPS
+      int8     : 84.8 TOPS
+
+    GEMM [cuBLASLt]
+      fp16 acc_fp16 : 78.9 TFLOPS
+      nvfp4         : 300 TFLOPS
+
     Global memory bandwidth
-      float4   : 420 GB/s
+      x4       : 420 GB/s
+
     Kernel launch latency
-      roundtrip : 6.35 us
+      roundtrip : 6.29 us
 ```
 
 ```text
 $ xpupeak --devices coreml:0
 Backend: CoreML
   Device 0: Apple Neural Engine
-    Core ML matmul peak
-      fp16     : 10.4 TFLOPS
-      int4_lut : 11.3 TFLOPS
+    Hardware       : 16 cores
+    Accelerator    : Neural Engine
+
+    GEMM
+      fp16     : 10.5 TFLOPS
       int8_qdq : 11.5 TOPS
+
     Transformer block, prefill
-      fp16_s512 : 4.99 TFLOPS
+      fp16     : 4.99 TFLOPS
+      int4_weight : 8.31 TFLOPS
+
     Transformer block, decode
-      fp16_kv2048 : 43.2 GB/s
-    Core ML dispatch latency
-      trivial_op : 781 us
+      fp16     : 48.3 GB/s
+
+    Kernel launch latency
+      roundtrip : 639 us
 ```
 
 More screenshots are on the [project page](https://krrishnarraj.github.io/xpupeak/).

@@ -1,7 +1,7 @@
 #ifdef ENABLE_LITERT
 
-// litert-dispatch-latency: what it costs to hand this accelerator one piece
-// of work and wait for its answer.
+// kernel-launch-latency through LiteRT: what it costs to hand this
+// accelerator one piece of work and wait for its answer.
 //
 // An accelerator is reached through a runtime, a driver and on an NPU an
 // ahead-of-time compiled graph, and every one of those layers charges a

@@ -29,8 +29,8 @@ namespace xpupeak { class MlBuildHistory; }     // ml_build.h
 //   auto device  = backend.beginDevice(openclDescribe(...));   // a DeviceDescription
 //   auto admission = admit(Benchmark::GlobalBW);       // Peak::admit
 //   auto test    = device.beginTest({"bps"});
-//   test.emit("float",  123.45f);
-//   test.emit("float2", 456.78f);
+//   test.emit("x1", 394.2e9f, note, {{Dim::Width, 1}});
+//   test.emit("x2", 411.1e9f, note, {{Dim::Width, 2}});
 //
 // A test's id, title and category are its family's -- the Benchmark whose
 // admission is open (Peak::admit) -- and never authored: the id above is
@@ -146,8 +146,6 @@ class logger
 public:
   // ── Types ──────────────────────────────────────────────────────────────
 
-  using Prop = LogProp;
-
   // Who a device is, as its API says (include/common/device_info.h): the
   // evidence that links it to its processor, made into tokens as the device
   // opens under the run's key (xpupeak::evidenceFrom).
@@ -231,9 +229,8 @@ public:
 
     // Unit token for this one reading, when it differs from the test's — an
     // integer reading (`ops`) inside a GEMM test reported in `flops`.  This
-    // is what lets one heterogeneous test cover both, instead of the `-fp` /
-    // `-int` twins that exist today only because the unit string had to
-    // differ.  Empty means "the test's unit".
+    // is what lets one heterogeneous test cover both.  Empty means "the
+    // test's unit".
     std::string unit;
 
     // Direction override; FromUnit inherits the test's.
@@ -294,8 +291,8 @@ public:
   bool recordUnmeasured(const TestSpec &spec, const std::string &metric,
                         ResultStatus status, const std::string &reason);
 
-  /// Whether a log entry is a reading's transcript line ("      float :
-  /// 3.79 TFLOPS"), which a run without --verbose keeps on its sidecar and
+  /// Whether a log entry is a reading's transcript line ("      x1 : 3.79
+  /// TFLOPS"), which a run without --verbose keeps on its sidecar and
   /// off its document.
   static bool isReadingLine(const LogEntry &e);
 
@@ -500,7 +497,7 @@ public:
   void emit(std::string metric, float value, const char *description);
 
   /// Same, with the reading's dims in the compact form:
-  ///   test.emit("float4", v, note, {{Dim::Width, 4}});
+  ///   test.emit("x4", v, note, {{Dim::Width, 4}});
   /// `description` may be nullptr.
   void emit(std::string metric, float value, const char *description, Dims dims);
 

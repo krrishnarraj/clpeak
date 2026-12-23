@@ -16,7 +16,7 @@
 // If you change a value here, update every matching kernel too (and vice versa).
 // ---------------------------------------------------------------------------
 
-// global_bandwidth_kernels.cl & kernel_latency.cpp
+// global_bandwidth_kernels.cl
 static const unsigned int FETCH_PER_WI = 16;
 
 // local_bandwidth_kernels.cl
@@ -40,7 +40,7 @@ static const unsigned int IMAGE_FETCH_PER_WI = 16;
 // compilers do know the filter mode and none of them pays this.
 //
 // The filtered path is worth measuring, but it is a different quantity and has
-// its own row -- Metal's texture_sample_rate, where the texture is deliberately
+// its own row -- Metal's texture-sample, where the texture is deliberately
 // cache-resident so the filter units, not DRAM, are the limiter.
 //
 // Image bandwidth races walk shapes, the same way the compute tests race two
@@ -67,15 +67,15 @@ static const unsigned int IMAGE_FETCH_PER_WI = 16;
 // size wins is the swizzle granularity and the two disagree -- Mali climbs to
 // 16x16, Apple peaks at 2x2 -- so both ends run.
 //
-// OpenCL and oneAPI race the same four shapes, all of them divide-free: the
-// extent and the block are powers of two, so every coordinate is a shift and
-// a mask, where a divide by a run-time value is a long emulated sequence on a
-// GPU without an integer divider -- Intel's among them.  With the 1D shapes
-// alone, and three divides a fetch, an Arc A380 reads about half its Vulkan
-// rate through both.  CUDA, ROCm and Metal carry the two 1D shapes alone: on
-// an M1 Pro that leaves Metal at 160 where Vulkan's blocked walk reaches 176.
-// Mali's OpenCL images are evidently linear, since they sit at the roof on the
-// row-major walk.
+// OpenCL, oneAPI and WebGPU race the same four shapes, all of them
+// divide-free: the extent and the block are powers of two, so every
+// coordinate is a shift and a mask, where a divide by a run-time value is a
+// long emulated sequence on a GPU without an integer divider -- Intel's among
+// them.  With the 1D shapes alone, and three divides a fetch, an Arc A380
+// reads about half its Vulkan rate through OpenCL and oneAPI.  CUDA, ROCm and
+// Metal carry the two 1D shapes alone: on an M1 Pro that leaves Metal at 160
+// where Vulkan's blocked walk reaches 176.  Mali's OpenCL images are evidently
+// linear, since they sit at the roof on the row-major walk.
 //
 // Unlike the MAD chains, no walk can flatter the result and no ratio guard is
 // needed: every shape reads every pixel exactly once, so the byte count is
@@ -84,22 +84,22 @@ static const unsigned int IMAGE_FETCH_PER_WI = 16;
 // Global bandwidth does NOT race, and that is deliberate.  OpenCL carries two
 // shapes -- `_local_offset`, where each work-group owns a contiguous
 // FETCH_PER_WI*local_size block, and `_global_offset`, a grid-stride sweep --
-// and reports the faster; the other five backends implement the local-offset
+// and reports the faster; the other six GPU backends implement the local-offset
 // one alone.  Measured across an RTX 5060, pocl and Intel OpenCL on a
 // Threadripper, and an M1 Pro, grid-stride never wins by more than 0.6% (all of
 // it on the 5060, at or below run-to-run noise) while local-offset is up to
-// 9.5% ahead on the CPU runtimes.  So the shape every backend has is the one
-// that wins where it matters, and porting the twin to the other five would
+// 9.5% ahead on the CPU runtimes.  So the shape every GPU backend has is the one
+// that wins where it matters, and porting the twin to the other six would
 // double their global-bandwidth budget to chase 0.6%.  The OpenCL race stays
 // as the canary: --verbose prints both rates, and if a device ever shows
 // grid-stride ahead by a real margin, that is the signal to port it.
 
 // ---------------------------------------------------------------------------
-// The MAD chain, shared by every compute kernel in every backend
+// The MAD chain, shared by every compute kernel in every GPU backend
 //
 //   MAD_4(x, c):  x = x*x + c;  four times over.
 //
-// Every backend spells this in its own language, but the shape is fixed and
+// Every GPU backend spells this in its own language, but the shape is fixed and
 // the rules below are what keep the numbers meaningful.  Change one and you
 // change what every compute row measures.
 //
@@ -141,9 +141,9 @@ static const unsigned int IMAGE_FETCH_PER_WI = 16;
 //    coefficient and halve the loop.  Squaring raises the polynomial degree,
 //    so folding steps always costs more operations than it saves.  No
 //    compiler in the toolchain set does the affine fold, but quadratic is
-//    safe by construction rather than by luck.  The Vulkan backend's
-//    second shape (below) is the one exception, and it is why that exception
-//    is worth revisiting.
+//    safe by construction rather than by luck.  The float families'
+//    second shape (below), raced by every GPU backend but CUDA and ROCm, is
+//    the exception, and MAX_ALT_CHAIN_RATIO guards it.
 //
 // Two recurrences, raced.  No single recurrence reaches peak on every vendor:
 // the two dominant register files have opposite constraints.
@@ -247,23 +247,25 @@ static const unsigned int COMPUTE_FP_WORK_PER_WI = 4096;
 // fp64 runs at 1/16-1/64 of fp32 on most consumer GPUs, so the same per-WI
 // budget as fp32 produces a kernel that's long enough to trip the GPU
 // watchdog on some drivers (at the fp32 budget RDNA4 + RADV hard-recovers on
-// dvec2/dvec4 fma loops).  Vulkan compute_dp_v* shaders use this.
+// dvec2/dvec4 fma loops).  Vulkan, oneAPI and ROCm use this.
 static const unsigned int COMPUTE_DP_WORK_PER_WI = 512;
 
-// compute_integer/intfast/char/short_kernels.cl  (64 iters * MAD_16 * 2 = 2048)
+// compute_integer/int24/char/short_kernels.cl  (64 iters * MAD_16 * 2 = 2048)
 static const unsigned int COMPUTE_INT_WORK_PER_WI = 2048;
 
 // The int8 dot-product kernels (compute_int8_dp_kernels.cl,
-// compute_int8_dp.cu / .hip, compute_int8_dp_v*.comp, and the CPU backend).
+// compute_int8_dp.cu / .hip, compute_int8_dp_v*.comp and WebGPU's
+// makeComputeInt8DpWgsl()).
 // oneAPI has no such test -- see the Gotchas in src/oneapi/AGENTS.md.
 // Each dot is 4 INT8 multiply-adds = 8 ops.  All of them spell the chain the
 // same way -- one STEP is two dots into a pair of accumulators that feed each
 // other -- and every variant issues 512 STEPs, so 1024 dots * 8 ops = 8192 per
 // WI (1 chain = 64 iters * 8 steps, 8 chains = 64 * 1 * 8; OpenCL's v16 is
-// 32 * 1 * 16).  Vulkan also races a second shape, four accumulators in a
-// cycle, over the same 1024 dots.  Read the comment at the top of any of those
-// files (Vulkan's is shaders/dp4a_chain.glsl) for why the chain has to be
-// shaped that way; a different shape silently reports a wrong number.
+// 32 * 1 * 16).  Vulkan and WebGPU also race a second shape, four
+// accumulators in a cycle, over the same 1024 dots.  Read the comment at the
+// top of any of those files (Vulkan's is shaders/dp4a_chain.glsl) for why the
+// chain has to be shaped that way; a different shape silently reports a wrong
+// number.
 static const unsigned int COMPUTE_INT8_DP_WORK_PER_WI = 8192;
 
 // The unit tensor-core runs are budgeted in: 256 MulAdds of a 16x16x16 tile

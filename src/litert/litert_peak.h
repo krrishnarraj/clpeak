@@ -108,7 +108,7 @@ public:
 
   logger::DeviceScope *currentDeviceScope = nullptr;
 
-  // litert_numeric_error's measurement for one format on one device,
+  // numeric-error's measurement for one format on one device,
   // memoised: the relative RMS error of the accelerator's 1024-cubed matmul
   // against the host's double-precision reference, in ppm, or the status
   // and reason when it could not be measured.  The rate tests ask before

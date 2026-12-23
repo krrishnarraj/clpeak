@@ -7,10 +7,10 @@
 
 #include <string>
 
-// Neutral device type — replaces cl_device_type / VkPhysicalDeviceType.  The
-// document's `type`, in the strings ProcessorKind uses (vocabulary.h): an ML
-// runtime's NPU is Npu, and Accelerator is for every other kind of device
-// that is neither CPU nor GPU.
+// What kind of device it is, the same on every backend.  The document's
+// `type`, in the strings ProcessorKind uses (vocabulary.h): an ML runtime's
+// NPU is Npu, and Accelerator is for every other kind of device that is
+// neither CPU nor GPU.
 enum class DeviceType : unsigned int {
     Cpu         = 1 << 0,
     Gpu         = 1 << 1,
@@ -56,7 +56,7 @@ enum class Backend : unsigned int {
 // measured, never which backend measures it: the backend is picked by its
 // own flag, and a test flag then applies to every backend that runs.  So
 // there is one Gemm (cuBLASLt, hipBLASLt, oneMKL, MPS, Accelerate, an ONNX
-// MatMul, a Core ML matmul are all "the vendor's tuned matmul"), one
+// MatMul, a Core ML or LiteRT matmul are all "the vendor's tuned matmul"), one
 // MatrixCompute (mma.sync, MFMA, cooperative matrix, simdgroup_matrix,
 // joint_matrix, AMX/SME), and the NPU runtimes' main-memory, transfer and
 // dispatch rows share GlobalBW, TransferBW and KernelLatency with the GPUs
@@ -78,10 +78,10 @@ enum class Benchmark : unsigned int {
     ComputeDivSqrt,     // fp divide + sqrt throughput (CPU)
     ComputeIntDiv,      // scalar u64 integer divide throughput (CPU)
     MatrixCompute,      // matrix engine via intrinsics: tensor cores, MFMA/WMMA, coopmat, simdgroup_matrix, joint_matrix, AMX/SME
-    Gemm,               // the vendor library's / runtime's tuned matmul: cuBLASLt, hipBLASLt, oneMKL, MPS, Accelerate/BNNS, ONNX MatMul, Core ML matmul
+    Gemm,               // the vendor library's / runtime's tuned matmul: cuBLASLt, hipBLASLt, oneMKL, MPS, Accelerate/BNNS, ONNX MatMul, Core ML / LiteRT matmul
     Attention,          // scaled-dot-product attention through the vendor library (MPSGraph)
-    Conv,               // 2-D convolution peak through a graph runtime (ONNX / Core ML)
-    NumericError,       // accuracy cost of each dtype vs an fp32 reference (ONNX / Core ML)
+    Conv,               // 2-D convolution peak through a graph runtime (ONNX / Core ML / LiteRT)
+    NumericError,       // accuracy cost of each dtype vs an fp32 reference (ONNX / Core ML / LiteRT)
     SmtScaling,         // CPU latency-bound fp32 FMA chain at 1 thread/core vs all SMT threads
 
     // ---- Bandwidth --------------------------------------------------------
@@ -99,7 +99,7 @@ enum class Benchmark : unsigned int {
     BranchPenalty,      // CPU branch mispredict penalty (ns)
 
     // ---- AI composite -----------------------------------------------------
-    TransformerBlock,   // fixed transformer decoder block: prefill + decode (ONNX / Core ML)
+    TransformerBlock,   // fixed transformer decoder block: prefill + decode (ONNX / Core ML / LiteRT)
 
     COUNT
 };

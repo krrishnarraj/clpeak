@@ -59,7 +59,7 @@ and how to read it: the info glyph beside it in the app, and
 | ROCm/HIP | AMD GPUs |
 | Metal | Apple silicon and Intel Macs |
 | oneAPI/SYCL | Intel GPUs |
-| Vulkan | any Vulkan 1.1+ GPU, including cooperative-matrix paths |
+| Vulkan | any Vulkan 1.2+ GPU, including cooperative-matrix paths |
 | OpenCL | any conformant GPU, CPU or accelerator |
 | WebGPU | any GPU or CPU through a conformant `webgpu.h` runtime |
 | CPU | x86-64 and AArch64, with kernels picked per instruction set at run time |

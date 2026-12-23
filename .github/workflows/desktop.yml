@@ -347,8 +347,9 @@ jobs:
 
       # macOS additionally ships a drag-to-Applications disk image: the zip is
       # for CLI users, the .dmg is how the GUI actually gets installed.  The app
-      # is ad-hoc signed, so first launch still needs right-click -> Open until
-      # a Developer ID identity is wired in here.
+      # is ad-hoc signed, so macOS refuses its first launch until the user
+      # allows it (docs/index.md, Running the release binaries); a Developer ID
+      # identity wired in here would end that.
       - name: Package DMG (macOS)
         if: runner.os == 'macOS'
         run: cmake --build build --target xpupeak-gui-dmg

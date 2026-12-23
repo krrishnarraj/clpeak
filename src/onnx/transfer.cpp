@@ -1,6 +1,7 @@
 #ifdef ENABLE_ONNX
 
-// onnx-transfer-bw: what it costs to get data to the accelerator and back.
+// transfer-bandwidth through ONNX Runtime: what it costs to get data to the
+// accelerator and back.
 //
 // Every other test in this backend is built to keep tensors resident,
 // because otherwise a discrete GPU is measured through its PCIe bus rather
@@ -318,9 +319,9 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   // sends to the Neural Engine.
   const int64_t rtElems = (firstElems > 0) ? firstElems : kMinElems;
   const std::string rtSize = std::to_string((rtElems * 2) >> 20) + " MB";
-  // Includes the elementwise pass, which dominates on hardware slow at that
-  // (onnx-activation); measured small where h2d is reported large, so the
-  // two rows are not one subtraction apart.
+  // Includes the elementwise pass, which dominates on hardware slow at that;
+  // measured small where h2d is reported large, so the two rows are not one
+  // subtraction apart.
   const std::string rtNote =
       "The whole cost of offloading a trivial operation: a tensor out, one "
       "elementwise pass, the result back, at " + rtSize + ".";
@@ -358,7 +359,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   // result back, not against the trip out.  Subtracting the trip out would
   // leave the elementwise pass in the answer, and that pass is not always
   // cheap: the ANE applies a pointwise operation at about a seventh of the
-  // rate it reads memory (see onnx-activation).
+  // rate it reads memory.
   const std::string d2hNote =
       "Device to host: the round trip less the same graph keeping its result "
       "on the device, at " + rtSize + ".";

@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONNX
 
-// onnx-block: one fixed transformer decoder block, run in the two regimes
+// transformer-block: one fixed transformer decoder block, run in the two regimes
 // that bound all LLM inference, at each precision a language model actually
 // ships in.  This is the rung above a raw GEMM peak and below tokens/second:
 // an intermediate number that is meaningful, comparable across completely
@@ -85,9 +85,10 @@ namespace
   constexpr int64_t kSeedWidth = 64;
 
   // Block size for the weight-only rows: one scale per 32 weights along the
-  // reduction axis, the same grouping onnx-gemm's int4_weight row uses and the
-  // one AWQ, GPTQ and MatMulNBits all default to.  Sharing it is what makes a
-  // block reading divisible by a GEMM reading.
+  // reduction axis, the same grouping the gemm table's int4_weight and
+  // int8_weight use (gemm_setup.cpp) and the one AWQ, GPTQ and MatMulNBits all
+  // default to.  Sharing it is what lets the block take the gemm probe's
+  // verdict on those formats.
   constexpr int64_t kWeightBlock = 32;
 
   // Budget for one point's timed phase.  It doubles as the affordability test:
@@ -137,14 +138,14 @@ namespace
   // independently.  What models ship as are pairs -- W16A16, W8A8, W4A16 -- and
   // those are the rows.
   //
-  // Labels are onnx-gemm's, deliberately: `int4_weight` there and
-  // `int4_weight` here are the same format under the same name, so the block
-  // reading divides by the GEMM reading and the quotient is how much of the raw
-  // matmul rate a complete layer retains in that format.
+  // Labels are the gemm table's (gemm_setup.cpp), deliberately: `int8_qdq`
+  // there and `int8_qdq` here are the same format under the same name, so where
+  // gemm has a row for the format the block reading divides by it, and the
+  // quotient is how much of the raw matmul rate a complete layer retains.
   struct Variant
   {
     const char *label;
-    // The format in the vocabulary's words, onnx-gemm's for the same label;
+    // The format in the vocabulary's words, gemm's for the same label;
     // each reading adds its phase and context (pointDims).
     Dims dims;
     int actDtype;     // arithmetic width: attention, softmax, residuals

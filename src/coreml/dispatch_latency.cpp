@@ -1,7 +1,7 @@
 #ifdef ENABLE_COREML
 
-// coreml-dispatch-latency: what it costs to hand this compute unit one
-// prediction and wait for its answer.
+// kernel-launch-latency through Core ML: what it costs to hand this compute
+// unit one prediction and wait for its answer.
 //
 // A Core ML prediction goes through the framework, a driver and -- on the
 // Neural Engine -- a request to a coprocessor, and every layer charges a

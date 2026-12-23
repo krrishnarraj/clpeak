@@ -1,6 +1,6 @@
 #ifdef ENABLE_COREML
 
-// coreml-gemm: matrix-multiply peak through Core ML, on whichever of the
+// gemm: matrix-multiply peak through Core ML, on whichever of the
 // Neural Engine, the GPU and the CPU this device row names.
 //
 // The shape is the ONNX backend's (src/onnx/gemm.cpp): sixteen distinct

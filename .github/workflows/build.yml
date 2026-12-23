@@ -63,7 +63,9 @@ jobs:
   # DISABLED until a release certificate is issued (the SignPath policy only
   # has a test certificate).  Releases ship the unsigned Windows zips.  To
   # re-enable: restore the `if` below, add sign-windows back to the release
-  # job's `needs`, and restore the signed-zip collection step there.
+  # job's `needs`, restore the signed-zip collection step there, and take the
+  # unsigned notes out of docs/code-signing.md, docs/index.md, README.md and
+  # the root AGENTS.md.
   sign-windows:
     name: Sign Windows binaries
     if: false && startsWith(github.ref, 'refs/tags/')
