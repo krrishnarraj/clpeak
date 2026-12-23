@@ -207,8 +207,6 @@ public:
   // Serialize.  Every recipe finishes with this exactly once.
   TfliteBytes build(const std::string &description) const;
 
-  size_t numTensors(int sg = 0) const { return subgraphs_[sg].tensors.size(); }
-
 private:
   struct Tensor
   {

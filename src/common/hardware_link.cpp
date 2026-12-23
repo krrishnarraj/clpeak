@@ -1433,21 +1433,6 @@ HardwareLink Linker::run()
 
 } // namespace
 
-const ProcessorInfo *HardwareLink::processor(const std::string &id) const
-{
-    for (const ProcessorInfo &p : processors)
-        if (p.id == id) return &p;
-    return nullptr;
-}
-
-std::vector<size_t> HardwareLink::devicesOf(const std::string &processorId) const
-{
-    std::vector<size_t> out;
-    for (size_t i = 0; i < processorOf.size(); i++)
-        if (processorOf[i] == processorId) out.push_back(i);
-    return out;
-}
-
 HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,
                          const std::string &socName)
 {
@@ -1576,14 +1561,6 @@ bool parseProcessorId(const std::string &id, ProcessorKind &kind, unsigned &ordi
     if (!fromString(id.substr(0, digits), kind)) return false;
     ordinal = static_cast<unsigned>(std::stoul(number));
     return true;
-}
-
-const ProcessorInfo *processorOf(const RunDocument &doc, const DeviceResult &device)
-{
-    if (device.processor.empty()) return nullptr;
-    for (const ProcessorInfo &p : doc.processors)
-        if (p.id == device.processor) return &p;
-    return nullptr;
 }
 
 std::vector<const DeviceResult *> devicesOf(const RunDocument &doc, const std::string &processorId)

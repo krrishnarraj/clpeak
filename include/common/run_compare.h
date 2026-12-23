@@ -39,7 +39,6 @@ enum class PairedBy {
     Kind,     // one kind, not known to be one model: the first of it on each side still free
     Person,   // a person paired them, whatever their kinds
 };
-const char *toString(PairedBy by);
 
 // What two devices of two runs share when they are described alike
 // (docs/format-v4.md, Reading by reading), as one string: backend, platform,

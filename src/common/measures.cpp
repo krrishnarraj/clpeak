@@ -333,20 +333,6 @@ void MeasureBest::add(const MeasuredReading &r)
     byBackend.push_back(r);
 }
 
-namespace {
-
-std::vector<MeasuredReading> bestFirst(std::vector<MeasuredReading> v)
-{
-    std::sort(v.begin(), v.end(),
-              [](const MeasuredReading &a, const MeasuredReading &b) { return isBetter(a, b); });
-    return v;
-}
-
-} // namespace
-
-std::vector<MeasuredReading> MeasureBest::ranked() const { return bestFirst(byBackend); }
-std::vector<MeasuredReading> HeadlineValue::ranked() const { return bestFirst(byBackend); }
-
 // ── The catalog ──────────────────────────────────────────────────────────────
 
 bool Headline::appliesTo(const std::string &processorKind) const
@@ -608,14 +594,6 @@ RunMeasures RunMeasures::of(const RunDocument &doc)
                                     }),
                      out.groups.end());
     return out;
-}
-
-const ProcessorMeasures *RunMeasures::forProcessor(const std::string &id) const
-{
-    for (const ProcessorMeasures &g : groups)
-        for (const ProcessorInfo *p : g.listed)
-            if (trimmed(p->id) == id) return &g;
-    return nullptr;
 }
 
 // measures.dart's DeviceRun.tests: a device's tests grouped by category, in

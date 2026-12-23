@@ -72,9 +72,6 @@ public:
   bool onDevice() const { return fullyAccelerated_; }
   std::string offDevice() const;
 
-  size_t numInputs() const { return inputs_.size(); }
-  size_t numOutputs() const { return outputs_.size(); }
-
   // Copy `bytes` into input `i`; fails when the size disagrees with the
   // buffer LiteRT allocated.
   bool writeInput(size_t i, const void *data, size_t bytes, std::string &error);

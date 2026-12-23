@@ -179,10 +179,6 @@ struct HardwareLink {
     std::vector<ProcessorInfo> processors;
     std::vector<std::string>   processorOf;   // per input device: ProcessorInfo::id, or ""
     std::vector<std::string>   linkOf;        // per input device: a LinkEvidence word, or ""
-
-    const ProcessorInfo *processor(const std::string &id) const;
-    // The input devices that are views of a processor, in input order.
-    std::vector<size_t> devicesOf(const std::string &processorId) const;
 };
 
 // Link `devices` (in any order: run order is taken from the Backend enum
@@ -212,8 +208,6 @@ void linkHardware(RunDocument &doc, HostFrom host = HostFrom::Probe);
 std::string processorIdFor(ProcessorKind kind, unsigned ordinal);
 bool        parseProcessorId(const std::string &id, ProcessorKind &kind, unsigned &ordinal);
 
-// The processor a device is a view of; nullptr in a file nothing linked.
-const ProcessorInfo *processorOf(const RunDocument &doc, const DeviceResult &device);
 // The devices that are views of a processor, in document order.
 std::vector<const DeviceResult *> devicesOf(const RunDocument &doc, const std::string &processorId);
 
