@@ -1,4 +1,5 @@
-/// A page's own pieces: its header, its empty states and its dialogs.
+/// A page's own pieces: its header, a form's sections, its empty states and
+/// its dialogs.
 library;
 
 import 'dart:math' as math;
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/xpupeak_theme.dart';
 import 'buttons.dart';
+import 'surfaces.dart';
 import 'tap.dart';
 
 /// A page's head: a big title and subtitle, a round back button, the actions.
@@ -117,6 +119,80 @@ class CHeader extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A page of sections (Settings, About): its header, then the sections,
+/// scrolling together -- on desktop in a column no wider than a form.
+class CFormPage extends StatelessWidget {
+  const CFormPage({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.onBack,
+    required this.sections,
+  });
+
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onBack;
+  final List<Widget> sections;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = cIsWide(context);
+    final side = wide ? 34.0 : 16.0;
+    return ListView(
+      padding: EdgeInsets.only(bottom: wide ? 44 : 28),
+      children: [
+        CHeader(title: title, subtitle: subtitle, onBack: onBack),
+        for (var i = 0; i < sections.length; i++)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                side, i == 0 ? (wide ? 14 : 12) : (wide ? 26 : 20), side, 0),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 780),
+                child: sections[i],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// A section of a [CFormPage]: its head in capitals, its card, and a
+/// paragraph under it.
+class CFormSection extends StatelessWidget {
+  const CFormSection(
+      {super.key, required this.label, required this.child, this.note});
+
+  final String label;
+  final Widget child;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CP.of(context);
+    final wide = cIsWide(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CSection(label: label),
+        SizedBox(height: wide ? 10 : 8),
+        child,
+        if (note != null) ...[
+          SizedBox(height: wide ? 10 : 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(note!,
+                style: t.prose.copyWith(fontSize: wide ? 13 : 12.5)),
+          ),
+        ],
+      ],
     );
   }
 }

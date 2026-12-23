@@ -1,71 +1,7 @@
 part of 'settings_screen.dart';
 
-// The page's frame, and the cards about the app itself: its appearance and
-// its diagnostics.
-
-/// The page: its title, then its sections, scrolling together -- on
-/// desktop in a column no wider than a settings form.
-class _Page extends StatelessWidget {
-  const _Page({required this.title, required this.sections});
-
-  final String title;
-  final List<Widget> sections;
-
-  @override
-  Widget build(BuildContext context) {
-    final wide = cIsWide(context);
-    final side = wide ? 34.0 : 16.0;
-    return ListView(
-      padding: EdgeInsets.only(bottom: wide ? 44 : 28),
-      children: [
-        CHeader(title: title),
-        for (var i = 0; i < sections.length; i++)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-                side, i == 0 ? (wide ? 14 : 12) : (wide ? 26 : 20), side, 0),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 780),
-                child: sections[i],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// A section: its head in capitals, its card, and a paragraph under it.
-class _Section extends StatelessWidget {
-  const _Section({required this.label, required this.child, this.note});
-
-  final String label;
-  final Widget child;
-  final String? note;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final wide = cIsWide(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CSection(label: label),
-        SizedBox(height: wide ? 10 : 8),
-        child,
-        if (note != null) ...[
-          SizedBox(height: wide ? 10 : 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(note!,
-                style: t.prose.copyWith(fontSize: wide ? 13 : 12.5)),
-          ),
-        ],
-      ],
-    );
-  }
-}
+// The type every card is set in, and the cards about the app itself: its
+// appearance and its diagnostics.
 
 /// The type of a settings card: a row's name, the line under it, and a
 /// paragraph of explanation.

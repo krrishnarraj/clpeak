@@ -338,17 +338,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: _Page(
+        child: CFormPage(
           title: 'Settings',
           sections: [
-            _Section(
+            CFormSection(
               label: 'Appearance',
               child: _AppearanceCard(
                 value: settings.themeMode,
                 onChanged: settings.setThemeMode,
               ),
             ),
-            _Section(
+            CFormSection(
               label: 'ONNX Runtime',
               child: _RuntimeCard(
                 view: _RuntimeView.onnx(_onnx,
@@ -362,7 +362,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             // Windows ML beside the library it belongs with: together they
             // are the runtime setup.
             if (Platform.isWindows)
-              _Section(
+              CFormSection(
                 label: 'Windows ML',
                 child: _WinmlCard(
                   enabled: settings.onnxWinml,
@@ -377,7 +377,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             if (_desktop)
-              _Section(
+              CFormSection(
                 label: 'Plugin execution providers',
                 child: _EpLibrariesCard(
                   libraries: settings.onnxEpLibraries,
@@ -387,7 +387,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onRemove: _removeEpLibrary,
                 ),
               ),
-            _Section(
+            CFormSection(
               label: 'LiteRT',
               child: _RuntimeCard(
                 view: _RuntimeView.litert(_litert, perLaunch: perLaunch),
@@ -398,7 +398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             if (_webgpu?.builtIn ?? false)
-              _Section(
+              CFormSection(
                 label: 'WebGPU',
                 child: _RuntimeCard(
                   view: _RuntimeView.webgpu(_webgpu, perLaunch: perLaunch),
@@ -408,7 +408,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onReset: () => _resetLibrary(_Runtime.webgpu),
                 ),
               ),
-            _Section(
+            CFormSection(
               label: 'Diagnostics',
               note: 'Off by default. When on, saved runs include debug '
                   'output — enable it before re-running a suspicious result '

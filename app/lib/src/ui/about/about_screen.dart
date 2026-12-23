@@ -22,7 +22,6 @@ class AboutScreen extends StatelessWidget {
     // The version alone: watching the service would rebuild this tab, kept
     // alive behind the others, on every tick of a run.
     final version = context.select<BenchmarkService, String>((s) => s.version);
-    final side = wide ? 34.0 : 16.0;
     final name = t.title.copyWith(fontSize: wide ? 15.5 : 15);
     final line = t.caption.copyWith(fontSize: wide ? 13 : 12.5);
     final rowPadding = wide
@@ -97,58 +96,37 @@ class AboutScreen extends StatelessWidget {
           ],
         ),
       ),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const CSection(label: 'Project'),
-          SizedBox(height: wide ? 10 : 8),
-          CPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                link(
-                  title: 'Source code',
-                  detail: 'github.com/krrishnarraj/xpupeak',
-                  glyph: CGlyphs.external,
-                  onTap: () => launchUrl(_repoUrl,
-                      mode: LaunchMode.externalApplication),
-                ),
-                link(
-                  title: 'Open-source licenses',
-                  detail: 'The packages XpuPeak is built with, and the Sora '
-                      'typeface',
-                  glyph: CGlyphs.forward,
-                  rule: false,
-                  onTap: () =>
-                      Navigator.of(context).push(LicensesScreen.route(version)),
-                ),
-              ],
-            ),
+      CFormSection(
+        label: 'Project',
+        child: CPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              link(
+                title: 'Source code',
+                detail: 'github.com/krrishnarraj/xpupeak',
+                glyph: CGlyphs.external,
+                onTap: () =>
+                    launchUrl(_repoUrl, mode: LaunchMode.externalApplication),
+              ),
+              link(
+                title: 'Open-source licenses',
+                detail: 'The packages XpuPeak is built with, and the Sora '
+                    'typeface',
+                glyph: CGlyphs.forward,
+                rule: false,
+                onTap: () =>
+                    Navigator.of(context).push(LicensesScreen.route(version)),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     ];
 
     return Scaffold(
       body: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.only(bottom: wide ? 44 : 28),
-          children: [
-            const CHeader(title: 'About'),
-            for (var i = 0; i < sections.length; i++)
-              Padding(
-                padding: EdgeInsets.fromLTRB(side,
-                    i == 0 ? (wide ? 14 : 12) : (wide ? 26 : 20), side, 0),
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 780),
-                    child: sections[i],
-                  ),
-                ),
-              ),
-          ],
-        ),
+        child: CFormPage(title: 'About', sections: sections),
       ),
     );
   }
