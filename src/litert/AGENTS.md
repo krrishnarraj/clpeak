@@ -128,8 +128,8 @@ before trusting that it completes.
 ## Packaging
 
 - **Android**: the app packages the runtime and its GPU accelerator from their
-  AARs, and the vendors' NPU libraries as feature modules (`app/AGENTS.md`, NPU
-  delivery; `tools/fetch_android_libs.sh`).  LiteRT loads the first NPU library
+  AARs, and the vendors' NPU libraries as feature modules (`app/android/AGENTS.md`,
+  NPU delivery; `tools/fetch_android_libs.sh`).  LiteRT loads the first NPU library
   it lists, so `litertStageNpuVendor()` links this SoC's vendor's into a
   directory of their own.
 - **Desktop**: `--litert-lib` names the library of an `ai-edge-litert` wheel, or

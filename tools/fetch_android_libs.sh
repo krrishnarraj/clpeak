@@ -69,7 +69,7 @@
 # every Snapdragon on the whitelist gets.
 # A generation the runtime brings with no module for it is left out, with a
 # note: a module installs only on the chipsets of its device group, and a
-# generation gets a group once LiteRT names a chipset of it (app/AGENTS.md,
+# generation gets a group once LiteRT names a chipset of it (app/android/AGENTS.md,
 # NPU delivery) -- until then no phone could be given it.  The build refuses a Qualcomm set with any
 # of the QNN libraries missing: it would install, run and list no Hexagon
 # NPU.
@@ -177,7 +177,7 @@ n=0
 place() {
     if [ ! -f "$npu/$2/AndroidManifest.xml" ]; then
         echo "fetch_android_libs.sh: $(basename "$1") belongs in app/android/npu/$2, which does" \
-            "not exist: add the module and its device group (app/AGENTS.md, NPU delivery)" >&2
+            "not exist: add the module and its device group (app/android/AGENTS.md, NPU delivery)" >&2
         exit 1
     fi
     mkdir -p "$out/$2"

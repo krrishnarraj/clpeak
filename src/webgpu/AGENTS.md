@@ -58,7 +58,7 @@ By `webgpuDescribe()`, from the adapter's info and limits.
 
 ## wgpu-native
 
-The implementation the mobile apps carry (`app/AGENTS.md`), and Homebrew's.
+The implementation the mobile apps carry (`app/android/AGENTS.md`), and Homebrew's.
 It departs from `webgpu.h`: some calls end the process, and every future it
 returns is null.  `WebgpuRuntime::wgpuNative` marks it, `NOTES.md` lists the
 gates, and a new call into the runtime is tried against it first.

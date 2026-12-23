@@ -8,8 +8,8 @@ runtime: no HIPRTC and no headers.
 
 | File | Purpose |
 |------|---------|
-| `rocm_peak.h` | Every declaration: `RocmPeak`, `RocmDevice`, `RocmKernel`, the compute descriptors, `rocmWidthNote()`, `rocmFp8Format()`, `rocmTile()`, the `rocm_kernels` externs |
-| `rocm_peak.cpp` | HIP init, `runAll()`, `enumerate()`, `rocmDescribe()`, and the timing (`runKernel()`) |
+| `rocm_peak.h` | Every declaration: `RocmPeak`, `RocmDevice`, `RocmKernel`, the compute descriptors, `rocmWidthNote()`, `rocmFp8Format()`, `rocmTile()`, `rocmArchBase()`, `hipErrStr()`, the `rocm_kernels` externs |
+| `rocm_peak.cpp` | HIP init, `runAll()`, `enumerate()`, `rocmDescribe()`, the timing (`runKernel()`), and `runMatrixRow()`, the one runner behind every row of the three `matrix-compute` tests |
 | `rocm_device.cpp` | `RocmDevice`, and `getKernel()`, which reads the bundle's header to tell a GPU the build has no code for (Error) from one a kernel's arch group leaves out (Unsupported) |
 | `compute_kernel.cpp` | `runComputeKernel()`, the one runner behind every compute peak |
 | `compute_float.cpp`, `compute_int.cpp` | The vector compute tests |
