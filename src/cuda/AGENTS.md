@@ -2,23 +2,25 @@
 
 `CudaPeak`, built as `peak_cuda`.  Its kernels are compiled ahead of time by
 nvcc to fatbins and embedded, so the shipped binary needs only the NVIDIA
-driver: no NVRTC and no toolkit.
+driver: no NVRTC and no toolkit.  What it shares with ROCm is in
+`src/cuda_rocm/`: the bandwidth and latency tests, the timing, and the kernels
+that are one body on both.  Read that directory's `AGENTS.md` too.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `cuda_peak.h` | Every declaration: `CudaPeak`, `CudaDevice`, `CudaKernel`, the compute descriptors, `cudaWidthNote()`, the `cuda_kernels` externs |
-| `cuda_peak.cpp` | Driver init, `runAll()`, `enumerate()`, `cudaDescribe()`, and the timing: `runKernel()` over `timeOnStream()`, which gives -1 where the driver refused a call, for the caller to write as an Error row |
+| `cuda_peak.h` | Every declaration: `CudaPeak`, `CudaDevice`, `CudaKernel`, the compute descriptors, `cudaWidthNote()`, `cudaErrStr()`, the `cuda_kernels` externs |
+| `cuda_api.h` | The CUDA calls and words that `src/cuda_rocm/` is written against |
+| `cuda_peak.cpp` | Driver init, `runAll()`, `enumerate()`, `cudaDescribe()` |
 | `cuda_device.cpp` | `CudaDevice`: the context, and `getKernel()`, whose status and reason a runner skips with when a kernel did not load |
 | `compute_kernel.cpp` | `runComputeKernel()`, the one runner behind every compute peak |
 | `compute_float.cpp`, `compute_int.cpp` | The vector compute tests |
 | `wmma.cpp` | `matrix-compute`: a table of rows (`WmmaRow`), one per kernel, and one loop |
 | `cuda_blas.cpp` | `gemm`, by cuBLASLt |
-| `global_bandwidth.cpp`, `local_bandwidth.cpp`, `image_bandwidth.cpp`, `transfer_bandwidth.cpp`, `kernel_latency.cpp` | One test each |
-| `cuda_kernels/` | The `.cu` sources.  `mma_chains.cuh` has the eight chains and their fold for the tensor-core kernels that accumulate in fp32 over an m16n8 tile |
+| `cuda_kernels/` | The `.cu` sources.  A tensor-core kernel over an m16n8 tile takes its eight chains and their fold from `mma_chains.cuh` (an fp32 or int32 accumulator) or `mma_chains_f16.cuh` (fp16) |
 | `CMakeLists.txt` | Which kernel is built for which `sm_` archs, and why |
-| `cmake/` | `configure.cmake`, the option and the toolkit search; `EmbedCudaKernels.cmake` and `EmbedBin.cmake`, fatbins to bytes; `nvccw.bat.in`, nvcc under the ClangCL build on Windows |
+| `cmake/` | `configure.cmake`, the option and the toolkit search; `EmbedCudaKernels.cmake`, `.cu` to fatbin to bytes; `nvccw.bat.in`, nvcc under the ClangCL build on Windows |
 
 ## Identity and description
 
@@ -65,4 +67,5 @@ By `cudaDescribe()`, which needs `cuInit` and no context.
   capabilities all have its instruction (ptxas fails the build otherwise), and
   its extern in `cuda_peak.h`.
 - A tensor-core row → a `WmmaRow` in `wmma.cpp`.  Its kernel includes
-  `mma_chains.cuh` if it accumulates in fp32 over an m16n8 tile.
+  `mma_chains.cuh` or `mma_chains_f16.cuh` if it runs eight chains over an
+  m16n8 tile.

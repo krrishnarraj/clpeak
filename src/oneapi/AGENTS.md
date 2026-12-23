@@ -15,11 +15,11 @@ cmake -S . -B build -DXPUPEAK_ENABLE_ONEAPI=ON -DCMAKE_CXX_COMPILER=icpx
 
 | File | Purpose |
 |------|---------|
-| `oneapi_peak.h` | Every declaration, and the one include of `<sycl/sycl.hpp>`: `OneapiPeak`, `OneapiDevice`, `oneapi_device_info_t`, `oneapiWidthNote()` |
+| `oneapi_peak.h` | Every declaration, and the one include of `<sycl/sycl.hpp>`: `OneapiPeak`, `OneapiDevice`, `oneapi_device_info_t`, `oneapiWidthNote()`, `oneapiSkipWidths()` |
 | `oneapi_peak.cpp` | `runAll()`, `enumerateDevices()` (GPUs, else whatever else there is), `oneapiDescribe()`, and the timing (`runKernel()`) |
 | `oneapi_device.cpp` | `OneapiDevice`: the queue, and each capability a test asks |
 | `compute_kernel.cpp` | Block sizing and the flops arithmetic of the compute tests |
-| `compute_float.cpp`, `compute_int.cpp` | The vector compute tests, swept over widths 1 to 16 |
+| `compute_float.cpp`, `compute_int.cpp` | The vector compute tests, swept over widths 1 to 16.  The float families share their chains (`affineChains`, `narrowAffineChains`) and their race (`raceShape`) |
 | `joint_matrix.cpp` | `matrix-compute@joint_matrix`, XMX: one row per type triple and tile the device advertises |
 | `joint_matrix_block.cpp` | The second shape that test races, in a file of its own so that a driver which cannot build it keeps the first |
 | `joint_matrix_spread.h` | `jmSpread()`, which keeps the compiler from holding a tile as one value |
@@ -74,6 +74,10 @@ By `oneapiDescribe()`.
 - **No `double` in an fp32 or fp16 kernel**, seeds included.  One pulls in the
   fp64 aspect, and the kernel then fails to launch on an Arc.  Width 1 folds it
   away, so the symptom is that every width above it fails.
+- **A function that a kernel's loop calls is `[[gnu::always_inline]]`**, and
+  the seed reaches the kernel as an argument, never a constant.  Otherwise
+  DPC++ unrolls the loop differently or folds the seed, and the row measures
+  another kernel.
 - **joint_matrix's B operand is `layout::ext_intel_packed`.**  XMX refuses a
   `row_major` one at launch.
 - **A new joint_matrix kernel decides whether the compiler may see a tile as

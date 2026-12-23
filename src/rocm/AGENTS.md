@@ -2,14 +2,17 @@
 
 `RocmPeak`, built as `peak_rocm`.  Its kernels are compiled ahead of time by
 hipcc (`--genco`) and embedded, so the shipped binary needs only the HIP
-runtime: no HIPRTC and no headers.
+runtime: no HIPRTC and no headers.  What it shares with CUDA is in
+`src/cuda_rocm/`: the bandwidth and latency tests, the timing, and the kernels
+that are one body on both.  Read that directory's `AGENTS.md` too.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
 | `rocm_peak.h` | Every declaration: `RocmPeak`, `RocmDevice`, `RocmKernel`, the compute descriptors, `rocmWidthNote()`, `rocmFp8Format()`, `rocmTile()`, `rocmArchBase()`, `hipErrStr()`, the `rocm_kernels` externs |
-| `rocm_peak.cpp` | HIP init, `runAll()`, `enumerate()`, `rocmDescribe()`, the timing (`runKernel()`), and `runMatrixRow()`, the one runner behind every row of the three `matrix-compute` tests |
+| `rocm_api.h` | The HIP calls and words that `src/cuda_rocm/` is written against |
+| `rocm_peak.cpp` | HIP init, `runAll()`, `enumerate()`, `rocmDescribe()`, and `runMatrixRow()`, the one runner behind every row of the three `matrix-compute` tests |
 | `rocm_device.cpp` | `RocmDevice`, and `getKernel()`, which reads the bundle's header to tell a GPU the build has no code for (Error) from one a kernel's arch group leaves out (Unsupported) |
 | `compute_kernel.cpp` | `runComputeKernel()`, the one runner behind every compute peak |
 | `compute_float.cpp`, `compute_int.cpp` | The vector compute tests |
@@ -18,10 +21,9 @@ runtime: no HIPRTC and no headers.
 | `rocwmma.cpp` | `matrix-compute@rocWMMA`: the same through AMD's library |
 | `rocblas.cpp` | `gemm@rocBLAS`: fp32, fp64, fp16, bf16, int8 |
 | `hipblaslt_gemm.cpp` | `gemm@hipBLASLt`: fp8 and `mxfp4` |
-| `global_bandwidth.cpp`, `local_bandwidth.cpp`, `image_bandwidth.cpp`, `transfer_bandwidth.cpp`, `kernel_latency.cpp` | One test each |
 | `rocm_kernels/` | The `.hip` sources: `wmma_*`, `mfma_*`, `smfmac_*` (sparse) and the rest |
 | `CMakeLists.txt` | The gfx family lists, and which kernel is built for which |
-| `cmake/` | `configure.cmake`, the option, the install roots and the packages; `EmbedRocmKernels.cmake`, which also probes the archs hipcc can build; `EmbedBin.cmake` |
+| `cmake/` | `configure.cmake`, the option, the install roots and the packages; `EmbedRocmKernels.cmake`, which also probes the archs hipcc can build |
 
 ## Identity and description
 

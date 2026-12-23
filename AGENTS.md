@@ -80,8 +80,9 @@ embeds in the command line.
 | `include/common/ml/` | What the three ML backends share |
 | `include/<backend>/` | The one header a backend shows the registry, with no SDK in it.  The rest of its declarations are in `src/<backend>/` |
 | `src/common/` | The shared code |
-| `src/common/cmake/` | The version, the list of backends, the warnings, the embedded catalog |
+| `src/common/cmake/` | The version, the list of backends, the warnings, the embedded catalog and kernels |
 | `src/<backend>/` | One backend, its kernels included |
+| `src/cuda_rocm/` | What the CUDA and ROCm backends share: kernels, and tests compiled into each |
 | `src/registry/` | The one list of the backends in this build |
 | `src/cli/` | The command line |
 | `src/ffi/` | The C bridge the app loads, its worker host, and the mobile build projects |
