@@ -8,7 +8,6 @@
 #include <chrono>
 #include <functional>
 #include <memory>
-#include <new>
 #include <string>
 #include <vector>
 
@@ -21,8 +20,8 @@ using xpupeak::Dim; using xpupeak::DType;
 
 #ifdef XPUPEAK_ONEAPI_HAS_ONEMKL
 #include <oneapi/mkl.hpp>
-#include <common/arith_proof.h>
-#include <common/host_resources.h>
+#include <common/gemm_proof.h>
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 #endif
 
 // oneMKL GEMM peak — analog of rocBLAS / cuBLAS / MPSGraph.  FP category
@@ -31,176 +30,31 @@ using xpupeak::Dim; using xpupeak::DType;
 // gemm's int8 overload, whichever runs faster).  This mirrors the datatype
 // coverage of the joint_matrix microbenchmark so every SDK-supported GEMM
 // dtype is measured by both the raw and the library path.  oneMKL picks the
-// kernel, so a row says only what its answer shows (RowProbe, below).
-//
-// Sizing matches the ROCm rocBLAS benchmark: D = round_up_256(2048 + 128*CUs),
-// clamped to [2048, 16384], halved while 3*D*D*8 > totalGlobalMem/4.
-
-static uint32_t pickOnemklGemmDim(const oneapi_device_info_t &info)
-{
-  uint32_t cus = (uint32_t)(info.numCUs > 0 ? info.numCUs : 16);
-  uint64_t D = 2048 + (uint64_t)cus * 128;
-  D = (D + 255) & ~uint64_t(255);
-  if (D < 2048)  D = 2048;
-  if (D > 16384) D = 16384;
-  uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-  while (D > 1024 && 3ULL * D * D * 8 > budget)
-    D /= 2;
-  return (uint32_t)D;
-}
+// kernel, so a row says only what its answer shows (common/gemm_proof.h).
 
 #ifdef XPUPEAK_ONEAPI_HAS_ONEMKL
 namespace
 {
 
-// What a row may say once its answer was looked at.
-struct Answer
+// Make the sums of an unsigned B's product the signed one's.  The int8 calls are
+// timed with B's offset at zero, and another offset may be another kernel, so an
+// unsigned B is left 128 too high and what that adds to each sum, 128 times A's
+// row, is taken off here.  In int32 that is exact, and a sum an fp32 total
+// cannot hold stays one with it on.
+void takeOffset(std::int32_t *sums, const xpupeak::ExactSumProbe &probe)
 {
-  std::string claim;   // its description's first sentence
-  std::string refusal; // why it is not published; empty where it is
-  std::string summary; // for the log
-  std::string share;   // how many outputs a refused answer got wrong
-  bool known = false;  // whether the probe could tell
-  Dims dims;           // the row's, `acc` as the answer shows it
-};
-
-// The check a row's data type calls for (common/arith_proof.h), on square
-// operands of `n`: the product of operands that other arithmetic gets wrong.
-//   fp32, fp64   whether the operands kept their width, which can refuse it
-//   int8         whether the sum is the exact integer one, which must be shown:
-//                a check that could not be made refuses the row too
-//   fp16, bf16   what type the products were added up in, which names `acc` and
-//                the row's text, and refuses nothing
-//
-// A probe's weights go in A and its activations in B, so its product is C read
-// transposed: B is the operand one of oneMKL's int8 calls takes unsigned, and
-// activations are what a probe writes unsigned.
-class RowProbe
-{
-public:
-  // `weightMax` as ExactSumSpec has it: the largest magnitude in A, for int8.
-  RowProbe(DType type, const Dims &dims, std::int64_t n, int weightMax = 0)
-      : type_(type), dims_(dims), n_(n)
-  {
-    if (type == DType::Int8)
+  const std::int64_t n = probe.spec().cols;
+  std::vector<std::int32_t> high((size_t)n, 0);
+  for (std::int64_t i = 0; i < n; i++)
+    for (std::int64_t k = 0; k < n; k++)
+      high[(size_t)i] += 128 * probe.b(i, k);
+  for (std::int64_t j = 0; j < n; j++)
+    for (std::int64_t i = 0; i < n; i++)
     {
-      xpupeak::ExactSumSpec s;
-      s.rows = s.depth = s.cols = n, s.weightMax = weightMax;
-      sum_.reset(new xpupeak::ExactSumProbe(s));
+      std::int32_t &v = sums[(size_t)(j * n + i)];
+      v = (std::int32_t)((std::uint32_t)v - (std::uint32_t)high[(size_t)i]);
     }
-    else if (type == DType::Fp32 || type == DType::Fp64)
-    {
-      xpupeak::WidthSpec s;
-      s.type = type, s.rows = s.depth = s.cols = n;
-      width_.reset(new xpupeak::OperandWidthProbe(s));
-    }
-    else
-    {
-      xpupeak::AbsorbSpec s;
-      s.act = s.weight = type, s.rows = s.depth = s.cols = n;
-      total_.reset(new xpupeak::AbsorbProbe(s));
-    }
-  }
-
-  const std::string &invalid() const
-  {
-    return sum_ ? sum_->invalid() : width_ ? width_->invalid() : total_->invalid();
-  }
-
-  // The operands, column-major, each stored transposed where `t`.  `b` is the
-  // type the call takes B in: the row's own, or Uint8, its codes 128 higher.
-  size_t operandBytes() const { return bytes(type_); }
-  void writeA(void *dst, bool t) const
-  {
-    const size_t line = t ? (size_t)n_ : 1, depth = t ? 1 : (size_t)n_;
-    if (sum_)
-      sum_->writeB(dst, type_, line, depth);
-    else if (width_)
-      width_->writeB(dst, line, depth);
-    else
-      total_->writeB(dst, type_, line, depth);
-  }
-  void writeB(void *dst, DType b, bool t) const
-  {
-    const size_t line = t ? 1 : (size_t)n_, depth = t ? (size_t)n_ : 1;
-    if (sum_)
-      sum_->writeA(dst, b, line, depth);
-    else if (width_)
-      width_->writeA(dst, line, depth);
-    else
-      total_->writeA(dst, type_, line, depth);
-  }
-
-  // Bytes a product in `product` takes, and its answer.  The int8 calls are
-  // timed with B's offset at zero, and another offset may be another kernel, so
-  // an unsigned B is left 128 too high and what that adds to each sum, 128
-  // times A's row, is taken off here.  In int32 that is exact, and a sum an
-  // fp32 total cannot hold stays one with it on.
-  size_t bytes(DType t) const { return xpupeak::proofBytes(t, (uint64_t)n_ * (uint64_t)n_); }
-  Answer judge(void *c, DType product, DType b) const
-  {
-    if (sum_ && b == DType::Uint8)
-    {
-      std::int32_t *const sums = static_cast<std::int32_t *>(c);
-      std::vector<std::int32_t> high((size_t)n_, 0);
-      for (std::int64_t i = 0; i < n_; i++)
-        for (std::int64_t k = 0; k < n_; k++)
-          high[(size_t)i] += 128 * sum_->b(i, k);
-      for (std::int64_t j = 0; j < n_; j++)
-        for (std::int64_t i = 0; i < n_; i++)
-        {
-          std::int32_t &v = sums[(size_t)(j * n_ + i)];
-          v = (std::int32_t)((std::uint32_t)v - (std::uint32_t)high[(size_t)i]);
-        }
-    }
-    const auto view = xpupeak::ProductView::rowMajor(c, product, n_, n_);
-    return sum_ ? read(sum_->judge(view)) : width_ ? read(width_->judge(view)) : read(total_->judge(view));
-  }
-  // For a probe that did not run.
-  Answer unknown(const std::string &why) const
-  {
-    return total_ ? read(xpupeak::unknownTotal(why))
-                  : read(xpupeak::unproven(sum_ ? xpupeak::Probe::ExactSum : xpupeak::Probe::OperandWidth, why));
-  }
-
-private:
-  Answer read(const xpupeak::ArithProof &p) const
-  {
-    const std::string name = xpupeak::toString(type_);
-    Answer a;
-    a.dims = dims_;
-    a.refusal = sum_ ? xpupeak::unprovenReason(p, "oneMKL's", name) : xpupeak::refutedReason(p, "oneMKL's", name);
-    a.summary = xpupeak::proofSummary(p);
-    a.share = xpupeak::outputShare(p.wrong, p.outputs);
-    a.known = p.proven() || p.refuted();
-    a.claim = name + " operands";
-    // A total that lost 2^-20 beside 1 would have failed fp32's check, and
-    // 2^-40 fp64's, so theirs is as wide as the operands.  An int8 sum that is
-    // proven is one an fp32 total cannot hold.
-    if (p.proven())
-      a.claim += sum_ ? ", int32 accumulator" : " and accumulator";
-    return a;
-  }
-  Answer read(const xpupeak::TotalProof &t) const
-  {
-    Answer a;
-    a.dims = dims_;
-    a.summary = xpupeak::proofSummary(t);
-    a.known = t.total != xpupeak::Total::Unknown;
-    a.claim = xpupeak::totalClause(t, xpupeak::toString(type_));
-    if (a.known)
-      a.dims.set({Dim::Acc, xpupeak::totalAcc(t, type_)});
-    return a;
-  }
-
-  DType type_;
-  Dims dims_;
-  std::int64_t n_;
-  // One of the three.
-  std::unique_ptr<xpupeak::OperandWidthProbe> width_;
-  std::unique_ptr<xpupeak::AbsorbProbe> total_;
-  std::unique_ptr<xpupeak::ExactSumProbe> sum_;
-};
+}
 
 } // namespace
 #endif // XPUPEAK_ONEAPI_HAS_ONEMKL
@@ -211,7 +65,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   // One row per data type and its coordinates.  fp16's two outputs, and int8's
   // two overloads (s8 x u8 and s8 x s8), are forms of one measurement: the
   // winner says which as its `form`, as cuBLASLt's raced algorithms say nothing
-  // at all.  A row's accumulator is the one its answer shows (RowProbe).
+  // at all.  A row's accumulator is the one its answer shows.
   const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
   const Dims fp64Dims = {{Dim::Dtype, DType::Fp64}};
   const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}};
@@ -230,7 +84,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   auto test = currentDeviceScope->beginTest(spec);
 
   // A row's description, dims and unit, on every emit and skip path below.
-  // `claim` is what its answer showed (Answer::claim); a row that has none
+  // `claim` is what its answer showed (GemmAnswer::claim); a row that has none
   // claims its operands alone.  The note stands beside a refusal too, so it
   // says nothing of what the kernel did.
   auto rowOpts = [&](DType type, const Dims &dims, const std::string &claim = std::string()) {
@@ -257,7 +111,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
 #else
   namespace mkl = oneapi::mkl;
   using mkl::transpose;
-  const std::int64_t D = pickOnemklGemmDim(dev.info);
+  const std::int64_t D = xpupeak::gemmDim(dev.info.numCUs, 128, dev.info.totalGlobalMem);
   // A SYCL CPU device is the host's own CPU.
   const bool hostCpu = dev.info.deviceType == DeviceType::Cpu;
 
@@ -366,29 +220,35 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
       }
     };
 
-    // Run `form` once on `probe`'s operands.  They are the row's own size and go
+    // Run `form` once on the operands of the row's probe, those of int8's A no
+    // larger than `weightMax` (ExactSumSpec).  They are the row's own size and go
     // in its own buffers, so the device holds nothing more for it; the host
     // holds one buffer, for A, B and the product in turn.  `with` is what the
     // log says of the operands.
-    auto ask = [&](const RowProbe &probe, const GemmForm &form, const char *with = "") -> Answer {
-      const size_t hostBytes = std::max(probe.operandBytes(), probe.bytes(form.product));
-      std::unique_ptr<unsigned char[]> host;
-      std::string why = probe.invalid();
-      if (why.empty() && hostBytes <= xpupeak::memoryBudget(2ULL << 30))
-        host.reset(new (std::nothrow) unsigned char[hostBytes]);
-      if (why.empty() && !host)
-        why = "the host has no room for its operands";
-      if (why.empty())
+    //
+    // The probe's weights go in A and its activations in B, so its product is C
+    // read transposed: B is the operand one of oneMKL's int8 calls takes
+    // unsigned, and activations are what a probe writes unsigned.
+    auto ask = [&](const GemmForm &form, int weightMax = 0, const char *with = "") -> GemmAnswer {
+      const GemmProbe probe("oneMKL", xpupeak::toString(type), dims, dim, dim, dim, weightMax);
+      const bool unsignedB = form.b == DType::Uint8;
+      std::string why;
+      const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(form.product, why);
+      if (host)
       {
         try
         {
-          probe.writeA(host.get(), form.tA);
-          q.memcpy(dA, host.get(), probe.operandBytes()).wait_and_throw();
-          probe.writeB(host.get(), form.b, form.tB);
-          q.memcpy(dB, host.get(), probe.operandBytes()).wait_and_throw();
+          probe.writeB(host.get(), form.tA ? dim : 1, form.tA ? 1 : dim);
+          q.memcpy(dA, host.get(), probe.bBytes()).wait_and_throw();
+          const size_t line = form.tB ? 1 : dim, depth = form.tB ? dim : 1;
+          if (unsignedB)
+            probe.sum()->writeA(host.get(), DType::Uint8, line, depth);
+          else
+            probe.writeA(host.get(), line, depth);
+          q.memcpy(dB, host.get(), probe.aBytes()).wait_and_throw();
           form.issue(q, dA, dB, dC, dCo, dim);
           q.wait_and_throw();
-          q.memcpy(host.get(), dC, probe.bytes(form.product)).wait_and_throw();
+          q.memcpy(host.get(), dC, probe.productBytes(form.product)).wait_and_throw();
         }
         catch (const std::exception &e)
         {
@@ -396,25 +256,27 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
         }
         fillOperands();
       }
-      const Answer a = why.empty() ? probe.judge(host.get(), form.product, form.b) : probe.unknown(why);
-      if (a.known && a.refusal.empty())
-        XPUPEAK_VLOG("oneMKL %s as %s%s: %s\n", label, form.name.c_str(), with, a.summary.c_str());
-      else
-        XPUPEAK_LOG(Info, "oneMKL %s as %s%s: %s", label, form.name.c_str(), with, a.summary.c_str());
+      if (why.empty() && unsignedB)
+        takeOffset(reinterpret_cast<std::int32_t *>(host.get()), *probe.sum());
+      const GemmAnswer a = why.empty()
+          ? probe.judge(xpupeak::ProductView::rowMajor(host.get(), form.product, dim, dim))
+          : probe.unknown(why);
+      a.log("oneMKL " + id + " as " + form.name + with);
       return a;
     };
-    auto checkAnswer = [&](const GemmForm &form) -> Answer {
-      const Answer full = ask(RowProbe(type, dims, dim), form);
+    auto checkAnswer = [&](const GemmForm &form) -> GemmAnswer {
+      const GemmAnswer full = ask(form);
       if (type != DType::Int8 || !hostCpu || !full.known || full.refusal.empty())
         return full;
       // An x86 kernel without VNNI sums products in pairs of 16 bits, which
       // saturate on full-range codes.  With A's within 7 bits they cannot, so
       // an answer that is exact there is integer arithmetic, and the row says
       // what becomes of it beyond.
-      Answer narrow = ask(RowProbe(type, dims, dim, 63), form, ", A within 7 bits");
+      GemmAnswer narrow = ask(form, 63, ", A within 7 bits");
       if (!narrow.refusal.empty())
         return full;
-      narrow.claim += "; full-range values saturate sums on the way (" + full.share + " differ)";
+      narrow.claim += "; full-range values saturate sums on the way (" +
+                      xpupeak::outputShare(full.proof.wrong, full.proof.outputs) + " differ)";
       return narrow;
     };
 
@@ -469,7 +331,7 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
           skipRow(type, dims, ResultStatus::Error, "oneMKL GEMM failed");
           return;
         }
-        const Answer answer = checkAnswer(form);
+        const GemmAnswer answer = checkAnswer(form);
         if (answer.refusal.empty())
         {
           logger::EmitOptions opts = rowOpts(type, answer.dims, answer.claim);
