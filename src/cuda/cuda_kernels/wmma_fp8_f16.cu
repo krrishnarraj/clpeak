@@ -26,10 +26,6 @@
 //   C/D: m16 x n8 = 128 halfs / 32 threads = 4 halfs = 2 x .b32 (f16x2 packed)
 //        per accumulator -- half the accumulator registers of the fp32 form.
 //
-// EIGHT independent chains in a single non-volatile asm block, matching
-// wmma_fp8_e4m3.cu: 4 chains left the FP8 pipeline latency-bound there, and
-// a volatile block would force in-order emission and defeat the ILP.
-//
 // Per warp ops = 256 outer * 8 chains * (16*8*32*2) = 16,777,216;
 // per thread = 524,288 (= 8 * COOPMAT_WORK_PER_WI) -- identical accounting to
 // the fp32-accumulate kernel, so the two numbers can be compared directly.

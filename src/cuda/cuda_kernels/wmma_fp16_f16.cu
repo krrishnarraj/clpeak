@@ -16,8 +16,6 @@
 //   B: k16 x  n8 = 256 bytes / 32 threads = 2 x .b32
 //   C/D: m16 x n8 = 128 halfs / 32 threads = 2 x .b32 (f16x2) per accumulator
 //
-// EIGHT independent chains in a single non-volatile asm block.
-//
 // Per warp ops = 256 outer * 8 chains * (16*8*16*2) = 8,388,608;
 // per thread = 262,144 (= 4 * COOPMAT_WORK_PER_WI).
 

@@ -9,6 +9,7 @@
 #include <common/logger.h>
 #include <common/peak.h>
 #include <rocm/rocm_backend.h>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -259,9 +260,19 @@ private:
 
   bool initRuntime();
 
+  // Time work batched on dev.stream: `submit` queues one launch or copy and
+  // returns HIP's answer, `what` is its name for the log.  The batch is
+  // calibrated from one timed submit so it lands at ~targetTimeUs;
+  // forcedIters != 0 short-circuits that (matches --iters).  Returns the mean
+  // microseconds per submit, or -1 where HIP refused a call (its error is on
+  // XPUPEAK_VLOG), which the caller reports as an Error row.
+  float timeOnStream(RocmDevice &dev, const char *what,
+                     const std::function<hipError_t()> &submit,
+                     unsigned int targetTimeUs, unsigned int forcedIters);
+
+  // timeOnStream() of one kernel's launches.
   float runKernel(RocmDevice &dev, hipFunction_t fn,
-                  uint32_t gridX, uint32_t blockX,
-                  void **args,
+                  uint32_t blocks, uint32_t blockSize, void **args,
                   unsigned int targetTimeUs, unsigned int forcedIters);
 
   int runComputeKernel(RocmDevice &dev, benchmark_config_t &cfg,

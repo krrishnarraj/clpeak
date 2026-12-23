@@ -13,11 +13,12 @@ add_library(peak_rocm STATIC
     mfma.cpp
     rocblas.cpp
     hipblaslt_gemm.cpp
-    global_bandwidth.cpp
-    local_bandwidth.cpp
-    image_bandwidth.cpp
-    transfer_bandwidth.cpp
-    kernel_latency.cpp
+    ../cuda_rocm/stream_timing.cpp
+    ../cuda_rocm/global_bandwidth.cpp
+    ../cuda_rocm/local_bandwidth.cpp
+    ../cuda_rocm/image_bandwidth.cpp
+    ../cuda_rocm/transfer_bandwidth.cpp
+    ../cuda_rocm/kernel_latency.cpp
 )
 
 target_link_libraries(peak_rocm PUBLIC peak_common)

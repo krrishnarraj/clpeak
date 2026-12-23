@@ -12,17 +12,6 @@
 #include <sstream>
 #include <string>
 
-// ---------------------------------------------------------------------------
-// Small helpers (also in cuda_device.cpp for CU_CHECK)
-// ---------------------------------------------------------------------------
-
-static const char *cuErrStr(CUresult r)
-{
-  const char *s = nullptr;
-  cuGetErrorString(r, &s);
-  return s ? s : "unknown CUDA error";
-}
-
 // What only NVML says, the CUDA driver API having no word for it: the
 // driver's version, in NVIDIA's spelling ("615.71.09"; cuDriverGetVersion
 // gives only the CUDA version it supports, the device's api_version), and
@@ -196,7 +185,7 @@ bool CudaPeak::initDriver()
   if (r != CUDA_SUCCESS)
   {
     m_initResult = r;
-    XPUPEAK_LOG(Error, "CUDA: cuInit failed: %s", cuErrStr(r));
+    XPUPEAK_LOG(Error, "CUDA: cuInit failed: %s", cudaErrStr(r));
     return false;
   }
   int n = 0;
@@ -210,82 +199,6 @@ bool CudaPeak::initDriver()
     devIndices.push_back(i);
   initialised = true;
   return true;
-}
-
-float CudaPeak::timeOnStream(CudaDevice &dev, const char *call,
-                             const std::function<CUresult()> &submit,
-                             unsigned int targetTimeUsLocal, unsigned int forcedIters)
-{
-  // Every call is checked: work the driver refuses leaves the two events a
-  // moment apart, which would read as very fast work.
-  auto ok = [](CUresult r, const char *name) {
-    if (r != CUDA_SUCCESS)
-      XPUPEAK_VLOG("CUDA: %s failed: %s\n", name, cuErrStr(r));
-    return r == CUDA_SUCCESS;
-  };
-
-  CUevent start = nullptr, stop = nullptr;
-
-  // Time `n` submits batched on the stream; returns total us, or -1.
-  auto runBatch = [&](unsigned int n) -> float {
-    if (!ok(cuEventRecord(start, dev.stream), "cuEventRecord"))
-      return -1.0f;
-    for (unsigned int i = 0; i < n; i++)
-      if (!ok(submit(), call))
-        return -1.0f;
-    float ms = 0;
-    if (!ok(cuEventRecord(stop, dev.stream), "cuEventRecord") ||
-        !ok(cuEventSynchronize(stop), "cuEventSynchronize") ||
-        !ok(cuEventElapsedTime(&ms, start, stop), "cuEventElapsedTime"))
-      return -1.0f;
-    return ms * 1000.0f;
-  };
-
-  // Returns us per submit, or -1.
-  auto measure = [&]() -> float {
-    // Phase 1: untimed warmup. Keep each warmup as its own completed submit so
-    // slow kernels do not get batched before calibration.
-    for (unsigned int w = 0; w < warmupCount; w++)
-      if (!ok(submit(), call) || !ok(cuStreamSynchronize(dev.stream), "cuStreamSynchronize"))
-        return -1.0f;
-
-    // Phase 2: timed calibration probe. Keep this to one submit so warmupCount
-    // does not force a multi-submit batch on slow kernels.
-    const float probeUs = runBatch(1);
-    if (probeUs <= 0.0f)
-      return -1.0f;
-
-    // Phase 3: real timed run with calibrated iter count.
-    const unsigned int iters = pickIters((double)probeUs, targetTimeUsLocal, forcedIters);
-    const float totalUs = runBatch(iters);
-    return totalUs > 0.0f ? totalUs / static_cast<float>(iters) : -1.0f;
-  };
-
-  float us = -1.0f;
-  if (ok(cuEventCreate(&start, CU_EVENT_DEFAULT), "cuEventCreate") &&
-      ok(cuEventCreate(&stop, CU_EVENT_DEFAULT), "cuEventCreate"))
-    us = measure();
-
-  // What was queued before a refusal still runs, on buffers the caller is
-  // about to free.
-  if (us < 0.0f)
-    cuStreamSynchronize(dev.stream);
-  if (start)
-    cuEventDestroy(start);
-  if (stop)
-    cuEventDestroy(stop);
-  return us;
-}
-
-float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
-                          uint32_t gridX, uint32_t blockX,
-                          void **args,
-                          unsigned int targetTimeUsLocal, unsigned int forcedIters)
-{
-  return timeOnStream(
-      dev, "cuLaunchKernel",
-      [&] { return cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr); },
-      targetTimeUsLocal, forcedIters);
 }
 
 // What a driver that would not start, or that counts no device, comes to:

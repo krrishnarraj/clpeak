@@ -43,9 +43,6 @@
 //        per accumulator.  The output tile is m16n8 regardless of K, so this
 //        matches wmma_fp8_f16.cu, not the 4 x fp32 of the sparse fp32 kernel.
 //
-// EIGHT independent chains in a single non-volatile asm block, matching both
-// parents.
-//
 // === Ops accounting ===
 // Nominal M*N*K*2 = 16*8*64*2 = 16384 ops per mma.sp, no sparsity multiplier
 // on top -- the doubled K already encodes the 2x, exactly as in
