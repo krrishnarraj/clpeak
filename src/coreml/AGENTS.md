@@ -72,9 +72,10 @@ quantize and dequantize pair a unit may take as one int8 multiply.
 | `int4_weight`, `quant: lut` | indices into a table of 16 | spec 9 |
 | `int8_qdq` | int8 weights and activations | spec 8 |
 
-- **Every weight is raced in both layouts** (`CoremlLayoutRace`): as it
+- **A matmul's weight is raced in both layouts** (`CoremlLayoutRace`): as it
   multiplies, and transposed, as a converted model stores it.  Which is faster
-  depends on the unit, the format and the shape.
+  depends on the unit, the format and the shape.  Two graphs have one layout:
+  a convolution, and the transfer matmul, whose own time cancels.
 - **`int4_weight`'s two encodings are one format**, raced, with `quant` naming
   the winner.
 - **A layout can change the kernel**, so each one's answer and arithmetic are
@@ -102,5 +103,5 @@ quantize and dequantize pair a unit may take as one int8 multiply.
   `coremlWeightLabel`, `coremlWeightDims`, `cancelSpecFor` (`proof.cpp`), and a
   row in `numeric_error.cpp` and in `gemm.cpp` (an arithmetic type) or
   `block.cpp` (a stored one).
-- A model that multiplies by weights → race their layouts.
+- A graph whose matmul is what the row reports → race its layouts.
 - An Objective-C helper → `coreml_internal.h`.
