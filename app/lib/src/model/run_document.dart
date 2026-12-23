@@ -36,11 +36,6 @@ class TestResult {
   String get displayTitle =>
       variant.isEmpty ? title : '$title  ·  $variant';
 
-  bool get hasInfo => description.isNotEmpty;
-
-  /// Whether any reading carries a description of its own.
-  bool get hasMetricNotes => metrics.any((m) => m.description.isNotEmpty);
-
   /// Readings that produced a measurement.
   List<MetricResult> get okMetrics => metrics.where((m) => m.isOk).toList();
 
@@ -50,9 +45,6 @@ class TestResult {
       metrics.where((m) => !m.isOk).toList();
 
   bool get allSkipped => okMetrics.isEmpty;
-
-  /// The reason shown for a fully-unavailable test.
-  String get skipReason => metrics.isEmpty ? '' : metrics.first.reason;
 
   /// Unit for one reading, honouring its override; the test's own when there
   /// is no reading.
@@ -69,7 +61,9 @@ class TestResult {
   /// The test's answer: best of the readings, by its own direction, or null
   /// when none was measured.  Only meaningful when [collapsible]; a
   /// heterogeneous test has no single answer, which is the whole reason for
-  /// the distinction.
+  /// the distinction.  Print it in its own unit, `unitsOf(peakMetric)`, not
+  /// the test's: a FLOPS test whose one measured row counts OPS collapses to
+  /// TOPS.
   MetricResult? get peakMetric {
     final ok = okMetrics;
     if (ok.isEmpty) return null;
@@ -77,11 +71,6 @@ class TestResult {
         ? ok.reduce((a, b) => a.value < b.value ? a : b)
         : ok.reduce((a, b) => a.value > b.value ? a : b);
   }
-
-  /// [peakMetric]'s value.  Print it in that reading's unit,
-  /// `unitsOf(peakMetric)`, not the test's: a FLOPS test whose one measured
-  /// row counts OPS collapses to TOPS.
-  double get peakValue => peakMetric?.value ?? 0;
 }
 
 class CategoryGroup {

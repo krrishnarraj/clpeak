@@ -836,11 +836,6 @@ class PairCompare {
   /// in B's.
   final List<String> backendsOnlyA;
   final List<String> backendsOnlyB;
-
-  List<CategoryRows<KeyCompare>> get bothByCategory =>
-      _grouped(both, (r) => r.category);
-  List<CategoryRows<MeasureRow>> get onlyAByCategory =>
-      _grouped(onlyA, (r) => r.category);
 }
 
 /// Two processors side by side through one backend both were seen through:
@@ -891,11 +886,6 @@ class SharedBackendCompare {
   /// whatever the other measured through another backend.
   final List<MeasureRow> onlyA;
   final List<MeasureRow> onlyB;
-
-  List<CategoryRows<KeyCompare>> get bothByCategory =>
-      _grouped(both, (r) => r.category);
-  List<CategoryRows<MeasureRow>> get onlyAByCategory =>
-      _grouped(onlyA, (r) => r.category);
 }
 
 /// Two runs side by side: their processors paired, and each pair compared.

@@ -188,9 +188,6 @@ bool isIdentityDim(String key, [Map<String, String> declared = const {}]) {
 
 // ── Families ───────────────────────────────────────────────────────────────
 
-/// How a family measures (docs/format-v4.md, Families).
-enum FamilyMethod { vector, matrix, library, graph, memory, latency }
-
 /// How a family's accumulator defaults.
 enum AccRule {
   /// [usualAccumulator] of the reading's data type.
@@ -205,11 +202,10 @@ enum AccRule {
 
 /// A family: a Benchmark, by its flag name.
 class FamilyInfo {
-  const FamilyInfo(this.flag, this.method,
+  const FamilyInfo(this.flag,
       {this.dtype = '', this.acc = AccRule.usual, this.accType = ''});
 
   final String flag;
-  final FamilyMethod method;
 
   /// The family's data type, for a family of one; empty otherwise.
   final String dtype;
@@ -223,71 +219,55 @@ class FamilyInfo {
 
 /// Every family this build knows, in the order of the `Benchmark` enum.
 const families = <String, FamilyInfo>{
-  'single-precision-compute': FamilyInfo(
-      'single-precision-compute', FamilyMethod.vector,
+  'single-precision-compute': FamilyInfo('single-precision-compute',
       dtype: 'fp32', acc: AccRule.sameAsDtype),
-  'half-precision-compute': FamilyInfo(
-      'half-precision-compute', FamilyMethod.vector,
+  'half-precision-compute': FamilyInfo('half-precision-compute',
       dtype: 'fp16', acc: AccRule.sameAsDtype),
-  'double-precision-compute': FamilyInfo(
-      'double-precision-compute', FamilyMethod.vector,
+  'double-precision-compute': FamilyInfo('double-precision-compute',
       dtype: 'fp64', acc: AccRule.sameAsDtype),
   // fp16 inputs, fp32 accumulate: what "mixed" means.
-  'mixed-precision-compute': FamilyInfo(
-      'mixed-precision-compute', FamilyMethod.vector,
+  'mixed-precision-compute': FamilyInfo('mixed-precision-compute',
       dtype: 'fp16', acc: AccRule.fixed, accType: 'fp32'),
-  'bfloat16-compute': FamilyInfo('bfloat16-compute', FamilyMethod.vector,
+  'bfloat16-compute': FamilyInfo('bfloat16-compute',
       dtype: 'bf16', acc: AccRule.sameAsDtype),
-  'integer-compute': FamilyInfo('integer-compute', FamilyMethod.vector,
+  'integer-compute': FamilyInfo('integer-compute',
       dtype: 'int32', acc: AccRule.sameAsDtype),
-  'integer-compute-fast': FamilyInfo(
-      'integer-compute-fast', FamilyMethod.vector,
+  'integer-compute-fast': FamilyInfo('integer-compute-fast',
       dtype: 'int24', acc: AccRule.sameAsDtype),
-  'integer-compute-char': FamilyInfo(
-      'integer-compute-char', FamilyMethod.vector,
+  'integer-compute-char': FamilyInfo('integer-compute-char',
       dtype: 'int8', acc: AccRule.sameAsDtype),
-  'integer-compute-short': FamilyInfo(
-      'integer-compute-short', FamilyMethod.vector,
+  'integer-compute-short': FamilyInfo('integer-compute-short',
       dtype: 'int16', acc: AccRule.sameAsDtype),
   // Dot products sum into a wider accumulator.
-  'int8-dot-product-compute': FamilyInfo(
-      'int8-dot-product-compute', FamilyMethod.vector,
+  'int8-dot-product-compute': FamilyInfo('int8-dot-product-compute',
       dtype: 'int8'),
-  'int16-dot-product-compute': FamilyInfo(
-      'int16-dot-product-compute', FamilyMethod.vector,
+  'int16-dot-product-compute': FamilyInfo('int16-dot-product-compute',
       dtype: 'int16'),
   // E4M3 and E5M2 both: no one data type.
-  'fp8-dot-product-compute': FamilyInfo(
-      'fp8-dot-product-compute', FamilyMethod.vector),
+  'fp8-dot-product-compute': FamilyInfo('fp8-dot-product-compute'),
   // fp32 and fp64 rows.
-  'divide-sqrt-compute': FamilyInfo(
-      'divide-sqrt-compute', FamilyMethod.vector,
+  'divide-sqrt-compute': FamilyInfo('divide-sqrt-compute',
       acc: AccRule.sameAsDtype),
-  'integer-divide-compute': FamilyInfo(
-      'integer-divide-compute', FamilyMethod.vector,
+  'integer-divide-compute': FamilyInfo('integer-divide-compute',
       dtype: 'uint64', acc: AccRule.sameAsDtype),
-  'matrix-compute': FamilyInfo('matrix-compute', FamilyMethod.matrix),
-  'gemm': FamilyInfo('gemm', FamilyMethod.library),
-  'attention': FamilyInfo('attention', FamilyMethod.library),
-  'convolution': FamilyInfo('convolution', FamilyMethod.graph),
-  'numeric-error': FamilyInfo('numeric-error', FamilyMethod.graph),
-  'smt-scaling': FamilyInfo('smt-scaling', FamilyMethod.vector,
+  'matrix-compute': FamilyInfo('matrix-compute'),
+  'gemm': FamilyInfo('gemm'),
+  'attention': FamilyInfo('attention'),
+  'convolution': FamilyInfo('convolution'),
+  'numeric-error': FamilyInfo('numeric-error'),
+  'smt-scaling': FamilyInfo('smt-scaling',
       dtype: 'fp32', acc: AccRule.sameAsDtype),
-  'global-memory-bandwidth':
-      FamilyInfo('global-memory-bandwidth', FamilyMethod.memory),
-  'local-memory-bandwidth':
-      FamilyInfo('local-memory-bandwidth', FamilyMethod.memory),
-  'image-memory-bandwidth':
-      FamilyInfo('image-memory-bandwidth', FamilyMethod.memory),
-  'transfer-bandwidth': FamilyInfo('transfer-bandwidth', FamilyMethod.memory),
-  'cache-bandwidth': FamilyInfo('cache-bandwidth', FamilyMethod.memory),
-  'texture-sample': FamilyInfo('texture-sample', FamilyMethod.memory),
-  'kernel-launch-latency':
-      FamilyInfo('kernel-launch-latency', FamilyMethod.latency),
-  'memory-latency': FamilyInfo('memory-latency', FamilyMethod.latency),
-  'atomics': FamilyInfo('atomics', FamilyMethod.latency),
-  'branch-penalty': FamilyInfo('branch-penalty', FamilyMethod.latency),
-  'transformer-block': FamilyInfo('transformer-block', FamilyMethod.graph),
+  'global-memory-bandwidth': FamilyInfo('global-memory-bandwidth'),
+  'local-memory-bandwidth': FamilyInfo('local-memory-bandwidth'),
+  'image-memory-bandwidth': FamilyInfo('image-memory-bandwidth'),
+  'transfer-bandwidth': FamilyInfo('transfer-bandwidth'),
+  'cache-bandwidth': FamilyInfo('cache-bandwidth'),
+  'texture-sample': FamilyInfo('texture-sample'),
+  'kernel-launch-latency': FamilyInfo('kernel-launch-latency'),
+  'memory-latency': FamilyInfo('memory-latency'),
+  'atomics': FamilyInfo('atomics'),
+  'branch-penalty': FamilyInfo('branch-penalty'),
+  'transformer-block': FamilyInfo('transformer-block'),
 };
 
 /// The category a family's flag is listed under in `xpupeak --help`:

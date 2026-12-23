@@ -403,16 +403,17 @@ void main() {
           ['CUDA', 'Vulkan', 'ONNX', 'LiteRT', 'OpenCL']);
 
       expect([
-        for (final g in gpu.bothByCategory)
-          '${g.category.tag}: ${[for (final r in g.rows) r.key.id].join(', ')}'
+        for (final r in gpu.both) '${r.category.tag}: ${r.key.id}'
       ], [
-        'compute: single-precision-compute|flops, half-precision-compute|flops, '
-            'matrix-compute|flops|dtype=fp16, '
-            'matrix-compute|flops|acc=fp16|dtype=fp16, '
-            'gemm|flops|dtype=fp32, gemm|flops|dtype=fp16',
+        'compute: single-precision-compute|flops',
+        'compute: half-precision-compute|flops',
+        'compute: matrix-compute|flops|dtype=fp16',
+        'compute: matrix-compute|flops|acc=fp16|dtype=fp16',
+        'compute: gemm|flops|dtype=fp32',
+        'compute: gemm|flops|dtype=fp16',
         'bandwidth: global-memory-bandwidth|bytes_per_second',
-        'latency: kernel-launch-latency|seconds|op=dispatch, '
-            'kernel-launch-latency|seconds|op=roundtrip',
+        'latency: kernel-launch-latency|seconds|op=dispatch',
+        'latency: kernel-launch-latency|seconds|op=roundtrip',
       ]);
       expect([for (final r in gpu.onlyA) r.key.id],
           ['integer-compute|ops', 'matrix-compute|flops|dtype=fp32']);
@@ -1002,12 +1003,11 @@ void main() {
 
       // The keys both measured through it, in the pair's order.
       expect([
-        for (final g in vulkan.bothByCategory)
-          '${g.category.tag}: ${[for (final r in g.rows) r.key.id].join(', ')}'
+        for (final r in vulkan.both) '${r.category.tag}: ${r.key.id}'
       ], [
-        'compute: single-precision-compute|flops, '
-            'matrix-compute|flops|dtype=fp16, '
-            'matrix-compute|flops|acc=fp16|dtype=fp16',
+        'compute: single-precision-compute|flops',
+        'compute: matrix-compute|flops|dtype=fp16',
+        'compute: matrix-compute|flops|acc=fp16|dtype=fp16',
         'bandwidth: global-memory-bandwidth|bytes_per_second',
       ]);
       final fp16 = vulkan.both[1];
@@ -1084,9 +1084,13 @@ void main() {
         'int16-dot-product-compute|ops',
         'memory-latency|seconds|level=l3',
       ]);
-      expect([for (final g in native.onlyAByCategory) g.category], [
+      expect([for (final r in native.onlyA) r.category], [
+        BenchCategory.compute,
+        BenchCategory.compute,
         BenchCategory.compute,
         BenchCategory.bandwidth,
+        BenchCategory.latency,
+        BenchCategory.latency,
         BenchCategory.latency,
       ]);
       // Accelerate's fp32 GEMM against the Threadripper's AVX2 all-core rate.

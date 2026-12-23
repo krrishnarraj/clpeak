@@ -98,7 +98,6 @@ class BenchmarkService extends ChangeNotifier {
   int get runsEnded => _runsEnded;
 
   String currentBackend = '';
-  String currentTest = '';
 
   /// The run is paused until the device cools: the latest of the native
   /// side's "thermal status ..." lines is the pause's warning, not the info
@@ -453,7 +452,6 @@ class BenchmarkService extends ChangeNotifier {
   }) async {
     _document = document;
     currentBackend = '';
-    currentTest = '';
     coolingDown = false;
     paused = false;
     held = false;
@@ -652,7 +650,6 @@ class BenchmarkService extends ChangeNotifier {
     switch (event) {
       case BackendBeginEvent(:final backend):
         currentBackend = backend;
-        currentTest = '';
       case DeviceEvent():
         // The device as the file will record it, so the live card is the
         // saved one: its type, its own facts and its software path.
@@ -671,7 +668,6 @@ class BenchmarkService extends ChangeNotifier {
             .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .openTest(header);
-        currentTest = header.title;
       case MetricEvent(:final testKey, :final metric):
         _document
             .runFor(event.backend, event.platform, event.device,
@@ -690,7 +686,6 @@ class BenchmarkService extends ChangeNotifier {
             .addAll(event.toMetrics());
       case TestEndEvent():
         completedTests++;
-        currentTest = '';
       case LogEntryEvent(:final entry):
         // The same entry the native side records on the file's `log`, so
         // the live view and the reopened run show one stream.
