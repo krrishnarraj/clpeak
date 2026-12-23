@@ -24,6 +24,7 @@
 # stub Blob so the symbol still links (it would be capability-gated off anyway).
 
 set(_XPUPEAK_EMBED_CUDA_DIR "${CMAKE_CURRENT_LIST_DIR}")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cuda_rocm/cmake/KernelIncludes.cmake")
 
 # Cache the arch list the toolkit supports (numbers only, e.g. 52;...;90;120).
 function(_xpupeak_cuda_supported_archs out)
@@ -94,7 +95,7 @@ function(embed_cuda_kernels)
   set(_fatdir "${CMAKE_CURRENT_BINARY_DIR}/cuda_fatbins")
   set(_gendir "${CMAKE_CURRENT_BINARY_DIR}/cuda_kernels_gen")
   file(MAKE_DIRECTORY "${_fatdir}" "${_gendir}")
-  set(_embed "${_XPUPEAK_EMBED_CUDA_DIR}/EmbedBin.cmake")
+  get_filename_component(_embed "${_XPUPEAK_EMBED_CUDA_DIR}/../../common/cmake/EmbedBin.cmake" ABSOLUTE)
 
   # Windows: nvcc reuses the build's INCLUDE for the cl.exe it spawns for host
   # preprocessing. Under the ClangCL toolset that INCLUDE leads with clang's
@@ -121,16 +122,7 @@ function(embed_cuda_kernels)
       message(FATAL_ERROR "embed_cuda_kernels: source not found: ${_cu}")
     endif()
     set(_gen "${_gendir}/${_kn}.cpp")
-
-    # The headers beside it that it includes, read from the source, so that an
-    # edit to one rebuilds every kernel using it.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_cu}")
-    set(_headers "")
-    file(STRINGS "${_cu}" _includes REGEX "^#include \"")
-    foreach(_inc ${_includes})
-      string(REGEX REPLACE "^#include \"([^\"]+)\".*" "\\1" _inc "${_inc}")
-      list(APPEND _headers "${CMAKE_CURRENT_SOURCE_DIR}/cuda_kernels/${_inc}")
-    endforeach()
+    xpupeak_kernel_includes(_headers "${_cu}")
 
     if(_final)
       set(_fat "${_fatdir}/${_kn}.fatbin")
