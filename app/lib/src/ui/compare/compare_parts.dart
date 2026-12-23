@@ -156,10 +156,13 @@ class _Cells extends StatelessWidget {
   }
 }
 
-/// Tiles of each run's value: two side by side, or more two to a row, each
-/// under its run's badge and [labels] where given.
+/// Tiles of each run's value, [perRow] side by side, each under its run's
+/// badge and [labels] where given.
 Widget _tileSet(List<Widget> tiles,
-    {List<String>? labels, required bool wide, TextStyle? labelStyle}) {
+    {List<String>? labels,
+    required bool wide,
+    TextStyle? labelStyle,
+    int perRow = 2}) {
   final gap = wide ? 10.0 : 8.0;
   Widget slot(int i) => labels == null
       ? tiles[i]
@@ -174,15 +177,15 @@ Widget _tileSet(List<Widget> tiles,
           ],
         );
   final rows = <Widget>[];
-  for (var i = 0; i < tiles.length; i += 2) {
+  for (var i = 0; i < tiles.length; i += perRow) {
     if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
     rows.add(Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(child: slot(i)),
-        SizedBox(width: gap),
-        Expanded(
-            child: i + 1 < tiles.length ? slot(i + 1) : const SizedBox()),
+        for (var j = i; j < i + perRow; j++) ...[
+          if (j > i) SizedBox(width: gap),
+          Expanded(child: j < tiles.length ? slot(j) : const SizedBox()),
+        ],
       ],
     ));
   }
@@ -415,6 +418,8 @@ class _HeadCard extends StatelessWidget {
     this.title,
     this.caps,
     this.labels,
+    this.caption = headCaption,
+    this.spread = false,
   });
 
   final List<ManyHeadline> headlines;
@@ -436,6 +441,13 @@ class _HeadCard extends StatelessWidget {
   /// What each run's column is: its processor, or when it ran.
   final List<String>? labels;
 
+  /// What a tile says under its value.
+  final String Function(CompareValue v) caption;
+
+  /// Every run's value on one line, under one head of [labels], however
+  /// many there are: for a card as wide as the page.  Two always are.
+  final bool spread;
+
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
@@ -443,6 +455,7 @@ class _HeadCard extends StatelessWidget {
     final columnStyle = t.body
         .copyWith(fontSize: wide ? 13 : 12.5, fontWeight: FontWeight.w700);
     final two = runs == 2;
+    final across = two || spread;
     final head = <Widget>[
       if (caps != null)
         Padding(
@@ -464,7 +477,7 @@ class _HeadCard extends StatelessWidget {
                       fontWeight: FontWeight.w700)),
           ],
         ),
-      if (labels != null && two)
+      if (labels != null && across)
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -500,11 +513,12 @@ class _HeadCard extends StatelessWidget {
                     value: v,
                     run: r,
                     marks: marks,
-                    caption: v == null ? 'Not measured' : headCaption(v),
+                    caption: v == null ? 'Not measured' : caption(v),
                     size: two ? tile : tile - 3,
                   ),
               ],
-              labels: two ? null : labels,
+              labels: across ? null : labels,
+              perRow: across ? runs : 2,
               labelStyle: columnStyle,
               wide: wide,
             ),
@@ -649,8 +663,10 @@ class _ColumnHead extends StatelessWidget {
             CLetterBadge(runLetter(run), size: CBadgeSize.xs),
             const SizedBox(width: 7),
             Expanded(
+              // Two lines: what tells two of one backend apart is the tail
+              // (`ONNX Runtime · OpenVINO`).
               child: Text(text,
-                  style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  style: style, maxLines: 2, overflow: TextOverflow.ellipsis),
             ),
           ],
         );
@@ -701,11 +717,12 @@ class _ColumnHead extends StatelessWidget {
 }
 
 /// A value column's width on a wide row of [runs] runs.
-double _valueColumn(int runs) => runs <= 2 ? 170 : (runs == 3 ? 160 : 150);
+double _valueColumn(int runs) => runs <= 2 ? 170 : (runs == 3 ? 160 : 140);
 
 /// The narrowest content that sets [runs] runs' values in columns of their
-/// own.
-double _rowsWideAt(int runs) => 260 + runs * 180;
+/// own: each with its gap, the row's padding and chevron (70), and a label
+/// that still reads.  Four fit the app's default window.
+double _rowsWideAt(int runs) => runs * (_valueColumn(runs) + 16) + 70 + 180;
 
 /// Cards in columns at least [minWidth] wide, as many as fit, each row as
 /// tall as its tallest.
@@ -961,11 +978,46 @@ class _SwapButton extends StatelessWidget {
 
 /// What kind of compare this is, and what the colours mean.
 class _Banner extends StatelessWidget {
-  const _Banner({required this.same, required this.wide, required this.runs});
+  const _Banner({
+    required this.title,
+    required this.body,
+    required this.legend,
+    required this.wide,
+    required this.columns,
+  });
 
-  final bool same;
+  /// Of [runs] runs, of the [same] hardware or not.
+  factory _Banner.runs(
+          {required bool same, required bool wide, required int runs}) =>
+      _Banner(
+        title: same ? 'Same hardware' : 'Different hardware',
+        body: same
+            ? (runs == 2 ? _sameBody : _sameBodyMany)
+            : (runs == 2 ? _crossBody : _crossBodyMany),
+        legend: _legendOf('run', runs),
+        wide: wide,
+        columns: runs,
+      );
+
+  /// Of [backends] views of one device in one run.
+  factory _Banner.backends({required bool wide, required int backends}) =>
+      _Banner(
+        title: 'One device, one run',
+        body: 'Each backend shows its own best on this device. Backends run '
+            'different code to measure the same thing, so a gap can be the '
+            'driver, the runtime or the instructions each one can reach.',
+        legend: _legendOf('backend', backends),
+        wide: wide,
+        columns: backends,
+      );
+
+  final String title;
+  final String body;
+  final String legend;
   final bool wide;
-  final int runs;
+
+  /// How many runs, or backends, stand side by side.
+  final int columns;
 
   static const _sameBody =
       'The same processors in both runs, so each reading is set against the '
@@ -984,19 +1036,16 @@ class _Banner extends StatelessWidget {
       'shows its best from any backend. By backend, each run shows its best '
       'through that one backend.';
 
-  String get _legend => runs == 2
-      ? 'The better value is bold, on its run’s colour, with how far it leads '
-          'the other. Within 0.5% counts as the same, and so is neither.'
-      : 'The best value is bold, on its run’s colour, with how far it leads '
+  static String _legendOf(String what, int n) => n == 2
+      ? 'The better value is bold, on its $what’s colour, with how far it '
+          'leads the other. Within 0.5% counts as the same, and so is neither.'
+      : 'The best value is bold, on its $what’s colour, with how far it leads '
           'the next best. Within 0.5% of each other, the best two count as '
           'the same, and neither is marked.';
 
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final body = same
-        ? (runs == 2 ? _sameBody : _sameBodyMany)
-        : (runs == 2 ? _crossBody : _crossBodyMany);
     if (!wide) {
       return Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -1009,9 +1058,9 @@ class _Banner extends StatelessWidget {
           children: [
             Text(body, style: t.prose.copyWith(fontSize: 12.5, height: 1.5)),
             const SizedBox(height: 8),
-            _Legend(small: true, runs: runs),
+            _Legend(small: true, runs: columns),
             const SizedBox(height: 8),
-            Text(_legend, style: t.prose.copyWith(fontSize: 12.5, height: 1.45)),
+            Text(legend, style: t.prose.copyWith(fontSize: 12.5, height: 1.45)),
           ],
         ),
       );
@@ -1019,7 +1068,7 @@ class _Banner extends StatelessWidget {
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(same ? 'Same hardware' : 'Different hardware',
+        Text(title,
             style: t.title.copyWith(fontWeight: FontWeight.w800)),
         const SizedBox(height: 2),
         Text(body, style: t.prose.copyWith(height: 1.5)),
@@ -1028,9 +1077,9 @@ class _Banner extends StatelessWidget {
     final key = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Legend(small: false, runs: runs),
+        _Legend(small: false, runs: columns),
         const SizedBox(height: 6),
-        Text(_legend, style: t.prose.copyWith(fontSize: 13, height: 1.45)),
+        Text(legend, style: t.prose.copyWith(fontSize: 13, height: 1.45)),
       ],
     );
     return Container(
@@ -1357,6 +1406,89 @@ Widget _fold({
       leading: CLetterBadge(letter, size: CBadgeSize.sm),
       child: _FoldList(rows: rows),
     );
+
+/// [items] as the screen's lazily built list, [pad] at the page's sides.
+Widget _itemList(List<_Item> items, double pad) => ListView.builder(
+      key: const ValueKey('compare-list'),
+      padding: const EdgeInsets.only(bottom: 48),
+      itemCount: items.length,
+      itemBuilder: (context, i) {
+        final it = items[i];
+        return KeyedSubtree(
+          key: it.key,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                it.inset ? pad : 0, it.top, it.inset ? pad : 0, 0),
+            child: it.build(context),
+          ),
+        );
+      },
+    );
+
+/// A category's head, then its rows, one card.
+List<_Item> _category<T>(CategoryRows<T> g, String noun,
+    Widget Function(T row) row, String Function(T row) key) {
+  return [
+    _Item(
+        (c) => CSectionHeader(
+              title: g.category.label,
+              note: plural(g.rows.length, noun),
+              level: 3,
+            ),
+        top: 18),
+    for (final (i, r) in g.rows.indexed)
+      _Item(
+        (c) => _Slice(
+          first: i == 0,
+          last: i == g.rows.length - 1,
+          child: row(r),
+        ),
+        top: i == 0 ? 8 : 0,
+        key: ValueKey(key(r)),
+      ),
+  ];
+}
+
+/// A fold per run, or backend, of what it alone has, under a list, each
+/// only where it has any: [label] and [count] name it, [rows] build its
+/// rows when opened.
+List<_Item> _folds(
+  int n, {
+  required String scope,
+  required String Function(int run) label,
+  required String Function(int run) count,
+  required List<Widget> Function(int run) rows,
+  required bool Function(int run) has,
+}) {
+  final out = <_Item>[];
+  for (var i = 0; i < n; i++) {
+    if (!has(i)) continue;
+    final letter = runLetter(i);
+    out.add(_Item(
+        (c) => _fold(
+              key: ValueKey('fold-${letter.toLowerCase()}:$scope'),
+              letter: letter,
+              label: label(i),
+              count: count(i),
+              rows: rows(i),
+            ),
+        top: out.isEmpty ? 22 : 10));
+  }
+  return out;
+}
+
+/// A fold's row for a measure one run, or backend, alone has.
+Widget _onlyMeasure(MeasureRow r, bool rowsWide, String caption) {
+  final v = valueText(r.best);
+  return _OnlyRow(
+    label: familyTitle(r.key.family),
+    words: r.label.join(' · '),
+    value: v.value,
+    unit: v.unit,
+    caption: caption,
+    wide: rowsWide,
+  );
+}
 
 // ── Re-pairing ─────────────────────────────────────────────────────────────
 

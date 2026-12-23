@@ -17,11 +17,15 @@
 /// (`Standing`); this screen lays it out and adds only its own words
 /// (compare_words.dart).  Its rows build lazily: one device of one run can
 /// hold hundreds of readings.
+///
+/// And one run's backends against each other, a device at a time
+/// ([BackendCompareScreen], compare_backends.dart), out of the same parts.
 library;
 
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../model/compare.dart';
 import '../../model/device_text.dart';
@@ -29,12 +33,14 @@ import '../../model/headlines.dart';
 import '../../model/measures.dart';
 import '../../model/run_document.dart';
 import '../../model/run_summary.dart';
+import '../../services/compare_loading.dart';
 import '../../services/run_history_store.dart';
 import '../../theme/xpupeak_theme.dart';
 import '../common/format.dart';
 import '../common/kit.dart';
 import 'compare_words.dart';
 
+part 'compare_backends.dart';
 part 'compare_cross.dart';
 part 'compare_parts.dart';
 part 'compare_same.dart';
@@ -215,29 +221,14 @@ class _CompareScreenState extends State<CompareScreen> {
             _Item((c) => _cards(c, same, wide), top: wide ? 14 : 4),
             if (_n < maxCompareRuns)
               _Item((c) => _addRun(wide), top: wide ? 10 : 8),
-            _Item((c) => _Banner(same: same, wide: wide, runs: _n),
+            _Item((c) => _Banner.runs(same: same, wide: wide, runs: _n),
                 top: wide ? 22 : 14),
             if (same)
               ..._sameItems(wide: wide, rowsWide: rowsWide)
             else
               ..._crossItems(wide: wide, rowsWide: rowsWide),
           ];
-          return ListView.builder(
-            key: const ValueKey('compare-list'),
-            padding: const EdgeInsets.only(bottom: 48),
-            itemCount: items.length,
-            itemBuilder: (context, i) {
-              final it = items[i];
-              return KeyedSubtree(
-                key: it.key,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                      it.inset ? pad : 0, it.top, it.inset ? pad : 0, 0),
-                  child: it.build(context),
-                ),
-              );
-            },
-          );
+          return _itemList(items, pad);
         }),
       ),
     );
@@ -413,55 +404,4 @@ class _CompareScreenState extends State<CompareScreen> {
                 column: _valueColumn(_n),
               ),
           top: 16);
-
-  /// A category's head, then its rows, one card.
-  List<_Item> _category<T>(CategoryRows<T> g, String noun,
-      Widget Function(T row) row, String Function(T row) key) {
-    return [
-      _Item(
-          (c) => CSectionHeader(
-                title: g.category.label,
-                note: plural(g.rows.length, noun),
-                level: 3,
-              ),
-          top: 18),
-      for (final (i, r) in g.rows.indexed)
-        _Item(
-          (c) => _Slice(
-            first: i == 0,
-            last: i == g.rows.length - 1,
-            child: row(r),
-          ),
-          top: i == 0 ? 8 : 0,
-          key: ValueKey(key(r)),
-        ),
-    ];
-  }
-
-  /// A fold per run of what that run alone has, under a list, each only
-  /// where it has any: [label] and [count] name the run's, [rows] build its
-  /// rows when opened.
-  List<_Item> _folds({
-    required String scope,
-    required String Function(int run) label,
-    required String Function(int run) count,
-    required List<Widget> Function(int run) rows,
-    required bool Function(int run) has,
-  }) {
-    final out = <_Item>[];
-    for (var i = 0; i < _n; i++) {
-      if (!has(i)) continue;
-      final letter = runLetter(i);
-      out.add(_Item(
-          (c) => _fold(
-                key: ValueKey('fold-${letter.toLowerCase()}:$scope'),
-                letter: letter,
-                label: label(i),
-                count: count(i),
-                rows: rows(i),
-              ),
-          top: out.isEmpty ? 22 : 10));
-    }
-    return out;
-  }
 }

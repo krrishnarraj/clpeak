@@ -8,8 +8,8 @@
 ///   reading, each device both runs saw on it -- described alike, or the
 ///   only one left of its backend and path on each side -- then test key and
 ///   reading id ([PairCompare.devices]).
-/// - **One processor, its backends against each other** -- one run:
-///   [BackendCompare].
+/// - **One processor, its backends against each other** -- one run, each
+///   backend's view of it in a run's place: [BackendCompare].
 /// - **Two processors** -- two runs, or two in one run: the measure keys
 ///   both have, each side's best with the backend that reached it, which
 ///   side won and by what factor, then the keys of one side alone; the
@@ -20,11 +20,11 @@
 ///
 /// The two backend views, [PairCompare.backends] and [BackendCompare], are
 /// the app's alone -- `--compare` prints neither -- and add no rule: they
-/// judge the measure engine's per-backend bests as a pair's.  So is a
-/// compare of more than two runs ([ManyCompare], compare_many.dart): the
-/// first run against each of the others by these rules, merged by the first
-/// run's processors, each row's best value and its lead over the next best
-/// judged as two runs' values are ([Standing]).
+/// judge the measure engine's bests of one backend, or of one device, as a
+/// pair's.  So is a compare of more than two runs ([ManyCompare],
+/// compare_many.dart): the first run against each of the others by these
+/// rules, merged by the first run's processors, each row's best value and
+/// its lead over the next best judged as two runs' values are ([Standing]).
 ///
 /// Processors pair by kind, then by model ([modelKey]), and a person
 /// may pair them otherwise ([RunCompare.withPair]).  Where the two values
@@ -58,10 +58,6 @@ enum CompareMode {
   /// One processor model on both sides, and devices both runs saw on it:
   /// reading by reading ([PairCompare.devices]), as well as by measure.
   readings,
-
-  /// One processor of one run, its backends against each other
-  /// ([BackendCompare]).
-  backends,
 
   /// Two processors: their measure keys side by side ([PairCompare.both]).
   processors,
@@ -1059,105 +1055,128 @@ class RunCompare {
 
 // ── One processor's backends ───────────────────────────────────────────────
 
-/// One measure key on one processor, against its backends.
-class BackendRow {
-  BackendRow._(this.key, this.best, this.byBackend, this.category);
+/// One backend's view of a processor: a device of the run, and what it
+/// measured there alone.  One backend can have several, each its own view:
+/// two ONNX Runtime providers on one GPU, two OpenCL platforms on one CPU.
+class BackendView {
+  BackendView._(this.device, this.measures);
 
-  final MeasureKey key;
+  final DeviceRun device;
 
-  /// The best over every backend.
-  final CompareValue best;
+  /// The processor through [device] alone ([ProcessorMeasures.through]).
+  final ProcessorMeasures measures;
 
-  /// Each backend's best, in [BackendCompare.backends]' order: only those
-  /// that measured the key.
-  final Map<String, CompareValue> byBackend;
+  String get backend => device.backend;
 
-  final BenchCategory category;
-
-  /// More than one backend measured it: something to set side by side.
-  bool get shared => byBackend.length > 1;
-
-  /// How many times better [best] is than [backend]'s best: 1 for the
-  /// best's own backend.  Null where [backend] did not measure the key, or
-  /// a value is not above zero.
-  double? behind(String backend) {
-    final v = byBackend[backend];
-    if (v == null) return null;
-    return _judge(best, v).factor;
-  }
-
-  List<String> get label => best.label;
+  bool _shares(BackendView o) => measures.byKey.keys.any(o.measures.byKey.containsKey);
 }
 
-/// A headline on one processor, against its backends.
-class BackendHeadline {
-  BackendHeadline._(this.headline, this.best, this.byBackend);
-
-  final Headline headline;
-  final CompareValue best;
-
-  /// Each backend's best, in [BackendCompare.backends]' order.
-  final Map<String, CompareValue> byBackend;
-}
-
-/// One processor of one run, its backends against each other: the RTX 5060
-/// through CUDA, Vulkan, OpenCL, LiteRT and ONNX Runtime.
+/// One processor of one run, up to [maxCompareRuns] of its backends' views
+/// against each other: the RTX 5060 through CUDA, Vulkan, OpenCL and WebGPU.
+///
+/// The compare of several runs with a view in each run's place: its rows
+/// and headlines are that one's ([ManyKey], [ManyHeadline]), each value the
+/// view's own best, and [Standing] says which is best.
 class BackendCompare {
-  BackendCompare._(
-      this.run, this.processor, this.backends, this.headlines, this.rows);
+  BackendCompare._(this.run, this.processor, this.catalog, this.views,
+      this.picked, this.headlines, this.keys);
 
+  /// [processor], one of [run]'s (`measures.groups`), through the first
+  /// [maxCompareRuns] of its views, in run order.
   factory BackendCompare.of(CompareRun run, ProcessorMeasures processor,
       {required HeadlineCatalog catalog}) {
-    final backends = _backendsOf(processor.devices);
-    Map<String, CompareValue> inOrder(Map<String, MeasuredReading> m) => {
-          for (final name in backends)
-            if (m[name] case final r?) name: CompareValue.of(run, r),
-        };
-    final rows = [
-      for (final m in processor.byKey.values)
-        BackendRow._(m.key, CompareValue.of(run, m.best), inOrder(m.byBackend),
-            _categoryOf(m.key, [CompareValue.of(run, m.best)])),
-    ]..sort((x, y) => _rowOrder(x.category, x.key, y.category, y.key));
-    return BackendCompare._(
-      run,
-      processor,
-      backends,
-      [
-        for (final h in catalog.headlines)
-          if (processor.headline(h) case final v?)
-            BackendHeadline._(h, CompareValue.of(run, v.best),
-                inOrder(v.byBackend)),
-      ],
-      rows,
-    );
+    final views = _viewsOf(run, processor);
+    return BackendCompare._pick(run, processor, catalog, views,
+        views.take(maxCompareRuns).toList());
   }
 
-  /// Every processor of [run] that two or more backends measured.
-  static List<BackendCompare> ofRun(CompareRun run,
-          {required HeadlineCatalog catalog}) =>
-      [
-        for (final g in run.measures.groups)
-          if ({for (final m in g.byKey.values) ...m.byBackend.keys}.length > 1)
-            BackendCompare.of(run, g, catalog: catalog),
+  factory BackendCompare._pick(
+      CompareRun run,
+      ProcessorMeasures processor,
+      HeadlineCatalog catalog,
+      List<BackendView> views,
+      List<BackendView> picked) {
+    final n = picked.length;
+    final rows = <String, List<MeasureRow?>>{};
+    for (final (i, v) in picked.indexed) {
+      for (final m in v.measures.byKey.values) {
+        rows.putIfAbsent(m.key.id, () => List.filled(n, null))[i] =
+            MeasureRow.of(run, m);
+      }
+    }
+    final headlines = <ManyHeadline>[];
+    for (final h in catalog.headlines) {
+      final values = [
+        for (final v in picked)
+          if (v.measures.headline(h) case final x?)
+            CompareValue.of(run, x.best)
+          else
+            null,
       ];
+      if (values.every((v) => v == null)) continue;
+      headlines.add(ManyHeadline._(h, values, [for (final v in values) [?v]]));
+    }
+    return BackendCompare._(
+        run, processor, catalog, views, picked, headlines, _splitKeys(n, rows));
+  }
+
+  /// The processors of [run] with something to set side by side: two views
+  /// that measured one key.
+  static List<ProcessorMeasures> comparable(CompareRun run) => [
+        for (final g in run.measures.groups)
+          if (_anyShared(_viewsOf(run, g))) g,
+      ];
+
+  static List<BackendView> _viewsOf(CompareRun run, ProcessorMeasures g) => [
+        for (final d in g.devices)
+          if (g.through(d, declared: run.declaredDims) case final m
+              when m.byKey.isNotEmpty)
+            BackendView._(d, m),
+      ];
+
+  static bool _anyShared(List<BackendView> views) {
+    for (final (i, v) in views.indexed) {
+      if (views.skip(i + 1).any(v._shares)) return true;
+    }
+    return false;
+  }
 
   final CompareRun run;
   final ProcessorMeasures processor;
+  final HeadlineCatalog catalog;
 
-  /// Its backends, in run order.
-  final List<String> backends;
+  /// Every view that measured something on it, in run order.
+  final List<BackendView> views;
 
-  /// The catalog's headlines it has, in the catalog's order.
-  final List<BackendHeadline> headlines;
+  /// The views set side by side, in the order they were picked.
+  final List<BackendView> picked;
 
-  /// Every key measured on it, by category, then [measureKeyOrder].
-  final List<BackendRow> rows;
+  /// The catalog's headlines a picked view has, in the catalog's order.
+  final List<ManyHeadline> headlines;
 
-  CompareMode get mode => CompareMode.backends;
+  /// The keys two or more picked views measured, and those of one alone, per
+  /// view, each by category, then [measureKeyOrder].
+  final ({List<ManyKey> shared, List<List<MeasureRow>> only}) keys;
 
-  /// The keys more than one backend measured.
-  List<BackendRow> get shared => [for (final r in rows) if (r.shared) r];
+  /// How many of [view]'s keys another picked view measured too.
+  int sharedWithPicked(BackendView view) => [
+        for (final id in view.measures.byKey.keys)
+          if (picked.any((p) =>
+              !identical(p, view) && p.measures.byKey.containsKey(id)))
+            id,
+      ].length;
 
-  List<CategoryRows<BackendRow>> get byCategory =>
-      _grouped(rows, (r) => r.category);
+  /// Whether another view can be picked.
+  bool get hasRoom => picked.length < maxCompareRuns;
+
+  /// With [view] picked, last, or no longer picked.  The compare as it is
+  /// where there is no room for one more.
+  BackendCompare toggled(BackendView view) {
+    final next = [...picked];
+    if (!next.remove(view)) {
+      if (!hasRoom) return this;
+      next.add(view);
+    }
+    return BackendCompare._pick(run, processor, catalog, views, next);
+  }
 }

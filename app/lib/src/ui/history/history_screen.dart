@@ -1,7 +1,8 @@
 /// History: every saved run, newest first by month, the runs the app died
-/// in among them -- and the one way into a compare: Compare runs, which
-/// turns the list into a pick of two to four runs (the first A, then B, C
-/// and D) under a floating bar that says what kind of compare they make.
+/// in among them -- and the one way into a compare of runs: Compare runs,
+/// which turns the list into a pick of two to four runs (the first A, then
+/// B, C and D) under a floating bar that says what kind of compare they
+/// make.  A row's menu compares that one run's backends.
 library;
 
 import 'dart:io';
@@ -1300,6 +1301,12 @@ class _RunRow extends StatelessWidget {
                     ? null
                     : () => editRunDetails(context, summary,
                         onSaved: onChanged)),
+            // Its backends against each other, a device at a time.
+            _MenuItem(
+                'Compare backends',
+                inFlight || summary.backends.length < 2
+                    ? null
+                    : () => compareBackendsOf(context, summary)),
             _MenuItem('Share', () => _share(context)),
             _MenuItem('Delete', () => _delete(context), danger: true),
           ],

@@ -1,4 +1,4 @@
-// History's pick of two runs, the one way into a compare: Compare runs
+// History's pick of two runs, the one way into a compare of runs: Compare runs
 // turns the list into a pick, rows take an A or B badge, a third pick drops
 // the oldest, the floating bar says what each pick is and what kind of
 // compare the two make, and Compare opens it.

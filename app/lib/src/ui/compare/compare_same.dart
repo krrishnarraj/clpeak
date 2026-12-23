@@ -245,6 +245,7 @@ extension _Same on _CompareScreenState {
             ),
         ];
     items.addAll(_folds(
+      _n,
       scope: scope,
       label: (i) => 'Only in the ${whens[i]} run',
       count: (i) => plural(device.only[i].length, 'reading'),

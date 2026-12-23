@@ -11,6 +11,7 @@ import '../../services/settings_service.dart';
 import '../../theme/xpupeak_theme.dart';
 import '../common/format.dart';
 import '../common/kit.dart';
+import '../compare/compare_screen.dart';
 import 'results_body.dart';
 
 /// A run's name and the line under it: the name the user gave the run, or
@@ -90,7 +91,10 @@ class LiveResultsScreen extends StatelessWidget {
                 subtitle: heading.subtitle,
                 onBack: service.reset,
                 actions: [
-                  if (summary != null) _ShareButton(summary: summary),
+                  if (summary != null) ...[
+                    CompareBackendsButton(document: shown, summary: summary),
+                    _ShareButton(summary: summary),
+                  ],
                 ],
               ),
               if (service.runFailure != null)
@@ -175,7 +179,10 @@ class SavedResultsScreen extends StatelessWidget {
               title: heading.title,
               subtitle: heading.subtitle,
               onBack: () => Navigator.of(context).pop(),
-              actions: [_ShareButton(summary: summary)],
+              actions: [
+                CompareBackendsButton(document: document, summary: summary),
+                _ShareButton(summary: summary),
+              ],
             ),
             if (notice != null)
               _Notice(text: notice!)
@@ -261,7 +268,7 @@ class _Notice extends StatelessWidget {
   }
 }
 
-/// The header's one action: the run's file, by the share sheet on a phone
+/// The header's main action: the run's file, by the share sheet on a phone
 /// and a save dialog on desktop ([ExportService]).
 class _ShareButton extends StatelessWidget {
   const _ShareButton({required this.summary});

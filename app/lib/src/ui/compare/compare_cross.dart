@@ -232,18 +232,6 @@ extension _Cross on _CompareScreenState {
     );
   }
 
-  Widget _onlyRow(MeasureRow r, bool rowsWide, String caption) {
-    final v = valueText(r.best);
-    return _OnlyRow(
-      label: familyTitle(r.key.family),
-      words: r.label.join(' · '),
-      value: v.value,
-      unit: v.unit,
-      caption: caption,
-      wide: rowsWide,
-    );
-  }
-
   List<String> get _names => [for (final r in _c.runs) sideName(r)];
 
   List<_Item> _crossByProcessor({required bool wide, required bool rowsWide}) {
@@ -289,13 +277,14 @@ extension _Cross on _CompareScreenState {
     }
     final only = lane.keys.only;
     items.addAll(_folds(
+      _n,
       scope: scope,
       label: (i) => 'Only on ${names[i]}',
       count: (i) => '${only[i].length}',
       has: (i) => only[i].isNotEmpty,
       rows: (i) => [
         for (final r in only[i])
-          _onlyRow(r, rowsWide, backendTitle(r.best.backend)),
+          _onlyMeasure(r, rowsWide, backendTitle(r.best.backend)),
       ],
     ));
     return items;
@@ -458,12 +447,13 @@ extension _Cross on _CompareScreenState {
       final through = ', through ${backendTitle(be)}';
       final only = x.keys.only;
       items.addAll(_folds(
+        _n,
         scope: scope,
         label: (i) => 'Only on ${names[i]}$through',
         count: (i) => '${only[i].length}',
         has: (i) => only[i].isNotEmpty,
         rows: (i) => [
-          for (final r in only[i]) _onlyRow(r, rowsWide, r.best.metric.id),
+          for (final r in only[i]) _onlyMeasure(r, rowsWide, r.best.metric.id),
         ],
       ));
     }

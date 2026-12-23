@@ -28,7 +28,8 @@ bool isSameHardware(RunCompare c) =>
 /// ([isSameHardware]).
 bool allSameHardware(ManyCompare c) => c.against.every(isSameHardware);
 
-/// A run's letter by its place in a compare: `A`, `B`, `C`, `D`.
+/// A run's letter by its place in a compare, or a backend's in a compare of
+/// one run's: `A`, `B`, `C`, `D`.
 String runLetter(int run) => String.fromCharCode(0x41 + run);
 
 /// `two`, `three`, `four`: how many runs a compare holds, in words.
@@ -40,8 +41,10 @@ String countWord(int n) => switch (n) {
     };
 
 /// How far the best value leads the next best ([Standing.lead]), as the
-/// pill beside it says: `+3.2%` under 10%, `+46%` above.
+/// pill beside it says: `+3.2%` under 10%, `+46%` above, and from ten times
+/// on the factor itself (`456×`), which a percentage would hide.
 String leadText(double factor) {
+  if (factor >= 10) return '${factor.round()}×';
   final pct = (factor - 1) * 100;
   return pct < 9.95 ? '+${pct.toStringAsFixed(1)}%' : '+${pct.round()}%';
 }
@@ -176,10 +179,13 @@ const _familyTitles = <String, String>{
 /// A headline tile's caption: the data type the value was reached at, and
 /// the backend that reached it (`FP16 · Metal`).  A value with no data type
 /// (a bandwidth) says what it measured instead (`copy · CPU`).
-String headCaption(CompareValue v) {
+String headCaption(CompareValue v) =>
+    [headWords(v), backendTitle(v.backend)].where((s) => s.isNotEmpty).join(' · ');
+
+/// [headCaption] without the backend, where the tile stands under its name.
+String headWords(CompareValue v) {
   final dtype = v.measured?.dtype ?? '';
-  final what = dtype.isNotEmpty ? dataTypeLabel(dtype) : wordsOf(v);
-  return [what, backendTitle(v.backend)].where((s) => s.isNotEmpty).join(' · ');
+  return dtype.isNotEmpty ? dataTypeLabel(dtype) : wordsOf(v);
 }
 
 /// Two runs of one machine: whether a headline's two values are readings of

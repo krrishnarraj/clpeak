@@ -121,9 +121,7 @@ List<CategoryRows<ManyKey>> keysByCategory(List<ManyKey> rows) =>
             })?>
         perPair) {
   final rows = <String, List<MeasureRow?>>{};
-  final keys = <String, MeasureKey>{};
   void put(int run, MeasureRow r) {
-    keys.putIfAbsent(r.key.id, () => r.key);
     final slot = rows.putIfAbsent(r.key.id, () => List.filled(n, null));
     slot[run] ??= r;
   }
@@ -141,16 +139,25 @@ List<CategoryRows<ManyKey>> keysByCategory(List<ManyKey> rows) =>
       put(k + 1, r);
     }
   }
+  return _splitKeys(n, rows);
+}
+
+/// [rows], each key's row in every one of [n] columns (null where a column
+/// has none), as the keys two or more have, and those of one alone, per
+/// column, each by category, then [measureKeyOrder].
+({List<ManyKey> shared, List<List<MeasureRow>> only}) _splitKeys(
+    int n, Map<String, List<MeasureRow?>> rows) {
   final shared = <ManyKey>[];
   final only = [for (var i = 0; i < n; i++) <MeasureRow>[]];
-  for (final MapEntry(key: id, value: slot) in rows.entries) {
+  for (final slot in rows.values) {
     final present = [for (final r in slot) ?r];
     if (present.length == 1) {
       only[slot.indexOf(present.single)].add(present.single);
       continue;
     }
-    shared.add(ManyKey._(keys[id]!, slot,
-        _categoryOf(keys[id]!, [for (final r in present) r.best])));
+    final key = present.first.key;
+    shared.add(ManyKey._(
+        key, slot, _categoryOf(key, [for (final r in present) r.best])));
   }
   shared.sort((x, y) => _rowOrder(x.category, x.key, y.category, y.key));
   for (final list in only) {

@@ -255,6 +255,25 @@ class ProcessorMeasures {
     }
   }
 
+  /// Every reading of [device] that has a key; [declared] is the file's
+  /// `dim_keys`.
+  void _measure(DeviceRun device, Map<String, String> declared) {
+    for (final test in device.tests) {
+      for (final m in test.metrics) {
+        final r = measureReading(device, test, m, declared: declared);
+        if (r != null) _add(r);
+      }
+    }
+  }
+
+  /// The same processor through [device] alone, one of [devices]: its bests
+  /// and headlines are that one view's.  [declared] is the file's
+  /// `dim_keys`.
+  ProcessorMeasures through(DeviceRun device,
+          {Map<String, String> declared = const {}}) =>
+      ProcessorMeasures._(id, processor, [device], listed: listed)
+        .._measure(device, declared);
+
   /// [h]'s value here, or null when it does not apply to this kind of
   /// processor or nothing here measured a key it selects.
   HeadlineValue? headline(Headline h) {
@@ -380,13 +399,7 @@ class RunMeasures {
         groups.add(group);
       }
       group.devices.add(run);
-      for (final test in run.tests) {
-        for (final m in test.metrics) {
-          final r = measureReading(run, test, m,
-              declared: doc.meta?.dimKeys ?? const {});
-          if (r != null) group._add(r);
-        }
-      }
+      group._measure(run, doc.meta?.dimKeys ?? const {});
     }
     // A processor no device reached has no measures: the host CPU stays, as
     // the machine's, and a GPU only the OS lists does not.

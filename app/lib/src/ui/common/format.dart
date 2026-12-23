@@ -40,6 +40,43 @@ String throughText(DeviceRun d) => d.software.provider.isEmpty
     ? backendTitle(d.backend)
     : deviceLine(d.description);
 
+/// What each of [devices], one processor's, was reached through, as short as
+/// tells them apart: the backend, and where two are one backend's what
+/// differs -- `ONNX Runtime · OpenVINO`, `OpenCL · Intel(R) OpenCL` -- or
+/// failing that the device's index.
+List<String> backendNames(List<DeviceRun> devices) {
+  const suffix = 'ExecutionProvider';
+  final tells = <String Function(DeviceRun)>[
+    (d) => d.software.provider.endsWith(suffix)
+        ? d.software.provider
+            .substring(0, d.software.provider.length - suffix.length)
+        : d.software.provider,
+    (d) => d.platform,
+    (d) => d.software.implementation,
+    (d) => d.software.nativeApi,
+    (d) => d.device,
+    (d) => '#${d.index}',
+  ];
+  return [
+    for (final d in devices)
+      () {
+        final title = backendTitle(d.backend);
+        final twins = [
+          for (final o in devices)
+            if (o.backend == d.backend) o,
+        ];
+        if (twins.length < 2) return title;
+        for (final tell in tells) {
+          final words = {for (final o in twins) tell(o)};
+          if (words.length == twins.length && !words.contains('')) {
+            return '$title · ${tell(d)}';
+          }
+        }
+        return title;
+      }(),
+  ];
+}
+
 String formatBytes(int bytes) {
   const gb = 1024 * 1024 * 1024;
   const mb = 1024 * 1024;

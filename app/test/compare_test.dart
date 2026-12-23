@@ -19,6 +19,7 @@ import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/model/vocabulary.dart';
 import 'package:xpupeak/src/services/compare_loading.dart';
 import 'package:xpupeak/src/services/run_history_store.dart';
+import 'package:xpupeak/src/ui/common/format.dart';
 
 String _text(String name) =>
     File('test/fixtures/$name.xpupeak.json').readAsStringSync();
@@ -732,54 +733,124 @@ void main() {
   });
 
   group('one processor\'s backends', () {
-    test('the RTX 5060 through five backends, the best marked', () {
+    BackendCompare rtx() {
       final desktop = _run(_desktop);
-      final b = BackendCompare.of(
-          desktop, desktop.measures.forProcessor('gpu0')!,
+      return BackendCompare.of(desktop, desktop.measures.forProcessor('gpu0')!,
           catalog: _catalog);
-      expect(b.mode, CompareMode.backends);
-      expect(b.backends, ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT', 'ONNX']);
-      final float = b.headlines.first;
+    }
+
+    BackendView view(BackendCompare c, String backend) =>
+        c.views.firstWhere((v) => v.backend == backend);
+    ManyKey row(BackendCompare c, String key) =>
+        c.keys.shared.firstWhere((r) => r.key.id == key);
+    List<String> picked(BackendCompare c) =>
+        [for (final v in c.picked) v.backend];
+
+    test('the RTX 5060 through the first four of its five', () {
+      final c = rtx();
+      expect([for (final v in c.views) v.backend],
+          ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT', 'ONNX']);
+      expect(picked(c), ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT']);
+
+      final float = c.headlines.first;
       expect(float.headline.id, 'peak-float');
-      expect(_from(float.best), 'CUDA:0 matrix-compute@WMMA / mma.sync "nvfp4 2:4" r1');
-      expect({for (final e in float.byBackend.entries) e.key: e.value.value}, {
-        'CUDA': 6.33e14,
-        'Vulkan': 9.38e13,
-        'OpenCL': 1.88e13,
-        'LiteRT': 2.9e13,
-        'ONNX': 4.2e13,
-      });
+      expect([for (final v in float.values) v!.value],
+          [6.33e14, 9.38e13, 1.88e13, 2.9e13]);
+      expect(float.standing.winner, 0);
 
-      BackendRow row(String key) => b.rows.firstWhere((r) => r.key.id == key);
-      final sp = row('single-precision-compute|flops');
-      expect(sp.best.backend, 'CUDA');
-      expect(sp.byBackend.keys, ['CUDA', 'Vulkan', 'OpenCL']);
-      expect(sp.behind('CUDA'), 1);
-      expect(sp.behind('OpenCL'), closeTo(1.92e13 / 1.88e13, 1e-12));
-      expect(sp.behind('LiteRT'), isNull);
-      final gemm = row('gemm|flops|dtype=fp16');
-      expect({for (final e in gemm.byBackend.entries) e.key: e.value.value},
-          {'CUDA': 4.41e13, 'LiteRT': 2.9e13, 'ONNX': 4.2e13});
-      // A key one backend alone measured is listed, not set side by side.
-      expect(row('matrix-compute|flops|dtype=nvfp4|sparsity=2:4').shared,
-          isFalse);
-      expect([for (final r in b.shared) r.key.id], [
-        'single-precision-compute|flops',
-        'matrix-compute|flops|dtype=fp16',
-        'matrix-compute|flops|acc=fp16|dtype=fp16',
-        'matrix-compute|ops|dtype=int8',
-        'gemm|flops|dtype=fp32',
-        'gemm|flops|dtype=fp16',
-        // CUDA's int8 GEMM and ONNX's int8_qdq: the same arithmetic.
-        'gemm|ops|dtype=int8',
-        'global-memory-bandwidth|bytes_per_second',
-      ]);
-      expect([for (final g in b.byCategory) g.category],
-          [BenchCategory.compute, BenchCategory.bandwidth, BenchCategory.latency]);
+      final sp = row(c, 'single-precision-compute|flops');
+      expect([for (var i = 0; i < 4; i++) sp.value(i)?.backend],
+          ['CUDA', 'Vulkan', 'OpenCL', null]);
+      expect(sp.standing.winner, 0);
 
-      // Both of the desktop's processors were measured by several backends.
-      expect([for (final x in BackendCompare.ofRun(desktop, catalog: _catalog)) x.processor.id],
-          ['cpu0', 'gpu0']);
+      // A key one backend alone measured is its own, not set side by side.
+      const nvfp4 = 'matrix-compute|flops|dtype=nvfp4|sparsity=2:4';
+      expect(c.keys.shared.where((r) => r.key.id == nvfp4), isEmpty);
+      expect(c.keys.only[0].map((r) => r.key.id), contains(nvfp4));
+    });
+
+    test('picking: four at most, the last pick last', () {
+      var c = rtx();
+      expect(c.hasRoom, isFalse);
+      expect(identical(c.toggled(view(c, 'ONNX')), c), isTrue);
+      c = c.toggled(view(c, 'Vulkan'));
+      expect(picked(c), ['CUDA', 'OpenCL', 'LiteRT']);
+      c = c.toggled(view(c, 'ONNX'));
+      expect(picked(c), ['CUDA', 'OpenCL', 'LiteRT', 'ONNX']);
+      final gemm = row(c, 'gemm|flops|dtype=fp16');
+      expect([for (var i = 0; i < 4; i++) gemm.value(i)?.value],
+          [4.41e13, null, 2.9e13, 4.2e13]);
+
+      // What one not picked shares is counted against the picks alone.
+      final all = view(c, 'Vulkan').measures.byKey.keys;
+      expect(
+          c.sharedWithPicked(view(c, 'Vulkan')),
+          all
+              .where((k) => ['CUDA', 'OpenCL', 'LiteRT', 'ONNX'].any(
+                  (b) => view(c, b).measures.byKey.containsKey(k)))
+              .length);
+      for (final v in [...c.picked]) {
+        c = c.toggled(v);
+      }
+      expect(c.picked, isEmpty);
+      expect(c.headlines, isEmpty);
+      expect(c.keys.shared, isEmpty);
+    });
+
+    test('over every view, each value is the measure engine\'s', () {
+      for (final run in [_run(_laptop), _run(_desktop)]) {
+        for (final g in run.measures.groups) {
+          final c = BackendCompare.of(run, g, catalog: _catalog);
+          // Each backend's best over its views is the engine's own.
+          for (final m in g.byKey.values) {
+            for (final e in m.byBackend.entries) {
+              final values = [
+                for (final v in c.views)
+                  if (v.backend == e.key) ?v.measures.byKey[m.key.id]?.best,
+              ];
+              expect(values.reduce((a, b) => isBetter(b, a) ? b : a).value,
+                  e.value.value);
+            }
+          }
+        }
+      }
+    });
+
+    test('one backend twice on a device is two views', () {
+      final json = jsonDecode(_desktop) as Map<String, dynamic>;
+      final devices = json['devices'] as List;
+      final onnx = devices.firstWhere(
+          (d) => d['backend'] == 'ONNX' && d['processor'] == 'gpu0') as Map;
+      final twin = jsonDecode(jsonEncode(onnx)) as Map<String, dynamic>
+        ..['device_index'] = 9
+        ..['software'] = {
+          ...?(onnx['software'] as Map?),
+          'provider': 'OpenVINOExecutionProvider',
+        };
+      devices.add(twin);
+      final run = _run(jsonEncode(json));
+      final c = BackendCompare.of(run, run.measures.forProcessor('gpu0')!,
+          catalog: _catalog);
+      expect([for (final v in c.views) v.backend],
+          ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT', 'ONNX', 'ONNX']);
+      final names = backendNames([for (final v in c.views) v.device]);
+      expect(names.first, 'CUDA');
+      expect(names.last, 'ONNX Runtime · OpenVINO');
+      expect(names[4], startsWith('ONNX Runtime · '));
+      expect(names.toSet().length, names.length);
+      // The two share every key they have.
+      expect(c.sharedWithPicked(c.views.last),
+          c.sharedWithPicked(c.views[4]));
+    });
+
+    test('the processors with something to compare', () {
+      expect([
+        for (final g in BackendCompare.comparable(_run(_desktop))) g.id,
+      ], ['cpu0', 'gpu0']);
+      // One backend alone has nothing beside it.
+      final json = jsonDecode(_desktop) as Map<String, dynamic>;
+      (json['devices'] as List).removeWhere((d) => d['backend'] != 'CUDA');
+      expect(BackendCompare.comparable(_run(jsonEncode(json))), isEmpty);
     });
   });
 

@@ -1,8 +1,8 @@
 // The results screen's Summary and header on a saved format 4 run (the SoC
 // laptop fixture): a kind card per processor with its flagship numbers, each
 // linking to the backend that reached it and opening every backend's best;
-// a way into every backend's tab; and a header that names the run and has
-// one action, Share.  A live run, which has no file yet, has only its
+// a way into every backend's tab; and a header that names the run, with
+// Compare backends and Share.  A live run, which has no file yet, has only its
 // backends' tabs.
 //
 // Pure Dart — ResultsBody takes a RunDocument, so no native bridge is needed.
@@ -184,7 +184,7 @@ void main() {
     expect(find.text('6 tests on 1 device'), findsOneWidget);
   });
 
-  testWidgets('the header names the run and has one action, Share',
+  testWidgets('the header names the run, compares its backends and shares',
       (tester) async {
     _size(tester, wide: true);
     final doc = _laptop();
@@ -208,6 +208,7 @@ void main() {
     expect(find.text('14-inch, 2021 · macOS 27.2 · 20 Oct 2026, 10:15'),
         findsOneWidget);
     expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Compare backends'), findsOneWidget);
     expect(byTooltip('Export JSON'), findsNothing);
   });
 

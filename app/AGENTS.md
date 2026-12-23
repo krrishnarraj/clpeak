@@ -153,6 +153,12 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `maxCompareRuns` (4), A the base: `ManyCompare.of` and `Standing`
   (`lib/src/model/compare_many.dart`), read from History by `compareRuns`
   (`lib/src/services/compare_loading.dart`)
+- One run's backends against each other, a device at a time? → `BackendCompare`
+  (`compare.dart`) over a `BackendView` per device of the processor;
+  `BackendCompareScreen` and the results header's `CompareBackendsButton`
+  (`lib/src/ui/compare/compare_backends.dart`), History's row menu
+  (`compareBackendsOf`); what tells two views of one backend apart:
+  `backendNames` (`lib/src/ui/common/format.dart`)
 - The compare screen, and picking its runs? → `CompareScreen` (`lib/src/ui/compare/`,
   `allSameHardware` and `sideLabels` in `compare_words.dart`); History's `_PickBar`
   (`history_screen.dart`)
@@ -192,18 +198,20 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   device card.
 - A compare's pairing, ratios, verdicts and revision rule are
   `compare.dart`'s; a screen lays them out and adds only its own words
-  (`compare_words.dart`).  Runs reach a compare only through History.
+  (`compare_words.dart`).  Several runs reach a compare only through
+  History; one run's backends compare from its results or its row there, and
+  never across two devices.
 
 ## Design language
 
 "Soft tint": a white ground (near-black in dark mode) with neutral UI, and a
 pale tinted card per processor kind with dark text on it -- CPU blue, GPU
 green, NPU violet; deep tints with light text in dark mode; any other kind
-neutral.  A compare's runs are A blue, B orange, C teal and D purple, and
-there colour is only ever a fill -- the letter badges, the run cards, a soft
-tint behind the best value, which is also bold, and the pill beside it that
-says how far it leads the next best -- so numbers stay ink.  One typeface,
-Sora (bundled in `assets/fonts/sora/`, SIL OFL, listed with the licences),
+neutral.  A compare's runs -- or, within one run, its backends -- are A
+blue, B orange, C teal and D purple, and there colour is only ever a fill --
+the letter badges, the run cards, a soft tint behind the best value, which is
+also bold, and the pill beside it that says how far it leads the next best --
+so numbers stay ink.  One typeface, Sora (bundled in `assets/fonts/sora/`, SIL OFL, listed with the licences),
 numbers in tabular figures, big bold headings.  Rounded geometry (cards
 24–26 px, rows and inner panels 16–22, pills), 1 px hairlines, and no
 elevation but the floating pick bar's shadow, the selected segment's, a

@@ -1922,6 +1922,7 @@ class CHeader extends StatelessWidget {
     final actionRow = Wrap(
       spacing: 8,
       runSpacing: 8,
+      alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: actions,
     );
@@ -1968,8 +1969,12 @@ class CHeader extends StatelessWidget {
           Row(
             children: [
               CBackButton(onPressed: onBack),
-              const Spacer(),
-              actionRow,
+              const SizedBox(width: 8),
+              // The rest of the line, so actions too wide for it wrap.
+              Expanded(
+                child: Align(
+                    alignment: Alignment.centerRight, child: actionRow),
+              ),
             ],
           ),
           const SizedBox(height: 16),
