@@ -3,14 +3,14 @@
 
 #ifdef ENABLE_COREML
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
-#include <common/ml_block.h>
-#include <common/ml_build.h>
-#include <common/ml_ladder.h>
+#include <common/ml/ml_block.h>
+#include <common/ml/ml_build.h>
+#include <common/ml/ml_ladder.h>
 #include <common/peak.h>
 #include <coreml/coreml_backend.h>
 
@@ -81,7 +81,7 @@ public:
   // unit, memoised: the relative RMS error of its 1024-cubed answer against
   // the host's double-precision reference, in each of the two orders the
   // weights can be stored in, or why there is none
-  // (include/common/answer_check.h).  A layout can change the kernel, so
+  // (include/common/ml/answer_check.h).  A layout can change the kernel, so
   // each is checked on its own, and the rate rows race only the layouts
   // that answer right.  With `conv1x1` it is the product written as a 1x1
   // convolution instead, one layout, which the convolution rows ask.
@@ -126,7 +126,7 @@ public:
   const xpupeak::TotalProof &convRunningTotal(const coreml_device_info_t &dev, int64_t kernel, int64_t stride);
   // What a weight-only format's kernel multiplied in, its weights stored
   // `transposed`: proof()'s verdict, or where that is Unknown the size of the
-  // answer's error (include/common/ml_block.h).
+  // answer's error (include/common/ml/ml_block.h).
   xpupeak::MultiplyShown weightOnlyKernel(const coreml_device_info_t &dev, CoremlWeight w, bool transposed);
 
 private:

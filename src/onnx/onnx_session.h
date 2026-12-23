@@ -311,7 +311,7 @@ ResultStatus onnxFailureStatus(const std::string &reason,
                                ResultStatus current = ResultStatus::Unsupported);
 
 // Why a ladder's timing is not a measurement of its graph, or empty when it
-// may be: xpupeak::nonFiniteReason (include/common/answer_check.h) over the
+// may be: xpupeak::nonFiniteReason (include/common/ml/answer_check.h) over the
 // `count` values of `dtype` (fp32, fp16 or bf16; any other is not read) at
 // `data` -- the reduced row the timed runs returned, read once they are
 // over -- naming the provider.  `where` names the size, with its preposition

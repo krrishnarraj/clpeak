@@ -18,7 +18,7 @@
 // per-thread op budget is identical and the two readings are comparable.
 //
 // Why two shapes, and why the integer families elsewhere in XpuPeak use a third
-// one instead: the MAD chain block in include/common/kernel_constants.h.
+// one instead: *The second float shape* in include/common/kernel-rules.md.
 // Apple GPUs are not the reason this exists -- they run the squaring chain at
 // full rate -- but racing costs nothing here and keeps every backend on the
 // same footing.

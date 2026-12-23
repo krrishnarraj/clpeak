@@ -32,7 +32,7 @@
 // showing up as a measurement instead of a footnote.
 //
 // Every measurement here is also the answer check the rate rows ask before
-// they publish (OnnxPeak::answerCheck, include/common/answer_check.h): one
+// they publish (OnnxPeak::answerCheck, include/common/ml/answer_check.h): one
 // per gemm format and spelling -- nvfp4's with no accuracy row of its own --
 // one per weight format the transformer block stores, and one per
 // convolution precision, the product written as a 1x1 convolution.  A
@@ -65,7 +65,7 @@ namespace
 // be real and small enough that the fp32 CPU reference stays quick.
 constexpr int64_t kDim = 1024;
 
-// How this backend's answer checks name things (include/common/answer_check.h).
+// How this backend's answer checks name things (include/common/ml/answer_check.h).
 const xpupeak::AnswerWords kWords = {"this provider's", "numeric-error", "the fp32 reference",
                                      "the fp32 reference"};
 

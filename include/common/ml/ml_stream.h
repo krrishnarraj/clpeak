@@ -63,8 +63,8 @@
 
 #include <common/diagnostics.h>
 #include <common/form_race.h>
-#include <common/ml_build.h>
-#include <common/ml_ladder.h>
+#include <common/ml/ml_build.h>
+#include <common/ml/ml_ladder.h>
 #include <common/run_cancel.h>
 #include <common/run_document.h>
 
@@ -396,7 +396,7 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
         XPUPEAK_VLOG("memory-bandwidth[%s]: %s %s: %s\n", tag, forms[f].c_str(), at.c_str(), why.c_str());
         // A planner that keeps small work off a unit is not a unit that
         // cannot take it: below its first timed rung a refusal is climbed
-        // past (include/common/AGENTS.md, ML runtimes), as far as
+        // past (include/common/ml/AGENTS.md), as far as
         // kMlStreamRefusalRungs.  Past it, or for a run that failed, the
         // ladder ends.
         if (!l.timed)

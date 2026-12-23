@@ -13,7 +13,7 @@ template <int TW, int TH, bool TRANSPOSE> class image_bw_kernel;
 // One walk shape: TW x TH blocks walked row-major, row-major within a block
 // (TW = the width with TH = 1 is the plain row-major sweep), or with
 // TRANSPOSE the whole image transposed.  The Vulkan backend's shapes -- see
-// the image-bandwidth block in include/common/kernel_constants.h.
+// *Image walks* in include/common/kernel-rules.md.
 template <int TW, int TH, bool TRANSPOSE> struct ImageWalk {};
 template <typename T> struct WalkOf;
 template <int TW, int TH, bool TRANSPOSE> struct WalkOf<ImageWalk<TW, TH, TRANSPOSE>>
@@ -80,8 +80,8 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 #pragma clang diagnostic pop
 
     // The walk shapes are raced and the fastest reported -- why, and why
-    // none can flatter the result: the image-bandwidth block in
-    // include/common/kernel_constants.h.  Every shape covers every pixel
+    // none can flatter the result: *Image walks* in
+    // include/common/kernel-rules.md.  Every shape covers every pixel
     // exactly once.
     // Generic lambda over an ImageWalk tag rather than a templated lambda:
     // the project builds as C++17, where the latter is not available.

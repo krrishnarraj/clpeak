@@ -67,4 +67,4 @@ flatpak uninstall -y io.github.krrishnarraj.XpuPeak
 - If you bump the Flutter SDK → update `url` **and** `sha256` from
   `https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json`.
 - If you add packaging for another store → add it under `packaging/` and update the
-  root `AGENTS.md` Directory Map.
+  root `AGENTS.md` (*Directories*).

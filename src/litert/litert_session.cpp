@@ -4,7 +4,7 @@
 
 #include <common/common.h>
 #include <common/console_mute.h>
-#include <common/ml_build.h>
+#include <common/ml/ml_build.h>
 
 #include <algorithm>
 #include <cctype>
@@ -692,7 +692,7 @@ std::unique_ptr<LitertSession> LitertSession::create(const LitertRuntime &rt,
                                                      const LitertSessionConfig &cfg,
                                                      std::string &error)
 {
-  // Every build states its plan first (include/common/ml_build.h).
+  // Every build states its plan first (include/common/ml/ml_build.h).
   error = xpupeak::mlBuildUnguarded();
   if (!error.empty())
     return nullptr;

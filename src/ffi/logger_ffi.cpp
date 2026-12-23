@@ -1,6 +1,7 @@
 #include "logger_ffi.h"
 
 #include <common/common.h>
+#include <common/json_writer.h>
 #include <common/run_document.h>
 
 #include <cstdlib>

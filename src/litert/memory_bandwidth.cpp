@@ -10,7 +10,7 @@
 // buffer); the vector is one row, so nothing large comes back; at two
 // operations per weight the arithmetic cannot be the limit.  What is timed
 // and what is reported is the rule the three ML backends share
-// (include/common/ml_stream.h): the weight doubles from 64 MB, each rung
+// (include/common/ml/ml_stream.h): the weight doubles from 64 MB, each rung
 // times one whole invoke, and the reading is the slope of time over bytes
 // once two marginal rates agree.  The cost of an invoke cancels in the
 // difference: a floor graph subtracted from 8 MB on the WebGPU accelerator
@@ -21,7 +21,7 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
-#include <common/ml_stream.h>
+#include <common/ml/ml_stream.h>
 #include <common/reading_id.h>
 
 #include <cstdint>

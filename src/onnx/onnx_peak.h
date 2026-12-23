@@ -3,14 +3,14 @@
 
 #ifdef ENABLE_ONNX
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
-#include <common/ml_block.h>
-#include <common/ml_build.h>
-#include <common/ml_ladder.h>
+#include <common/ml/ml_block.h>
+#include <common/ml/ml_build.h>
+#include <common/ml/ml_ladder.h>
 #include <common/peak.h>
 #include <onnx/onnx_backend.h>
 
@@ -38,14 +38,14 @@ enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
 // and ONNX Runtime's CPU EP 1.01, 1.02, 1.27, 1.49 across 1024..8192 -- and a
 // ladder stopped at the first flat step reports a third of the device.  The
 // grace is withheld only from a size that fell where the next one would cost
-// seconds a run (ladderDropEnds, include/common/ml_ladder.h), and a size that
+// seconds a run (ladderDropEnds, include/common/ml/ml_ladder.h), and a size that
 // was cheap to run and build does not use it up (LadderPlateau, same file).  A
 // slow device plateaus early and pays for fewer compiles.
 constexpr double kOnnxPlateauGain = 1.10;
 constexpr int kOnnxPlateauStrikes = 2;
 
 // Every ONNX graph's compile cap, the block's included: the gemm chain's
-// (xpupeak::kMlMaxChainCreateUs, include/common/ml_ladder.h), where Core ML
+// (xpupeak::kMlMaxChainCreateUs, include/common/ml/ml_ladder.h), where Core ML
 // and LiteRT cap their other graphs lower.  The cap's evidence is this
 // backend's providers' compiles, a single matmul's among them.
 constexpr double kOnnxMaxCreateUs = xpupeak::kMlMaxChainCreateUs;
@@ -196,7 +196,7 @@ public:
   // numeric-error's measurement of one format on one provider,
   // memoised: the relative RMS error of the provider's 1024-cubed answer
   // against the CPU provider's fp32 one, or why there is none
-  // (include/common/answer_check.h).  `label` is a gemm row's, or a
+  // (include/common/ml/answer_check.h).  `label` is a gemm row's, or a
   // convolution precision's product written as a 1x1 convolution
   // ("fp16_conv1x1").  The rate tests ask before they publish -- a kernel
   // that returns a wrong answer is not a capability -- and run before the
@@ -231,7 +231,7 @@ public:
                              const std::string &label, OnnxLiveShape shape, int actDtype = 0, int64_t depth = 0);
   // What a weight-only format's kernel multiplied in, by the size of its
   // answer's error: what ONNX Runtime's MatMulNBits leaves to go by
-  // (multiplyByError, include/common/ml_block.h).
+  // (multiplyByError, include/common/ml/ml_block.h).
   xpupeak::MultiplyShown weightOnlyKernel(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                           const std::string &label);
   // The type the products of a 16-bit float matmul ("fp16", "bf16") or a

@@ -31,12 +31,8 @@ enum class DeviceType : unsigned int {
 // them.
 //
 // A backend's flag is its name in lower case (--opencl, --coreml); the
-// table in options.cpp holds both.  Adding one starts with a value here, a
-// row in that table, and an entry in src/registry/backend_registry.cpp,
-// from which the parser, the help, the listing and the run both hosts drive
-// (runBenchmarks(), run_host.h) follow -- a runtime's options included, by
-// the entry's configure; the build files it also touches are listed in the
-// root AGENTS.md (Adding a new backend).
+// table in options.cpp holds both.  Everything adding one takes is listed in
+// src/common/AGENTS.md (Adding a backend).
 enum class Backend : unsigned int {
     Cuda = 0,
     Rocm,
@@ -85,7 +81,7 @@ enum class Benchmark : unsigned int {
     SmtScaling,         // CPU latency-bound fp32 FMA chain at 1 thread/core vs all SMT threads
 
     // ---- Bandwidth --------------------------------------------------------
-    GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml_stream.h)
+    GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml/ml_stream.h)
     LocalBW,
     ImageBW,
     TransferBW,         // host<->device, on GPUs over the bus and on NPU runtimes through the framework

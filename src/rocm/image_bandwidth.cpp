@@ -109,8 +109,8 @@ int RocmPeak::runImageBandwidth(RocmDevice &dev, benchmark_config_t &cfg)
   const uint64_t bytes = (uint64_t)IMAGE_FETCH_PER_WI * 4 * sizeof(float) * globalThreads;
 
   // Two walk orders are raced and the faster reported -- why, and why neither
-  // can flatter the result: the image-bandwidth block in
-  // include/common/kernel_constants.h.
+  // can flatter the result: *Image walks* in
+  // include/common/kernel-rules.md.
   auto timeWalk = [&](int w_) {
     walk = w_;
     return runKernel(dev, fn, numBlocks, blockSize, args,

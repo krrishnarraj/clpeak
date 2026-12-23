@@ -5,11 +5,11 @@
 #include "onnx_model.h"
 #include "onnx_plugin.h"
 
-#include <common/answer_check.h>
+#include <common/ml/answer_check.h>
 #include <common/common.h>
 #include <common/console_mute.h>
 #include <common/dynlib.h>
-#include <common/ml_build.h>
+#include <common/ml/ml_build.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1212,7 +1212,7 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   OnnxSessionResult res;
   const OrtApi *api = rt.api;
 
-  // Every build states its plan first (include/common/ml_build.h).
+  // Every build states its plan first (include/common/ml/ml_build.h).
   res.error = xpupeak::mlBuildUnguarded();
   if (!res.error.empty())
     return res;

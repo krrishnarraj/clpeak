@@ -140,8 +140,8 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
             gpuTimedUs = wallTimedSec * 1e6;
         float us = (float)(gpuTimedUs / iters);
         // Two walk orders are raced and the faster reported -- why, and why
-        // neither can flatter the result: the image-bandwidth block in
-        // include/common/kernel_constants.h.
+        // neither can flatter the result: *Image walks* in
+        // include/common/kernel-rules.md.
         walk = 1;
         double c0 = [NSProcessInfo processInfo].systemUptime;
         id<MTLCommandBuffer> c = enqueue(iters);

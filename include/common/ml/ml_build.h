@@ -44,7 +44,7 @@
 // build without a guard, so a new call site cannot skip the plan.
 
 #include <common/diagnostics.h>
-#include <common/ml_ladder.h>
+#include <common/ml/ml_ladder.h>
 #include <common/run_document.h>
 
 #include <algorithm>
@@ -355,7 +355,7 @@ inline std::string mlBuildUnguarded()
 {
   if (ml_build_detail::tDepth > 0)
     return std::string();
-  return "a session was built outside the ML build guard (include/common/ml_build.h)";
+  return "a session was built outside the ML build guard (include/common/ml/ml_build.h)";
 }
 
 // One guarded build.  Constructed with its site and plan, it decides at once

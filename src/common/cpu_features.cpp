@@ -260,10 +260,10 @@ static CpuFeatures detect()
   f.i8mm    = ((isar1 >> 52) & 0xF) >= 1;  // ISAR1.I8MM (FEAT_I8MM)
   // No SVE/SME on Windows: clang's MSVC C++ ABI can't mangle the SVE/SME
   // sizeless types, so <arm_sve.h>/<arm_sme.h> won't compile and no SVE/SME TU
-  // is built (src/cpu/CMakeLists.txt).  Detecting them here would only make the
-  // device header claim features with no test rows, so leave f.sve/sve2/sme
-  // false until that toolchain gap closes (then read ID_AA64ZFR0/SMFR0 from
-  // the registry, "CP 4024"/"CP 4045", to match).
+  // is built (src/cpu/cmake/isa_tus.cmake).  Detecting them here would only
+  // make the device header claim features with no test rows, so leave
+  // f.sve/sve2/sme false until that toolchain gap closes (then read
+  // ID_AA64ZFR0/SMFR0 from the registry, "CP 4024"/"CP 4045", to match).
 #endif
 #endif // __aarch64__ || _M_ARM64
 #endif

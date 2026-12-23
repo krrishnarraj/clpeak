@@ -205,7 +205,7 @@ std::unique_ptr<CoremlSession> CoremlSession::create(const coreml_device_info_t 
                                                      const CoremlProgram &prog,
                                                      std::string &error)
 {
-  // Every build states its plan first (include/common/ml_build.h).
+  // Every build states its plan first (include/common/ml/ml_build.h).
   error = xpupeak::mlBuildUnguarded();
   if (!error.empty())
     return nullptr;
