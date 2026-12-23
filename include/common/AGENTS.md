@@ -243,7 +243,7 @@ another or says there is none.
 | `device_info.h` | `DeviceDescription`: one device as its backend describes it.  No source |
 | `hardware_facts.h` | The hardware structs a device, a processor and a listing share.  Source: `run_document.cpp` |
 | `hardware_names.h` | NPU unit names, and a device's name where its API has none |
-| `hardware_link.h` | The linker of devices to processors, the identifiers' written form, evidence tokens, processor ids |
+| `hardware_link.h` | The linker of devices to processors, the identifiers' written form, evidence tokens, processor ids.  Source: `hardware_link.cpp`, the linker and the ids it gives; `hardware_link_identity.cpp`, the identifiers and their tokens |
 | `kernel_constants.h` | The budgets kernels hard-code, `targetGlobalThreads()`, `populate()` |
 | `calibration.h` | Time budgets, `pickIters()`, and the per-device knobs (`benchmark_config_t::forDevice()`) |
 | `host_resources.h` | `memoryBudget()`, every byte ceiling a test sizes to |

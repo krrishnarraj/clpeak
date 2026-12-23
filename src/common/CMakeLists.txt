@@ -7,6 +7,7 @@ add_library(peak_common STATIC
     diagnostics.cpp
     dynlib.cpp
     hardware_link.cpp
+    hardware_link_identity.cpp
     hardware_names.cpp
     host_cpu.cpp
     host_gpus.cpp
