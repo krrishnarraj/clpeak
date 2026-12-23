@@ -146,22 +146,22 @@ template <typename Tag, typename T, int W> class compute_fp_aff16_kernel;
 // Seeds in T arithmetic only: a double here would pull in the fp64 aspect and
 // make the kernel fail to launch on devices without fp64 (e.g. Intel Arc).
 //
-// Inlined by force, here and in narrowAffineChains(): left to itself DPC++ calls
-// it from some kernels, and unrolls it otherwise than it does the kernel's own
-// code.
+// Inlined by force: left to itself DPC++ calls it from some kernels, and unrolls
+// it otherwise than it does the kernel's own code.
 template <typename T, int W, int STEPS, bool UNIFORM_B>
 [[gnu::always_inline]] static inline void affineChains(sycl::nd_item<1> it, T A, int iters, T *out)
 {
   using VecT = sycl::vec<T, W>;
   constexpr int NCHAIN = AffineChains<W>::N;
-  VecT xs[NCHAIN], a, b;
+  VecT xs[NCHAIN], a, perLane;
   #pragma unroll
   for (int k = 0; k < W; k++)
   {
     a[k] = (T)it.get_local_id(0) + (T)k;
-    if constexpr (!UNIFORM_B) b[k] = a[k] + (T)2;
+    if constexpr (!UNIFORM_B) perLane[k] = a[k] + (T)2;
   }
-  if constexpr (UNIFORM_B) b = VecT(A + (T)2);
+  const VecT uniform(A + (T)2);
+  const VecT &b = UNIFORM_B ? uniform : perLane;
   // Chain n starts a whole vector width past chain n-1, not one past.
   // Two scalar chains that start on the same value stay bitwise
   // identical forever, and a compiler that scalarises the vector then
@@ -407,26 +407,36 @@ template <typename Narrow> class compute_narrow_alt_kernel;
 template <typename Narrow> class compute_narrow_altu_kernel;
 template <typename Narrow> class compute_narrow_alt16_kernel;
 
-// A work-item of the affine shapes, with b per work-item or uniform.  Stores the
-// sum of its chains.
+// A kernel of the affine shapes, with b per work-item or uniform.  Stores the sum
+// of its chains.
+//
+// A function object, not a function like affineChains(): bfloat16 converts
+// through a reference, so a seed passed as a parameter is one more copy in
+// private memory, where a member is read in place.
 template <typename Narrow, bool UNIFORM_B>
-[[gnu::always_inline]] static inline void narrowAffineChains(sycl::nd_item<1> it, float A, float *out)
+struct NarrowAffineChains
 {
-  float a = (float)(Narrow)(float)it.get_local_id(0);
-  float b = a + 2.0f;
-  float x0 = (float)(Narrow)A;
-  if constexpr (UNIFORM_B) b = x0 + 2.0f;
-  float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
-  #pragma unroll 1
-  for (int i = 0; i < 16; i++) {
-    // MAD_128 = 8 * MAD_16_AFF4 = 256 ops
-    MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-    MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
-    x0 = (float)(Narrow)x0; x1 = (float)(Narrow)x1;
-    x2 = (float)(Narrow)x2; x3 = (float)(Narrow)x3;
+  float A;
+  float *out;
+
+  void operator()(sycl::nd_item<1> it) const
+  {
+    float a = (float)(Narrow)(float)it.get_local_id(0);
+    float b = a + 2.0f;
+    float x0 = (float)(Narrow)A;
+    if constexpr (UNIFORM_B) b = x0 + 2.0f;
+    float x1 = x0 + 1.0f, x2 = x0 + 2.0f, x3 = x0 + 3.0f;
+    #pragma unroll 1
+    for (int i = 0; i < 16; i++) {
+      // MAD_128 = 8 * MAD_16_AFF4 = 256 ops
+      MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
+      MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b) MAD_16_AFF4(a, b)
+      x0 = (float)(Narrow)x0; x1 = (float)(Narrow)x1;
+      x2 = (float)(Narrow)x2; x3 = (float)(Narrow)x3;
+    }
+    out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
   }
-  out[it.get_global_id(0)] = (x0 + x1) + (x2 + x3);
-}
+};
 
 // The one row of such a family.  `unsupported` is why the device has none of
 // it, or null.
@@ -465,28 +475,22 @@ static int runNarrow(OneapiPeak &peak, OneapiDevice &dev, const benchmark_config
           });
       });
     };
+    const NarrowAffineChains<Narrow, false> altChain{A, out};
     auto submitAlt = [=](sycl::queue &q) -> sycl::event {
       return q.submit([&](sycl::handler &h) {
-        h.parallel_for<compute_narrow_alt_kernel<Narrow>>(range,
-          [=](sycl::nd_item<1> it) {
-            narrowAffineChains<Narrow, false>(it, A, out);
-          });
+        h.parallel_for<compute_narrow_alt_kernel<Narrow>>(range, altChain);
       });
     };
     auto submitAltU = [=](sycl::queue &q) -> sycl::event {
       return q.submit([&](sycl::handler &h) {
-        h.parallel_for<compute_narrow_altu_kernel<Narrow>>(range,
-          [=](sycl::nd_item<1> it) {
-            narrowAffineChains<Narrow, true>(it, A, out);
-          });
+        h.parallel_for<compute_narrow_altu_kernel<Narrow>>(
+          range, NarrowAffineChains<Narrow, true>{A, out});
       });
     };
     auto submitAlt16 = [=](sycl::queue &q) -> sycl::event {
       return q.submit([&](sycl::handler &h) {
         h.parallel_for<compute_narrow_alt16_kernel<Narrow>>(range,
-          [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] {
-            narrowAffineChains<Narrow, false>(it, A, out);
-          });
+          [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(16)]] { altChain(it); });
       });
     };
 

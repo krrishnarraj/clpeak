@@ -19,7 +19,7 @@ cmake -S . -B build -DXPUPEAK_ENABLE_ONEAPI=ON -DCMAKE_CXX_COMPILER=icpx
 | `oneapi_peak.cpp` | `runAll()`, `enumerateDevices()` (GPUs, else whatever else there is), `oneapiDescribe()`, and the timing (`runKernel()`) |
 | `oneapi_device.cpp` | `OneapiDevice`: the queue, and each capability a test asks |
 | `compute_kernel.cpp` | Block sizing and the flops arithmetic of the compute tests |
-| `compute_float.cpp`, `compute_int.cpp` | The vector compute tests, swept over widths 1 to 16.  The float families share their chains (`affineChains`, `narrowAffineChains`) and their race (`raceShape`) |
+| `compute_float.cpp`, `compute_int.cpp` | The vector compute tests, swept over widths 1 to 16.  The float families share their chains (`affineChains`, `NarrowAffineChains`) and their race (`raceShape`) |
 | `joint_matrix.cpp` | `matrix-compute@joint_matrix`, XMX: one row per type triple and tile the device advertises |
 | `joint_matrix_block.cpp` | The second shape that test races, in a file of its own so that a driver which cannot build it keeps the first |
 | `joint_matrix_spread.h` | `jmSpread()`, which keeps the compiler from holding a tile as one value |
