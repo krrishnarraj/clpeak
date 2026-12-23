@@ -265,71 +265,17 @@ std::string formWords(const LitertForm &form)
   return s;
 }
 
-} // namespace
-
-// Declared where it is called, in gemm.cpp.
-void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
-                          const LitertForm &form);
-void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
-                          const LitertForm &form)
-{
-  g_raceWinners[std::make_tuple(peak, (int)dev.accel, (int)f)] = form;
-}
-
-LitertPeak::FormKey LitertPeak::formKey(const litert_device_info_t &dev, LitertFormat f, const LitertForm &k)
-{
-  return std::make_tuple((int)dev.accel, (int)f, k.conv1x1, k.gpuInt8Kernels, k.floatIo, k.gpuIrModel);
-}
-
-const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, const litert_device_info_t &dev,
-                                                       LitertFormat f, const LitertForm &form)
+// The activations: the same generator as the speed rows, rounded to the
+// width the model takes them in, which is the width the device sees -- an
+// integer plan's codes, handed over as codes or, under floatIo, as the
+// float values they stand for, which its QUANTIZE maps back exactly.
+// `raw` is what the model's input takes, and `a` the values it stands for.
+bool makeActivations(const LitertPlan &plan, std::string &raw, std::vector<double> &a)
 {
   using xpupeak_tflite::TfType;
-  const LitertPlan base = litertPlanFor(f, dev.accel);
-  const LitertForm k = litertDistinctForm(base, form);
-  const FormKey key = formKey(dev, f, k);
-  auto found = answerChecks_.find(key);
-  if (found != answerChecks_.end())
-    return found->second;
-  AnswerCheck &c = answerChecks_[key];
-  if (!base.applies)
-  {
-    c.status = ResultStatus::Unsupported;
-    c.error = base.whyNot;
-    return c;
-  }
-  const LitertPlan plan = litertFormPlan(base, k);
   const TfType io = litertIoType(plan);
-  const std::string label = std::string(litertFormatLabel(f)) + formWords(k);
-
-  std::vector<float> weights;   // exactly what the accelerator multiplies
-  std::string err;
-  // An accuracy graph: a first build, never capped.
-  xpupeak::MlBuild build({"numeric-error", label, "check graph"}, xpupeak::MlBuildPlan::first(0.0));
-  auto bytes = litertPlainMatMulModel(plan, kDim, kDim, kDim, &weights, 0x85a308d3u, k.conv1x1);
-  std::unique_ptr<LitertSession> s;
-  build.run(
-      [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan, k), err)) != nullptr; });
-  if (!s)
-  {
-    c.status = ResultStatus::Unsupported;
-    c.error = err;
-    return c;
-  }
-  if (!s->onDevice())
-  {
-    c.status = ResultStatus::Unsupported;
-    c.error = s->offDevice();
-    return c;
-  }
-
-  // The activations: the same generator as the speed rows, rounded to the
-  // width the model takes them in, which is the width the device sees -- an
-  // integer plan's codes, handed over as codes or, under floatIo, as the
-  // float values they stand for, which its QUANTIZE maps back exactly.
   const int64_t count = kDim * kDim;
-  std::vector<double> a((size_t)count);
-  std::string raw;
+  a.assign((size_t)count, 0.0);
   const int abits = (int)xpupeak_tflite::tfliteElementBits(plan.act);
   switch (plan.act)
   {
@@ -393,66 +339,128 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
     break;
   }
   default:
-    c.status = ResultStatus::Error;
-    c.error = "unexpected activation type";
-    return c;
+    return false;
   }
+  return true;
+}
 
+// A kernel that declines the type at its first inference ("failed to
+// prepare") is a capability, as in every rate row.  The sentence that
+// says so is TFLite's, on stderr, and the console capture gets none of
+// LiteRT's on Windows: all that is left there is "inference failed:
+// LiteRT status 3".  So where the text does not say, this graph in fp32
+// does.  The CPU prepares its kernels in the first inference, and the
+// two graphs differ in the type alone: if fp32's runs, with elements as
+// wide or wider, what failed is the type.  Only on the CPU: a GPU or an
+// NPU refuses at compile time, and one that fails a run may be lost.
+void judgeRunFailure(LitertPeak &peak, const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
+                     const std::string &err, LitertPeak::AnswerCheck &c)
+{
+  c.status = litertFailureStatus(err);
+  c.error = err;
+  if (c.status != ResultStatus::Error || dev.accel != LitertAccel::Cpu || f == LitertFormat::Fp32)
+    return;
+  const LitertPeak::AnswerCheck &fp32 = peak.answerCheck(rt, dev, LitertFormat::Fp32);
+  if (fp32.status != ResultStatus::Ok || fp32.ppm < 0.0)
+    return;
+  c.status = ResultStatus::Unsupported;
+  c.error = std::string("this LiteRT's CPU kernels take no ") + litertFormatLabel(f) +
+            ": the same graph runs in fp32 and not in " + litertFormatLabel(f) + " (" + err + ")";
+}
+
+// A wrong answer is run once more and read again, the marker left as the
+// first run left it: an answer never written still reads as the marker,
+// and one written only after the run returned reads right this time.
+void runAgain(LitertSession &s, const LitertPlan &plan, const std::vector<double> &ref, bool marked,
+              LitertPeak::AnswerCheck &c)
+{
+  const xpupeak_tflite::TfType io = litertIoType(plan);
+  std::vector<uint8_t> out;
+  std::vector<float> got(ref.size());
+  std::string err;
+  if (!s.run(err) || !s.outputBytes(0, out, err) || !decodeOutput(out, io, plan.act, got))
+    return;
+  if (marked)
+    c.unwrittenRerun = unwrittenShare(out, litertElemBytes(io, 1));
+  const double ppm = xpupeak::answerPpm(got.data(), ref.data(), got.size());
+  c.rerunPpm = std::isfinite(ppm) ? ppm : -1.0;
+}
+
+} // namespace
+
+// Declared where it is called, in gemm.cpp.
+void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
+                          const LitertForm &form);
+void litertNoteRaceWinner(const void *peak, const litert_device_info_t &dev, LitertFormat f,
+                          const LitertForm &form)
+{
+  g_raceWinners[std::make_tuple(peak, (int)dev.accel, (int)f)] = form;
+}
+
+LitertPeak::FormKey LitertPeak::formKey(const litert_device_info_t &dev, LitertFormat f, const LitertForm &k)
+{
+  return std::make_tuple((int)dev.accel, (int)f, k.conv1x1, k.gpuInt8Kernels, k.floatIo, k.gpuIrModel);
+}
+
+const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, const litert_device_info_t &dev,
+                                                       LitertFormat f, const LitertForm &form)
+{
+  const LitertPlan base = litertPlanFor(f, dev.accel);
+  const LitertForm k = litertDistinctForm(base, form);
+  const FormKey key = formKey(dev, f, k);
+  auto found = answerChecks_.find(key);
+  if (found != answerChecks_.end())
+    return found->second;
+  AnswerCheck &c = answerChecks_[key];
+  auto refuse = [&](ResultStatus status, const std::string &why) -> const AnswerCheck & {
+    c.status = status;
+    c.error = why;
+    return c;
+  };
+  if (!base.applies)
+    return refuse(ResultStatus::Unsupported, base.whyNot);
+  const LitertPlan plan = litertFormPlan(base, k);
+  const std::string label = std::string(litertFormatLabel(f)) + formWords(k);
+
+  std::vector<float> weights;   // exactly what the accelerator multiplies
+  std::string err;
+  // An accuracy graph: a first build, never capped.
+  xpupeak::MlBuild build({"numeric-error", label, "check graph"}, xpupeak::MlBuildPlan::first(0.0));
+  auto bytes = litertPlainMatMulModel(plan, kDim, kDim, kDim, &weights, 0x85a308d3u, k.conv1x1);
+  std::unique_ptr<LitertSession> s;
+  build.run(
+      [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan, k), err)) != nullptr; });
+  if (!s)
+    return refuse(ResultStatus::Unsupported, err);
+  if (!s->onDevice())
+    return refuse(ResultStatus::Unsupported, s->offDevice());
+
+  std::string raw;
+  std::vector<double> a;
+  if (!makeActivations(plan, raw, a))
+    return refuse(ResultStatus::Error, "unexpected activation type");
   // The marker goes in first, so an answer never written reads as one
   // (AnswerCheck::unwritten).  A buffer that cannot be marked leaves the
   // check as it was.
   std::string markErr;
   const bool marked = s->fillOutput(0, kUnwrittenByte, markErr);
-  std::vector<uint8_t> out;
   if (!s->writeInput(0, raw.data(), raw.size(), err))
-  {
-    c.status = ResultStatus::Error;
-    c.error = err;
-    return c;
-  }
+    return refuse(ResultStatus::Error, err);
   if (!s->run(err))
   {
-    // A kernel that declines the type at its first inference ("failed to
-    // prepare") is a capability, as in every rate row.  The sentence that
-    // says so is TFLite's, on stderr, and the console capture gets none of
-    // LiteRT's on Windows: all that is left there is "inference failed:
-    // LiteRT status 3".  So where the text does not say, this graph in fp32
-    // does.  The CPU prepares its kernels in the first inference, and the
-    // two graphs differ in the type alone: if fp32's runs, with elements as
-    // wide or wider, what failed is the type.  Only on the CPU: a GPU or an
-    // NPU refuses at compile time, and one that fails a run may be lost.
-    c.status = litertFailureStatus(err);
-    c.error = err;
-    if (c.status == ResultStatus::Error && dev.accel == LitertAccel::Cpu && f != LitertFormat::Fp32)
-    {
-      s.reset();
-      const AnswerCheck &fp32 = answerCheck(rt, dev, LitertFormat::Fp32);
-      if (fp32.status == ResultStatus::Ok && fp32.ppm >= 0.0)
-      {
-        c.status = ResultStatus::Unsupported;
-        c.error = std::string("this LiteRT's CPU kernels take no ") + litertFormatLabel(f) +
-                  ": the same graph runs in fp32 and not in " + litertFormatLabel(f) + " (" + err + ")";
-      }
-    }
+    s.reset();
+    judgeRunFailure(*this, rt, dev, f, err, c);
     return c;
   }
+  std::vector<uint8_t> out;
   if (!s->outputBytes(0, out, err))
-  {
-    c.status = ResultStatus::Error;
-    c.error = err;
-    return c;
-  }
-  const size_t elemBytes = litertElemBytes(io, 1);
+    return refuse(ResultStatus::Error, err);
+  const xpupeak_tflite::TfType io = litertIoType(plan);
   if (marked)
-    c.unwritten = unwrittenShare(out, elemBytes);
-
-  std::vector<float> got((size_t)count);
+    c.unwritten = unwrittenShare(out, litertElemBytes(io, 1));
+  std::vector<float> got(a.size());
   if (!decodeOutput(out, io, plan.act, got))
-  {
-    c.status = ResultStatus::Error;
-    c.error = "unexpected output size";
-    return c;
-  }
+    return refuse(ResultStatus::Error, "unexpected output size");
 
   std::vector<double> ref;
   referenceGemm(a, weights, kDim, kDim, kDim, ref);
@@ -465,21 +473,9 @@ const LitertPeak::AnswerCheck &LitertPeak::answerCheck(const LitertRuntime &rt, 
   if (c.status != ResultStatus::Ok && !c.nonFinite)
     return c;
 
-  // A wrong answer is run once more and read again, the marker left as the
-  // first run left it: an answer never written still reads as the marker,
-  // and one written only after the run returned reads right this time.
   if (c.wrong())
   {
-    std::vector<uint8_t> again;
-    std::vector<float> got2((size_t)count);
-    std::string rerr;
-    if (s->run(rerr) && s->outputBytes(0, again, rerr) && decodeOutput(again, io, plan.act, got2))
-    {
-      if (marked)
-        c.unwrittenRerun = unwrittenShare(again, elemBytes);
-      const double p2 = xpupeak::answerPpm(got2.data(), ref.data(), got2.size());
-      c.rerunPpm = std::isfinite(p2) ? p2 : -1.0;
-    }
+    runAgain(*s, plan, ref, marked, c);
     XPUPEAK_VLOG("numeric-error[%s/%s]: wrong answer, %.0f ppm%s; %.1f%% of the output still held the "
                  "marker after the run, %.1f%% after a second run, which read %.0f ppm\n",
                  dev.displayName.c_str(), label.c_str(), c.ppm, c.nonFinite ? " (NaN or infinity)" : "",
