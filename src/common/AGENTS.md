@@ -2,8 +2,9 @@
 
 The implementation of `include/common/`.  Which file does what is the *Files*
 table of `include/common/AGENTS.md`, header and source together, and each
-header's comment has the detail.  This file holds what a change here must
-respect, and how a backend is added.
+header's comment has the detail.  Where one header has several sources, what
+they share is `<header>_internal.h` here, which nothing else includes.  This
+file holds what a change here must respect, and how a backend is added.
 
 ## How a run is recorded
 
