@@ -19,6 +19,7 @@
 // a 1x1 against 4.24 as the 3x3, and the CPU 1.32 against 2.00.
 
 #include "onnx_peak.h"
+#include "gemm_setup.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"
@@ -26,11 +27,10 @@
 #include <common/ml/ml_conv.h>
 #include <common/reading_id.h>
 
-#include <chrono>
-#include <cstring>
 #include <string>
 #include <vector>
 
+using namespace onnxgemm;
 using namespace xpupeak::ml_conv;
 
 namespace
@@ -66,156 +66,6 @@ namespace
       {ONNX_DT_FLOAT, "fp32", xpupeak::DType::Fp32, "Full 32-bit precision."},
       {ONNX_DT_FLOAT16, "fp16", xpupeak::DType::Fp16, "fp16 operands."},
   };
-
-  // Deterministic fp values in [-0.5, 0.5), as in gemm.cpp's filler: small
-  // magnitudes keep accumulation far from overflow and avoid NaN/denormal
-  // slow paths.  Only the plain float types are handled; this test has no
-  // quantized rows.
-  void fillTensor(std::string &raw, int dtype, int64_t count, uint32_t seed)
-  {
-    raw.assign((size_t)onnxElemBytes(dtype, count), '\0');
-    float *f = reinterpret_cast<float *>(&raw[0]);
-    uint16_t *h = reinterpret_cast<uint16_t *>(&raw[0]);
-    uint32_t s = seed;
-    for (int64_t i = 0; i < count; i++)
-    {
-      s ^= s << 13;
-      s ^= s >> 17;
-      s ^= s << 5;
-      float v = (float)(s >> 8) / 16777216.0f - 0.5f;
-      switch (dtype)
-      {
-      case ONNX_DT_FLOAT:
-        f[i] = v;
-        break;
-      case ONNX_DT_FLOAT16:
-        h[i] = xpupeak::floatToHalf(v);
-        break;
-      case ONNX_DT_BFLOAT16:
-        h[i] = xpupeak::floatToBf16(v);
-        break;
-      }
-    }
-  }
-
-  struct ConvSetup
-  {
-    OrtSession *session = nullptr;
-    OrtValue *inVal = nullptr;
-    OrtValue *outVal = nullptr;
-    std::vector<uint8_t> inBuf, outBuf;
-    std::string error;
-    bool offDevice = false; // refused for where it would run, not for what it is
-  };
-
-  void destroySetup(const OrtRuntime &rt, ConvSetup &c)
-  {
-    if (c.inVal)
-      rt.api->ReleaseValue(c.inVal);
-    if (c.outVal)
-      rt.api->ReleaseValue(c.outVal);
-    if (c.session)
-      rt.api->ReleaseSession(c.session);
-    c.inVal = nullptr;
-    c.outVal = nullptr;
-    c.session = nullptr;
-    c.inBuf.clear();
-    c.inBuf.shrink_to_fit();
-    c.outBuf.clear();
-    c.outBuf.shrink_to_fit();
-  }
-
-  ConvSetup makeSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                      int dtype, const Shape &v, int64_t spatial,
-                      bool profile = false)
-  {
-    ConvSetup c;
-
-    {
-      std::string xRaw, wRaw;
-      fillTensor(xRaw, dtype, kChannels * spatial * spatial, 0x9e3779b9u);
-      fillTensor(wRaw, dtype, kChannels * kChannels * v.kernel * v.kernel,
-                 0x243f6a88u);
-      std::string model = onnxResidentConvModel(kChannels, spatial, v.kernel,
-                                                v.stride, dtype, xRaw, wRaw);
-      xRaw.clear();
-      xRaw.shrink_to_fit();
-      wRaw.clear();
-      wRaw.shrink_to_fit();
-
-      auto ses = onnxCreateSession(rt, ep, model, /*keepConstantsUnfolded=*/true,
-                                   profile);
-      model.clear();
-      model.shrink_to_fit();
-      if (!ses.session)
-      {
-        c.error = ses.error;
-        c.offDevice = ses.offDevice;
-        return c;
-      }
-      c.session = ses.session;
-    }
-
-    OrtMemoryInfo *mi = nullptr;
-    OrtStatus *st = rt.api->CreateCpuMemoryInfo(OrtDeviceAllocator,
-                                                OrtMemTypeDefault, &mi);
-
-    {
-      // The runtime scalar "S" = 1.0 in the row's own dtype.
-      c.inBuf.assign((size_t)onnxElemBytes(dtype, 1), '\0');
-      uint16_t h16 = dtype == ONNX_DT_FLOAT16 ? xpupeak::floatToHalf(1.0f)
-                                              : xpupeak::floatToBf16(1.0f);
-      if (dtype == ONNX_DT_FLOAT)
-      {
-        float one = 1.0f;
-        std::memcpy(c.inBuf.data(), &one, 4);
-      }
-      else
-      {
-        std::memcpy(c.inBuf.data(), &h16, 2);
-      }
-    }
-    c.outBuf.assign((size_t)onnxElemBytes(dtype, kChannels), 0);
-
-    const int64_t outShape[1] = {kChannels};
-    const auto ortDtype = (ONNXTensorElementDataType)dtype;
-    if (!st)
-      st = rt.api->CreateTensorWithDataAsOrtValue(
-          mi, c.inBuf.data(), c.inBuf.size(), nullptr, 0, ortDtype, &c.inVal);
-    if (!st)
-      st = rt.api->CreateTensorWithDataAsOrtValue(
-          mi, c.outBuf.data(), c.outBuf.size(), outShape, 1, ortDtype,
-          &c.outVal);
-    if (mi)
-      rt.api->ReleaseMemoryInfo(mi);
-    if (st)
-    {
-      c.error = onnxStatusText(rt, st);
-      destroySetup(rt, c);
-    }
-    return c;
-  }
-
-  double timeRuns(const OrtRuntime &rt, ConvSetup &c, unsigned int n)
-  {
-    static const char *inNames[] = {"S"};
-    static const char *outNames[] = {"R"};
-
-    auto t0 = std::chrono::steady_clock::now();
-    for (unsigned int i = 0; i < n; i++)
-    {
-      OrtStatus *st = rt.api->Run(c.session, nullptr,
-                                  inNames, (const OrtValue *const *)&c.inVal, 1,
-                                  outNames, 1, &c.outVal);
-      if (st)
-      {
-        c.error = onnxStatusText(rt, st);
-        return -1.0;
-      }
-    }
-    auto t1 = std::chrono::steady_clock::now();
-    return std::chrono::duration<double, std::micro>(t1 - t0).count() / n;
-  }
 
   // One shape's climb over feature-map sizes.
   struct ConvLane : Climb
@@ -371,9 +221,9 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // the CPU EP does, and the two precision rows land on each other to
         // three figures -- and a shape it does that to is out of the race.
         const bool profileThis = (ln.rungs == 0);
-        ConvSetup c;
+        GemmSetup c;
         build.run([&] {
-          c = makeSetup(rt, ep, dt.dtype, v, sp, profileThis);
+          c = makeConvSetup(rt, ep, dt.dtype, kChannels, sp, v.kernel, v.stride, profileThis);
           return c.session != nullptr;
         });
         const double createUs = build.us();

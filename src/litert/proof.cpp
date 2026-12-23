@@ -165,8 +165,8 @@ std::string probeKey(const LitertPlan &plan, const LitertForm &form, const Probe
   std::string s = sh.conv3x3 ? "conv3x3s" + std::to_string(sh.stride) + " " + std::to_string(sh.depth) + " to " +
                                    std::to_string(sh.cols) + " channels over " + std::to_string(kMap) + "x" +
                                    std::to_string(kMap)
-                             : std::to_string(sh.rows) + "x" + std::to_string(sh.depth) + "x" +
-                                   std::to_string(sh.cols) + (form.conv1x1 ? " conv1x1" : " FULLY_CONNECTED");
+                             : xpupeak::mlProductKey(sh.rows, sh.depth, sh.cols) +
+                                   (form.conv1x1 ? " conv1x1" : " FULLY_CONNECTED");
   return s + litertGpuFormWords(plan, form) + (form.floatIo ? " with float inputs and outputs" : "");
 }
 

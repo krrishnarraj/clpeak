@@ -22,7 +22,6 @@
 #include <common/console_mute.h>
 #include <common/ml/ml_transfer.h>
 
-#include <chrono>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -107,23 +106,8 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16, &outVal);
   if (mi) rt.api->ReleaseMemoryInfo(mi);
 
-  auto run = [&](unsigned int n) -> double {
-    static const char *ins[]  = {"X"};
-    static const char *outs[] = {"Y"};
-    auto a = std::chrono::steady_clock::now();
-    for (unsigned int i = 0; i < n; i++)
-    {
-      OrtStatus *rs = rt.api->Run(session, nullptr, ins,
-                                  (const OrtValue *const *)&inVal, 1,
-                                  outs, 1, &outVal);
-      if (rs)
-      {
-        r.error = onnxStatusText(rt, rs);
-        return -1.0;
-      }
-    }
-    return std::chrono::duration<double, std::micro>(
-               std::chrono::steady_clock::now() - a).count() / (double)n;
+  auto run = [&](unsigned int n) {
+    return onnxTimeRuns(rt, session, "X", inVal, "Y", outVal, n, r.error);
   };
 
   // Some providers compile lazily on the first run and complain to the

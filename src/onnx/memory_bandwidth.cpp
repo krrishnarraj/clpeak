@@ -27,12 +27,12 @@
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
+#include "gemm_setup.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
 #include <common/ml/ml_stream.h>
 
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -65,20 +65,8 @@ const Form kForms[] = {
 // magnitude and a K-deep fp16 dot product never saturates.
 std::string weightBytes(int64_t K, int64_t N, int dtype)
 {
-  std::string w((size_t)onnxElemBytes(dtype, K * N), '\0');
-  const float lim = std::sqrt(3.0f / (float)K);
-  float *f = reinterpret_cast<float *>(&w[0]);
-  uint16_t *h = reinterpret_cast<uint16_t *>(&w[0]);
-  uint32_t s = 0x243f6a88u;
-  for (int64_t i = 0; i < K * N; i++)
-  {
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-    const float v = ((float)(s >> 8) / 16777216.0f - 0.5f) * 2.0f * lim;
-    if (dtype == ONNX_DT_FLOAT)
-      f[i] = v;
-    else
-      h[i] = xpupeak::floatToHalf(v);
-  }
+  std::string w;
+  onnxgemm::fillTensor(w, dtype, K * N, 0x243f6a88u, 2.0f * std::sqrt(3.0f / (float)K));
   return w;
 }
 
@@ -155,22 +143,8 @@ xpupeak::MlStreamTiming timeRung(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     rt.api->ReleaseMemoryInfo(mi);
 
   std::string runError;
-  auto run = [&](unsigned int n) -> double {
-    static const char *ins[] = {"A"};
-    static const char *outs[] = {"C"};
-    const auto a = std::chrono::steady_clock::now();
-    for (unsigned int i = 0; i < n; i++)
-    {
-      OrtStatus *rs = rt.api->Run(session, nullptr, ins, (const OrtValue *const *)&inVal, 1,
-                                  outs, 1, &outVal);
-      if (rs)
-      {
-        runError = onnxStatusText(rt, rs);
-        return -1.0;
-      }
-    }
-    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - a).count() /
-           (double)n;
+  auto run = [&](unsigned int n) {
+    return onnxTimeRuns(rt, session, "A", inVal, "C", outVal, n, runError);
   };
 
   if (st)

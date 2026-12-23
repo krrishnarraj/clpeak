@@ -5,7 +5,6 @@
 #include "onnx_peak.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -630,6 +629,25 @@ GemmSetup makeProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   return g;
 }
 
+GemmSetup makeConvSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                        int dtype, int64_t channels, int64_t side,
+                        int64_t kernel, int64_t stride, bool profile)
+{
+  Drive d;
+  d.sDtype = d.outDtype = dtype;
+  std::string x, w;
+  fillTensor(x, dtype, channels * side * side, 0x9e3779b9u);
+  fillTensor(w, dtype, channels * channels * kernel * kernel, 0x243f6a88u);
+  const std::string model = onnxResidentConvModel(channels, side, kernel, stride, dtype, x, w);
+  // Free the raw operands before the session copies the model.
+  std::string().swap(x);
+  std::string().swap(w);
+  GemmSetup g;
+  g.outName = "R";
+  finishSetup(rt, ep, g, model, d, {channels}, profile, /*verifyPlacement=*/true);
+  return g;
+}
+
 GemmSetup makeConvProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                int dtype, int64_t channels, int64_t side,
                                int64_t kernel, int64_t stride,
@@ -646,23 +664,8 @@ GemmSetup makeConvProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 double timeRuns(const OrtRuntime &rt, GemmSetup &g, unsigned int n)
 {
   static const char *inNames[] = {"S", "ZA"};
-  static const char *outNames[] = {"Y"};
-
-  auto t0 = std::chrono::steady_clock::now();
-  for (unsigned int i = 0; i < n; i++)
-  {
-    const OrtValue *ins[] = {g.inVal, g.zaVal};
-    OrtStatus *st = rt.api->Run(g.session, nullptr,
-                                inNames, ins, g.zaVal ? 2 : 1,
-                                outNames, 1, &g.outVal);
-    if (st)
-    {
-      g.error = onnxStatusText(rt, st);
-      return -1.0;
-    }
-  }
-  auto t1 = std::chrono::steady_clock::now();
-  return std::chrono::duration<double, std::micro>(t1 - t0).count() / n;
+  const OrtValue *ins[] = {g.inVal, g.zaVal};
+  return onnxTimeRuns(rt, g.session, inNames, ins, g.zaVal ? 2 : 1, g.outName, g.outVal, n, g.error);
 }
 
 } // namespace onnxgemm

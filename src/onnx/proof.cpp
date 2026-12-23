@@ -170,8 +170,7 @@ void logProof(const onnx_ep_info_t &ep, const std::string &form, const std::stri
 
 std::string matMulKey(OnnxLiveShape shape, int64_t side, int64_t depth)
 {
-  return std::string(onnxLiveShapeName(shape)) + " " + std::to_string(side) + "x" + std::to_string(depth) +
-         "x" + std::to_string(side);
+  return std::string(onnxLiveShapeName(shape)) + " " + xpupeak::mlProductKey(side, depth, side);
 }
 
 // Names the activations' scheme where it is not the gemm probe's.

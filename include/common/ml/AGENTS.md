@@ -18,6 +18,8 @@ has the reasons and the measurements behind its numbers.
 | `ml_stream.h` | The main-memory `read` test: its rungs, its plateau, its race (`mlStreamPlateau()`), its row (`mlStreamRow()`) |
 | `ml_transfer.h` | The transfer sweep: its sizes, its build plans, a direction's best |
 | `ml_launch.h` | The launch-latency race of two smallest graphs, and its row (`mlLaunchRow()`) |
+| `protobuf_writer.h` | The protobuf writer behind the ONNX and Core ML models (`Pb`) |
+| `coreml_plan.h` | How a Core ML compute plan is read: the share that may run off the device, an operation's bare name |
 | `answer_check.h` | Whether an answer is right (`wrongAnswerReason()`), finite (`nonFiniteReason()`), or fp32 in name only (`markFp32Reduced()`, `fp32HeldNarrow()`).  The CPU backend's Apple library rows use its figure too |
 
 Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`

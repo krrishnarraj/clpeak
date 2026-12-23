@@ -6,13 +6,13 @@
 // include/common/ml/ml_launch.h.
 
 #include "onnx_peak.h"
+#include "gemm_setup.h"
 #include "onnx_model.h"
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
 #include <common/ml/ml_launch.h>
 
-#include <chrono>
 #include <cstring>
 #include <vector>
 
@@ -21,12 +21,6 @@ namespace
 
 constexpr int64_t kTrivialWidth = 64;    // smallest graph worth expressing
 constexpr int64_t kSmallMatMul  = 256;   // 34 MFLOP: arithmetic is negligible
-
-double nowUs()
-{
-  return std::chrono::duration<double, std::micro>(
-              std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 
 // The one-node elementwise graph lives in onnx_model as onnxTrivialMulModel
 // (shared with the viability probe, which compiles the cheapest possible
@@ -40,19 +34,8 @@ double nowUs()
 // arithmetic rather than the overhead the row is named for.
 std::string smallMatMulModel(int64_t d, int dtype)
 {
-  std::string w((size_t)onnxElemBytes(dtype, d * d), '\0');
-  float *f = reinterpret_cast<float *>(&w[0]);
-  uint16_t *h = reinterpret_cast<uint16_t *>(&w[0]);
-  uint32_t s = 0x243f6a88u;
-  for (int64_t i = 0; i < d * d; i++)
-  {
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-    const float v = (float)(s >> 8) / 16777216.0f - 0.5f;
-    if (dtype == ONNX_DT_FLOAT)
-      f[i] = v;
-    else
-      h[i] = xpupeak::floatToHalf(v);
-  }
+  std::string w;
+  onnxgemm::fillTensor(w, dtype, d * d, 0x243f6a88u);
   return onnxMatMulModel(d, d, d, dtype, w);
 }
 
@@ -106,22 +89,8 @@ xpupeak::MlLaunchForm timeGraph(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         (ONNXTensorElementDataType)dtype, &outVal);
   if (mi) rt.api->ReleaseMemoryInfo(mi);
 
-  auto run = [&](unsigned int n) -> double {
-    const char *ins[]  = {inName};
-    const char *outs[] = {outName};
-    const double a = nowUs();
-    for (unsigned int i = 0; i < n; i++)
-    {
-      OrtStatus *rs = rt.api->Run(ses.session, nullptr, ins,
-                                  (const OrtValue *const *)&inVal, 1,
-                                  outs, 1, &outVal);
-      if (rs)
-      {
-        t.error = onnxStatusText(rt, rs);
-        return -1.0;
-      }
-    }
-    return (nowUs() - a) / (double)n;
+  auto run = [&](unsigned int n) {
+    return onnxTimeRuns(rt, ses.session, inName, inVal, outName, outVal, n, t.error);
   };
 
   if (!st && run(1 + warmup) > 0.0)

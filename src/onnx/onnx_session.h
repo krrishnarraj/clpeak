@@ -260,6 +260,18 @@ struct OnnxOrtRelayGuard
   OnnxOrtRelayGuard &operator=(const OnnxOrtRelayGuard &) = delete;
 };
 
+// `n` runs of a session, one after another, over tensors the caller bound: the
+// mean in microseconds, or negative, with `error` saying why, once one fails.
+double onnxTimeRuns(const OrtRuntime &rt, OrtSession *session, const char *const *inNames,
+                    const OrtValue *const *ins, size_t nIns, const char *outName, OrtValue *out,
+                    unsigned int n, std::string &error);
+// The same for a graph of one input.
+inline double onnxTimeRuns(const OrtRuntime &rt, OrtSession *session, const char *inName, const OrtValue *in,
+                           const char *outName, OrtValue *out, unsigned int n, std::string &error)
+{
+  return onnxTimeRuns(rt, session, &inName, &in, 1, outName, out, n, error);
+}
+
 // One-line human-readable form of an OrtStatus (releases the status).
 std::string onnxStatusText(const OrtRuntime &rt, OrtStatus *st);
 

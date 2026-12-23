@@ -2,46 +2,17 @@
 
 #include "onnx_model.h"
 
+#include <common/ml/protobuf_writer.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
-// ---------------------------------------------------------------------------
-// Minimal protobuf wire-format writer.  Everything a GraphProto needs is
-// varints (wire type 0) and length-delimited fields (wire type 2).
-// ---------------------------------------------------------------------------
+using xpupeak::Pb;
 
 namespace
 {
-
-struct Pb
-{
-  std::string b;
-
-  void varint(uint64_t v)
-  {
-    while (v >= 0x80)
-    {
-      b.push_back((char)(0x80 | (v & 0x7f)));
-      v >>= 7;
-    }
-    b.push_back((char)v);
-  }
-  void tag(int field, int wire) { varint(((uint64_t)field << 3) | wire); }
-
-  void vint(int field, uint64_t v)
-  {
-    tag(field, 0);
-    varint(v);
-  }
-  void str(int field, const std::string &s)
-  {
-    tag(field, 2);
-    varint(s.size());
-    b += s;
-  }
-};
 
 // TypeProto for a static-shape tensor.  A scalar (empty dims) still carries a
 // TensorShapeProto, just an empty one -- that is how ONNX spells rank 0.

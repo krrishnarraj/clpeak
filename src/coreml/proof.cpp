@@ -125,8 +125,7 @@ void logProof(const coreml_device_info_t &dev, CoremlWeight w, const std::string
 
 std::string matMulKey(int64_t side, int64_t depth, bool transposed)
 {
-  return std::to_string(side) + "x" + std::to_string(depth) + "x" + std::to_string(side) + " " +
-         coremlLayoutName(transposed);
+  return xpupeak::mlProductKey(side, depth, side) + " " + coremlLayoutName(transposed);
 }
 
 // The codes a format multiplies if it multiplies integers; false for a float
