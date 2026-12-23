@@ -2,7 +2,7 @@
 #define XPUPEAK_CPU_SIMD_H
 
 // Backend-internal SIMD abstraction for the CPU compute kernels.  Each feature
-// TU is compiled with its own -m/-arch flags (see src/cpu/CMakeLists.txt), so
+// TU is compiled with its own -m/-arch flags (see cmake/isa_tus.cmake), so
 // the widest vector ISA those flags enable is selected here at compile time,
 // with a scalar fallback that always works.  Each "Vec" exposes set1 / fma /
 // hsum and

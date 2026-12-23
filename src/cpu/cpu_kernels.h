@@ -12,7 +12,7 @@
 // ===========================================================================
 // Runtime ISA dispatch.  The compute / read kernels are compiled once per
 // feature TU (cpu_kernels_tu.cpp built N times with different -m/-arch flags;
-// see CMakeLists.txt).  At runtime cpu_dispatch.cpp reads cpuFeatures()
+// see cmake/isa_tus.cmake).  At runtime cpu_dispatch.cpp reads cpuFeatures()
 // (include/common/cpu_features.h) and assembles `kernels()` by picking, per
 // kernel, the best variant whose full feature set the *running* CPU supports.
 // Taking the address of a higher-ISA function is safe at baseline; it is only

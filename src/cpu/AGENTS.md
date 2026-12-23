@@ -51,7 +51,8 @@ local memory, DRAM ↔ global memory.
 | `kernels/sve_compute.h` | SVE/SVE2 compute (incl. the int16/int8 lane MADs and the int8 and int16 SDOT dots), bf16/i8mm matrix and fp8 dot. Gated on `__ARM_FEATURE_SVE && !__ARM_FEATURE_SME`; owns the one `#include <arm_sve.h>` |
 | `kernels/sme_compute.h` | SME ZA outer products (fp32/fp64/bf16/fp16/int8, and int16 two ways: FEAT_SME_I16I64's into int64 tiles, SME2's 2-way into int32 tiles) + streaming-SVE vector chains (fp32/fp64/int16/int8 MAD, int8/int16 SDOT). Gated on `__ARM_FEATURE_SME`; owns the one `#include <arm_sme.h>`; the optional-feature kernels build in their own TUs (`smef64`, `smei16`, `sme2`) |
 | `cpu_tu_registry.h` | `XPUPEAK_TU_REGISTRY(X)` X-macro: the single list of feature-TU tags, driving the accessor declarations in `cpu_dispatch.cpp` |
-| `cpu_kernels_tu.cpp` | Thin TU (`#include cpu_kernels_impl.h` + export `xpupeak_table_<tag>()`), compiled once per ISA by `CMakeLists.txt` |
+| `cpu_kernels_tu.cpp` | Thin TU (`#include cpu_kernels_impl.h` + export `xpupeak_table_<tag>()`), compiled once per ISA by `cmake/isa_tus.cmake` |
+| `cmake/isa_tus.cmake` | Every feature TU with its flags, definitions and compiler probe, one `xpupeak_add_isa_tu()` line each; the platform gating and the toolchain traps behind it, beside the line they explain |
 | `cpu_dispatch.cpp` | Runtime dispatch by `cpuFeatures()` (`include/common/cpu_features.h`): the `kernels()` merge, and `kernelMenu()` with its canonical per-slot ISA labels -- each push names its ISA as an `IsaTag`, label plus `isa` and `simd_bits` -- reaching each TU through `TU(tag)` (an empty table when CMake didn't build it) |
 | `compute_common.h` | `cpuReadingId()` — a reading's id, spelled by `readingId()` (see *Metrics*); `emitCompute()` — runs a chain `ST` and `MT`, emits both, racing a variant's spellings in each reading when it has several and naming the winner in the note; `emitVariants()` — every ISA variant of one `kernelMenu()` slot as its own test, told apart by `variant`; `emitFamily()` — several slots as one test per ISA; `unsupportedReason()` — a skip blames the CPU only when the CPU lacks the feature, else names the build, OS or XpuPeak gap. The `ST`/`MT` reading notes are authored ONCE here — never repeat them at a call site. `emitVariants` also sets the shape (homogeneous: the MT reading is the chip's real peak for that kernel), so call sites do not. The runners author the dims every compute test shares: the ISA's on each test (`setIsaDims`), `scope: core` on each ST reading, `form` on a race's winner; a family row adds its own (`FamilyRow::dims`), and `withDims()` puts a test's on its spec |
 | `compute_float.cpp` | `runComputeSP/DP/HP/BF16/MP/FP8DP/DivSqrt` (fp8 dot is arm64-only) |
@@ -68,7 +69,7 @@ local memory, DRAM ↔ global memory.
   dependency. Optimization flags are scoped to `peak_cpu` only.
 - **The ISA feature TUs never take part in LTO**: `xpupeak_add_isa_tu` appends
   `XPUPEAK_CPU_NO_LTO` (`-fno-lto` / `/GL-`); why is beside it in
-  `CMakeLists.txt`. The GCC CI job (`.github/workflows/linux-gcc.yml`) builds
+  `cmake/isa_tus.cmake`. The GCC CI job (`.github/workflows/linux-gcc.yml`) builds
   with `-flto=auto` to keep this covered.
 - **Build with clang, not GCC.** The `NACC` counts assume a compiler that
   schedules that many independent FMA chains; the root `CMakeLists.txt`
@@ -83,8 +84,8 @@ uses the best ISA the *running* CPU has. `cpu_kernels_tu.cpp` is compiled once
 per feature TU with that TU's flags; the non-kernel code stays at the safe
 baseline. `cpu_dispatch.cpp` reads the CPU's features and enters a TU only when *every*
 feature it was compiled with is present. The tags are in `cpu_tu_registry.h`;
-each TU's flags and platform gating, with the reasons, are in `CMakeLists.txt`.
-In short:
+each TU's flags and platform gating, with the reasons, are in
+`cmake/isa_tus.cmake`. In short:
 
 - The **SVE** TUs are not built on Apple (no non-streaming SVE). The **SME**
   TUs are, runtime-gated, so M1–M3 show Unsupported.
@@ -118,8 +119,12 @@ int8 and int16 dot products are a test each, as each family's `admit()`
    TU's compile-feature macro, plus a `CPU_HAS_<X>` / `CPU_MAT_<X>` define and a
    table slot in `cpu_kernels_impl.h`'s `tuTable()`.
 2. **Registry** — add `XPUPEAK_TU(<tag>)` to `cpu_tu_registry.h`.
-3. **CMake** — add a `xpupeak_add_isa_tu(<tag> <flags>)` call, guarded by
-   `check_cxx_compiler_flag`.
+3. **CMake** — a `xpupeak_add_isa_tu(<tag> FLAGS <flags>)` line in
+   `cmake/isa_tus.cmake`, flags in GNU spelling (the helper adds clang-cl's
+   `/clang:`). It checks the flags and skips the TU when the compiler refuses
+   them. Where a flag being accepted does not prove the kernel builds (a new
+   header, intrinsic, ACLE macro or assembler), add `PROBE` with a source that
+   holds the kernel's own constructs; `DEFS` for a definition of the TU's own.
 4. **Dispatch** — a `#if XPUPEAK_TU_<tag>` merge in `kernels()` (bandwidth) *and*
    a push in `kernelMenu()` so the ISA shows up as its own compute test:
    `if (<predicate>) add(m.<slot>, TU(<tag>)-><slot>, "<label>", "<feature>")`,

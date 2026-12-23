@@ -21,7 +21,7 @@
 // anonymous namespace so each TU gets its own internal copy (no ODR clash, no
 // cross-TU inlining).  To add a new TU: give it a kernel body in the matching
 // kernels/ header (a new #if block + CPU_HAS_<X>/CPU_MAT_<X> define) and a table
-// slot below; then register the TU in CMakeLists.txt + cpu_dispatch.cpp.
+// slot below; then register the TU in cmake/isa_tus.cmake + cpu_dispatch.cpp.
 // ===========================================================================
 
 #include "cpu_kernels.h"
