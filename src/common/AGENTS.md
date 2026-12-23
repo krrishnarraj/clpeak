@@ -28,9 +28,12 @@ respect, and how a backend is added.
    - `include/common/benchmark_enums.h`: a `Backend` value.  Its position is
      the run order, and the order everything lists in.
    - `src/common/options.cpp`: a row in the backend table (name, flag,
-     built-in).
+     built-in), and the `XPUPEAK_BUILT_<BACKEND>` block it reads.
    - `src/common/vocabulary.cpp`: its kind in `backendKind()` and
      `backendPortable()`.
+   - Both presenters, `src/common/device_text.cpp` and
+     `app/lib/src/model/device_text.dart`: what its device line calls the API
+     (`apiTitle()`) or the runtime (`runtimeTitle()`).
 3. **Its registry entry.**
    - `include/<backend>/<backend>_backend.h` declares
      `BackendEntry <backend>Backend()` and nothing that needs an SDK header.
@@ -110,8 +113,7 @@ process that dies cleans nothing.
   `app/lib/src/ffi/xpupeak_events.dart`.
 - `LogEntry` → `src/ffi/logger_ffi.cpp`, and the Dart `LogEntry` in
   `app/lib/src/model/run_document.dart`.
-- A word of the vocabulary → appended to its enum in
-  `include/common/vocabulary.h` and its table in `vocabulary.cpp`, and to the
-  spec's tables.
+- A word of the vocabulary → `include/common/AGENTS.md` § `dims`, *A missing
+  word*.
 - A rule of the measure engine, the compare, the model key or the presenter →
   its Dart twin in the same commit (the root's *Written twice*).

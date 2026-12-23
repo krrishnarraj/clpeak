@@ -58,7 +58,7 @@ Peak (include/common/peak.h)          the base class of every backend
 
 ## Written twice
 
-Four rules are written in C++ and in Dart, and answer alike.  **Change one, and
+Some rules are written in C++ and in Dart, and answer alike.  **Change one, and
 change the other in the same commit.**
 
 | Rule | C++ (`include/common/`) | Dart (`app/lib/src/model/`) | Fixed by `docs/format-v4.md` |
@@ -67,6 +67,7 @@ change the other in the same commit.**
 | Two runs compared | `run_compare.h` | `compare.dart` | § Comparing runs |
 | Which part a processor is | `model_key.h` | `model_key.dart` | § Model keys |
 | How a processor or a device reads | `device_text.h` | `device_text.dart` | § Showing a device |
+| The words, and what each family defaults to | `vocabulary.h` | `vocabulary.dart` | § Vocabulary |
 
 The headline catalog is one file, `app/assets/measures.json`, which the build
 embeds in the command line.

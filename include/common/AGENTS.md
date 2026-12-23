@@ -32,14 +32,17 @@ end, says which one to open, with the source in `src/common/` behind it.
 - **`riskyStep()`** guards work outside every Benchmark that a runtime may
   answer by ending the process, a probe as a device opens among them.
 - **`isDeviceSelected()`** is asked once of every device found, and
-  `return unavailable(why, reason)` ends a `runAll()` with nothing to run on.
+  `return unavailable(BackendStatus::NoDevice, why)` ends a `runAll()` with
+  nothing to run on.  `enumerate()` gives the listing the same two.
 
 ## Adding a benchmark
 
 1. **The `Benchmark`** (`benchmark_enums.h`) names what is measured, never the
-   backend, so reuse the value another backend has.  A new one needs its row in
-   `kFamilies` (`src/common/vocabulary.cpp`: flag, title, category, defaults)
-   and its help line in `src/common/options.cpp`.
+   backend, so reuse the value another backend has.  A new one also needs its
+   row in `kFamilies` (`src/common/vocabulary.cpp`: flag, title, category,
+   defaults), its help line in `src/common/options.cpp`, its row in the spec's
+   family table, and the app's copies: `app/lib/src/model/vocabulary.dart`, and
+   its title in `app/lib/src/ui/compare/compare_words.dart`.
 2. **The runner** goes in the backend's file for its category, declared on the
    backend class.  A new `.cpp` joins the backend's `CMakeLists.txt` and the
    Key Files of its `AGENTS.md`.
@@ -123,7 +126,9 @@ and writes `{{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}}`.
 - **`skipAll()` records no dims**, so it is only for readings that differ in a
   variant dim alone.
 - **A missing word** is appended to its list in `vocabulary.h` and
-  `src/common/vocabulary.cpp` and to the spec's tables, in a commit of its own.
+  `src/common/vocabulary.cpp`, to the spec's tables, and to
+  `app/lib/src/model/vocabulary.dart` where that mirrors the list, in a commit
+  of its own.
 
 What the GPU backends' shared tests carry:
 
@@ -145,7 +150,8 @@ What the GPU backends' shared tests carry:
 Every test's is 1 in 4.0.0, the default, so none sets it.  Raise it on the
 `TestSpec`, with the commit saying why, when a change after a release moves the
 numbers for a reason other than the hardware: a kernel fix, a counting rule, a
-problem size, a new identity dim.  Count from the last release.
+problem size, a new identity dim.  It rises once between two releases, however
+many such changes there are.
 
 ### Units, reopening and diagnostics
 
@@ -202,8 +208,8 @@ types is what a reader is told.
 | ML runtime, quantized on both sides | `CancelProbe` | the form leaves its race; none left, `Unsupported` | the same |
 | ML runtime, `fp32` | the answer check (`ml/AGENTS.md`) | `precision: reduced` | published |
 
-- **Ask the form that is timed**, at the row's own size and in buffers of its
-  own, so the timed operands are untouched.
+- **Ask the form that is timed**, at the row's own size.  A probe that borrows
+  the timed buffers puts their fill back.
 - **An integer row takes its reason from `unprovenReason()`**, which refuses an
   unknown verdict too; a float row from `refutedReason()`, which does not.
 - **fp16 and bf16 are skipped on a host CPU without that arithmetic**
