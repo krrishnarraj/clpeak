@@ -10,7 +10,7 @@
 # and g++ is also pinned via -DCMAKE_*_COMPILER so the build can't silently
 # fall back.  It also builds with -flto=auto, like the distro packages that
 # first hit GCC's LTRANS-drops-the-TU-ISA-flags failure (see
-# src/cpu/CMakeLists.txt).
+# src/cpu/cmake/isa_tus.cmake).
 name: Linux GCC
 
 on:
