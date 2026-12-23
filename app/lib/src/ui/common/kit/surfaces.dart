@@ -5,7 +5,6 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/xpupeak_theme.dart';
-import 'values.dart';
 
 /// A card: surface fill, 1 px hairline, 24 px corners, no shadow.
 class CPanel extends StatelessWidget {
@@ -42,54 +41,6 @@ class CPanel extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       padding: padding,
       child: child,
-    );
-  }
-}
-
-/// A card's head: a marker, the title, an action, and a hairline under it.
-class CPanelHead extends StatelessWidget {
-  const CPanelHead({
-    super.key,
-    required this.title,
-    this.tag,
-    this.icon,
-    this.trailing,
-    this.color,
-  });
-
-  final String title;
-
-  /// Marker on the left.  Use [tag] when the title doesn't already name the
-  /// thing (a device titled with its backend), [icon] when it does.
-  final String? tag;
-  final IconData? icon;
-  final Widget? trailing;
-
-  /// The marker's colour.
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Container(
-      constraints: const BoxConstraints(minHeight: 56),
-      padding: const EdgeInsets.fromLTRB(20, 10, 14, 10),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: t.line)),
-      ),
-      child: Row(
-        children: [
-          if (tag != null) ...[
-            CTag(text: tag!, color: color, upper: false),
-            const SizedBox(width: 10),
-          ] else if (icon != null) ...[
-            Icon(icon, size: 18, color: color ?? t.muted),
-            const SizedBox(width: 10),
-          ],
-          Expanded(child: Text(title, style: t.title)),
-          ?trailing,
-        ],
-      ),
     );
   }
 }

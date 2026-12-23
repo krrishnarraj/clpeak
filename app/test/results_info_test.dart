@@ -213,7 +213,7 @@ void main() {
     expect(tester.getCenter(find.text('Best')).dy,
         closeTo(tester.getCenter(find.text('dispatch')).dy, 4));
     // Nothing but numbers: no bar beside them repeats what they say.
-    expect(find.byType(CMeter), findsNothing);
+    expect(find.byType(FractionallySizedBox), findsNothing);
   });
 
   testWidgets('Expand all and Collapse all hold every test', (tester) async {

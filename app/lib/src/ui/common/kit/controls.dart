@@ -1,4 +1,4 @@
-/// Switches, check boxes, chips and the search field.
+/// Switches, chips and the search field.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -64,57 +64,6 @@ class CSwitch extends StatelessWidget {
                   ],
                 ),
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A rounded checkbox, ink with a check when on, on a 44 px target.
-class CCheckbox extends StatelessWidget {
-  const CCheckbox({
-    super.key,
-    required this.value,
-    required this.onChanged,
-    this.semanticLabel,
-  });
-
-  final bool value;
-  final ValueChanged<bool>? onChanged;
-  final String? semanticLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final enabled = onChanged != null;
-    return CTap(
-      onTap: enabled ? () => onChanged!(!value) : null,
-      button: false,
-      checked: value,
-      semanticLabel: semanticLabel,
-      focusRadius: BorderRadius.circular(CP.rHighlight),
-      builder: (context, hovered, pressed) => SizedBox.square(
-        dimension: 44,
-        child: Center(
-          child: Opacity(
-            opacity: enabled ? 1 : 0.45,
-            child: Container(
-              width: 22,
-              height: 22,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: value
-                    ? t.ink
-                    : (hovered ? t.surface2 : Colors.transparent),
-                border: Border.all(
-                    color: value ? t.ink : t.muted, width: 2),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: value
-                  ? CGlyph(CGlyphs.check, size: 16, color: t.inkOn, stroke: 3)
-                  : null,
             ),
           ),
         ),

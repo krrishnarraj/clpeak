@@ -152,41 +152,6 @@ class CCount extends StatelessWidget {
   }
 }
 
-/// A flat fraction bar with round ends, never indeterminate.
-///
-/// None stands beside a reading: the results print the number alone.  One
-/// that does draws the reading's size against the largest in its test,
-/// whichever direction is better -- scaled by which reading is best, a
-/// latency test's shortest time would draw as the longest bar.
-class CMeter extends StatelessWidget {
-  const CMeter({super.key, required this.fraction, required this.color});
-
-  final double fraction;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Container(
-      height: 6,
-      decoration: BoxDecoration(
-        color: t.surface2,
-        borderRadius: BorderRadius.circular(3),
-      ),
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: fraction.clamp(0.0, 1.0),
-        child: Container(
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(3),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A value and its unit in tabular figures, optionally on a tint [highlight].
 class CValue extends StatelessWidget {
   const CValue({
@@ -263,56 +228,6 @@ class CValue extends StatelessWidget {
           borderRadius: BorderRadius.circular(CP.rHighlight),
         ),
         child: text,
-      ),
-    );
-  }
-}
-
-/// A value tile with a caption: on the well, or on a run's tint when better.
-class CValueTile extends StatelessWidget {
-  const CValueTile({
-    super.key,
-    required this.value,
-    required this.unit,
-    this.caption,
-    this.highlight,
-    this.weight,
-    this.size = 26,
-  });
-
-  final String value;
-  final String unit;
-  final String? caption;
-  final Color? highlight;
-
-  /// 600 unless given; 800 with a [highlight].
-  final FontWeight? weight;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-      decoration: BoxDecoration(
-        color: highlight ?? t.well,
-        borderRadius: BorderRadius.circular(CP.rRow),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CValue(
-            value: value,
-            unit: unit,
-            size: size,
-            weight: weight ??
-                (highlight != null ? FontWeight.w800 : FontWeight.w600),
-            unitColor: t.ink,
-          ),
-          if (caption != null && caption!.isNotEmpty)
-            Text(caption!, style: t.smallMuted),
-        ],
       ),
     );
   }

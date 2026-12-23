@@ -185,7 +185,7 @@ Build screens from the kit, not from `Card` / `Chip` / `Switch` / `AppBar` /
 - `surfaces.dart`: `CPanel`, `CKindCard`, `CSection`, `CSectionHeader`, `CFloatingBar`
 - `values.dart`: `CValue`, `CTag`, `CKindLabel`, `CCount`, `CLetterBadge`
 - `buttons.dart`: `CButton`, `CIconButton`, `CBackButton`
-- `controls.dart`: `CSwitch`, `CCheckbox`, `CChip`, `CDeviceChip`, `CSearchField`
+- `controls.dart`: `CSwitch`, `CChip`, `CDeviceChip`, `CSearchField`
 - `tabs.dart`: `CTabStrip`, `CSegmented`
 - `rows.dart`: `CRow`, `CFold`, `CExpander`
 - `page.dart`: `CHeader`, `CFormPage`, `CFormSection`, `CEmpty`, `CEmptyBox`, `CDialog`
