@@ -43,14 +43,6 @@ struct CpuFeatures {
   // ARM FP8 (2023 dpISA): FEAT_FP8DOT4 = native fp8 4-way dot -> fp32 in NEON
   // (and, with SVE2, in SVE).  First shipped by NVIDIA Vera (Olympus cores).
   bool fp8dot4 = false;
-  // Crypto/hash silicon, unified across ISAs: `aes` = AES-NI (x86) / FEAT_AES
-  // (ARM); `sha256` = SHA-NI / FEAT_SHA256; `sha512` = x86 SHA512 /
-  // FEAT_SHA512; `crc32` = SSE4.2 CRC32 / FEAT_CRC32.  `vaes` is x86's wide
-  // AES, set only where the OS also grants the AVX-512 state.  No kernel uses
-  // any of them: they are facts of the processor, which a result records
-  // (commonFacts(), src/common/host_cpu.cpp).
-  bool aes = false, sha256 = false, sha512 = false, crc32 = false;
-  bool vaes = false;
   // x86 binary translated on an ARM64 host (Windows Prism, Apple Rosetta 2,
   // Linux qemu-user).  Informational: every x86 row still runs, and a guest
   // row above the native NEON one points at a latency-bound native kernel.
