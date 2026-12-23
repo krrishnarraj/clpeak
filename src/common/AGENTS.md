@@ -27,8 +27,8 @@ respect, and how a backend is added.
 2. **Its place in the lists.**
    - `include/common/benchmark_enums.h`: a `Backend` value.  Its position is
      the run order, and the order everything lists in.
-   - `src/common/options.cpp`: a row in the backend table (name, flag,
-     built-in), and the `XPUPEAK_BUILT_<BACKEND>` block it reads.
+   - `src/common/options.cpp`: a row in the backend table: name, flag,
+     whether `ENABLE_<BACKEND>` is defined, and what `--help` says.
    - `src/common/vocabulary.cpp`: its kind in `backendKind()` and
      `backendPortable()`.
    - Both presenters, `src/common/device_text.cpp` and
