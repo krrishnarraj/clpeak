@@ -212,31 +212,26 @@ bool CudaPeak::initDriver()
   return true;
 }
 
-float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
-                          uint32_t gridX, uint32_t blockX,
-                          void **args,
-                          unsigned int targetTimeUsLocal, unsigned int forcedIters)
+float CudaPeak::timeOnStream(CudaDevice &dev, const char *call,
+                             const std::function<CUresult()> &submit,
+                             unsigned int targetTimeUsLocal, unsigned int forcedIters)
 {
-  // Every call is checked: a launch the driver refuses leaves the two events a
-  // moment apart, which would read as a very fast kernel.
-  auto ok = [](CUresult r, const char *call) {
+  // Every call is checked: work the driver refuses leaves the two events a
+  // moment apart, which would read as very fast work.
+  auto ok = [](CUresult r, const char *name) {
     if (r != CUDA_SUCCESS)
-      XPUPEAK_VLOG("CUDA: %s failed: %s\n", call, cuErrStr(r));
+      XPUPEAK_VLOG("CUDA: %s failed: %s\n", name, cuErrStr(r));
     return r == CUDA_SUCCESS;
-  };
-  auto launch = [&] {
-    return ok(cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr),
-              "cuLaunchKernel");
   };
 
   CUevent start = nullptr, stop = nullptr;
 
-  // Time `n` launches batched as one stream submit; returns total us, or -1.
+  // Time `n` submits batched on the stream; returns total us, or -1.
   auto runBatch = [&](unsigned int n) -> float {
     if (!ok(cuEventRecord(start, dev.stream), "cuEventRecord"))
       return -1.0f;
     for (unsigned int i = 0; i < n; i++)
-      if (!launch())
+      if (!ok(submit(), call))
         return -1.0f;
     float ms = 0;
     if (!ok(cuEventRecord(stop, dev.stream), "cuEventRecord") ||
@@ -246,16 +241,16 @@ float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
     return ms * 1000.0f;
   };
 
-  // Returns us per launch, or -1.
+  // Returns us per submit, or -1.
   auto measure = [&]() -> float {
-    // Phase 1: untimed warmup. Keep each warmup as its own completed launch so
+    // Phase 1: untimed warmup. Keep each warmup as its own completed submit so
     // slow kernels do not get batched before calibration.
     for (unsigned int w = 0; w < warmupCount; w++)
-      if (!launch() || !ok(cuStreamSynchronize(dev.stream), "cuStreamSynchronize"))
+      if (!ok(submit(), call) || !ok(cuStreamSynchronize(dev.stream), "cuStreamSynchronize"))
         return -1.0f;
 
-    // Phase 2: timed calibration probe. Keep this to one launch so warmupCount
-    // does not force a multi-launch batch on slow kernels.
+    // Phase 2: timed calibration probe. Keep this to one submit so warmupCount
+    // does not force a multi-submit batch on slow kernels.
     const float probeUs = runBatch(1);
     if (probeUs <= 0.0f)
       return -1.0f;
@@ -271,11 +266,26 @@ float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
       ok(cuEventCreate(&stop, CU_EVENT_DEFAULT), "cuEventCreate"))
     us = measure();
 
+  // What was queued before a refusal still runs, on buffers the caller is
+  // about to free.
+  if (us < 0.0f)
+    cuStreamSynchronize(dev.stream);
   if (start)
     cuEventDestroy(start);
   if (stop)
     cuEventDestroy(stop);
   return us;
+}
+
+float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
+                          uint32_t gridX, uint32_t blockX,
+                          void **args,
+                          unsigned int targetTimeUsLocal, unsigned int forcedIters)
+{
+  return timeOnStream(
+      dev, "cuLaunchKernel",
+      [&] { return cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr); },
+      targetTimeUsLocal, forcedIters);
 }
 
 // What a driver that would not start, or that counts no device, comes to:

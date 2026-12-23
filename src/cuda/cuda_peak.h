@@ -4,6 +4,7 @@
 #ifdef ENABLE_CUDA
 
 #include <cuda.h>
+#include <functional>
 #include <string>
 #include <vector>
 #include <memory>
@@ -257,11 +258,17 @@ private:
 
   bool initDriver();
 
-  // Time a kernel batched as `iters` dispatches, where `iters` is calibrated
-  // from a one-shot warmup so the timed phase lands at ~targetTimeUs.  Returns
-  // mean per-launch time in microseconds, or -1 where the driver refused a
-  // launch (its error is on XPUPEAK_VLOG), which the caller reports as an
-  // Error row.  forcedIters != 0 short-circuits calibration (matches --iters).
+  // Time work batched on dev.stream: `submit` queues one launch or copy and
+  // returns the driver's answer, `call` is its name for the log.  The batch is
+  // calibrated from one timed submit so it lands at ~targetTimeUs;
+  // forcedIters != 0 short-circuits that (matches --iters).  Returns the mean
+  // microseconds per submit, or -1 where the driver refused a call (its error is
+  // on XPUPEAK_VLOG), which the caller reports as an Error row.
+  float timeOnStream(CudaDevice &dev, const char *call,
+                     const std::function<CUresult()> &submit,
+                     unsigned int targetTimeUs, unsigned int forcedIters);
+
+  // timeOnStream() of one kernel's launches.
   float runKernel(CudaDevice &dev, CUfunction fn,
                   uint32_t gridX, uint32_t blockX,
                   void **args,

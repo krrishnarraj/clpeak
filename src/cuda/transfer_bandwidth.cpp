@@ -52,59 +52,27 @@ int CudaPeak::runTransferBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
   // compression on both H2D and D2H paths.
   populate((float *)hPinned, bytes / sizeof(float));
 
-  auto timeXfer = [&](bool h2d) -> float
-  {
-    CUevent s, e;
-    cuEventCreate(&s, CU_EVENT_DEFAULT);
-    cuEventCreate(&e, CU_EVENT_DEFAULT);
-
-    auto runBatch = [&](unsigned int n) -> float {
-      cuEventRecord(s, dev.stream);
-      for (unsigned i = 0; i < n; i++)
-      {
-        if (h2d)
-          cuMemcpyHtoDAsync(dBuf, hPinned, bytes, dev.stream);
-        else
-          cuMemcpyDtoHAsync(hPinned, dBuf, bytes, dev.stream);
-      }
-      cuEventRecord(e, dev.stream);
-      cuEventSynchronize(e);
-      float ms = 0;
-      cuEventElapsedTime(&ms, s, e);
-      return ms * 1000.0f; // total us
-    };
-
-    // Phase 1: untimed warmup.
-    for (unsigned w = 0; w < warmupCount; w++)
-    {
-      if (h2d)
-        cuMemcpyHtoDAsync(dBuf, hPinned, bytes, dev.stream);
-      else
-        cuMemcpyDtoHAsync(hPinned, dBuf, bytes, dev.stream);
-      cuStreamSynchronize(dev.stream);
-    }
-
-    // Phase 2: timed probe -> per-iter time -> calibrated iters.
-    unsigned int probeIters = 1;
-    float probeUs = runBatch(probeIters);
-    double per_iter_us = (double)probeUs / (double)probeIters;
-    unsigned int iters = pickIters(per_iter_us, cfg.targetTimeUs, forced);
-
-    // Phase 3: real timed run.
-    float totalUs = runBatch(iters);
-
-    cuEventDestroy(s);
-    cuEventDestroy(e);
-    return totalUs / iters; // microseconds per transfer
+  auto timeXfer = [&](bool h2d) {
+    return timeOnStream(
+        dev, h2d ? "cuMemcpyHtoDAsync" : "cuMemcpyDtoHAsync",
+        [&] {
+          return h2d ? cuMemcpyHtoDAsync(dBuf, hPinned, bytes, dev.stream)
+                     : cuMemcpyDtoHAsync(hPinned, dBuf, bytes, dev.stream);
+        },
+        cfg.targetTimeUs, forced);
   };
 
   float usH2D = timeXfer(true);
-  float bpsH2D = (float)bytes / usH2D * 1e6f;
-  test.emit(h2dId, bpsH2D, h2dNote, h2dDims);
+  if (usH2D > 0.0f)
+    test.emit(h2dId, (float)bytes / usH2D * 1e6f, h2dNote, h2dDims);
+  else
+    test.skip(h2dId, ResultStatus::Error, "transfer failed", h2dNote, h2dDims);
 
   float usD2H = timeXfer(false);
-  float bpsD2H = (float)bytes / usD2H * 1e6f;
-  test.emit(d2hId, bpsD2H, d2hNote, d2hDims);
+  if (usD2H > 0.0f)
+    test.emit(d2hId, (float)bytes / usD2H * 1e6f, d2hNote, d2hDims);
+  else
+    test.skip(d2hId, ResultStatus::Error, "transfer failed", d2hNote, d2hDims);
 
   cuMemFreeHost(hPinned);
   cuMemFree(dBuf);

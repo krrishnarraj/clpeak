@@ -12,7 +12,7 @@ Built as `peak_cuda` static library.
 - Looking for CudaDevice class (device init, fatbin module load, caching)? → `cuda_device.cpp`
 - Looking for driver init / device enumeration? → `cuda_peak.cpp` (`initDriver`)
 - Looking for the unified compute kernel runner? → `compute_kernel.cpp` (`runComputeKernel`)
-- Looking for kernel timing/calibration? → `cuda_peak.cpp` (`runKernel`; -1 where the driver refused a call, which its caller writes as an Error row)
+- Looking for kernel timing/calibration? → `cuda_peak.cpp` (`timeOnStream`, for launches through `runKernel` and for copies; -1 where the driver refused a call, which its caller writes as an Error row)
 - Looking for FP compute benchmarks? → `compute_float.cpp`
 - Looking for int compute benchmarks? → `compute_int.cpp`
 - Looking for WMMA/MMA benchmarks? → `wmma.cpp`
@@ -27,7 +27,7 @@ Built as `peak_cuda` static library.
 | File | Purpose |
 |------|---------|
 | `cuda_peak.h` | The backend's declarations: `CudaPeak`, `CudaDevice`, `CudaKernel`, `cuda_device_info_t`, the compute descriptors, `cudaWidthNote()`, the `cuda_kernels` `Blob` externs. The public entry header, `include/cuda/cuda_backend.h`, declares only `cudaBackend()` |
-| `cuda_peak.cpp` | `CudaPeak` class: ctor, `initDriver()`, `runKernel()`, `runAll()`, `enumerate()`; `cudaDescribe()`, each device's description, and `buildSdk()` (*Identity and description*); `cudaBackend()`, the registry's entry |
+| `cuda_peak.cpp` | `CudaPeak` class: ctor, `initDriver()`, `timeOnStream()`, `runKernel()`, `runAll()`, `enumerate()`; `cudaDescribe()`, each device's description, and `buildSdk()` (*Identity and description*); `cudaBackend()`, the registry's entry |
 | `cuda_device.cpp` | `CudaDevice` class: `init()`, `cleanup()`, `getKernel()` (fatbin `cuModuleLoadData` + module caching; returns a `CudaKernel`, whose `status`/`reason` a runner skips with when it did not load: a stub the build never compiled, no code for this sm, or the driver's error) |
 | `compute_kernel.cpp` | `CudaPeak::runComputeKernel()` — shared compute-peak driver: buffer allocation, variant dispatch, used by all `runCompute*` wrappers |
 | `compute_float.cpp` | `runComputeSP`, `runComputeHP`, `runComputeDP`, `runComputeMP`, `runComputeBF16` |
