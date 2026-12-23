@@ -102,6 +102,13 @@ Map<String, dynamic> _readJson(String path) =>
   return (document: doc, summary: summary);
 }
 
+/// The title the run gives the test [id], which may be reworded where the id
+/// is not.
+String _titleOf(RunDocument doc, String id) => doc.runs
+    .expand((r) => r.tests)
+    .firstWhere((t) => t.id == id)
+    .title;
+
 /// One screen, in one theme, written to `<out>/<name>-<theme>.png`.
 Future<void> _shoot(
   WidgetTester tester, {
@@ -259,7 +266,7 @@ void main() {
           settings: settings,
           history: history, arrange: (tester) async {
         await _selectDevice(tester, 'CUDA');
-        await _scrollTo(tester, 'Matrix compute');
+        await _scrollTo(tester, _titleOf(rtx.document, 'matrix-compute'));
       });
 
       // A CPU: ISA, core and cache topology, then the per-thread rates.

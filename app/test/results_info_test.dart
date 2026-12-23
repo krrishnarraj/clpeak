@@ -96,7 +96,7 @@ void main() {
           'tests': [
             {
               'id': 'gemm',
-              'title': 'GEMM',
+              'title': 'Matrix multiply',
               'description': 'How fast it multiplies matrices.',
               'category': 'ai',
               'duration_s': 2831.2,
@@ -159,7 +159,7 @@ void main() {
     final doc = RunDocument();
     doc.runFor('CUDA', 'CUDA', 'RTX 5060').openTest(const TestHeader(
           id: 'gemm',
-          title: 'GEMM',
+          title: 'Matrix multiply',
           category: BenchCategory.compute,
           shape: TestShape.heterogeneous,
           axis: 'data type',
@@ -254,7 +254,7 @@ void main() {
         .runFor('CPU', 'CPU', 'M1 Pro')
         .openTest(const TestHeader(
           id: 'matrix-compute',
-          title: 'Matrix compute',
+          title: 'Matrix engine',
           category: BenchCategory.compute,
           description: 'Throughput of the dedicated matrix-multiply unit.',
           units: Units(
@@ -289,7 +289,7 @@ void main() {
     final doc = RunDocument();
     doc.runFor('Metal', 'Metal', 'M1 Pro').openTest(const TestHeader(
           id: 'gemm',
-          title: 'GEMM',
+          title: 'Matrix multiply',
           category: BenchCategory.compute,
           shape: TestShape.heterogeneous,
           axis: 'data type',
@@ -317,7 +317,7 @@ void main() {
     expect(find.text('1 reading'), findsOneWidget);
     await tester.tap(find.text('Not available on this device'));
     await tester.pump();
-    expect(find.textContaining('GEMM › bf16'), findsOneWidget);
+    expect(find.textContaining('Matrix multiply › bf16'), findsOneWidget);
     expect(find.text('requires M3+'), findsOneWidget);
 
     // And closes again.

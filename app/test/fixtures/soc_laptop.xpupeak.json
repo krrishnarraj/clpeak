@@ -299,7 +299,7 @@
         },
         {
           "id": "matrix-compute",
-          "title": "Matrix compute",
+          "title": "Matrix engine",
           "variant": "simdgroup_matrix",
           "benchmark": "matrix-compute",
           "revision": 2,
@@ -331,7 +331,7 @@
         },
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "variant": "MPS",
           "benchmark": "gemm",
           "category": "compute",
@@ -446,7 +446,7 @@
         },
         {
           "id": "matrix-compute",
-          "title": "Matrix compute",
+          "title": "Matrix engine",
           "variant": "cooperative matrix",
           "benchmark": "matrix-compute",
           "category": "compute",
@@ -673,7 +673,7 @@
         },
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "variant": "Accelerate",
           "benchmark": "gemm",
           "category": "compute",
@@ -783,7 +783,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -885,7 +885,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -916,7 +916,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -947,7 +947,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -978,7 +978,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -1016,7 +1016,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
