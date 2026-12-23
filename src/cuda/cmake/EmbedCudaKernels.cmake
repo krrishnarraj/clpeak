@@ -122,12 +122,22 @@ function(embed_cuda_kernels)
     endif()
     set(_gen "${_gendir}/${_kn}.cpp")
 
+    # The headers beside it that it includes, read from the source, so that an
+    # edit to one rebuilds every kernel using it.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_cu}")
+    set(_headers "")
+    file(STRINGS "${_cu}" _includes REGEX "^#include \"")
+    foreach(_inc ${_includes})
+      string(REGEX REPLACE "^#include \"([^\"]+)\".*" "\\1" _inc "${_inc}")
+      list(APPEND _headers "${CMAKE_CURRENT_SOURCE_DIR}/cuda_kernels/${_inc}")
+    endforeach()
+
     if(_final)
       set(_fat "${_fatdir}/${_kn}.fatbin")
       add_custom_command(
         OUTPUT  "${_fat}"
         COMMAND "${_nvcc_cmd}" -fatbin ${_gencode} -o "${_fat}" "${_cu}"
-        DEPENDS "${_cu}" ${_nvcc_depends}
+        DEPENDS "${_cu}" ${_headers} ${_nvcc_depends}
         COMMENT "nvcc -fatbin ${_kn}.cu"
         VERBATIM)
       add_custom_command(
