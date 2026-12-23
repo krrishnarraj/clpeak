@@ -23,13 +23,13 @@
 // convolutions, not a general GEMM, so they're outside scope here.
 //
 // MPS picks the kernel and does not document it, so what a GEMM row says of
-// its arithmetic is read from a product (RowProbe, common/arith_proof.h).  On
+// its arithmetic is read from a product (common/gemm_proof.h).  On
 // an M1 Pro fp32 operands keep their width, and fp16 products are added up in
 // a wider type, in groups of 8 whose sums are rounded to 16 bits first.
 
 #include "mtl_peak.h"
-#include <common/arith_proof.h>
 #include <common/common.h>
+#include <common/gemm_proof.h>
 #include <common/host_resources.h>
 #include <common/reading_id.h>
 
@@ -49,6 +49,7 @@
 #include <functional>
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 // MetalDevice's impl is opaque in the public header; the full struct is
 // only visible inside mtl_peak.mm.  Re-declare it here so we can reach
@@ -240,114 +241,65 @@ double timeMPSGraph(id<MTLCommandQueue> queue,
 
 // ---- What a GEMM row's answer shows ---------------------------------------
 
-// What a row may say once its answer was looked at.
-struct Answer
+// Runs a row's own matmul once on the operands the two write and returns the
+// product, or null with the reason in `why`.
+using Write = std::function<void(void *)>;
+using Product = std::function<const void *(const Write &writeA, const Write &writeB, std::string &why)>;
+
+// The type the products of a `d`-square matmul of `type` are added up in, asked
+// with the large value in one position at each end of K, and the size of the
+// group it took its small terms with: the n for which exactly the small terms
+// among its n neighbours were lost, at both ends.  0 where no one n says what
+// was lost.
+std::pair<xpupeak::TotalProof, int64_t> askOneLargeValue(DType type, uint32_t d, const Product &product)
 {
-    std::string claim;   // its description's first sentence, without the stop
-    std::string refusal; // why it is not published; empty where it is
-    std::string summary; // for the log
-    bool known = false;  // whether the probe could tell
-    Dims dims;           // the row's, `acc` added where the total is 16 bits
-};
+    xpupeak::AbsorbSpec s;
+    s.act = s.weight = type, s.rows = s.depth = s.cols = d, s.spread = 1;
+    const xpupeak::AbsorbProbe probe(s);
+    std::string why = probe.invalid();
+    const void *c = why.empty() ? product([&](void *a) { probe.writeA(a, type, d, 1); },
+                                          [&](void *b) { probe.writeB(b, type, 1, d); }, why)
+                                : nullptr;
+    const xpupeak::TotalProof t =
+        c ? probe.judge(xpupeak::ProductView::rowMajor(c, type, d, d)) : xpupeak::unknownTotal(why);
+    int64_t group = 0;
+    if (t.total == xpupeak::Total::Rounded && t.firstKept == s.depth - 1 - t.lastKept)
+    {
+        uint64_t outside = 0;
+        for (int64_t col = 0; col < s.cols; col++)
+            outside += col != probe.control() &&
+                       (probe.position(col) < t.firstKept || probe.position(col) > t.lastKept);
+        if (outside * (uint64_t)s.rows == t.lost)
+            group = t.firstKept;
+    }
+    return {t, group};
+}
 
-// The check a row's data type calls for, on square row-major operands of `d`:
-//   fp32         whether the operands kept their width, which can refuse it
-//   fp16, bf16   what type the products were added up in, which names `acc`
-//                and the row's text, and refuses nothing
-// `product(writeA, writeB)` runs the row's own matmul once on the operands the
-// two write and returns the product, or null with the reason in `why`.
-class RowProbe
+// The answer of a row's `d`-square row-major matmul.
+GemmAnswer askMps(DType type, const Dims &dims, uint32_t d, const Product &product)
 {
-public:
-    using Write = std::function<void(void *)>;
-    using Product = std::function<const void *(const Write &writeA, const Write &writeB, std::string &why)>;
-
-    RowProbe(DType type, const Dims &dims, uint32_t d) : type_(type), dims_(dims), d_(d) {}
-
-    Answer ask(const Product &product) const { return type_ == DType::Fp32 ? width(product) : total(product); }
-
-private:
-    xpupeak::ProductView view(const void *p) const { return xpupeak::ProductView::rowMajor(p, type_, d_, d_); }
-    std::string name() const { return xpupeak::toString(type_); }
-
-    Answer width(const Product &product) const
+    const std::string name = xpupeak::toString(type);
+    const GemmProbe probe("MPS", name, dims, d, d, d);
+    std::string why = probe.invalid();
+    const void *c = why.empty() ? product([&](void *a) { probe.writeA(a, d, 1); },
+                                          [&](void *b) { probe.writeB(b, 1, d); }, why)
+                                : nullptr;
+    GemmAnswer a = c ? probe.judge(xpupeak::ProductView::rowMajor(c, type, d, d)) : probe.unknown(why);
+    // A wide total may still take its products in groups that were rounded
+    // first.  Spread over many positions the large value leaves nothing in its
+    // group to round against it; in one position it does.
+    if (a.total.total == xpupeak::Total::Wide)
     {
-        xpupeak::WidthSpec s;
-        s.type = type_, s.rows = s.depth = s.cols = d_;
-        const xpupeak::OperandWidthProbe probe(s);
-        std::string why = probe.invalid();
-        const void *c = why.empty() ? product([&](void *a) { probe.writeA(a, d_, 1); },
-                                              [&](void *b) { probe.writeB(b, 1, d_); }, why)
-                                    : nullptr;
-        const xpupeak::ArithProof p =
-            c ? probe.judge(view(c)) : xpupeak::unproven(xpupeak::Probe::OperandWidth, why);
-        Answer a;
-        a.dims = dims_;
-        a.refusal = xpupeak::refutedReason(p, "MPS's", name());
-        a.summary = xpupeak::proofSummary(p);
-        a.known = p.proven() || p.refuted();
-        // A total that lost 2^-20 beside 1 would have failed the check too.
-        a.claim = name() + (p.proven() ? " operands and accumulator" : " operands");
-        return a;
+        const auto [one, group] = askOneLargeValue(type, d, product);
+        a.summary += "; from one large value, " + xpupeak::proofSummary(one);
+        if (group)
+            a.claim += ", each group of " + std::to_string(group) +
+                       " neighbours rounded to 16 bits before it joins the total";
+        else if (one.total == xpupeak::Total::Rounded)
+            a.claim = xpupeak::totalClause(one, name);
     }
-
-    Answer total(const Product &product) const
-    {
-        const xpupeak::TotalProof t = absorb(product, xpupeak::AbsorbSpec().spread).first;
-        Answer a;
-        a.dims = dims_;
-        a.summary = xpupeak::proofSummary(t);
-        a.known = t.total != xpupeak::Total::Unknown;
-        a.claim = xpupeak::totalClause(t, name());
-        if (t.narrow())
-            a.dims.set({Dim::Acc, xpupeak::totalAcc(t, type_)});
-        // A wide total may still take its products in groups that were rounded
-        // first.  Spread over 64 positions the large value leaves nothing in
-        // its group to round against it; in one position it does.
-        if (t.total == xpupeak::Total::Wide)
-        {
-            const auto one = absorb(product, 1);
-            a.summary += "; from one large value, " + xpupeak::proofSummary(one.first);
-            if (const int64_t g = one.second)
-                a.claim += ", each group of " + std::to_string(g) +
-                           " neighbours rounded to 16 bits before it joins the total";
-            else if (one.first.total == xpupeak::Total::Rounded)
-                a.claim = xpupeak::totalClause(one.first, name());
-        }
-        return a;
-    }
-
-    // The total's type with the large value in `spread` positions at each end
-    // of K, and the size of the group it took its small terms with: the n for
-    // which exactly the small terms among its n neighbours were lost, at both
-    // ends.  0 where no one n says what was lost.
-    std::pair<xpupeak::TotalProof, int64_t> absorb(const Product &product, int64_t spread) const
-    {
-        xpupeak::AbsorbSpec s;
-        s.act = s.weight = type_, s.rows = s.depth = s.cols = d_, s.spread = spread;
-        const xpupeak::AbsorbProbe probe(s);
-        std::string why = probe.invalid();
-        const void *c = why.empty() ? product([&](void *a) { probe.writeA(a, type_, d_, 1); },
-                                              [&](void *b) { probe.writeB(b, type_, 1, d_); }, why)
-                                    : nullptr;
-        const xpupeak::TotalProof t = c ? probe.judge(view(c)) : xpupeak::unknownTotal(why);
-        int64_t group = 0;
-        if (t.total == xpupeak::Total::Rounded && t.firstKept == s.depth - 1 - t.lastKept)
-        {
-            uint64_t outside = 0;
-            for (int64_t col = 0; col < s.cols; col++)
-                outside += col != probe.control() &&
-                           (probe.position(col) < t.firstKept || probe.position(col) > t.lastKept);
-            if (outside * (uint64_t)s.rows == t.lost)
-                group = t.firstKept;
-        }
-        return {t, group};
-    }
-
-    DType type_;
-    Dims dims_;
-    uint32_t d_;
-};
+    return a;
+}
 
 } // namespace
 
@@ -364,7 +316,7 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
     // One note and one set of dims per dtype row, threaded through every skip
     // site below.  A, B and C share one dataType.  A note stands beside a
     // refusal, so it says nothing of what the kernel did: a published row says
-    // that itself, from its answer (RowProbe).
+    // that itself, from its answer (askMps).
     const char *fp32Note = "fp32 operands.";
     const char *fp16Note = "fp16 operands.";
     const char *bf16Note = "bf16 operands.  Through MPSGraph; needs M3 or newer.";
@@ -427,7 +379,7 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
     // turn.  A probe that could not run refuses nothing: these are the
     // library's documented types.
     auto checkAnswer = [&](const std::string &label, DType type, const Dims &dims, id<MTLBuffer> bufC,
-                           const std::function<void(std::string &error)> &run) -> Answer
+                           const std::function<void(std::string &error)> &run) -> GemmAnswer
     {
         id<MTLBuffer> host = nil;
         if (bufC.length <= xpupeak::memoryBudget(2ULL << 30))
@@ -449,8 +401,7 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
                 [enc copyFromBuffer:from sourceOffset:0 toBuffer:to destinationOffset:0 size:host.length];
             });
         };
-        const auto product = [&](const RowProbe::Write &writeA, const RowProbe::Write &writeB,
-                                 std::string &why) -> const void *
+        const auto product = [&](const Write &writeA, const Write &writeB, std::string &why) -> const void *
         {
             if (!host)
             {
@@ -472,13 +423,10 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
             run(why);
             return why.empty() && copy(bufC, host, why) ? host.contents : nullptr;
         };
-        const Answer answer = RowProbe(type, dims, D).ask(product);
+        const GemmAnswer answer = askMps(type, dims, D, product);
         if (host)
             fillOperands();
-        if (answer.known && answer.refusal.empty())
-            XPUPEAK_VLOG("gemm[MPS]: %s answer: %s\n", label.c_str(), answer.summary.c_str());
-        else
-            XPUPEAK_LOG(Info, "gemm[MPS]: %s answer: %s", label.c_str(), answer.summary.c_str());
+        answer.log("gemm[MPS]: " + label + " answer");
         return answer;
     };
 
@@ -521,7 +469,7 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
                          alpha:1.0
                           beta:0.0];
 
-            const Answer answer = checkAnswer(label, type, dims, bufC, [&](std::string &error) {
+            const GemmAnswer answer = checkAnswer(label, type, dims, bufC, [&](std::string &error) {
                 timeMPSMatMul(queue, mm, matA, matB, matC, 1, &error);
             });
             if (!answer.refusal.empty())
@@ -577,7 +525,7 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
             NSDictionary<MPSGraphTensor *, MPSGraphTensorData *> *results =
                 @{ C: cData };
 
-            const Answer answer = checkAnswer(label, type, dims, bufC, [&](std::string &error) {
+            const GemmAnswer answer = checkAnswer(label, type, dims, bufC, [&](std::string &error) {
                 timeMPSGraph(queue, g, feeds, results, 1, &error);
             });
 
@@ -680,7 +628,7 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
         return 0;
     }
 
-    // The shape is FIXED (not scaled to the device like pickGemmDim) so the
+    // The shape is FIXED (not scaled to the device like measureGemmDim) so the
     // number is comparable across Macs and iPhones -- but that means a small
     // device must be able to hold it.  If MPSGraph lowers to an unfused
     // attention it materializes the [1,H,N,N] fp16 score matrix, so budget for

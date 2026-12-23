@@ -11,12 +11,11 @@ using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 #ifdef XPUPEAK_ROCM_HAS_ROCBLAS
 #include <rocblas/rocblas.h>
 #include <hip/hip_fp16.h>
-#include <common/arith_proof.h>
 #include <common/dynlib.h>
-#include <common/host_resources.h>
-#include <algorithm>
+#include <common/gemm_proof.h>
 #include <memory>
-#include <new>
+
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 // Optional rocBLAS loader -- rocBLAS is not part of the HIP runtime, so it is
 // resolved at run time; if absent the GEMM benchmark is skipped and the rest of
@@ -73,25 +72,9 @@ bool RocblasApi::load()
 // our object-like redirect to the loaded pointer takes over cleanly.
 #undef rocblas_gemm_ex
 #define rocblas_gemm_ex        g_rb.gemm_ex
-#endif
 
 namespace {
 
-uint32_t pickRocblasGemmDim(const rocm_device_info_t &info)
-{
-  uint32_t cus = (uint32_t)(info.numCUs > 0 ? info.numCUs : 16);
-  uint64_t D = 2048 + (uint64_t)cus * 128;
-  D = (D + 255) & ~uint64_t(255);
-  if (D < 2048)  D = 2048;
-  if (D > 16384) D = 16384;
-
-  uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-  while (D > 1024 && 3ULL * D * D * 8 > budget)
-    D /= 2;
-  return (uint32_t)D;
-}
-
-#ifdef XPUPEAK_ROCM_HAS_ROCBLAS
 template <typename Fn>
 double timeRocblas(hipStream_t stream, Fn fn, unsigned int n)
 {
@@ -125,140 +108,15 @@ double timeRocblas(hipStream_t stream, Fn fn, unsigned int n)
   return (double)ms * 1000.0 / (double)n;
 }
 
-// What a row may say once its answer was looked at.
-struct Answer
-{
-  std::string claim;   // its description's first sentence
-  std::string refusal; // why it is not published; empty where it is
-  std::string summary; // for the log
-  bool known = false;  // whether the probe could tell
-  Dims dims;           // the row's, `acc` as the answer shows it
-};
-
-// The check a row's data type calls for (common/arith_proof.h).  rocBLAS picks
-// the kernel, so what a row claims is read from the product of operands that
-// other arithmetic gets wrong:
-//   fp32, fp64   whether the operands kept their width, which can refuse it
-//   int8         whether the sum is the exact integer one, which must be shown:
-//                a check that could not be made refuses the row too
-//   fp16, bf16   what type the products were added up in, which names `acc` and
-//                the row's text, and refuses nothing
-class RowProbe
-{
-public:
-  RowProbe(DType type, const Dims &dims, int64_t m, int64_t k, int64_t n)
-      : type_(type), dims_(dims), m_(m), k_(k), n_(n)
-  {
-    if (type == DType::Int8)
-    {
-      xpupeak::ExactSumSpec s;
-      s.rows = m, s.depth = k, s.cols = n;
-      sum_.reset(new xpupeak::ExactSumProbe(s));
-    }
-    else if (type == DType::Fp32 || type == DType::Fp64)
-    {
-      xpupeak::WidthSpec s;
-      s.type = type, s.rows = m, s.depth = k, s.cols = n;
-      width_.reset(new xpupeak::OperandWidthProbe(s));
-    }
-    else
-    {
-      xpupeak::AbsorbSpec s;
-      s.act = s.weight = type, s.rows = m, s.depth = k, s.cols = n;
-      total_.reset(new xpupeak::AbsorbProbe(s));
-    }
-  }
-
-  const std::string &invalid() const
-  {
-    return sum_ ? sum_->invalid() : width_ ? width_->invalid() : total_->invalid();
-  }
-
-  // The operands, column-major and not transposed: A is M x K, B is K x N, and
-  // the product, in the type below, M x N.
-  size_t aBytes() const { return xpupeak::proofBytes(type_, (uint64_t)m_ * (uint64_t)k_); }
-  size_t bBytes() const { return xpupeak::proofBytes(type_, (uint64_t)k_ * (uint64_t)n_); }
-  size_t productBytes() const { return xpupeak::proofBytes(product(), (uint64_t)m_ * (uint64_t)n_); }
-  void writeA(void *dst) const
-  {
-    if (sum_)
-      sum_->writeA(dst, type_, 1, (size_t)m_);
-    else if (width_)
-      width_->writeA(dst, 1, (size_t)m_);
-    else
-      total_->writeA(dst, type_, 1, (size_t)m_);
-  }
-  void writeB(void *dst) const
-  {
-    if (sum_)
-      sum_->writeB(dst, type_, (size_t)k_, 1);
-    else if (width_)
-      width_->writeB(dst, (size_t)k_, 1);
-    else
-      total_->writeB(dst, type_, (size_t)k_, 1);
-  }
-
-  Answer judge(const void *c) const
-  {
-    const auto view = xpupeak::ProductView::colMajor(c, product(), m_, n_);
-    return sum_ ? read(sum_->judge(view)) : width_ ? read(width_->judge(view)) : read(total_->judge(view));
-  }
-  // For a probe that did not run.
-  Answer unknown(const std::string &why) const
-  {
-    return total_ ? read(xpupeak::unknownTotal(why))
-                  : read(xpupeak::unproven(sum_ ? xpupeak::Probe::ExactSum : xpupeak::Probe::OperandWidth, why));
-  }
-
-private:
-  DType product() const { return sum_ ? DType::Int32 : type_; }
-
-  Answer read(const xpupeak::ArithProof &p) const
-  {
-    const std::string name = xpupeak::toString(type_);
-    Answer a;
-    a.dims = dims_;
-    a.refusal = sum_ ? xpupeak::unprovenReason(p, "rocBLAS's", name) : xpupeak::refutedReason(p, "rocBLAS's", name);
-    a.summary = xpupeak::proofSummary(p);
-    a.known = p.proven() || p.refuted();
-    a.claim = name + " operands";
-    // A total that lost 2^-20 beside 1 would have failed fp32's check, and
-    // 2^-40 fp64's, so theirs is as wide as the operands.  An int8 sum that is
-    // proven is one an fp32 total cannot hold.
-    if (p.proven())
-      a.claim += sum_ ? ", int32 accumulator" : " and accumulator";
-    return a;
-  }
-  Answer read(const xpupeak::TotalProof &t) const
-  {
-    Answer a;
-    a.dims = dims_;
-    a.summary = xpupeak::proofSummary(t);
-    a.known = t.total != xpupeak::Total::Unknown;
-    a.claim = xpupeak::totalClause(t, xpupeak::toString(type_));
-    if (a.known)
-      a.dims.set({Dim::Acc, xpupeak::totalAcc(t, type_)});
-    return a;
-  }
-
-  DType type_;
-  Dims dims_;
-  int64_t m_, k_, n_;
-  // One of the three.
-  std::unique_ptr<xpupeak::OperandWidthProbe> width_;
-  std::unique_ptr<xpupeak::AbsorbProbe> total_;
-  std::unique_ptr<xpupeak::ExactSumProbe> sum_;
-};
-#endif
-
 } // namespace
+#endif
 
 int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
 {
 
 
   // One row per data type, its coordinates and, where its answer shows it, its
-  // accumulator (RowProbe).
+  // accumulator (common/gemm_proof.h).
   const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
   const Dims fp64Dims = {{Dim::Dtype, DType::Fp64}};
   const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}};
@@ -278,7 +136,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   auto test = currentDeviceScope->beginTest(spec);
 
   // A row's description, dims and unit, on every emit and skip path below.
-  // `claim` is what its answer showed (Answer::claim); a row that has none
+  // `claim` is what its answer showed (GemmAnswer::claim); a row that has none
   // claims its operands alone.  The note stands beside a refusal too, so it says
   // nothing of what the kernel did.
   auto rowOpts = [&](DType type, const Dims &dims, const std::string &claim = std::string()) {
@@ -306,7 +164,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   skipPhase(ResultStatus::Unsupported, "rocBLAS not found at configure time");
   return 0;
 #else
-  const uint32_t D = pickRocblasGemmDim(dev.info);
+  const uint32_t D = xpupeak::gemmDim(dev.info.numCUs, 128, dev.info.totalGlobalMem);
   const rocblas_int M = (rocblas_int)D;
   const rocblas_int N = (rocblas_int)D;
   const rocblas_int K = (rocblas_int)D;
@@ -356,14 +214,11 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   // Run `gemmFn` once on the operands of the row's probe.  They are the row's
   // own size and go in the row's own buffers, so the device holds nothing more
   // for it; the host holds one buffer, for A, B and the product in turn.
-  auto checkAnswer = [&](const RowProbe &probe, const std::string &label, auto gemmFn) -> Answer {
-    const size_t hostBytes = std::max({probe.aBytes(), probe.bBytes(), probe.productBytes()});
-    std::unique_ptr<unsigned char[]> host;
-    std::string why = probe.invalid();
-    if (why.empty() && hostBytes <= xpupeak::memoryBudget(2ULL << 30))
-      host.reset(new (std::nothrow) unsigned char[hostBytes]);
-    if (why.empty() && !host)
-      why = "the host has no room for its operands";
+  auto checkAnswer = [&](DType type, const Dims &dims, auto gemmFn) -> GemmAnswer {
+    const GemmProbe probe("rocBLAS", xpupeak::toString(type), dims, M, K, N);
+    const DType product = type == DType::Int8 ? DType::Int32 : type;
+    std::string why;
+    const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(product, why);
 
     auto ran = [&](hipError_t r) {
       if (r != hipSuccess && why.empty())
@@ -377,12 +232,11 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
       if (why.empty() && ran(hipMemcpyAsync(to, from, bytes, way, dev.stream)))
         (void)ran(hipStreamSynchronize(dev.stream));
     };
-    const bool touched = why.empty();
-    if (touched)
+    if (host)
     {
-      probe.writeA(host.get());
+      probe.writeA(host.get(), 1, M);
       copy(dA, host.get(), probe.aBytes(), hipMemcpyHostToDevice);
-      probe.writeB(host.get());
+      probe.writeB(host.get(), K, 1);
       copy(dB, host.get(), probe.bBytes(), hipMemcpyHostToDevice);
     }
     if (why.empty())
@@ -390,14 +244,12 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
       const rocblas_status s = gemmFn();
       if (s != rocblas_status_success)
         why = "rocBLAS refused it with status " + std::to_string((int)s);
-      copy(host.get(), dC, probe.productBytes(), hipMemcpyDeviceToHost);
+      copy(host.get(), dC, probe.productBytes(product), hipMemcpyDeviceToHost);
     }
-    const Answer answer = why.empty() ? probe.judge(host.get()) : probe.unknown(why);
-    if (answer.known && answer.refusal.empty())
-      XPUPEAK_VLOG("rocBLAS %s: %s\n", label.c_str(), answer.summary.c_str());
-    else
-      XPUPEAK_LOG(Info, "rocBLAS %s: %s", label.c_str(), answer.summary.c_str());
-    if (touched)
+    const GemmAnswer answer =
+        why.empty() ? probe.judge(xpupeak::ProductView::colMajor(host.get(), product, M, N)) : probe.unknown(why);
+    answer.log("rocBLAS " + rowId(dims));
+    if (host)
       fillOperands();
     return answer;
   };
@@ -420,7 +272,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
       skipRow(type, dims, ResultStatus::Error, "rocBLAS GEMM failed");
       return;
     }
-    const Answer answer = checkAnswer(RowProbe(type, dims, M, K, N), rowId(dims), gemmFn);
+    const GemmAnswer answer = checkAnswer(type, dims, gemmFn);
     if (answer.refusal.empty())
       test.emit(rowId(answer.dims), (float)(flops * 1.0e6 / meanUs),
                 rowOpts(type, answer.dims, answer.claim));
@@ -494,8 +346,8 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   {
     // int8 x int8 -> int32 via gemm_ex (i8 in, i32 out + compute). No device-info
     // flag tracks int8 GEMM support, so we attempt it and let rocBLAS decide.
-    // i8 GEMM wants K a multiple of 4; the 256-aligned dim from
-    // pickRocblasGemmDim satisfies it.
+    // i8 GEMM wants K a multiple of 4; gemmDim()'s multiple of 256 satisfies
+    // it.
     const int32_t alphaI = 1, betaI = 0;
     auto int8Gemm = [&]() {
       return rocblas_gemm_ex(handle, rocblas_operation_none, rocblas_operation_none,

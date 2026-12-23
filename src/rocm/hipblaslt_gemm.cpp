@@ -6,9 +6,9 @@
 // of hipBLASLt, which carries the tuned fp8 (e4m3/e5m2 fnuz) matmul kernels.
 // This mirrors the CUDA cuBLASLt runner (cuda_blas.cpp): ask the library for
 // its top-K algo candidates, race them, run the fastest over a 5 s budget, then
-// look at its answer (RowProbe, below). Transfers are excluded; only the matmul
-// window is timed via hipEvents. Result is the "achievable" FP8 GEMM peak that
-// sits next to the raw mfma_fp8 microbench (mfma.cpp).
+// look at its answer (common/gemm_proof.h). Transfers are excluded; only the
+// matmul window is timed via hipEvents. Result is the "achievable" FP8 GEMM peak
+// that sits next to the raw mfma_fp8 microbench (mfma.cpp).
 
 #include "rocm_peak.h"
 #include <common/common.h>
@@ -19,37 +19,18 @@ using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 
 #ifdef XPUPEAK_ROCM_HAS_HIPBLASLT
 #include <hipblaslt/hipblaslt.h>
-#include <common/arith_proof.h>
 #include <common/console_mute.h>
-#include <common/host_resources.h>
-#include <algorithm>
+#include <common/gemm_proof.h>
 #include <cmath>
 #include <cstdio>
 #include <memory>
-#include <new>
 #include <string>
 #include <vector>
-#endif
+
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 namespace {
 
-// Same square-GEMM sizing as rocblas.cpp / cuda_blas.cpp: scale with the
-// compute budget, clamp to [2048, 16384], 256-aligned, capped to 1/4 VRAM.
-uint32_t pickGemmDim(const rocm_device_info_t &info)
-{
-  uint32_t cus = (uint32_t)(info.numCUs > 0 ? info.numCUs : 16);
-  uint64_t D = 2048 + (uint64_t)cus * 128;
-  D = (D + 255) & ~uint64_t(255);
-  if (D < 2048)  D = 2048;
-  if (D > 16384) D = 16384;
-
-  uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-  while (D > 1024 && 3ULL * D * D * 8 > budget)
-    D /= 2;
-  return (uint32_t)D;
-}
-
-#ifdef XPUPEAK_ROCM_HAS_HIPBLASLT
 // Optional hipBLASLt loader -- not part of the HIP runtime, so it is resolved at
 // run time; if absent the FP8 GEMM benchmark is skipped.  Function-pointer types
 // come from the header via decltype; macros redirect the call sites unchanged.
@@ -175,102 +156,24 @@ double timeHipblasLt(hipStream_t stream, hipblasLtHandle_t lt,
   return (double)ms * 1000.0 / (double)n;
 }
 
-// The type a row's dims name under `key`, or `otherwise` without one.
-DType dimType(const Dims &dims, Dim key, DType otherwise)
+// mxfp4's block scales (B's where `ofB`), UE8M0 (an exponent alone, bias 127),
+// one per block of 32 along K and then along the vectors, which is how
+// hipblaslt.h describes them.  No card here has run it: were they laid out
+// another way, the large values would not cancel and the total would read
+// unknown, never narrow.
+std::vector<uint8_t> blockScales(const xpupeak::AbsorbProbe &probe, bool ofB)
 {
-  const DimValue *v = dims.find(xpupeak::toString(key));
-  DType t;
-  return v && xpupeak::fromString(v->str(), t) ? t : otherwise;
+  const int64_t vectors = ofB ? probe.spec().cols : probe.spec().rows;
+  const int64_t blocks = probe.spec().depth / probe.blockSize();
+  std::vector<uint8_t> s((size_t)(vectors * blocks));
+  for (int64_t v = 0; v < vectors; v++)
+    for (int64_t b = 0; b < blocks; b++)
+      s[(size_t)(v * blocks + b)] = (uint8_t)(std::ilogb(ofB ? probe.bScale(v, b) : probe.aScale(b)) + 127);
+  return s;
 }
 
-// What a row may say once its answer was looked at.
-struct Answer
-{
-  std::string claim;   // its description's first sentence
-  std::string summary; // for the log
-  bool known = false;  // whether the probe could tell
-  Dims dims;           // the row's, `acc` as the answer shows it
-};
-
-// hipBLASLt picks the kernel, so what a row says of the type its products were
-// added up in is read from a product: that of operands a 16-bit total gets
-// wrong (common/arith_proof.h, AbsorbProbe).  It refuses no row: a total that
-// is not the one asked for is named by `acc` instead.
-class RowProbe
-{
-public:
-  // `operands` is the operands' name in the row's text.  Its types, and so
-  // their encodings (FNUZ or OCP), are the ones the row's dims name.
-  RowProbe(const Dims &dims, const std::string &operands, int64_t m, int64_t k, int64_t n)
-      : dims_(dims), operands_(operands), total_(spec(dims, m, k, n)) {}
-
-  const std::string &invalid() const { return total_.invalid(); }
-
-  // The operands' bytes, and the operands as the TN matmul stores them, K
-  // contiguous in both: A as K x M and B as K x N, column-major.
-  size_t aBytes() const { return bytes(total_.spec().act, total_.spec().rows); }
-  size_t bBytes() const { return bytes(total_.spec().weight, total_.spec().cols); }
-  void writeA(void *dst) const { total_.writeA(dst, total_.spec().act, (size_t)total_.spec().depth, 1); }
-  void writeB(void *dst) const { total_.writeB(dst, total_.spec().weight, (size_t)total_.spec().depth, 1); }
-
-  // mxfp4's block scales (B's where `ofB`), UE8M0 (an exponent alone, bias
-  // 127), one per block of 32 along K and then along the vectors, which is how
-  // hipblaslt.h describes them.  No card here has run it: were they laid out
-  // another way, the large values would not cancel and the total would read
-  // unknown, never narrow.
-  std::vector<uint8_t> scales(bool ofB) const
-  {
-    const int64_t vectors = ofB ? total_.spec().cols : total_.spec().rows;
-    const int64_t blocks = total_.spec().depth / total_.blockSize();
-    std::vector<uint8_t> s((size_t)(vectors * blocks));
-    for (int64_t v = 0; v < vectors; v++)
-      for (int64_t b = 0; b < blocks; b++)
-        s[(size_t)(v * blocks + b)] =
-            (uint8_t)(std::ilogb(ofB ? total_.bScale(v, b) : total_.aScale(b)) + 127);
-    return s;
-  }
-
-  // The answer in an M x N bf16 product.
-  Answer judge(const void *product) const
-  {
-    return read(total_.judge(xpupeak::ProductView::colMajor(product, DType::Bf16, total_.spec().rows,
-                                                            total_.spec().cols)));
-  }
-  // For a probe that did not run.
-  Answer unknown(const std::string &why) const { return read(xpupeak::unknownTotal(why)); }
-
-private:
-  static xpupeak::AbsorbSpec spec(const Dims &dims, int64_t m, int64_t k, int64_t n)
-  {
-    xpupeak::AbsorbSpec s;
-    s.act = dimType(dims, Dim::Dtype, DType::Fp8E4m3Fnuz);
-    s.weight = dimType(dims, Dim::Weights, s.act);
-    s.rows = m, s.depth = k, s.cols = n;
-    return s;
-  }
-  size_t bytes(DType t, int64_t vectors) const
-  {
-    return xpupeak::proofBytes(t, (uint64_t)vectors * (uint64_t)total_.spec().depth);
-  }
-  Answer read(const xpupeak::TotalProof &t) const
-  {
-    Answer a;
-    a.dims = dims_;
-    a.summary = xpupeak::proofSummary(t);
-    a.known = t.total != xpupeak::Total::Unknown;
-    a.claim = xpupeak::totalClause(t, operands_);
-    if (a.known)
-      a.dims.set({Dim::Acc, xpupeak::totalAcc(t, total_.spec().act)});
-    return a;
-  }
-
-  Dims dims_;
-  std::string operands_;
-  xpupeak::AbsorbProbe total_;
-};
-#endif // XPUPEAK_ROCM_HAS_HIPBLASLT
-
 } // namespace
+#endif // XPUPEAK_ROCM_HAS_HIPBLASLT
 
 int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
 {
@@ -306,8 +209,8 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   auto rowId = [&](const Dims &dims)
   { return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc}, openFamily()); };
   // A row's description and dims, on every emit and skip path below.  `claim`
-  // is what its answer showed (Answer::claim); a row that has none claims its
-  // operands alone.
+  // is what its answer showed (GemmAnswer::claim); a row that has none claims
+  // its operands alone.
   auto rowOpts = [&](const RowText &text, const Dims &dims, const std::string &claim = std::string())
   {
     logger::EmitOptions o;
@@ -333,7 +236,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
     return 0;
   }
 
-  const uint32_t D = pickGemmDim(dev.info);
+  const uint32_t D = xpupeak::gemmDim(dev.info.numCUs, 128, dev.info.totalGlobalMem);
   const int64_t M = (int64_t)D, N = (int64_t)D, K = (int64_t)D;
   const double flops = 2.0 * (double)M * (double)N * (double)K;
 
@@ -425,16 +328,11 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   // and go in the row's own buffers, so the device holds nothing more for it;
   // the host holds one buffer, for A, B and the product in turn.  A probe that
   // could not run only leaves the total unnamed.
-  auto checkAnswer = [&](const RowProbe &probe, const Matmul &mm, const std::string &label,
-                         const hipblasLtMatmulAlgo_t &algo) -> Answer
+  auto checkAnswer = [&](const GemmProbe &probe, const Matmul &mm, const std::string &label,
+                         const hipblasLtMatmulAlgo_t &algo) -> GemmAnswer
   {
-    const size_t hostBytes = std::max({probe.aBytes(), probe.bBytes(), cBytes});
-    std::unique_ptr<unsigned char[]> host;
-    std::string why = probe.invalid();
-    if (why.empty() && hostBytes <= xpupeak::memoryBudget(2ULL << 30))
-      host.reset(new (std::nothrow) unsigned char[hostBytes]);
-    if (why.empty() && !host)
-      why = "the host has no room for its operands";
+    std::string why;
+    const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(DType::Bf16, why);
 
     auto ran = [&](hipError_t r)
     {
@@ -451,17 +349,16 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
       if (why.empty() && ran(hipMemcpyAsync(to, from, bytes, way, dev.stream)))
         (void)ran(hipStreamSynchronize(dev.stream));
     };
-    const bool touched = why.empty();
-    if (touched)
+    if (host)
     {
-      probe.writeA(host.get());
+      probe.writeA(host.get(), K, 1);
       copy(dA, host.get(), probe.aBytes(), hipMemcpyHostToDevice);
-      probe.writeB(host.get());
+      probe.writeB(host.get(), K, 1);
       copy(dB, host.get(), probe.bBytes(), hipMemcpyHostToDevice);
       for (bool ofB : {false, true})
         if (void *to = ofB ? mm.scaleB : mm.scaleA)
         {
-          const std::vector<uint8_t> scales = probe.scales(ofB);
+          const std::vector<uint8_t> scales = blockScales(*probe.total(), ofB);
           copy(to, scales.data(), scales.size(), hipMemcpyHostToDevice);
         }
     }
@@ -473,13 +370,11 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
         why = "hipBLASLt refused it with status " + std::to_string((int)s);
       copy(host.get(), dC, cBytes, hipMemcpyDeviceToHost);
     }
-    const Answer answer = why.empty() ? probe.judge(host.get()) : probe.unknown(why);
-    if (answer.known)
-      XPUPEAK_VLOG("hipBLASLt %s: %s\n", label.c_str(), answer.summary.c_str());
-    else
-      XPUPEAK_LOG(Info, "hipBLASLt %s: %s", label.c_str(), answer.summary.c_str());
+    const GemmAnswer answer =
+        why.empty() ? probe.judge(xpupeak::ProductView::colMajor(host.get(), DType::Bf16, M, N)) : probe.unknown(why);
+    answer.log("hipBLASLt " + label);
 
-    if (touched)
+    if (host)
     {
       fillOperands();
       // 0x7F = 1.0 in UE8M0.
@@ -556,7 +451,7 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
       skipRow(text, dims, ResultStatus::Error, "hipBLASLt GEMM failed");
       return;
     }
-    const Answer answer = checkAnswer(RowProbe(dims, text.operands, M, K, N), mm, label, best);
+    const GemmAnswer answer = checkAnswer(GemmProbe("hipBLASLt", text.operands, dims, M, K, N), mm, label, best);
     test.emit(rowId(answer.dims), (float)(flops * 1.0e6 / meanUs),
               rowOpts(text, answer.dims, answer.claim));
   };

@@ -38,16 +38,15 @@ using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 // mfma_*.hip and smfmac_*.hip.
 namespace {
 
-constexpr uint64_t kMfmaIters = 512;
-constexpr uint64_t kMfmaAcc = 8;
-constexpr uint64_t kMfmaPerWave = kMfmaIters * kMfmaAcc;
+constexpr uint32_t kMfmaIters = 512;
+constexpr uint32_t kMfmaAcc = 8;
+constexpr uint32_t kMfmaPerWave = kMfmaIters * kMfmaAcc;
 
 struct MfmaEntry
 {
   const rocm_kernels::Blob *blob;
   const char *kernelName;
   uint32_t M, N, K;     // K is dense-equivalent on a sparse row: the op count
-  bool isInt;           // output buffer element type, and the `ops` unit
   bool sparse;          // 2:4 structured sparsity (SMFMAC)
   const char *description;  // what this row is, next to the name
   // Why a CDNA part the kernel's arch group leaves out has no slice of it.
@@ -58,12 +57,6 @@ struct MfmaEntry
   // A row's id is its dims' words: `fp16`, `fp8_e4m3fnuz`, `int8 2:4`.
   DType dtype;
 };
-
-// Strip the gcnArchName feature suffix (e.g. "gfx942:sramecc+:xnack-").
-std::string archBaseOf(const std::string &a)
-{
-  return a.substr(0, a.find(':'));
-}
 
 // MFMA exists only on the CDNA / data-center line (gfx9xx). RDNA (gfx10/11/12)
 // has WMMA, not MFMA. This family check is the only hardcoded assumption; the
@@ -84,58 +77,55 @@ int RocmPeak::runMfma(RocmDevice &dev, benchmark_config_t &cfg)
   // Each data type's sparse row beside its dense one.
   static const MfmaEntry entries[] = {
     {&rocm_kernels::mfma_fp16, "mfma_fp16",
-     16, 16, 16, false, false,
+     16, 16, 16, false,
      "fp16 inputs, fp32 accumulator (MFMA 16x16x16).",
      kDenseMissing, DType::Fp16},
     {&rocm_kernels::smfmac_fp16, "smfmac_fp16",
-     16, 16, 32, false, true,
+     16, 16, 32, true,
      "fp16 inputs, fp32 accumulator, 2:4 structured sparsity (SMFMAC 16x16x32).  "
      "CDNA3 and newer.",
      kSparseMissing, DType::Fp16},
     {&rocm_kernels::mfma_bf16, "mfma_bf16",
-     16, 16, 16, false, false,
+     16, 16, 16, false,
      "bf16 inputs, fp32 accumulator (MFMA 16x16x16).  CDNA2 and newer.",
      kDenseMissing, DType::Bf16},
     {&rocm_kernels::smfmac_bf16, "smfmac_bf16",
-     16, 16, 32, false, true,
+     16, 16, 32, true,
      "bf16 inputs, fp32 accumulator, 2:4 structured sparsity (SMFMAC 16x16x32).  "
      "CDNA3 and newer.",
      kSparseMissing, DType::Bf16},
     {&rocm_kernels::mfma_fp8, "mfma_fp8",
-     16, 16, 32, false, false,
+     16, 16, 32, false,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
      "(MFMA 16x16x32).  CDNA3 and newer.",
      kDenseMissing, DType::Fp8E4m3},
     {&rocm_kernels::smfmac_fp8, "smfmac_fp8",
-     16, 16, 64, false, true,
+     16, 16, 64, true,
      "fp8 E4M3 inputs, fp32 accumulator, 2:4 structured sparsity "
      "(SMFMAC 16x16x64).  CDNA3 and newer.",
      kSparseMissing, DType::Fp8E4m3},
     {&rocm_kernels::mfma_mxfp4, "mfma_mxfp4",
-     16, 16, 128, false, false,
+     16, 16, 128, false,
      "fp4 E2M1 inputs, one shared scale per 32 values, OCP MX (scaled MFMA "
      "16x16x128).  CDNA4 only.",
      kDenseMissing, DType::Mxfp4},
     {&rocm_kernels::mfma_int8, "mfma_int8",
-     16, 16, 32, true, false,
+     16, 16, 32, false,
      "int8 inputs, int32 accumulator (MFMA 16x16x32).  CDNA3 and newer.",
      kDenseMissing, DType::Int8},
     {&rocm_kernels::smfmac_int8, "smfmac_int8",
-     16, 16, 64, true, true,
+     16, 16, 64, true,
      "int8 inputs, int32 accumulator, 2:4 structured sparsity (SMFMAC 16x16x64).  "
      "CDNA3 and newer.",
      kSparseMissing, DType::Int8},
   };
 
   // An arch without MFMA (every RDNA part) opens no test: WMMA is its engine.
-  const std::string archBase = archBaseOf(dev.info.archName);
+  const std::string archBase = rocmArchBase(dev.info.archName);
   if (!isCdnaFamily(archBase))
     return 0;
 
   const uint32_t waveSize = dev.info.warpSize > 0 ? (uint32_t)dev.info.warpSize : 64;
-  const uint32_t blockSize = waveSize;
-  uint64_t globalThreads = targetGlobalThreads((uint32_t)dev.info.numCUs);
-  uint64_t wantBlocks = globalThreads / blockSize;
 
   // The reading's own note rides along on every path, and the integer reading
   // carries its own unit -- that override is what lets it share the test with
@@ -143,7 +133,7 @@ int RocmPeak::runMfma(RocmDevice &dev, benchmark_config_t &cfg)
   auto unitOpts = [&](const MfmaEntry &en) {
     logger::EmitOptions o;
     if (en.description) o.description = en.description;
-    if (en.isInt) o.unit = "ops";
+    if (xpupeak::isInteger(en.dtype)) o.unit = "ops";
     o.dims = {{Dim::Dtype, rocmFp8Format(en.dtype, archBase)},
               {Dim::Tile, rocmTile(en.M, en.N, en.K)}};
     if (en.sparse)
@@ -165,55 +155,13 @@ int RocmPeak::runMfma(RocmDevice &dev, benchmark_config_t &cfg)
   spec.variant = "MFMA";
   auto test = currentDeviceScope->beginTest(spec);
 
+  // The arch groups in CMakeLists.txt build each data type only where its
+  // instruction exists; a GPU they leave out reads Unsupported.  A sparse row
+  // counts a full dense-equivalent result.
   for (const MfmaEntry &me : entries)
-  {
-    const std::string label = labelOf(me);
-
-    // The arch groups in CMakeLists.txt build each data type only where
-    // its instruction exists; a GPU they leave out reads Unsupported.
-    RocmKernel k = dev.getKernel(*me.blob, me.kernelName, me.notBuilt);
-    if (!k)
-    {
-      test.skip(label, k.status, k.reason, unitOpts(me));
-      continue;
-    }
-
-    const uint32_t elemSize = me.isInt ? (uint32_t)sizeof(int) : (uint32_t)sizeof(float);
-    uint64_t bytesPerBlock = (uint64_t)blockSize * elemSize;
-    uint64_t maxBlocks = dev.info.totalGlobalMem / 4 / bytesPerBlock;
-    uint64_t pickBlocks = (wantBlocks < maxBlocks) ? wantBlocks : maxBlocks;
-    if (pickBlocks == 0)
-      pickBlocks = 1;
-    uint32_t numBlocks = (uint32_t)pickBlocks;
-
-    void *outBuf = nullptr;
-    if (hipMalloc(&outBuf, (uint64_t)numBlocks * bytesPerBlock) != hipSuccess)
-    {
-      test.skip(label, ResultStatus::Error,
-                "Failed to allocate output buffer", unitOpts(me));
-      continue;
-    }
-
-    void *args[1] = {&outBuf};
-    float us = runKernel(dev, k.fn, numBlocks, blockSize, args,
-                         cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-    if (us <= 0.0f)
-    {
-      (void)hipFree(outBuf);
-      test.skip(label, ResultStatus::Error,
-                "kernel launch failed", unitOpts(me));
-      continue;
-    }
-
-    // Each wave issues kMfmaPerWave MFMA ops, each doing 2*M*N*K flops/ops --
-    // a full dense-equivalent result on a sparse row.
-    const double ops = (double)numBlocks * (double)kMfmaPerWave *
-                       2.0 * (double)me.M * (double)me.N * (double)me.K;
-    float value = (float)(ops * 1.0e6 / us);
-    test.emit(label, value, unitOpts(me));
-
-    (void)hipFree(outBuf);
-  }
+    runMatrixRow(dev, cfg, test,
+                 {me.blob, me.kernelName, me.notBuilt, me.M, me.N, me.K, kMfmaPerWave, waveSize, waveSize},
+                 labelOf(me), unitOpts(me));
 
   return 0;
 }

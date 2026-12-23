@@ -25,7 +25,7 @@
 //     65536 + 2^-6, where fp16 cannot hold the 65536 alone.  E5M2 x E4M3's
 //     and nvfp4's carry 32768 + 2^-3.  How these kernels outrun the raw
 //     instruction is not known, but a rate is no evidence of an accumulator:
-//     every row's answer is checked instead (RowProbe, below).
+//     every row's answer is checked instead (common/gemm_proof.h).
 // This is intentional, not a kernel-selection bug -- the numbers are at peak
 // once the dtype/algo combo is correct.  Don't try to "fix" bf16 ~ 1/2 fp16
 // on these cards.  It is also why fp16 through a framework that keeps an fp32
@@ -34,20 +34,19 @@
 
 #include "cuda_peak.h"
 #include <cublasLt.h>
-#include <common/arith_proof.h>
 #include <common/common.h>
+#include <common/gemm_proof.h>
 #include <common/reading_id.h>
 #include <common/dynlib.h>
-#include <common/host_resources.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
-#include <new>
 #include <sstream>
 #include <vector>
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 // ---------------------------------------------------------------------------
 // Optional cuBLASLt loader.  cuBLASLt is not part of the NVIDIA driver, so it
@@ -141,28 +140,6 @@ namespace
         return s ? s : "unknown CUDA error";
     }
 
-    // Pick a square GEMM dim that scales with the device's compute budget so
-    // small / large GPUs land in similar wall-clock windows.  Same shape as the
-    // Metal version: 2048 + numSMs*256, clamped to [2048, 16384], 256-aligned,
-    // then capped to 25% of VRAM (worst-case fp32 = 4 bytes / element).
-    uint32_t pickGemmDim(const cuda_device_info_t &info)
-    {
-        uint32_t sms = (uint32_t)(info.numSMs > 0 ? info.numSMs : 16);
-        uint64_t D = 2048 + (uint64_t)sms * 256;
-        D = (D + 255) & ~uint64_t(255);
-        if (D < 2048)
-            D = 2048;
-        if (D > 16384)
-            D = 16384;
-
-        uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-        // Worst-case element size is fp64 = 8 bytes (DGEMM); shrink D if the
-        // 3*D*D*8 footprint won't fit in 1/4 VRAM.
-        while (D > 1024 && 3ULL * D * D * 8 > budget)
-            D /= 2;
-        return (uint32_t)D;
-    }
-
     // One-shot timing helper: run `n` cublasLtMatmul calls between an event pair.
     // Returns mean per-iter time in microseconds (or <0 on error).
     double timeCublasLt(cublasLtHandle_t lt, CUstream stream,
@@ -205,14 +182,6 @@ namespace
         return (double)ms * 1000.0 / (double)n; // -> microseconds / iter
     }
 
-    // The type a row's dims name under `key`, or `otherwise` without one.
-    DType dimType(const Dims &dims, Dim key, DType otherwise)
-    {
-        const DimValue *v = dims.find(xpupeak::toString(key));
-        DType t;
-        return v && xpupeak::fromString(v->str(), t) ? t : otherwise;
-    }
-
     // The type a product comes back in.
     DType productType(cudaDataType_t t)
     {
@@ -226,169 +195,38 @@ namespace
         }
     }
 
-    // What a row may say once its answer was looked at.
-    struct Answer
+    // 1.0 and the like in the scale type of a block-scaled `type`: UE4M3 (e4m3,
+    // bias 7) for nvfp4, UE8M0 (an exponent alone, bias 127) for mxfp4.
+    uint8_t scaleByte(DType type, double v)
     {
-        std::string claim;   // its description's first sentence
-        std::string refusal; // why it is not published; empty where it is
-        std::string summary; // for the log
-        bool known = false;  // whether the probe could tell
-        Dims dims;           // the row's, `acc` as the answer shows it
-    };
+        return type == DType::Nvfp4 ? xpupeak::floatToFp8E4M3((float)v) : (uint8_t)(std::ilogb(v) + 127);
+    }
 
-    // The check a row's data type calls for (common/arith_proof.h).  cuBLASLt
-    // picks the kernel, so what a row claims is read from the product of
-    // operands that other arithmetic gets wrong:
-    //   fp32, fp64, tf32   whether the operands kept their width
-    //   int8, int4         whether the sum is the exact integer one, which must
-    //                      be shown: a check that could not be made refuses the
-    //                      row too
-    //   every other        what type the products were added up in
-    // Only the first two can refuse a row: a total that is not the one asked
-    // for is named by `acc` instead.
-    class RowProbe
+    // A block-scaled operand's scales (B's where `ofB`), as cuBLASLt reads
+    // them: in tiles of 128 vectors by 4 scales, tile after tile along K
+    // and then along the vectors, the last of either padded.  In a tile's
+    // 512 bytes the four groups of 32 vectors are interleaved: vector v's
+    // four scales are at 16 * (v % 32) + 4 * (v / 32).
+    //
+    // cublasLt.h says only that there is one scale per block.  This was
+    // read off an RTX 5060 (CUDA 13.4) with nvfp4 scales that each spell
+    // out their own offset, for A and for B, at 4864 and at 4160 vectors.
+    // mxfp4's are taken to lie alike, which no card here can show; where
+    // they did not, the large values would not cancel and the total would
+    // read unknown, not narrow.
+    std::vector<uint8_t> blockScales(const xpupeak::AbsorbProbe &probe, bool ofB)
     {
-    public:
-        // `operands` is the operands' name in the row's text.
-        RowProbe(const Dims &dims, const std::string &operands, int64_t m, int64_t k, int64_t n)
-            : dims_(dims), operands_(operands), a_(dimType(dims, Dim::Dtype, DType::Fp32)),
-              b_(dimType(dims, Dim::Weights, a_)), m_(m), k_(k), n_(n)
-        {
-            if (xpupeak::isInteger(a_))
-            {
-                xpupeak::ExactSumSpec s;
-                s.act = a_, s.weight = b_, s.rows = m, s.depth = k, s.cols = n;
-                sum_.reset(new xpupeak::ExactSumProbe(s));
-            }
-            else if (a_ == DType::Fp32 || a_ == DType::Fp64 || a_ == DType::Tf32)
-            {
-                xpupeak::WidthSpec s;
-                s.type = a_, s.rows = m, s.depth = k, s.cols = n;
-                width_.reset(new xpupeak::OperandWidthProbe(s));
-            }
-            else
-            {
-                xpupeak::AbsorbSpec s;
-                s.act = a_, s.weight = b_, s.rows = m, s.depth = k, s.cols = n;
-                total_.reset(new xpupeak::AbsorbProbe(s));
-            }
-        }
-
-        const std::string &invalid() const
-        {
-            return sum_ ? sum_->invalid() : width_ ? width_->invalid() : total_->invalid();
-        }
-
-        // The larger operand's bytes, and the operands, column-major: B as
-        // K x N, A as K x M where it is transposed (`tn`) and M x K otherwise.
-        size_t operandBytes() const { return std::max(aBytes(), bBytes()); }
-        size_t aBytes() const { return xpupeak::proofBytes(a_, (uint64_t)m_ * (uint64_t)k_); }
-        size_t bBytes() const { return xpupeak::proofBytes(b_, (uint64_t)k_ * (uint64_t)n_); }
-        void writeA(void *dst, bool tn) const
-        {
-            const size_t row = tn ? (size_t)k_ : 1, depth = tn ? 1 : (size_t)m_;
-            if (sum_)
-                sum_->writeA(dst, a_, row, depth);
-            else if (width_)
-                width_->writeA(dst, row, depth);
-            else
-                total_->writeA(dst, a_, row, depth);
-        }
-        void writeB(void *dst) const
-        {
-            if (sum_)
-                sum_->writeB(dst, b_, (size_t)k_, 1);
-            else if (width_)
-                width_->writeB(dst, (size_t)k_, 1);
-            else
-                total_->writeB(dst, b_, (size_t)k_, 1);
-        }
-
-        // A block-scaled operand's scales (B's where `ofB`), as cuBLASLt reads
-        // them: in tiles of 128 vectors by 4 scales, tile after tile along K
-        // and then along the vectors, the last of either padded.  In a tile's
-        // 512 bytes the four groups of 32 vectors are interleaved: vector v's
-        // four scales are at 16 * (v % 32) + 4 * (v / 32).
-        //
-        // cublasLt.h says only that there is one scale per block.  This was
-        // read off an RTX 5060 (CUDA 13.4) with nvfp4 scales that each spell
-        // out their own offset, for A and for B, at 4864 and at 4160 vectors.
-        // mxfp4's are taken to lie alike, which no card here can show; where
-        // they did not, the large values would not cancel and the total would
-        // read unknown, not narrow.
-        std::vector<uint8_t> scales(bool ofB) const
-        {
-            const int64_t vectors = ofB ? n_ : m_, blocks = k_ / total_->blockSize();
-            const size_t tiles = (size_t)(blocks + 3) / 4;
-            std::vector<uint8_t> s((size_t)(vectors + 127) / 128 * tiles * 512, scaleByte(1.0));
-            for (int64_t v = 0; v < vectors; v++)
-                for (int64_t b = 0; b < blocks; b++)
-                    s[((size_t)(v / 128) * tiles + (size_t)(b / 4)) * 512 +
-                      (size_t)(v % 32 * 16 + v % 128 / 32 * 4 + b % 4)] =
-                        scaleByte(ofB ? total_->bScale(v, b) : total_->aScale(b));
-            return s;
-        }
-        // 1.0 and the like in the row's scale type: UE4M3 (e4m3, bias 7) for
-        // nvfp4, UE8M0 (an exponent alone, bias 127) for mxfp4.
-        uint8_t scaleByte(double v) const
-        {
-            return a_ == DType::Nvfp4 ? xpupeak::floatToFp8E4M3((float)v) : (uint8_t)(std::ilogb(v) + 127);
-        }
-
-        Answer judge(const void *product, cudaDataType_t type) const
-        {
-            const auto view = xpupeak::ProductView::colMajor(product, productType(type), m_, n_);
-            return sum_ ? read(sum_->judge(view)) : width_ ? read(width_->judge(view)) : read(total_->judge(view));
-        }
-        // For a probe that did not run.
-        Answer unknown(const std::string &why) const
-        {
-            return total_ ? read(xpupeak::unknownTotal(why))
-                          : read(xpupeak::unproven(sum_ ? xpupeak::Probe::ExactSum : xpupeak::Probe::OperandWidth, why));
-        }
-
-    private:
-        Answer read(const xpupeak::ArithProof &p) const
-        {
-            Answer a;
-            a.dims = dims_;
-            const std::string name = xpupeak::toString(a_);
-            a.refusal = sum_ ? xpupeak::unprovenReason(p, "cuBLASLt's", name)
-                             : xpupeak::refutedReason(p, "cuBLASLt's", name);
-            a.summary = xpupeak::proofSummary(p);
-            a.known = p.proven() || p.refuted();
-            a.claim = operands_ + " operands";
-            // A total that lost 2^-20 beside 1 would have failed fp32's check,
-            // and 2^-40 fp64's, so theirs is as wide as the operands.  An
-            // exact integer sum shows an int32 total only where it is one an
-            // fp32 total cannot hold, which int4's never are.
-            if (p.proven() && sum_ && sum_->pastFp32())
-                a.claim += ", int32 accumulator";
-            else if (p.proven() && width_ && a_ != DType::Tf32)
-                a.claim += " and accumulator";
-            return a;
-        }
-        Answer read(const xpupeak::TotalProof &t) const
-        {
-            Answer a;
-            a.dims = dims_;
-            a.summary = xpupeak::proofSummary(t);
-            a.known = t.total != xpupeak::Total::Unknown;
-            a.claim = xpupeak::totalClause(t, operands_);
-            if (a.known)
-                a.dims.set({Dim::Acc, xpupeak::totalAcc(t, a_)});
-            return a;
-        }
-
-        Dims dims_;
-        std::string operands_;
-        DType a_, b_;
-        int64_t m_, k_, n_;
-        // One of the three.
-        std::unique_ptr<xpupeak::OperandWidthProbe> width_;
-        std::unique_ptr<xpupeak::AbsorbProbe> total_;
-        std::unique_ptr<xpupeak::ExactSumProbe> sum_;
-    };
+        const xpupeak::AbsorbSpec &spec = probe.spec();
+        const int64_t vectors = ofB ? spec.cols : spec.rows, blocks = spec.depth / probe.blockSize();
+        const size_t tiles = (size_t)(blocks + 3) / 4;
+        std::vector<uint8_t> s((size_t)(vectors + 127) / 128 * tiles * 512, scaleByte(spec.act, 1.0));
+        for (int64_t v = 0; v < vectors; v++)
+            for (int64_t b = 0; b < blocks; b++)
+                s[((size_t)(v / 128) * tiles + (size_t)(b / 4)) * 512 +
+                  (size_t)(v % 32 * 16 + v % 128 / 32 * 4 + b % 4)] =
+                    scaleByte(spec.act, ofB ? probe.bScale(v, b) : probe.aScale(b));
+        return s;
+    }
 
 } // namespace
 
@@ -414,7 +252,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         return 0;
     }
 
-    const uint32_t D = pickGemmDim(dev.info);
+    const uint32_t D = xpupeak::gemmDim(dev.info.numSMs, 256, dev.info.totalGlobalMem);
     const uint32_t M = D, N = D, K = D;
     const double flops_per_iter = 2.0 * (double)M * (double)N * (double)K;
 
@@ -496,7 +334,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         const char *note;
     };
     // A row's description, dims and unit, on every emit and skip path below.
-    // `claim` is what its answer showed (Answer::claim); a row that has none
+    // `claim` is what its answer showed (GemmAnswer::claim); a row that has none
     // claims its operands alone.
     auto rowOpts = [&](const RowText &text, const Dims &dims, const std::string &claim = std::string())
     {
@@ -504,7 +342,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         o.description = (claim.empty() ? std::string(text.operands) + " operands" : claim) + "." +
                         (*text.note ? "  " : "") + text.note;
         o.dims = dims;
-        if (xpupeak::isInteger(dimType(dims, Dim::Dtype, DType::Fp32)))
+        if (xpupeak::isInteger(xpupeak::dimType(dims, Dim::Dtype, DType::Fp32)))
             o.unit = "ops";
         return o;
     };
@@ -518,9 +356,10 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         cudaDataType_t cType = CUDA_R_32F;
         const void *alpha = nullptr, *beta = nullptr;
         bool tn = true;
-        // A block-scaled row's scale tensors and their size.
+        // A block-scaled row's scale tensors, their size, and 1.0 as a scale.
         CUdeviceptr scaleA = 0, scaleB = 0;
         size_t scaleABytes = 0, scaleBBytes = 0;
+        uint8_t neutralScale = 0;
     };
     auto timeMatmul = [&](const Matmul &mm, const cublasLtMatmulAlgo_t &algo, unsigned int iters)
     {
@@ -537,17 +376,12 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // buffers, so the device holds nothing more for it; the host holds one
     // buffer, for A, B and the product in turn.  A probe that could not run
     // refuses an integer row, whose sum must be shown, and no float one.
-    auto checkAnswer = [&](const RowProbe &probe, const Matmul &mm, const std::string &label,
-                           const cublasLtMatmulHeuristicResult_t *heurs, std::vector<int> &order) -> Answer
+    auto checkAnswer = [&](const GemmProbe &probe, const Matmul &mm, const std::string &label,
+                           const cublasLtMatmulHeuristicResult_t *heurs, std::vector<int> &order) -> GemmAnswer
     {
-        const size_t productBytes = xpupeak::proofBytes(productType(mm.cType), (uint64_t)M * N);
-        const size_t hostBytes = std::max(probe.operandBytes(), productBytes);
-        std::unique_ptr<unsigned char[]> host;
-        std::string why = probe.invalid();
-        if (why.empty() && hostBytes <= xpupeak::memoryBudget(2ULL << 30))
-            host.reset(new (std::nothrow) unsigned char[hostBytes]);
-        if (why.empty() && !host)
-            why = "the host has no room for its operands";
+        const DType product = productType(mm.cType);
+        std::string why;
+        const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(product, why);
 
         auto failed = [&](CUresult r)
         {
@@ -564,22 +398,21 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
             if (!failed(cuMemcpyHtoDAsync(to, from, bytes, dev.stream)))
                 failed(cuStreamSynchronize(dev.stream));
         };
-        const bool touched = why.empty();
-        if (touched)
+        if (host)
         {
-            probe.writeA(host.get(), mm.tn);
+            probe.writeA(host.get(), mm.tn ? K : 1, mm.tn ? 1 : M);
             upload(dA, host.get(), probe.aBytes());
-            probe.writeB(host.get());
+            probe.writeB(host.get(), K, 1);
             upload(dB, host.get(), probe.bBytes());
             for (bool ofB : {false, true})
                 if (const CUdeviceptr to = ofB ? mm.scaleB : mm.scaleA)
                 {
-                    const std::vector<uint8_t> scales = probe.scales(ofB);
+                    const std::vector<uint8_t> scales = blockScales(*probe.total(), ofB);
                     upload(to, scales.data(), scales.size());
                 }
         }
 
-        Answer answer;
+        GemmAnswer answer;
         for (bool fastest = true; !order.empty(); fastest = false)
         {
             if (why.empty())
@@ -590,13 +423,11 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                 if (s != CUBLAS_STATUS_SUCCESS)
                     why = "cuBLASLt refused it with status " + std::to_string((int)s);
                 else if (!failed(cuStreamSynchronize(dev.stream)))
-                    failed(cuMemcpyDtoH(host.get(), dC, productBytes));
+                    failed(cuMemcpyDtoH(host.get(), dC, probe.productBytes(product)));
             }
-            const Answer got = why.empty() ? probe.judge(host.get(), mm.cType) : probe.unknown(why);
-            if (got.known && got.refusal.empty())
-                XPUPEAK_VLOG("cuBLASLt %s, algorithm %d: %s\n", label.c_str(), order.front(), got.summary.c_str());
-            else
-                XPUPEAK_LOG(Info, "cuBLASLt %s, algorithm %d: %s", label.c_str(), order.front(), got.summary.c_str());
+            const GemmAnswer got =
+                why.empty() ? probe.judge(xpupeak::ProductView::colMajor(host.get(), product, M, N)) : probe.unknown(why);
+            got.log("cuBLASLt " + label + ", algorithm " + std::to_string(order.front()));
             const bool stands = got.refusal.empty();
             if (fastest || stands)
                 answer = got;
@@ -610,13 +441,13 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                 order.erase(order.begin());
         }
 
-        if (touched)
+        if (host)
         {
             fillOperands();
             if (mm.scaleA)
-                cuMemsetD8Async(mm.scaleA, probe.scaleByte(1.0), mm.scaleABytes, dev.stream);
+                cuMemsetD8Async(mm.scaleA, mm.neutralScale, mm.scaleABytes, dev.stream);
             if (mm.scaleB)
-                cuMemsetD8Async(mm.scaleB, probe.scaleByte(1.0), mm.scaleBBytes, dev.stream);
+                cuMemsetD8Async(mm.scaleB, mm.neutralScale, mm.scaleBBytes, dev.stream);
         }
         return answer;
     };
@@ -679,7 +510,8 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         }
         std::stable_sort(order.begin(), order.end(), [&](int x, int y) { return raceUs[x] < raceUs[y]; });
 
-        const Answer answer = checkAnswer(RowProbe(dims, text.operands, M, K, N), mm, label, heurs, order);
+        const GemmAnswer answer =
+            checkAnswer(GemmProbe("cuBLASLt", text.operands, dims, M, K, N), mm, label, heurs, order);
         if (order.empty())
         {
             blasTest->skip(label, ResultStatus::Unsupported, answer.refusal, rowOpts(text, dims));
@@ -807,7 +639,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // Output is bf16, compute + scale are fp32.  The timed runs bind neutral
     // (==1.0) scale tensors -- their values affect numerics, not throughput.
     // The scale buffers are over-allocated to the operand element count, many
-    // times what cuBLASLt reads (RowProbe::scales).  TN layout, like the fp8
+    // times what cuBLASLt reads (blockScales).  TN layout, like the fp8
     // path.
     auto runVariantFp4 = [&](const RowText &text, const Dims &dims,
                              cublasLtMatmulMatrixScale_t scaleMode,
@@ -819,6 +651,7 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         mm.beta = &beta32;
         mm.scaleABytes = (size_t)M * K; // upper bound, 1 byte/scale
         mm.scaleBBytes = (size_t)K * N;
+        mm.neutralScale = neutralScaleByte;
         auto freeScales = [&]
         {
             if (mm.scaleA)
@@ -833,8 +666,8 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
             freeScales();
             return -1;
         }
-        cuMemsetD8Async(mm.scaleA, neutralScaleByte, mm.scaleABytes, dev.stream);
-        cuMemsetD8Async(mm.scaleB, neutralScaleByte, mm.scaleBBytes, dev.stream);
+        cuMemsetD8Async(mm.scaleA, mm.neutralScale, mm.scaleABytes, dev.stream);
+        cuMemsetD8Async(mm.scaleB, mm.neutralScale, mm.scaleBBytes, dev.stream);
 
         if (!createDescriptors(mm, CUDA_R_4F_E2M1, CUDA_R_4F_E2M1, CUBLAS_COMPUTE_32F, CUDA_R_32F))
         {

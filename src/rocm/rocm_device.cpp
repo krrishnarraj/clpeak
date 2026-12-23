@@ -7,12 +7,6 @@
 #include <string>
 #include <vector>
 
-static const char *hipErrStr(hipError_t r)
-{
-  const char *s = hipGetErrorString(r);
-  return s ? s : "unknown HIP error";
-}
-
 // For init() only: also records what failed in initError, which is all a run
 // without --verbose says about a device that would not initialize.
 #define HIP_CHECK(call, what)                                                         \
@@ -57,7 +51,7 @@ bool RocmDevice::init(int devIndex)
   info.bf16Supported = true;
   // gcnArchName carries feature flags (e.g. "gfx942:sramecc+:xnack-"); a
   // bundle names its slices by processor alone, so compare against that.
-  archBase = info.archName.substr(0, info.archName.find(':'));
+  archBase = rocmArchBase(info.archName);
 
   // compute_sp is built for every arch in the build (XPUPEAK_ROCM_ALL in
   // src/rocm/CMakeLists.txt), so its bundle is the build's coverage.
@@ -134,8 +128,7 @@ static bool bundleArchs(const rocm_kernels::Blob &blob, std::vector<std::string>
     const size_t dash = triple.find('-', t + sizeof(kDevice) - 1);
     if (dash == std::string::npos)
       continue;
-    const std::string id = triple.substr(dash + 1);
-    archs.push_back(id.substr(0, id.find(':')));
+    archs.push_back(rocmArchBase(triple.substr(dash + 1)));
   }
   return true;
 }
