@@ -31,7 +31,7 @@ machine nobody can reach explains its own numbers: with `--verbose` it holds
 everything the terminal would have shown, scoped and timed, plus the device
 inventory.
 
-Everything here is produced by `src/common/run_document.cpp` and modelled by
+Everything here is produced by `src/common/run_document_writer.cpp` and modelled by
 `include/common/run_document.h`; the words come from
 `include/common/vocabulary.h`. The Dart side mirrors them in
 `app/lib/src/model/`.

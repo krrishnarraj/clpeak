@@ -100,7 +100,7 @@ std::string inventoryToJson(const std::vector<BackendInventory> &inv,
 
 // The `backends` array of the same document, written into an open array of
 // a caller's JsonWriter -- how the run document embeds the inventory under
-// --verbose (run_document.cpp), so the two never drift apart.
+// --verbose (run_document_writer.cpp), so the two never drift apart.
 class JsonWriter;
 void writeInventoryBackends(JsonWriter &w, const std::vector<BackendInventory> &inv);
 

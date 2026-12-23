@@ -11,7 +11,7 @@ CLI are not made here.
 | The results table, `--summary`, `--compare` | `src/common/logger_text.cpp` |
 | `--list-devices` | `src/common/inventory.cpp` (`printInventory()`): the columns, the order and the headings |
 | How a processor or a device reads, anywhere | `docs/format-v4.md` § Showing a device, then both presenters: `src/common/device_text.cpp` and its Dart twin |
-| How a backend's process is started | `src/common/run_workers.cpp` |
+| How a backend's process is started | `src/common/run_workers_posix.cpp`, and `run_workers_win.cpp` on Windows |
 | The targets | `CMakeLists.txt`: `xpupeak`, and `clpeak` beside it (a link; a copy of the exe on Windows).  The root's installs and tests both |
 
 ## Rules

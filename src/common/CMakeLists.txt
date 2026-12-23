@@ -7,6 +7,7 @@ add_library(peak_common STATIC
     diagnostics.cpp
     dynlib.cpp
     hardware_link.cpp
+    hardware_link_identity.cpp
     hardware_names.cpp
     host_cpu.cpp
     host_gpus.cpp
@@ -26,6 +27,8 @@ add_library(peak_common STATIC
     run_compare.cpp
     run_cancel.cpp
     run_document.cpp
+    run_document_reader.cpp
+    run_document_writer.cpp
     run_log.cpp
     run_host.cpp
     run_resume.cpp
@@ -38,6 +41,17 @@ add_library(peak_common STATIC
     units.cpp
     vocabulary.cpp
 )
+# A backend's own process is the desktop's alone: these are the systems
+# XPUPEAK_WORKERS names (run_workers_internal.h), and a phone's build has the
+# stubs in run_workers.cpp and none of the rest.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+    target_sources(peak_common PRIVATE run_workers_wire.cpp run_workers_worker.cpp)
+    if(WIN32)
+        target_sources(peak_common PRIVATE run_workers_win.cpp)
+    else()
+        target_sources(peak_common PRIVATE run_workers_posix.cpp)
+    endif()
+endif()
 # The headline catalog the measure engine reads (include/common/measures.h):
 # the app's own app/assets/measures.json, embedded as bytes by a build step
 # that depends on it, so editing the catalog rebuilds the binaries with no

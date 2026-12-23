@@ -1,0 +1,66 @@
+# Indentation, as the files have it, so that an editor goes on the way a file
+# began.  A new file takes its directory's; the files named one by one differ
+# from theirs.  Line ends, trailing spaces and final newlines are not set: an
+# editor applies those on save, to all of a file that is there.
+
+root = true
+
+# ── C++, Objective-C++ ─────────────────────────────────────────────────────
+
+# A backend
+[{src,include}/**.{cpp,h,mm}]
+indent_style = space
+indent_size = 2
+
+# The shared code, the command line, the app's bridge, and the Metal backend
+[src/{common,registry,cli,ffi,metal}/**.{cpp,h,mm}]
+indent_size = 4
+[include/common/*.h]
+indent_size = 4
+
+[src/common/{console_mute,cpu_features,dynlib,host_cpu,host_resources,inventory,options,runtime_library,screen_hold,thermal}.cpp]
+indent_size = 2
+[src/common/{coreml_cache,thermal_ios}.mm]
+indent_size = 2
+[include/common/{arith_proof,calibration,console_mute,cpu_features,diagnostics,dynlib,float_formats,form_race,gemm_proof,inventory,kernel_constants,logger,options,runtime_library,thermal}.h]
+indent_size = 2
+[src/metal/mtl_peak.h]
+indent_size = 2
+[src/cuda/cuda_blas.cpp]
+indent_size = 4
+[src/opencl/{cl_common.cpp,cl_common.h,cl_utils.cpp}]
+indent_size = 4
+
+# ── Kernels ────────────────────────────────────────────────────────────────
+
+[*.{cl,cu,cuh,hip,comp,glsl,metal}]
+indent_style = space
+indent_size = 4
+[src/cuda_rocm/**.h]
+indent_size = 4
+
+# ── CMake and scripts ──────────────────────────────────────────────────────
+
+[{CMakeLists.txt,*.cmake,*.sh,*.py,*.ps1}]
+indent_style = space
+indent_size = 4
+
+[{src/coreml,src/cuda,src/ffi/ios,src/metal,src/oneapi,src/rocm,src/vulkan}/CMakeLists.txt]
+indent_size = 2
+[src/*/cmake/{EmbedBin,EmbedCudaKernels,EmbedMetalKernels,EmbedRocmKernels,BuildSdk,CompileShaders,KernelIncludes}.cmake]
+indent_size = 2
+[tools/screenshots.sh]
+indent_size = 2
+
+# ── The app, the documents and the recipes ─────────────────────────────────
+
+[*.{dart,md,yml,yaml,html,css,js,rb}]
+indent_style = space
+indent_size = 2
+[{app/assets,app/test,docs}/**.json]
+indent_style = space
+indent_size = 2
+# Flutter's runner projects, as it generates them
+[app/{linux,windows}/**.{cc,cpp,h,cmake,txt}]
+indent_style = space
+indent_size = 2

@@ -54,6 +54,7 @@ Peak (include/common/peak.h)          the base class of every backend
 | Withhold a graph that a runtime crashes on | the narrowest fence in that backend that covers it, the fault in the row's reason, and an entry in `NOTES.md` |
 | Size a test to the memory there is | `memoryBudget()` (`include/common/host_resources.h`), against what a session holds and not the tensor |
 | Continue a run that died | `--resume`: `include/common/run_resume.h` |
+| Start a new file | Its directory's indentation, by `.editorconfig`: 4 spaces in the shared code, `src/cli/`, `src/ffi/`, `src/metal/`, kernels, CMake and scripts, 2 in the other backends and the app |
 | Find out why a number looks wrong | a run with `--verbose -o`: every diagnostic is on the document's `log`, and on `<output>.log` as it happens |
 
 ## Written twice
