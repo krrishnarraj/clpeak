@@ -584,13 +584,43 @@ bool pciIdOf(const std::string &hex, std::uint32_t &out)
     return true;
 }
 
+// The vendor an id names, and whether that is only who wrote the driver:
+// Khronos's ids for Mesa and PoCL, which they answer for hardware that has no
+// PCI vendor.
+bool idVendor(const HardwareFacts &f, Vendor &out, bool &driver)
+{
+    std::uint32_t id = 0;
+    driver = false;
+    if (!pciIdOf(f.vendorId, id) || !vendorFromPciId(id, out)) return false;
+    driver = out == Vendor::Mesa || out == Vendor::Pocl;
+    return true;
+}
+
 } // namespace
 
 bool vendorOf(const HardwareFacts &f, Vendor &out)
 {
-    std::uint32_t id = 0;
-    if (pciIdOf(f.vendorId, id) && vendorFromPciId(id, out)) return true;
-    return vendorFromName(f.vendorName, out);
+    Vendor byId, byName;
+    bool driver = false;
+    const bool known = idVendor(f, byId, driver);
+    if (known && !driver)
+        out = byId;
+    else if (vendorFromName(f.vendorName, byName))
+        out = byName;
+    else if (known)
+        out = byId;
+    else
+        return false;
+    return true;
+}
+
+void makerFromName(HardwareFacts &facts, const std::string &deviceName)
+{
+    Vendor v;
+    bool driver = false;
+    if (!idVendor(facts, v, driver) || !driver) return;
+    if (vendorFromName(deviceName, v) && v != Vendor::Mesa && v != Vendor::Pocl)
+        facts.vendorName = deviceName.substr(0, deviceName.find(' '));
 }
 
 std::string computeUnitName(const HardwareFacts &facts, DeviceType type)
@@ -1151,9 +1181,9 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
     for (int pass = 0; pass < 3 && !ids; pass++)
         for (const LinkDevice *d : views)
         {
-            std::uint32_t id = 0;
             Vendor v;
-            const bool known = pciIdOf(d->facts.vendorId, id) && vendorFromPciId(id, v);
+            bool driver = false;
+            const bool known = idVendor(d->facts, v, driver) && !driver;
             if ((pass == 0 && known && !d->facts.deviceId.empty()) || (pass == 1 && known) ||
                 (pass == 2 && !d->facts.vendorId.empty()))
             {

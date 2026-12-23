@@ -18,8 +18,9 @@ struct SystemInfo;
 // whether a vendor has one GPU here or two, and the GPUs nothing reached,
 // which are part of the machine all the same.
 //
-// It asks no compute or graphics API and opens no device: sysfs, DXCore's
-// and IOKit's own records, a millisecond's work that wakes no GPU.  Listed
+// It asks no compute or graphics API: sysfs, DXCore's and IOKit's own
+// records, a millisecond's work that wakes no GPU.  The one device it opens is
+// a Mac's under Linux, whose driver alone counts its cores.  Listed
 // are the GPUs of the vendors that make them, not every display adapter: a
 // server's management controller, a virtual machine's display and a software
 // renderer are no GPU here.
@@ -27,7 +28,7 @@ struct SystemInfo;
 namespace xpupeak {
 
 struct HostGpu {
-    std::string    name;       // only as the OS gives it; Linux has none
+    std::string    name;       // only as the OS gives it; Linux has a Mac's alone
     DeviceIdentity identity;   // in the one written form; made into tokens like a device's
     // The PCI ids (an Adreno's ACPI ones on Windows), `integrated` where the
     // OS is sure of it (-1 where not: a wrong answer would make the host

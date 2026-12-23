@@ -286,6 +286,7 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
     facts.vendorName = trimmed(wgpuToStdString(ai.vendor));
     if (facts.vendorName == trimmed(desc.name))
       facts.vendorName.clear();
+    xpupeak::makerFromName(facts, desc.name);
     switch (ai.adapterType)
     {
     case WGPUAdapterType_IntegratedGPU: facts.integrated = 1; break;

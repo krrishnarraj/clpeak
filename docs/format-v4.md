@@ -271,16 +271,16 @@ answer is absent, and what would identify the unit or its owner is never read
 | `chassis_type` | C | the chassis type in the firmware's SMBIOS table, its number (below): finer than any form factor, since a mini PC, an all-in-one and a tower are each a `desktop`. On Linux and Windows, whatever the form factor was read from. Absent where the firmware gives none, or `1` (other) or `2` (unknown), which say nothing |
 | `virtual` | C | `true` when the hardware that ran is not the system named: a virtual machine, an emulator or a simulator. The processors are then what the guest was shown |
 | `translated` | C | `true` for a binary run under a translator: an x86 build under Rosetta or Prism, an ARM build under Android's native bridge |
-| `manufacturer` | C | the system's maker as the OS spells it: `Apple`, `samsung`, DMI `sys_vendor` (`Dell Inc.`, `LENOVO`). Where the product name is a placeholder (below), the board's maker |
+| `manufacturer` | C | the system's maker as the OS spells it: `Apple`, `samsung`, DMI `sys_vendor` (`Dell Inc.`, `LENOVO`; a Mac's `Apple Inc.`, under Linux or Windows, is `Apple`). Where the product name is a placeholder (below), the board's maker |
 | `brand` | C | the brand it is sold under, where it is not the maker's own name: Android's `ro.product.brand` (`Redmi` and `POCO` under `Xiaomi`) |
 | `model` | C | the model id: `MacBookPro18,3`, `iPhone16,1`, `SM-S921B`, DMI `product_name` (`XPS 15 9530`, or Lenovo's machine type, `21DD`), a device-tree board's model ("Raspberry Pi 5 Model B Rev 1.0") |
 | `codename` | C | the maker's name for the device: Android's `ro.product.device` (`e1s`) |
-| `name` | C | the marketing name, **only as the OS gives it** ("MacBook Pro (14-inch, 2021)"): Apple silicon's device tree, Android's `ro.product.marketname` where the OEM sets one, and the product version Lenovo keeps its name in ("ThinkPad X1 Carbon Gen 10"). No table in the tool maps a model id to a name. A display shows the `system.name` annotation, else `name`, else `model`, else `board`, else `soc` |
+| `name` | C | the marketing name, **only as the OS gives it** ("MacBook Pro (14-inch, 2021)"): Apple silicon's device tree (Linux's names the chip as well, "MacBook Pro (14-inch, M1 Pro, 2021)"), Android's `ro.product.marketname` where the OEM sets one, and the product version Lenovo keeps its name in ("ThinkPad X1 Carbon Gen 10"). No table in the tool maps a model id to a name. A display shows the `system.name` annotation, else `name`, else `model`, else `board`, else `soc` |
 | `family` | C | DMI `product_family` / SMBIOS `SystemFamily`: `XPS`, `ThinkPad X1 Carbon Gen 10` |
 | `board` | C | the board (DMI `board_name`, SMBIOS `BaseBoardProduct`), wherever the firmware names it. Beside `model` it tells a PC built from parts from a product (below) |
 | `soc` | C | the SoC: "Apple M1 Pro", Android's `ro.soc.manufacturer` + `ro.soc.model` ("QTI SM8650"), a device tree's maker and chip (`rockchip rk3588`, below); the CPU brand where there is no SoC name |
 | `soc_model` | C | the SoC's model apart from its maker, where the OS gives it so: Android's `ro.soc.model` (`SM8650`, `MT6878`), a device tree's chip (`rk3588`). Absent everywhere else, and where the property is empty or `unknown`: no name is taken apart to find one |
-| `os` | C | `name`: `macOS`, `iOS`, `Android`, `Linux`, `Windows`, `Windows Server`. `version`, the user-visible release: `27.2`, `16`, Linux's `VERSION_ID` (`24.04`), `11 24H2`. `build`: `26B123`, `BP2A.250605.031`, `26100.2314`. `kernel`, the kernel's release where it is not the version (Darwin's, Linux's, Android's). On Linux `distribution`, os-release's `PRETTY_NAME` ("Ubuntu 24.04.1 LTS") |
+| `os` | C | `name`: `macOS`, `iOS`, `Android`, `Linux`, `Windows`, `Windows Server`. `version`, the user-visible release: `27.2`, `16`, Linux's `VERSION_ID` (`24.04`), `11 24H2`. `build`: `26B123`, `BP2A.250605.031`, `26100.2314`. `kernel`, the kernel's release where it is not the version (Darwin's, Linux's, Android's). On Linux `distribution`, os-release's `PRETTY_NAME` ("Ubuntu 24.04.1 LTS"), and `distribution_id`, its `ID` (`ubuntu`), which every release of the distribution has: what a reader groups by |
 | `arch` | C | the binary's architecture: `arm64`, `x86_64` |
 | `memory_bytes` | C | physical memory |
 | `ext` | — | experimental fields |
@@ -292,7 +292,7 @@ answer is absent, and what would identify the unit or its owner is never read
 | macOS | `Apple`; `hw.model`; IORegistry `IODeviceTree:/product` `product-name` (Apple silicon) | `product-soc-name`, else the CPU brand, but never a VM's `Apple processor` | an internal battery among IOKit's power sources: laptop, else desktop (`battery`) | `kern.hv_vmm_present`; `sysctl.proc_translated` |
 | iOS | `Apple`; `hw.machine`, or `SIMULATOR_MODEL_IDENTIFIER` in the simulator; no name | the CPU brand; where the kernel has only `Apple processor`, which is any of them, the chip in Metal's name for the GPU ("Apple A17 Pro" of "Apple A17 Pro GPU") | mobile; `iPhone…` phone, `iPad…` tablet (`model`) | the simulator, whose hardware and kernel are the Mac's |
 | Android | `ro.product.manufacturer`, `.brand`, `.model`, `.device`; `ro.product.marketname`, its partition copies, `ro.config.marketing_name`, `ro.vendor.oplus.market.name` | `ro.soc.manufacturer` + `ro.soc.model`, which is `soc_model` too | mobile; tablet where `ro.build.characteristics` says `tablet`, else phone, and no detail for a TV, a watch or a car (`characteristics`; `os` where the property is empty) | the emulator (`ro.kernel.qemu`, `ro.boot.qemu`, `ro.hardware` `ranchu` or `goldfish`); a kernel of another ISA than the binary's |
-| Linux | DMI `sys_vendor`, `product_name`, `product_family`, `product_version`, `board_vendor`, `board_name`; on a board with no DMI, `/proc/device-tree/model`, made by the vendor its first `compatible` names | an ARM or RISC-V machine's, in its device tree's `compatible` (below), except a VM's; else the CPU brand | DMI `chassis_type` (`chassis`), then ACPI's `pm_profile` (`platform_role`), then a battery under `/sys/class/power_supply` (`battery`), then a device-tree board (`device_tree`) | DMI vendor and product strings, `/sys/hypervisor`, the x86 `hypervisor` CPU flag, a `linux,dummy-virt` device tree; a kernel of another ISA than the binary's |
+| Linux | DMI `sys_vendor`, `product_name`, `product_family`, `product_version`, `board_vendor`, `board_name`; on a board with no DMI, `/proc/device-tree/model`, made by the vendor its first `compatible` names. A Mac with Apple silicon has DMI from its boot loader, with macOS's model id, and its `name` from the device tree's `model`, without the `Apple` it starts with | an ARM or RISC-V machine's, in its device tree's `compatible` (below), except a VM's; else the CPU brand | DMI `chassis_type` (`chassis`), then ACPI's `pm_profile` (`platform_role`), then a battery under `/sys/class/power_supply` (`battery`), then a device-tree board (`device_tree`) | DMI vendor and product strings, `/sys/hypervisor`, the x86 `hypervisor` CPU flag, a `linux,dummy-virt` device tree; a kernel of another ISA than the binary's |
 | Windows | SMBIOS through `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily`, `SystemVersion`, `BaseBoardManufacturer`, `BaseBoardProduct`; `chassis_type` from `GetSystemFirmwareTable`'s SMBIOS table, of which nothing else is read | the CPU brand | `PowerDeterminePlatformRoleEx` (`platform_role`), then a battery (`GetSystemPowerStatus`, `battery`) | SMBIOS vendor and product strings — not the CPUID hypervisor bit, which virtualization-based security sets on bare metal; `IsWow64Process2` |
 
 - **Chassis types**: 8, 9, 10, 14, 31, 32 → laptop; 17, 23, 25, 28, 29 →
@@ -321,10 +321,15 @@ answer is absent, and what would identify the unit or its owner is never read
   digit and no dash, else the last entry. So it is `amlogic,a311d` of
   `khadas,vim3`, `amlogic,a311d`, `amlogic,g12b` (the family),
   `nvidia,tegra234` of `nvidia,p3737-0000+p3701-0000`, `nvidia,p3701-0000`
-  (the module), `nvidia,tegra234`, and `apple,t6000` of `apple,j314s`,
-  `apple,t6000`, `apple,arm-platform`. `soc` is its maker and part with a
-  space between, `soc_model` the part, both as the tree has them. A list of
-  one entry names the board alone.
+  (the module), `nvidia,tegra234`. `soc` is its maker and part with a space
+  between, `soc_model` the part, both as the tree has them. A list of one
+  entry names the board alone.
+- **A Mac's SoC under Linux** has the name macOS has for it, which the device
+  tree's `model` holds, and no `soc_model`: `Apple M1 Pro` of "Apple MacBook
+  Pro (14-inch, M1 Pro, 2021)", not `apple t6000`. It is `Apple` and, of the
+  words the brackets hold between their commas, the first to begin with a
+  capital letter and a number, whole. The CPU's `name` is the same. Where no
+  word does ("Apple iPad 6 (Wi-Fi)") it is as any other device tree's.
 - **A placeholder** is what firmware writes where the OEM wrote nothing —
   "System Product Name", "System manufacturer", "To Be Filled By O.E.M.",
   "Default string", "Not Applicable" and their kind, or a string with no
@@ -432,15 +437,15 @@ graphics API:
 
 | OS | the list, in its order | what it gives |
 |---|---|---|
-| Linux | `/sys/bus/pci/devices` of the display class (`03`), and AMD's processing accelerators (`12`), by address; one per slot, and no SR-IOV function | the PCI bus address, the ids and the revision. `integrated`: Intel's at `0000:00:02.0` outside a VM, and AMD's on the root bus outside one or in a slot with functions of AMD's CPU vendor id, `1022`; not: Intel's on another bus outside a VM, AMD's behind a bridge of `1002`, NVIDIA's beside an x86 CPU. No name |
+| Linux | `/sys/bus/pci/devices` of the display class (`03`), and AMD's processing accelerators (`12`), by address; one per slot, and no SR-IOV function | the PCI bus address, the ids and the revision. `integrated`: Intel's at `0000:00:02.0` outside a VM, and AMD's on the root bus outside one or in a slot with functions of AMD's CPU vendor id, `1022`; not: Intel's on another bus outside a VM, AMD's behind a bridge of `1002`, NVIDIA's beside an x86 CPU. No name. After them, the GPU of a Mac with Apple silicon, on no PCI bus: the render node whose device-tree `compatible` begins `apple,agx-`, integrated, with Apple's id, the SoC's name, and the core count its driver gives |
 | Windows | DXCore's hardware adapters for Direct3D 11 (Windows 10 2004 and later), by vendor and device id | the LUID, the ids and the revision (not a Qualcomm GPU's, whose ids are ACPI's), the driver's name for it, `integrated` as DXCore has it outside a VM; a Qualcomm GPU is |
 | macOS | IOKit's `IOAccelerator` entries, outside a VM, by vendor and device id | the registry ID, the name; on Apple silicon the core count (`gpu-core-count`), and it is integrated; on an Intel Mac the PCI ids and the revision, and Intel's is |
 | Android, iOS | nothing: an app is told of the SoC's one GPU only by the APIs the backends use | |
 
 Only GPUs of `amd`, `apple`, `intel`, `nvidia` and `qualcomm` are listed: a
 server's management controller, a VM's display and a software renderer are
-not, nor is a GPU on no PCI bus (an ARM board's, on Linux). `integrated` is
-left out where the OS's word does not settle it, as for an older AMD card.
+not, nor is any other GPU on no PCI bus (an ARM board's, on Linux).
+`integrated` is left out where the OS's word does not settle it, as for an older AMD card.
 
 **`revision_id`** comes from this list alone, since no compute API gives it: a
 GPU the OS does not list has none. AMD sells the cards cut from one chip under
@@ -514,7 +519,7 @@ hardware is (*Hardware*); the device says how the backend reaches it: its
 | `processor` | C | the `id` of the processor it is a view of. Absent where the run has more than one it could be and nothing says which (*Linking*) |
 | `link` | C | what linked it there (*Linking*); absent with `processor` |
 | `software` | C | the software path its backend reaches it by (below) |
-| `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`), or for an NPU whose API gives none, whose runtime reaches only one vendor's, that vendor's name (`Qualcomm`). Absent where the API answers the device's name for it (wgpu-native on a Mali). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
+| `facts` | C | what its API reported, typed: the processor facts above, as far as the API goes, with `vendor_name` the vendor's own string as the API gives it (`NVIDIA Corporation`), or for an NPU whose API gives none, whose runtime reaches only one vendor's, that vendor's name (`Qualcomm`), or for a GPU whose `vendor_id` is its driver's (*Vocabulary*), the maker its name begins with (`Apple`). Absent where the API answers the device's name for it (wgpu-native on a Mali). A vendor id is the API's: Apple's OpenCL answers `1027f00`, a CPU driver its own maker's |
 | `evidence` | C | the identity evidence that links it, never an identifier itself (*Linking*) |
 | `properties` | C / I | the backend's own extras (below), `key` and `value` strings. The shape is contract; the content informational |
 | `duration_s` | I | wall-clock seconds the device was open: its tests, and what its backend did on it between them — opening it, probing what it can run, building what its tests share — the time it was held or paused included; summed over reopens, and over the parts of a resumed run whose readings of it are kept. Its backend's `duration_s` is more, by what the backend spent outside every device |
@@ -1044,7 +1049,10 @@ mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 
 **Vendors**, with the ids an API's vendor id maps from — PCI ids, and the
 ids Khronos assigns above 0xFFFF to vendors with none — and a CPU's CPUID
-vendor string or ARM MIDR implementer. Where there is no id, a vendor is read
+vendor string or ARM MIDR implementer. Mesa's and PoCL's say who wrote the
+driver, which answers them for hardware with no PCI vendor (10005 for an
+`Apple M1 Pro (G13S B1)`), so they count only where no string names a vendor.
+Where there is no id, a vendor is read
 from the first word of a vendor's string, a CPU's name or `system.soc`: the
 vendor's own (`Intel(R) Core(TM) …`, `NVIDIA Corporation`), or a brand or
 initials only it uses — `Snapdragon` and `QTI` are `qualcomm`, `Dimensity`
@@ -1549,7 +1557,7 @@ A pair of them is never one model.
 `model`, or where that is absent `board`. With neither of the two it has none.
 
 ```
-Apple M1 Pro, 8+2 cores, a GPU of 16
+Apple M1 Pro, 8+2 cores, a GPU of 16 (macOS and Linux)
   cpu|vendor=apple|soc=apple m1 pro|cores=8+2
   gpu|vendor=apple|soc=apple m1 pro|units=16
   npu|vendor=apple|soc=apple m1 pro
@@ -1591,8 +1599,9 @@ A model key is for matching. A display calls a processor by its `name`, and a
 system by the `system.name` annotation, else `name`, else `model`, `board` or
 `soc` (*System*). Naming a model — `SM-S921B` is a Galaxy S24, `sm8650` a
 Snapdragon 8 Gen 3 — is the reader's job, never the tool's, and so is joining
-the two keys of a chip two systems name differently: an M1 Pro is `apple m1
-pro` on macOS and `t6000` on Linux.
+the two keys of a chip two systems name differently: Windows has the whole
+`snapdragon(r) x elite - x1e80100 - …`, and Linux `x1e80100`, for a laptop
+whose own key is one under both.
 
 ## Comparing runs
 

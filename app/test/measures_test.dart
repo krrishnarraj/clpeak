@@ -142,6 +142,7 @@ void main() {
       expect(meta.systemName, 'Threadripper workstation');
       expect(meta.conditions.cpuGovernor, 'schedutil');
       expect(meta.systemInfo.osDistribution, 'Ubuntu 24.04.3 LTS');
+      expect(meta.systemInfo.osDistributionId, 'ubuntu');
 
       // The Threadripper's four views and the RTX's five.
       expect(doc.devicesOf('cpu0').map((r) => r.backend),

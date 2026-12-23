@@ -1512,6 +1512,11 @@ std::string hostCpuBrand()
     return {};
   return trimmed(buf);
 #elif defined(__linux__)
+  // A Mac's cores have no names in their MIDRs, and its device tree has the
+  // chip's.
+  const std::string apple = deviceTreeAppleChip();
+  if (!apple.empty())
+    return apple;
   // ARM kernels usually have no "model name" at all; Android's often say
   // "Hardware".
   const std::string cpuinfo = readFile("/proc/cpuinfo");

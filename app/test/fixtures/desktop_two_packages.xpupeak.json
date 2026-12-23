@@ -71,7 +71,8 @@
       "name": "Linux",
       "version": "24.04",
       "kernel": "6.14.0-35-generic",
-      "distribution": "Ubuntu 24.04.3 LTS"
+      "distribution": "Ubuntu 24.04.3 LTS",
+      "distribution_id": "ubuntu"
     },
     "arch": "x86_64",
     "memory_bytes": 137438953472

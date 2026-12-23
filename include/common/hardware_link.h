@@ -80,9 +80,16 @@ std::string pciDeviceIdAt(const std::string &pciBus);
 
 // ---- Facts -------------------------------------------------------------------
 
-// The vendor a device's facts name: their PCI (or Khronos) vendor id, else
-// the first word of the vendor's own string ("NVIDIA Corporation", "Apple").
+// The vendor a device's facts name: their PCI vendor id, else the first word
+// of the vendor's own string ("NVIDIA Corporation", "Apple"), else the id
+// Khronos gave whoever wrote the driver (Mesa, PoCL).
 bool vendorOf(const HardwareFacts &facts, Vendor &out);
+
+// The maker of a GPU whose driver answers its own id for it, from the GPU's
+// name: Mesa's Vulkan has 10005 for "Apple M1 Pro (G13S B1)".  Fills
+// `vendorName`, and only then; for an API that gives no vendor string, or the
+// driver's.
+void makerFromName(HardwareFacts &facts, const std::string &deviceName);
 
 // What one of a generic API's compute units -- OpenCL's, SYCL's -- is on a
 // device of `type` whose facts name its vendor: an SM on NVIDIA's GPUs, a CU

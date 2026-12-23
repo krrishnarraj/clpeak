@@ -41,6 +41,7 @@ struct OsInfo {
     std::string build;          // the OS build: "26B123", "BP2A.250605.031", "26100.2314"
     std::string kernel;         // the kernel release, where it is not the version
     std::string distribution;   // Linux: /etc/os-release's PRETTY_NAME
+    std::string distributionId; // Linux: its ID, the same in every release: "ubuntu"
 };
 
 struct SystemInfo {
@@ -52,7 +53,7 @@ struct SystemInfo {
     bool        isVirtual  = false;   // a VM, an emulator or a simulator ran it
     bool        translated = false;   // an x86 binary under Rosetta or Prism
 
-    std::string manufacturer;   // "Apple", "samsung", DMI sys_vendor
+    std::string manufacturer;   // "Apple" (a Mac's under any OS), "samsung", DMI sys_vendor
     std::string brand;          // Android's ro.product.brand: "Redmi" under "Xiaomi"
     std::string model;          // the model id: "MacBookPro18,3", "SM-S921B"
     std::string codename;       // Android's ro.product.device: "e1s"
@@ -80,6 +81,10 @@ bool systemIsSoc(const SystemInfo &s);
 // its device tree describes (a Raspberry Pi, a Jetson, an ARM laptop), where
 // an ARM server has ACPI and a VM's board is virtual.
 bool deviceTreeSoc();
+// The chip of a Mac that runs Linux, in macOS's words for it: "Apple M1 Pro",
+// from the product name its device tree has.  "" anywhere else, and where
+// that names no chip.
+std::string deviceTreeAppleChip();
 
 // ── `conditions` ───────────────────────────────────────────────────────────
 //

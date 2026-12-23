@@ -218,6 +218,7 @@ static DeviceDescription vulkanDescribe(VkPhysicalDevice pd, int index)
   }
   facts.vendorId = xpupeak::pciIdText(props.vendorID);
   facts.deviceId = xpupeak::pciIdText(props.deviceID);
+  xpupeak::makerFromName(facts, desc.name);
   switch (props.deviceType)
   {
   case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: facts.integrated = 1; break;

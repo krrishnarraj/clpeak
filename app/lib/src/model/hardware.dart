@@ -54,6 +54,7 @@ class SystemInfo {
     this.osBuild = '',
     this.osKernel = '',
     this.osDistribution = '',
+    this.osDistributionId = '',
     this.arch = '',
     this.memoryBytes = 0,
   });
@@ -113,6 +114,9 @@ class SystemInfo {
   final String osKernel;
   final String osDistribution;
 
+  /// The distribution whatever its release: `ubuntu` (os-release's `ID`).
+  final String osDistributionId;
+
   /// The binary's architecture: `arm64`, `x86_64`.
   final String arch;
   final int memoryBytes;
@@ -141,6 +145,7 @@ class SystemInfo {
       osBuild: _str(os, 'build'),
       osKernel: _str(os, 'kernel'),
       osDistribution: _str(os, 'distribution'),
+      osDistributionId: _str(os, 'distribution_id'),
       arch: _str(m, 'arch'),
       memoryBytes: _int(m, 'memory_bytes'),
     );

@@ -525,7 +525,7 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
     w.strIf("soc_model",    s.socModel);
     const OsInfo &os = s.os;
     if (!os.name.empty() || !os.version.empty() || !os.build.empty() || !os.kernel.empty() ||
-        !os.distribution.empty())
+        !os.distribution.empty() || !os.distributionId.empty())
     {
         w.beginObject("os");
         w.strIf("name",         os.name);
@@ -533,6 +533,7 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
         w.strIf("build",        os.build);
         w.strIf("kernel",       os.kernel);
         w.strIf("distribution", os.distribution);
+        w.strIf("distribution_id", os.distributionId);
         w.endObject();
     }
     w.strIf("arch", s.arch);
@@ -1445,6 +1446,7 @@ void readSystem(const JsonValue &v, SystemInfo &s)
         s.os.build        = os->str("build");
         s.os.kernel       = os->str("kernel");
         s.os.distribution = os->str("distribution");
+        s.os.distributionId = os->str("distribution_id");
     }
     s.arch        = v.str("arch");
     s.memoryBytes = readBytes(v, "memory_bytes");

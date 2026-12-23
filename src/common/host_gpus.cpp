@@ -27,6 +27,9 @@
 #endif
 #elif defined(__linux__) && !defined(__ANDROID__)
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #endif
 
 namespace xpupeak {
@@ -338,8 +341,74 @@ int integratedAt(const std::string &name, Vendor vendor, const std::vector<std::
     }
 }
 
+// Of the kernel's include/uapi/drm/asahi_drm.h, what a GPU's cores take to
+// count: DRM_IOCTL_ASAHI_GET_PARAMS and the start of what it fills.  The
+// kernel writes no more than `size`, and adds only at the end.
+struct AsahiParams {
+    std::uint64_t features;
+    std::uint32_t gpuGeneration, gpuVariant, gpuRevision, chipId;
+    std::uint32_t dies, clusters, coresPerCluster, maxFrequencyKhz;
+    std::uint64_t coreMasks[64];    // a cluster's cores that are there and enabled
+};
+struct AsahiGetParams {
+    std::uint32_t group, pad;
+    std::uint64_t pointer, size;
+};
+static_assert(sizeof(AsahiParams) == 552 && sizeof(AsahiGetParams) == 24,
+              "the layout of asahi_drm.h");
+const unsigned long kAsahiGetParams = _IOW('d', 0x40, AsahiGetParams);
+
+// The cores of the GPU at a render node, or 0 where its driver does not say
+// or this user may not ask.
+std::uint32_t asahiCores(const std::string &node)
+{
+    const int fd = open(node.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    AsahiParams    params = {};
+    AsahiGetParams get    = {};
+    get.pointer = reinterpret_cast<std::uintptr_t>(&params);
+    get.size    = sizeof(params);
+    std::uint32_t cores = 0;
+    if (ioctl(fd, kAsahiGetParams, &get) == 0)
+        for (std::uint32_t c = 0; c < std::min<std::uint32_t>(params.clusters, 64); c++)
+            for (std::uint64_t m = params.coreMasks[c]; m; m &= m - 1) cores++;
+    close(fd);
+    return cores;
+}
+
+// The GPU of a Mac that runs Linux, on no PCI bus: the render node whose
+// device-tree node is an "apple,agx-g13s".  Its facts are those macOS's list
+// has, so that the GPU is one under either OS.
+void addAppleGpu(const SystemInfo &system, std::vector<HostGpu> &out)
+{
+    DIR *dir = opendir("/sys/class/drm");
+    if (!dir) return;
+    std::vector<std::string> nodes;
+    while (const dirent *e = readdir(dir))
+        if (std::string(e->d_name).compare(0, 7, "renderD") == 0) nodes.push_back(e->d_name);
+    closedir(dir);
+    std::sort(nodes.begin(), nodes.end());
+    for (const std::string &node : nodes)
+    {
+        std::ifstream f("/sys/class/drm/" + node + "/device/of_node/compatible");
+        std::string compatible;
+        if (!std::getline(f, compatible, '\0') || compatible.compare(0, 10, "apple,agx-") != 0)
+            continue;
+        HostGpu g;
+        g.name               = system.soc;
+        g.facts.vendorId     = pciIdText(0x106b);
+        g.facts.vendorName   = "Apple";
+        g.facts.integrated   = 1;
+        g.facts.computeUnits = asahiCores("/dev/dri/" + node);
+        if (g.facts.computeUnits) g.facts.computeUnit = "core";
+        out.push_back(std::move(g));
+        return;
+    }
+}
+
 // The PCI bus's display class: VGA, 3D and other display controllers, with a
-// monitor on them or not.  A GPU on no PCI bus, an ARM board's, is not listed.
+// monitor on them or not.  Of the GPUs on no PCI bus only a Mac's is listed,
+// not an ARM board's.
 std::vector<HostGpu> listGpus(const SystemInfo &system)
 {
     std::vector<HostGpu> out;
@@ -379,6 +448,7 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
         g.facts.integrated = integratedAt(name, vendor, functions, system.isVirtual);
         out.push_back(std::move(g));
     }
+    if (!system.isVirtual) addAppleGpu(system, out);
     return out;
 }
 

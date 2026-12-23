@@ -209,6 +209,9 @@ void fromSmbios(SystemInfo &s, const std::string &vendor, const std::string &pro
     if (!isPlaceholder(product)) s.model = trim(product);
     if (!isPlaceholder(boardName)) s.board = trim(boardName);
     if (!isPlaceholder(family)) s.family = trim(family);
+    // A Mac under another OS than its own: its firmware's word, and under Linux
+    // on Apple silicon its boot loader's.  One maker, as macOS has it.
+    if (s.manufacturer == "Apple Inc.") s.manufacturer = "Apple";
     s.name = lenovoName(vendor, version);
     s.isVirtual = s.isVirtual || namesVirtualMachine(vendor, product) ||
                   namesVirtualMachine(boardVendor, boardName);
@@ -447,6 +450,26 @@ std::string readLine(const std::string &path)
         b = e + 1;
     }
     return out;
+}
+
+// The chip in Apple's name for a product, "M1 Pro" of "Apple MacBook Pro
+// (14-inch, M1 Pro, 2021)": the one of the words in its brackets that starts
+// with a letter and a number and nothing else.  Empty where none does: "Apple
+// iPad 6 (Wi-Fi)", "Apple iMac (J833ct)".
+[[maybe_unused]] std::string chipInProductName(const std::string &product)
+{
+    size_t at = product.find('(');
+    while (at != std::string::npos && at + 1 < product.size())
+    {
+        const size_t end  = product.find_first_of("(,)", at + 1);
+        const std::string word = trim(product.substr(at + 1, end == std::string::npos ? end : end - at - 1));
+        const std::string first = word.substr(0, word.find(' '));
+        if (first.size() > 1 && std::isupper(static_cast<unsigned char>(first[0])) &&
+            first.find_first_not_of("0123456789", 1) == std::string::npos)
+            return word;
+        at = end;
+    }
+    return "";
 }
 
 // The root `compatible` of a Linux machine its device tree describes: the
@@ -818,8 +841,9 @@ OsInfo probeOs()
         const auto it = rel.find(k);
         return it == rel.end() ? std::string() : trim(it->second);
     };
-    os.version      = field("VERSION_ID");
-    os.distribution = field("PRETTY_NAME");
+    os.version        = field("VERSION_ID");
+    os.distributionId = field("ID");
+    os.distribution   = field("PRETTY_NAME");
     if (os.distribution.empty())
         os.distribution = trim(field("NAME") + " " + field("VERSION"));
     os.kernel = unameRelease();
@@ -965,12 +989,18 @@ SystemInfo probeSystem()
     }
     // Its SoC, in the same words Android's properties have: "rockchip
     // rk3588".  An ARM laptop has DMI and a device tree both.
+    // A Mac's is macOS's name for it where the device tree has that, so that
+    // the chip is one under either OS.
     const std::string soc = socCompatible(boardCompatible());
-    if (const size_t comma = soc.find(','); comma != std::string::npos)
+    s.soc = deviceTreeAppleChip();
+    if (const size_t comma = soc.find(','); s.soc.empty() && comma != std::string::npos)
     {
         s.socModel = soc.substr(comma + 1);
         s.soc      = soc.substr(0, comma) + " " + s.socModel;
     }
+    // Its DMI, which the boot loader writes, has the model id alone.
+    if (hasDmi && s.name.empty() && deviceTree && startsWith(dtModel.front(), "Apple "))
+        s.name = dtModel.front().substr(6);
     const std::string cpuinfo = readFile("/proc/cpuinfo");
     s.isVirtual  = s.isVirtual || linuxVirtual(cpuinfo);
     s.translated = translatedByKernel();
@@ -1010,6 +1040,18 @@ bool systemIsSoc(const SystemInfo &s)
     // Windows Server on Arm is a server CPU's.
     if (s.os.name == "macOS" || s.os.name == "Windows") return arm || s.translated;
     return false;
+}
+
+std::string deviceTreeAppleChip()
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!startsWith(socCompatible(boardCompatible()), "apple,")) return "";
+    const std::vector<std::string> model = readDtStrings("/proc/device-tree/model");
+    const std::string chip = model.empty() ? std::string() : chipInProductName(model.front());
+    return chip.empty() ? std::string() : "Apple " + chip;
+#else
+    return "";
+#endif
 }
 
 bool deviceTreeSoc()
