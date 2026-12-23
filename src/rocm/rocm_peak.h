@@ -126,15 +126,18 @@ static inline std::string rocmArchBase(const std::string &archName)
   return archName.substr(0, archName.find(':'));
 }
 
-// The fp8 format a matrix instruction's "fp8" reads on `archBase` (gfx942,
-// no feature suffix): CDNA3 (gfx94x) has only the FNUZ encodings -- no
-// negative zero, NaN at 0x80, exponent bias one higher -- and CDNA4 and RDNA4
-// the OCP ones.  `ocp` is the OCP type the row names (fp8_e4m3, fp8_e5m2).
-static inline xpupeak::DType rocmFp8Format(xpupeak::DType ocp, const std::string &archBase)
+// The data type a matrix row's operands are in on `archBase` (gfx942, no
+// feature suffix), where the row names `type`.  Only fp8 depends on the GPU:
+// CDNA3 (gfx94x) has only its FNUZ encodings -- no negative zero, NaN at 0x80,
+// exponent bias one higher -- and CDNA4 and RDNA4 the OCP ones, which are what
+// a row names (fp8_e4m3, fp8_e5m2).
+static inline xpupeak::DType rocmFp8Format(xpupeak::DType type, const std::string &archBase)
 {
-  if (archBase.compare(0, 5, "gfx94") != 0) return ocp;
-  return ocp == xpupeak::DType::Fp8E5m2 ? xpupeak::DType::Fp8E5m2Fnuz
-                                        : xpupeak::DType::Fp8E4m3Fnuz;
+  using xpupeak::DType;
+  if (archBase.compare(0, 5, "gfx94") != 0) return type;
+  if (type == DType::Fp8E4m3) return DType::Fp8E4m3Fnuz;
+  if (type == DType::Fp8E5m2) return DType::Fp8E5m2Fnuz;
+  return type;
 }
 
 // A matrix instruction's shape as a reading's `tile`: "16x16x32" (M x N x K).
