@@ -241,9 +241,9 @@ namespace dim = xpupeak::dim;
   // and at all of them.  That is homogeneous: the larger reading is the chip's
   // real peak for this kernel, not a number invented by picking the biggest of
   // several unrelated ones, which is the case the distinction exists to catch.
-  // The per-core figure is one tap away, exactly as float2 is under float4.
+  // The per-core figure is one tap away, exactly as x2 is under x4.
   //
-  // smt_scaling is the deliberate exception, and opens its own scope: there the
+  // smt-scaling is the deliberate exception, and opens its own scope: there the
   // comparison between the two thread counts IS the result, so collapsing to
   // the larger would delete the finding.
   //

@@ -412,7 +412,7 @@ struct StreamProbe
 // amounts of work -- and on an OpenVINO GPU (Arc A380) the two did not scale
 // together: fp32 read 1.28x fp16's rate while moving half its credited bytes,
 // because per byte it actually moved the narrower product streamed 56 GB/s
-// against fp16's 87, where onnx-tensor-bw's second-long rungs read 102 to 127
+// against fp16's 87, where products timed for a second each read 102 to 127
 // on the same card.  So fp16 is also timed at the fp32 product's own shape,
 // the same-shape time ratio, which does not rest on time scaling with work.
 
@@ -433,10 +433,9 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
   }
 
   // Both the choice and the rate are taken net of a dispatch floor, measured
-  // with a 256-square matrix whose 128 KB cannot matter -- exactly what
-  // onnx-tensor-bw does.  Without it the figure is mostly the cost of asking:
-  // DirectML charges 156 us a submission and read 48 GB/s raw where it
-  // actually streams 717.
+  // with a 256-square matrix whose 128 KB cannot matter.  Without it the
+  // figure is mostly the cost of asking: DirectML charges 156 us a submission
+  // and read 48 GB/s raw where it actually streams 717.
   //
   // The working set has to be large enough that the transfer outweighs that
   // charge, and eight megabytes is not.  A fast card moves them in about
@@ -456,9 +455,9 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
           ? (64ull << 20)
           : (8ull << 20);
   // Below this share the reading is dispatch, not bandwidth.  Reporting it
-  // would put a meaningless ceiling under the activation rows -- too low
-  // refuses every one of them, too high checks nothing -- so the probe says
-  // it has no answer instead, and only the proportional guard applies.
+  // would put a meaningless ceiling over the block's decode rows -- too low
+  // calls every one of them stored narrower, too high says nothing -- so the
+  // probe says it has no answer instead, and the rows go unread against it.
   constexpr double kMinNetShare = 0.25;
   const int candidates[2] = {ONNX_DT_FLOAT16, ONNX_DT_FLOAT};
   StreamProbe best;
@@ -612,7 +611,7 @@ static StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &e
     // The floor has to be small in *both* dimensions.  Shrinking only the
     // columns leaves a [1,2048]x[2048,256] matrix -- 2 MB of the 8 being
     // measured -- and subtracting a quarter of the transfer reported Core ML
-    // at 150 GB/s where onnx-tensor-bw, which subtracts a real floor, says 83.
+    // at 150 GB/s where a real floor leaves 83.
     const double floorUs = timeGemv(dtype, kFloorDim, kFloorDim);
     const int64_t n = (int64_t)(kBytes / (kK * es));
     double us = -1.0;
@@ -840,7 +839,7 @@ namespace
 constexpr int64_t kReduceRaceDim = 2048;
 
 // TwoStep has to take at most this share of the column maxima's time before
-// onnx-gemm leaves the view every earlier reading was taken in.  Where the
+// gemm leaves the view every other row is measured in.  Where the
 // reduction costs a provider nothing the two graphs time alike, and a margin
 // keeps noise from moving a row between views run to run.
 constexpr double kTwoStepWinShare = 0.9;

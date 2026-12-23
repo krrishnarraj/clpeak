@@ -1,7 +1,7 @@
 #ifdef ENABLE_COREML
 
-// coreml-transfer-bw: what it costs to get a tensor to this compute unit
-// and a result back.
+// transfer-bandwidth through Core ML: what it costs to get a tensor to this
+// compute unit and a result back.
 //
 // Every other test here keeps its tensors resident, because a model input
 // is copied into whatever memory the compute unit reads from -- on the

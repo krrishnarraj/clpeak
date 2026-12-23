@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONNX
 
-// onnx-gemm: MatMul peak through an ONNX Runtime execution provider.
+// gemm: MatMul peak through an ONNX Runtime execution provider.
 //
 // Both operands are model constants and the result is reduced to a single
 // row, so nothing large crosses the host boundary per run.  That shape is

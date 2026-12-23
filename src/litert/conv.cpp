@@ -1,10 +1,10 @@
 #ifdef ENABLE_LITERT
 
-// litert-conv: 2-D convolution peak through LiteRT.
+// convolution: 2-D convolution peak through LiteRT.
 //
 // Mobile accelerators were built for convolution before they were asked to
 // do anything else -- every NPU's headline TOPS figure is an int8
-// convolution -- and the gap between this and litert-gemm is an
+// convolution -- and the gap between this and gemm is an
 // architectural number in its own right.  One row per format, fp32, fp16
 // and full-integer int8, at a fixed 256 channels: a 3x3 at stride 2 raced
 // against a 1x1 (arithmetically a matmul per pixel) at every feature-map

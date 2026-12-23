@@ -1,6 +1,6 @@
 #ifdef ENABLE_LITERT
 
-// litert-numeric-error: what each format's speed row costs in accuracy, on
+// numeric-error: what each format's speed row costs in accuracy, on
 // this accelerator.
 //
 // A rate without its accuracy is half a number: int8 is fast because it

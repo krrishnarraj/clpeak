@@ -152,7 +152,7 @@ uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
         id<MTLBuffer> c = makePrivateBuffer(mtlDev, bytes);
         if (!a || !b || !c)
         {
-            XPUPEAK_VLOG("mps-gemm: probe alloc failed, using D=%u\n", fallback);
+            XPUPEAK_VLOG("gemm[MPS]: probe alloc failed, using D=%u\n", fallback);
             return fallback;
         }
         {
@@ -188,7 +188,7 @@ uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
         double t0_us = timeMPSMatMul(queue, mm, mA, mB, mC, 3);
         if (t0_us <= 0.0)
         {
-            XPUPEAK_VLOG("mps-gemm: probe timing failed, using D=%u\n", fallback);
+            XPUPEAK_VLOG("gemm[MPS]: probe timing failed, using D=%u\n", fallback);
             return fallback;
         }
 
@@ -203,7 +203,7 @@ uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
         if (D > 16384) D = 16384;
 
         const uint32_t chosen = clampGemmDim(info, D);
-        XPUPEAK_VLOG("mps-gemm: probe D=%u took %.2f ms/iter -> D=%u\n",
+        XPUPEAK_VLOG("gemm[MPS]: probe D=%u took %.2f ms/iter -> D=%u\n",
                      D0, t0_us / 1000.0, chosen);
         return chosen;
     }
@@ -479,9 +479,9 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
         if (host)
             fillOperands();
         if (answer.known && answer.refusal.empty())
-            XPUPEAK_VLOG("mps-gemm: %s answer: %s\n", label.c_str(), answer.summary.c_str());
+            XPUPEAK_VLOG("gemm[MPS]: %s answer: %s\n", label.c_str(), answer.summary.c_str());
         else
-            XPUPEAK_LOG(Info, "mps-gemm: %s answer: %s", label.c_str(), answer.summary.c_str());
+            XPUPEAK_LOG(Info, "gemm[MPS]: %s answer: %s", label.c_str(), answer.summary.c_str());
         return answer;
     };
 

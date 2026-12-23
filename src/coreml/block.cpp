@@ -1,7 +1,7 @@
 #ifdef ENABLE_COREML
 
-// coreml-block: one fixed transformer decoder block through Core ML, run in
-// the two regimes that bound all LLM inference, at each precision a language
+// transformer-block: one fixed transformer decoder block through Core ML, run
+// in the two regimes that bound all LLM inference, at each precision a language
 // model ships in -- the rung above a raw matmul peak and below tokens per
 // second, on the compute unit this device row names.
 //

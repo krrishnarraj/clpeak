@@ -1,7 +1,7 @@
 #ifdef ENABLE_LITERT
 
-// litert-transfer-bw: what it costs to get a tensor to this accelerator and
-// a result back.
+// transfer-bandwidth through LiteRT: what it costs to get a tensor to this
+// accelerator and a result back.
 //
 // Every other test here keeps its tensors resident, because a model input
 // has to be presented to the accelerator in memory it can read -- a Metal or

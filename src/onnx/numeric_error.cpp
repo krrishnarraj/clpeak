@@ -1,6 +1,6 @@
 #ifdef ENABLE_ONNX
 
-// onnx-numeric-error: how much accuracy each datatype actually costs on this
+// numeric-error: how much accuracy each datatype actually costs on this
 // execution provider, measured as relative RMS error against an fp32
 // reference computed on the CPU EP from the very same values.
 //
@@ -481,7 +481,7 @@ void measureAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant
       return;
     }
   }
-  // The same gate onnx-gemm applies.  Without it a datatype newer than the
+  // The same gate gemm applies.  Without it a datatype newer than the
   // runtime reports whatever ORT says about IR versions, which names neither
   // the datatype nor the fix.
   if (std::string why = onnxDtypeUnsupportedReason(rt, v.dtype); !why.empty())
@@ -840,7 +840,7 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       XPUPEAK_VLOG("numeric-error[%s/%s]: suppressed (gemm folded)\n",
                    ep.providerKey.c_str(), read->label);
       test.skip(id, ResultStatus::Unsupported,
-                "suppressed: onnx-gemm folded the operands for this datatype, "
+                "suppressed: gemm folded the operands for this datatype, "
                 "so no rate was published for the pair",
                 o);
       continue;

@@ -1,6 +1,6 @@
 #ifdef ENABLE_COREML
 
-// coreml-numeric-error: what each weight format's speed row costs in
+// numeric-error: what each weight format's speed row costs in
 // accuracy, on this compute unit.
 //
 // A rate without its accuracy is half a number: int8 is fast because it

@@ -82,7 +82,7 @@ struct OnnxAttr
 
 // How a graph's [rows, cols] result is reduced to what leaves the device
 // (OnnxGraph::reduceRows): the resident GEMMs' product, the transformer
-// block's output, the activation graphs' result.  Rows and Rank4 are the
+// block's output, the reduce-view race's constant.  Rows and Rank4 are the
 // same ReduceMax over the same values -- the maximum down each column -- and
 // differ only in the shape the reduction is handed; TwoStep reduces the same
 // values in the other order, to the one maximum they share.
@@ -111,7 +111,7 @@ enum class OnnxReduceView
   // of `cols` outputs a strided walk down the whole tensor -- 10.7 ms of a
   // 52 ms request on a [32768, 1024] fp16 product on an Arc A380, 0.68 ms at
   // [2048, 2048] -- and the row maxima, one contiguous row per output, in
-  // 0.74 and 0.10.  Only onnx-gemm reduces this way, only where the probe
+  // 0.74 and 0.10.  Only gemm reduces this way, only where the probe
   // timed it faster (onnxGemmReduceView), and only on a live shape: a
   // product of constants reduced to one value is a constant a compiler can
   // afford to evaluate, and TensorRT did (gemm.cpp).  Everywhere else the

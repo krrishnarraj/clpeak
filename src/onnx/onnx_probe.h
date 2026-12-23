@@ -102,28 +102,25 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 // The floating-point width this provider streams a resident tensor through
 // fastest: ONNX_DT_FLOAT16 or ONNX_DT_FLOAT.  One [1, K] x [K, N] matrix-
 // vector product over 64 MB of weights (eight on a device too small to hold
-// that), timed in each, and the faster kept (fp16 on a tie).  The bandwidth-
-// shaped tests take their element type from this rather than assuming fp16:
-// a provider without a native fp16 kernel for the operation -- ONNX Runtime's
-// CPU EP converts every fp16 tensor on the way in -- would otherwise report
-// its conversion rate under a bandwidth heading (2 GB/s on a Threadripper
-// whose fp32 rows stream 38).  fp32 is not a candidate on a provider that
-// narrows it (onnxFp32Narrowed): there it wins every time by moving half the
-// bytes it is credited with.  Memoized per runtime and provider.
+// that), timed in each, and the faster kept (fp16 on a tie).  The launch-
+// latency test's matmul takes its element type from this rather than assuming
+// fp16: a provider without a native fp16 kernel for the operation -- ONNX
+// Runtime's CPU EP converts every fp16 tensor on the way in, and streams 2 GB/s
+// on a Threadripper whose fp32 rows stream 38 -- would otherwise time its
+// conversion.  fp32 is not a candidate on a provider that narrows it
+// (onnxFp32Narrowed): there it wins every time by moving half the bytes it is
+// credited with.  Memoized per runtime and provider.
 int onnxStreamDtype(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
 // The bandwidth that probe measured in the width it chose, in bytes/second,
 // or 0 when neither width could be timed.  It is a read of 64 MB of resident
-// weights through the operation every provider tunes hardest, *net
-// of the cost of submitting it* -- the same floor subtraction onnx-tensor-bw
-// makes, and for the same reason: DirectML charges 156 us per submission, so
-// the raw figure came out at 48 GB/s where that provider streams 717.
+// weights through the operation every provider tunes hardest, *net of the
+// cost of submitting it*: DirectML charges 156 us per submission, so the raw
+// figure came out at 48 GB/s where that provider streams 717.
 //
-// Nothing that also has to write a tensor can honestly exceed it, which makes
-// it the ceiling a differential measurement is checked against.  The
-// activation rows subtract a reference graph from a measurement, and where
-// the operation costs little the remainder is mostly the noise of two large
-// numbers.
+// It is the ceiling the transformer block's decode rows are read against: they
+// count the bytes a model declares, and a row above this one is a provider that
+// stores them narrower.
 double onnxStreamBps(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
 // Does this provider hold fp32 tensors at half width?  The rule is the ML
@@ -141,25 +138,25 @@ bool onnxFp32Narrowed(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 void onnxNoteRank4Reduce(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 bool onnxPrefersRank4Reduce(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
-// The view onnx-gemm reduces a product of `dtype` in on this provider: Rank4
+// The view gemm reduces a product of `dtype` in on this provider: Rank4
 // where it refused the 2-D form (above), TwoStep where a race timed that
-// faster than the column maxima, Rows otherwise.  The race is the activation
-// test's reference graph -- one [2048, 2048] constant scaled by a runtime
-// scalar and reduced, nothing else -- built once in each view, so it costs
-// two small sessions per provider and product dtype whatever the ladder then
-// builds, and the difference between the two is the reduction's.  Memoized
-// like the probes; a race graph that cannot be built or run leaves Rows.
+// faster than the column maxima, Rows otherwise.  The race graph is one
+// [2048, 2048] constant scaled by a runtime scalar and reduced, nothing else
+// (onnxResidentReduceModel), built once in each view, so it costs two small
+// sessions per provider and product dtype whatever the ladder then builds,
+// and the difference between the two is the reduction's.  Memoized like the
+// probes; a race graph that cannot be built or run leaves Rows.
 OnnxReduceView onnxGemmReduceView(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                   int dtype);
 
-// onnx-gemm and onnx-numeric-error are a rate/accuracy pair over their
-// overlapping labels (the plain-float dtypes plus int8_qdq; the weight-only
-// and nvfp4 rows have no accuracy counterpart by design).  When gemm's ladder
-// proves the provider folded the resident operands at compile time, its rate
-// is suppressed as an error -- and the accuracy row for the same label is
-// suppressed with it, even though its non-resident graph did run.  That graph
-// cannot fold (its activations are a runtime input), so without this its
-// number would stand alone beside a rate that was refused as meaningless.
+// gemm and numeric-error are a rate/accuracy pair over their overlapping
+// labels: every gemm row but nvfp4 has an accuracy row, and the weight-only
+// accuracy rows have no gemm row.  When gemm's ladder proves the provider
+// folded the resident operands at compile time, its rate is suppressed as an
+// error -- and the accuracy row for the same label is suppressed with it, even
+// though its non-resident graph did run.  That graph cannot fold (its
+// activations are a runtime input), so without this its number would stand
+// alone beside a rate that was refused as meaningless.
 // runGemm records each folded label here; runNumericError consults it.
 // Keyed by provider like the probe cache above, though not by runtime: it
 // only lives for a run.  Cleared per EP in runAll (and again at runGemm entry
