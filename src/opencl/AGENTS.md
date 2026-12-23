@@ -116,8 +116,8 @@ same number of chain instructions per work-item so the readings stay
 comparable.  Per loop
 trip, the fp32/fp16 squaring kernels run 128 (`MAD_128`, but 16 at width 16),
 mixed precision runs 128 in both shapes (`AF*_128`), and everything else 16.
-Full rationale: `mad_chain.cl` and the MAD chain block in
-`include/common/kernel_constants.h`.
+Full rationale: `mad_chain.cl` and *The MAD chain* and the shapes after it in
+`include/common/kernel-rules.md`.
 
 ## When You Change This Directory
 

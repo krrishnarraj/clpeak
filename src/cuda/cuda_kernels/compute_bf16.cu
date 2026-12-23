@@ -5,8 +5,7 @@
 //
 // 16 outer iters * 128 FMAs * 2 ops = 4096 ops per thread (= COMPUTE_FP_WORK_PER_WI).
 //
-// Chain shape and why: see the MAD chain block in
-// include/common/kernel_constants.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 // c is seeded through bf16 once and never updated, so it stays
 // bf16-representable without a per-iteration round trip.
 

@@ -30,8 +30,7 @@ MSTRINGIFY(
 // fp32 chain exactly, and any gap between them and compute_sp is code
 // generation, not arithmetic.
 //
-// Chain shape and why: see the MAD chain block in
-// include/common/kernel_constants.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 //
 // The seed carries a get_local_id term.  It is not decoration: without it
 // every operand in this family is uniform across work-items, and a runtime

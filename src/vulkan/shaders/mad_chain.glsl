@@ -37,8 +37,7 @@
 // the affine chain at 4.87 TFLOPS in fp32 and 4.60-4.80 in mixed precision,
 // against 4.81 and 3.44-3.55 at the SIMD32 its pipelines are pinned to -- while
 // this driver keeps fp16's double rate only at SIMD32 (9.50 against 4.93).
-// The measurements are in the MAD chain block of
-// include/common/kernel_constants.h.
+// The rule is *The second float shape* in include/common/kernel-rules.md.
 //
 // The race is what keeps Alchemist off the squaring form's half rate: across
 // the Arc A380, RTX 5060, RTX 4060, Arc UHD 630, Adreno X1-45 and M1 Pro (via
@@ -46,7 +45,7 @@
 //
 // MAD_CHAINS is set by the includer to hold the chain state at ~4 32-bit
 // registers per lane whatever the vector width -- the register-pressure rule
-// in include/common/kernel_constants.h still applies.  For 32-bit
+// in include/common/kernel-rules.md still applies.  For 32-bit
 // accumulators that is 4 values: 4 chains at width 1, 2 at width 2, 1 at
 // width 4.
 //
@@ -202,8 +201,7 @@
 // Apple runs.  The affine build keeps MAD_16: deeper, it gained nothing on any
 // GPU measured (the compilers that pick it unroll the loop anyway) and cost
 // llvmpipe's emulated fp16 26-43%.  The op budget is the same either way.
-// The measurements are in the MAD chain block of
-// include/common/kernel_constants.h.
+// The rule is *The MAD chain* in include/common/kernel-rules.md.
 #ifdef MAD_CHAIN_AFFINE
   #define CHAIN_TRIP        MAD_16
   #define CHAIN_TRIPS(n16)  (n16)

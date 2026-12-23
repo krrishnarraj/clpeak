@@ -14,8 +14,7 @@
 //
 // Op accounting matches compute_hp.cu: 4096 fp16 ops/thread either way.
 //
-// Chain shape and why: see the MAD chain block in
-// include/common/kernel_constants.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 
 #include <metal_stdlib>
 using namespace metal;

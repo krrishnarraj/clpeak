@@ -2,8 +2,7 @@
 // with double / fma.  RTX consumer cards have a 1:32 fp64 ratio; expect
 // numbers ~3% of the SP peak.
 //
-// Chain shape and why: see the MAD chain block in
-// include/common/kernel_constants.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 
 #define MAD_4(x, c)  x = fma(x, x, c); x = fma(x, x, c); x = fma(x, x, c); x = fma(x, x, c);
 #define MAD_16(x, c) MAD_4(x, c) MAD_4(x, c) MAD_4(x, c) MAD_4(x, c)

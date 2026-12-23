@@ -4,8 +4,7 @@
 // fp16xfp16+fp32) and the half cast happens once per outer iter to force
 // the conversion units to participate.
 //
-// Chain shape and why: see the MAD chain block in
-// include/common/kernel_constants.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 // c is seeded through half once and never updated, so it stays
 // half-representable without a per-iteration round trip.
 

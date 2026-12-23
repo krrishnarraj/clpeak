@@ -19,8 +19,8 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 // shader never samples through it.
 //
 // Four walk shapes are raced and the fastest reported -- why, and why none of
-// them can flatter the result: the image-bandwidth block in
-// include/common/kernel_constants.h.
+// them can flatter the result: *Image walks* in
+// include/common/kernel-rules.md.
 
 int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
 {

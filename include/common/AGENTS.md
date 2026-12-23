@@ -7,7 +7,7 @@ No backend-specific includes live here.
 
 - Looking for the Peak base class? → `peak.h`
 - Looking for benchmark enums? → `benchmark_enums.h`
-- Looking for the constants kernels share (per-work-item budgets, the MAD chain and image-walk rules)? → `kernel_constants.h`
+- Shaping a kernel (the MAD chain, the image walks, what is raced)? → `kernel-rules.md`; the budgets kernels hard-code, `kernel_constants.h`
 - Looking for calibration (time budgets, `pickIters()`, `benchmark_config_t`)? → `calibration.h`
 - Looking for CLI options struct? → `options.h`
 - Looking for result output format? → `run_document.h` (model) / `docs/format-v4.md` (schema)
@@ -336,7 +336,8 @@ built as it is; `docs/format-v4.md` § Data types is what a reader is told.
 | `peak.h` | `Peak` abstract base class + gating — every backend implements this; `admit()`, and `riskyStep()` for work outside every Benchmark that may end the process; `unavailable()`, why a backend has nothing to run on, and `recordOutcome()`, what became of it in a run |
 | `benchmark_enums.h` | `Benchmark`, `Category`, `DeviceType` enums; `benchmarkFlag()`, `benchmarkFromFlag()`, `categoryOf()`, which read the family table |
 | `common.h` | The umbrella every backend includes (through `peak.h`): the OS and standard headers, and `kernel_constants.h`, `calibration.h`, `host_resources.h`, `diagnostics.h`, `run_cancel.h`. In this directory and `src/common/` only `peak.h` includes it; every other file includes the header it needs |
-| `kernel_constants.h` | What every backend's kernels share: the per-work-item op and byte budgets kernel sources hard-code (`FETCH_PER_WI`, `COMPUTE_*_WORK_PER_WI`, `COOPMAT_*`), the image-walk and MAD chain rules with their measurements, `MAX_ALT_CHAIN_RATIO`, `MAX_WG_SIZE`, `targetGlobalThreads()`, and `populate()` (incompressible buffer content) |
+| `kernel_constants.h` | The per-work-item budgets kernel sources hard-code, `MAX_ALT_CHAIN_RATIO`, `MAX_WG_SIZE`, `targetGlobalThreads()`, and `populate()` (incompressible buffer content) |
+| `kernel-rules.md` | How every backend's kernels are shaped, and why |
 | `calibration.h` | The default time budgets (`DEFAULT_TARGET_TIME_US`, `DEFAULT_ML_GPU_TARGET_TIME_US`, `DEFAULT_CPU_TARGET_TIME_US`), `pickIters()` (a timed batch sized to a budget), and `benchmark_config_t` with `forDevice()` (the per-device knobs, the global-bandwidth working set among them) |
 | `host_resources.h` | `xpupeak::systemMemoryBytes()`, `memoryBudget()` -- every byte ceiling a test sizes to -- and `openFileDescriptors()` |
 | `diagnostics.h` | The diagnostics route: `LogLevel`, `logMessage()` / `logf()`, `XPUPEAK_LOG` / `XPUPEAK_VLOG`, `LogSink`, the verbose flag, `stderrWrite()` |

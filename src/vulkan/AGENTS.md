@@ -173,7 +173,7 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   `raceHalfSubgroup`, and `runComputeKernel` then times the `_alt` module at
   half the pinned subgroup width too, where the device offers it.  It emits
   the fastest reading; `--verbose` prints them all.  Why the shapes and the
-  widths: the MAD chain block in `include/common/kernel_constants.h`, and the
+  widths: *The MAD chain* and the shapes after it in `include/common/kernel-rules.md`, and the
   two other headers' own comments.
 - `runComputeKernel` pins every pipeline it builds to a subgroup width: the
   desc's `requiredSubgroupSize`, or the width the device reports when that is

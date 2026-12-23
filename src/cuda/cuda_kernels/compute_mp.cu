@@ -9,8 +9,7 @@
 // exactly the lowering the Vulkan MP shader was rewritten to avoid (commit
 // f6ea4c4); the same fix applies here.
 //
-// Chain shape and why: see the MAD chain block in
-// include/common/kernel_constants.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 // c is seeded through __half once and never updated, so it stays
 // fp16-representable without a per-iteration round trip.
 
