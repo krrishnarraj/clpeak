@@ -104,7 +104,7 @@ class SystemInfo {
   final String soc;
 
   /// The SoC's model apart from its maker, where the OS gives it so:
-  /// `SM8650` (Android's `ro.soc.model`).
+  /// `SM8650` (Android's `ro.soc.model`), `rk3588` (Linux's device tree).
   final String socModel;
 
   final String osName;

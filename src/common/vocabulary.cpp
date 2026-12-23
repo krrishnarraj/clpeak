@@ -338,7 +338,10 @@ const char *const kCpuFeatures[]    = {"sse2", "ssse3", "sse4_1", "sse4_2", "avx
 const char *const kVendors[]        = {"amd", "apple", "arm", "google", "imagination", "intel",
                                        "mediatek", "nvidia", "qualcomm", "samsung", "microsoft",
                                        "broadcom", "huawei", "mesa", "pocl", "ampere", "hygon",
-                                       "zhaoxin", "fujitsu", "marvell"};
+                                       "zhaoxin", "fujitsu", "marvell", "allwinner", "amlogic",
+                                       "cix", "microchip", "nxp", "realtek", "renesas",
+                                       "rockchip", "sophgo", "spacemit", "st", "starfive",
+                                       "thead", "ti", "unisoc", "xiaomi"};
 const char *const kFormFactors[]    = {"mobile", "laptop", "desktop", "server"};
 const char *const kFormDetails[]    = {"phone", "tablet", "embedded"};
 const char *const kFormEvidence[]   = {"model", "os", "characteristics", "battery",
@@ -428,21 +431,30 @@ const MidrVendor kMidrVendors[] = {
     {0xc0, Vendor::Ampere},
 };
 
-// The brands a SoC or a CPU is called by in place of its vendor, and the
-// initials Android gives for Qualcomm (ro.soc.manufacturer, "QTI").
+// The brands a SoC or a CPU is called by in place of its vendor, the initials
+// Android gives for Qualcomm (ro.soc.manufacturer, "QTI"), and the prefixes
+// Linux's device trees write a maker as where that is not its name.
 struct BrandVendor {
     const char *word;
     Vendor      vendor;
 };
 const BrandVendor kBrandVendors[] = {
+    {"atmel", Vendor::Microchip},
+    {"brcm", Vendor::Broadcom},
     {"dimensity", Vendor::Mediatek},
     {"exynos", Vendor::Samsung},
+    {"fsl", Vendor::Nxp},           // Freescale
     {"helio", Vendor::Mediatek},
     {"hisilicon", Vendor::Huawei},
     {"kirin", Vendor::Huawei},
+    {"mrvl", Vendor::Marvell},
+    {"qcom", Vendor::Qualcomm},
     {"qti", Vendor::Qualcomm},
     {"snapdragon", Vendor::Qualcomm},
+    {"sprd", Vendor::Unisoc},       // Spreadtrum, its name until 2018
+    {"spreadtrum", Vendor::Unisoc},
     {"tensor", Vendor::Google},
+    {"xlnx", Vendor::Amd},          // Xilinx
 };
 
 } // namespace

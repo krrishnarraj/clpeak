@@ -25,13 +25,21 @@ String modelKey(RunDocument doc, ProcessorMeasures g) {
   if (p != null && _text(p.package) == _hostPackage) {
     final soc = _socFields(doc);
     final apple = soc.startsWith('|vendor=apple|');
+    // One SoC name covers parts binned to fewer cores: Apple's, and on Linux
+    // NVIDIA's tegra234, of 6, 8 and 12.  A phone's parks cores.
     if (kind == 'cpu' && soc.isNotEmpty) {
-      return 'cpu$soc${apple ? _field('cores', _clusterCores(f.cpu)) : ''}';
+      final linux = doc.meta?.systemInfo.osName == 'Linux' && f.cpu.cores > 0;
+      return 'cpu$soc${apple
+          ? _field('cores', _clusterCores(f.cpu))
+          : linux
+          ? '|cores=${f.cpu.cores}'
+          : ''}';
     }
     if (kind != 'cpu') {
       final host = soc.isEmpty ? _x86HostFields(doc) : soc;
       if (host.isNotEmpty) {
-        final units = apple && kind == 'gpu' && f.computeUnits > 0;
+        final binned = apple || soc.startsWith('|vendor=nvidia|');
+        final units = binned && kind == 'gpu' && f.computeUnits > 0;
         return '$kind$host${units ? '|units=${f.computeUnits}' : ''}';
       }
     }

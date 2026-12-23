@@ -1,4 +1,5 @@
-// What only IOKit and Foundation answer, for host_info.cpp (host_info.h):
+// What only IOKit, Foundation and Metal answer, for host_info.cpp (host_info.h)
+// and host_cpu.cpp:
 // the product's names from the device tree, the internal battery and the
 // power source on macOS, and the low-power mode and thermal state on macOS
 // and iOS.  iOS reaches no IOKit -- its power source is UIKit's, which the
@@ -6,6 +7,9 @@
 #import <Foundation/Foundation.h>
 #include <TargetConditionals.h>
 
+#if TARGET_OS_IPHONE
+#import <Metal/Metal.h>
+#endif
 #if TARGET_OS_OSX
 #include <IOKit/IOKitLib.h>
 #include <IOKit/ps/IOPSKeys.h>
@@ -54,6 +58,21 @@ std::string productProperty(const char *key)
     return out;
 #else
     (void)key;
+    return "";
+#endif
+}
+
+// iOS: what Metal calls the one GPU, "Apple A17 Pro GPU".  macOS has the SoC's
+// name from the kernel, and asks for no GPU to describe its CPU.
+std::string gpuName()
+{
+#if TARGET_OS_IPHONE
+    @autoreleasepool
+    {
+        id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
+        return gpu.name ? std::string(gpu.name.UTF8String) : std::string();
+    }
+#else
     return "";
 #endif
 }

@@ -221,6 +221,88 @@ void main() {
           'gpu|pci=10de:2d05');
     });
 
+    test('an SoC of one name and several bins is known by its counts too', () {
+      List<String> keys(
+        Map<String, Object> system,
+        String vendor,
+        Map<String, Object> cpu,
+        Map<String, Object> gpu,
+      ) {
+        final run = _run(jsonEncode({
+          'schema': 'xpupeak/run',
+          'format_version': 4,
+          'system': {'arch': 'arm64', ...system},
+          'packages': [
+            {'id': 'pkg0', 'kind': 'soc', 'vendor': vendor},
+          ],
+          'processors': [
+            {'id': 'cpu0', 'kind': 'cpu', 'package': 'pkg0', ...cpu},
+            {'id': 'gpu0', 'kind': 'gpu', 'package': 'pkg0', ...gpu},
+          ],
+          'devices': [
+            for (final id in ['cpu', 'gpu'])
+              {
+                'backend': 'OpenCL',
+                'name': id,
+                'type': id,
+                'processor': '${id}0',
+                'tests': <Object>[],
+              },
+          ],
+        }));
+        return [
+          for (final id in ['cpu0', 'gpu0'])
+            modelKey(run.document, run.measures.forProcessor(id)!),
+        ];
+      }
+
+      Map<String, Object> linux(String maker, String chip) => {
+        'os': {'name': 'Linux'},
+        'soc': '$maker $chip',
+        'soc_model': chip,
+      };
+      const a78 = {'name': 'Cortex-A78AE', 'vendor': 'arm'};
+      // Every Jetson Orin is a tegra234.
+      expect(
+          keys(linux('nvidia', 'tegra234'), 'nvidia', {...a78, 'cores': 12},
+              {'name': 'Orin', 'compute_units': 16}),
+          ['cpu|vendor=nvidia|soc=tegra234|cores=12',
+            'gpu|vendor=nvidia|soc=tegra234|units=16']);
+      expect(
+          keys(linux('nvidia', 'tegra234'), 'nvidia', {...a78, 'cores': 6},
+              {'name': 'Orin', 'compute_units': 8}),
+          ['cpu|vendor=nvidia|soc=tegra234|cores=6',
+            'gpu|vendor=nvidia|soc=tegra234|units=8']);
+      // Two boards of the same four cores, on two chips.
+      const a53 = {'name': 'Cortex-A53', 'vendor': 'arm', 'cores': 4};
+      expect(
+          keys(linux('brcm', 'bcm2837'), 'broadcom', a53,
+              {'name': 'VC4 V3D 2.1', 'compute_units': 12}),
+          ['cpu|vendor=broadcom|soc=bcm2837|cores=4',
+            'gpu|vendor=broadcom|soc=bcm2837']);
+      expect(
+          keys(linux('allwinner', 'sun50i-h618'), 'allwinner', a53,
+              {'name': 'Mali-G31'}).first,
+          'cpu|vendor=allwinner|soc=sun50i-h618|cores=4');
+      // A phone parks cores, so its count says nothing of the part.
+      expect(
+          keys({'os': {'name': 'Android'}, 'soc_model': 'SM8650'}, 'qualcomm',
+              {'name': 'Cortex-X4', 'cores': 7},
+              {'name': 'Adreno (TM) 750', 'compute_units': 2}),
+          ['cpu|vendor=qualcomm|soc=sm8650', 'gpu|vendor=qualcomm|soc=sm8650']);
+      // An iPhone's, whose GPU gives an app no count.
+      expect(
+          keys({'os': {'name': 'iOS'}, 'soc': 'Apple A17 Pro'}, 'apple',
+              {
+                'name': 'Apple A17 Pro',
+                'cores': 6,
+                'clusters': [{'cores': 2}, {'cores': 4}],
+              },
+              {'name': 'Apple A17 Pro GPU'}),
+          ['cpu|vendor=apple|soc=apple a17 pro|cores=2+4',
+            'gpu|vendor=apple|soc=apple a17 pro']);
+    });
+
     test('a processor nothing names is no known model', () {
       final run = _oneLatency(1e-6).replaceAll('"Some GPU"', '"GPU"');
       final c = _compare(run, run);

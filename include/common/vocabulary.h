@@ -324,7 +324,8 @@ bool        fromString(const std::string &s, CpuFeature &out);
 enum class Vendor : unsigned char {
     Amd, Apple, Arm, Google, Imagination, Intel, Mediatek, Nvidia, Qualcomm,
     Samsung, Microsoft, Broadcom, Huawei, Mesa, Pocl, Ampere, Hygon, Zhaoxin,
-    Fujitsu, Marvell, COUNT
+    Fujitsu, Marvell, Allwinner, Amlogic, Cix, Microchip, Nxp, Realtek, Renesas,
+    Rockchip, Sophgo, Spacemit, St, Starfive, Thead, Ti, Unisoc, Xiaomi, COUNT
 };
 const char *toString(Vendor v);
 bool        fromString(const std::string &s, Vendor &out);
@@ -339,7 +340,8 @@ bool vendorFromCpuid(const std::string &vendorString, Vendor &out);
 bool vendorFromMidrImplementer(unsigned implementer, Vendor &out);
 // The vendor a name's first word says: the vendor's own ("NVIDIA
 // Corporation", "Intel(R) UHD Graphics", "QUALCOMM"), or a brand or initials
-// only it uses ("Snapdragon(R) X", "Exynos 2400", "QTI SM8650").
+// only it uses ("Snapdragon(R) X", "Exynos 2400", "QTI SM8650", the device
+// tree's "brcm bcm2712").
 bool vendorFromName(const std::string &name, Vendor &out);
 
 // ── System ─────────────────────────────────────────────────────────────────

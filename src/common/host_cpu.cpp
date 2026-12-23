@@ -21,6 +21,11 @@
 #include <mach/machine.h>   // CPUFAMILY_ARM_*
 #include <sys/sysctl.h>
 #include <sys/types.h>
+namespace xpupeak {
+namespace apple {
+std::string gpuName();   // host_info_apple.mm: "Apple A17 Pro GPU" on iOS, "" on macOS
+} // namespace apple
+} // namespace xpupeak
 #elif defined(__linux__)
 #include <climits>
 #include <dirent.h>
@@ -1476,10 +1481,29 @@ static void commonFacts(HostCpu &host)
 // ---------------------------------------------------------------------------
 // What the CPU is called.
 // ---------------------------------------------------------------------------
+#if defined(__APPLE__)
+// The chip in the name Metal gives its GPU: "Apple A17 Pro" of "Apple A17 Pro
+// GPU".  Empty for a GPU that names none ("Apple Paravirtual device", "Apple
+// iOS simulator GPU"): a chip is a letter and its number.
+static std::string appleChipOfGpu(const std::string &gpu)
+{
+  static const std::string maker = "Apple ", unit = " GPU";
+  if (gpu.size() < maker.size() + 2 || gpu.compare(0, maker.size(), maker) != 0 ||
+      !std::isupper((unsigned char)gpu[maker.size()]) ||
+      !std::isdigit((unsigned char)gpu[maker.size() + 1]))
+    return {};
+  const size_t end = gpu.size() - unit.size();
+  return gpu.compare(end, unit.size(), unit) == 0 ? gpu.substr(0, end) : gpu;
+}
+#endif
+
 std::string hostCpuBrand()
 {
 #if defined(__APPLE__)
-  return sysctlStr("machdep.cpu.brand_string");
+  // The kernel's word for a chip whose device tree does not name it is
+  // "Apple processor", which would make one part of every iPhone's.
+  const std::string brand = sysctlStr("machdep.cpu.brand_string");
+  return brand == "Apple processor" ? appleChipOfGpu(xpupeak::apple::gpuName()) : brand;
 #elif defined(_WIN32)
   char buf[256];
   DWORD sz = sizeof(buf);

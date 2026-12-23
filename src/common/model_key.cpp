@@ -184,14 +184,21 @@ std::string modelKey(const RunDocument &doc, const ProcessorMeasures &g)
     {
         const std::string soc   = socFields(doc);
         const bool        apple = soc.compare(0, 14, "|vendor=apple|") == 0;
+        // One SoC name covers parts binned to fewer cores: Apple's, and on
+        // Linux NVIDIA's tegra234, of 6, 8 and 12.  A phone's parks cores.
         if (kind == "cpu" && !soc.empty())
-            return "cpu" + soc + (apple ? field("cores", clusterCores(f.cpu)) : "");
+            return "cpu" + soc +
+                   (apple ? field("cores", clusterCores(f.cpu))
+                    : doc.meta.system.os.name == "Linux" && f.cpu.cores
+                        ? field("cores", std::to_string(f.cpu.cores))
+                        : "");
         if (kind != "cpu")
         {
-            const std::string host = soc.empty() ? x86HostFields(doc) : soc;
+            const std::string host   = soc.empty() ? x86HostFields(doc) : soc;
+            const bool        binned = apple || soc.compare(0, 15, "|vendor=nvidia|") == 0;
             if (!host.empty())
                 return kind + host +
-                       (apple && kind == "gpu" && f.computeUnits
+                       (binned && kind == "gpu" && f.computeUnits
                             ? field("units", std::to_string(f.computeUnits))
                             : "");
         }

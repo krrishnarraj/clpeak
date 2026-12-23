@@ -62,7 +62,8 @@ struct HostCpu {
 HostCpu probeHostCpu();
 
 // The OS's own string for the CPU ("Apple M1 Pro", "AMD Ryzen Threadripper
-// PRO 3955WX 16-Cores"); empty where it has none, as on most ARM Linux.
+// PRO 3955WX 16-Cores"), the chip Metal names where iOS has none ("Apple A17
+// Pro"); empty where nothing says, as on most ARM Linux.
 std::string hostCpuBrand();
 
 } // namespace xpupeak

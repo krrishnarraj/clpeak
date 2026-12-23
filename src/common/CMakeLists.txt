@@ -66,10 +66,14 @@ endif()
 # The system and its conditions (include/common/host_info.h): the device
 # tree's product names and the power sources through IOKit on macOS, which
 # keep_awake below already links; the low-power mode and thermal state
-# through Foundation on macOS and iOS.
+# through Foundation on macOS and iOS; the chip's name through Metal on iOS.
 if(APPLE)
     target_sources(peak_common PRIVATE host_info_apple.mm)
     set_source_files_properties(host_info_apple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        find_library(COMMON_METAL_FRAMEWORK Metal)
+        target_link_libraries(peak_common PUBLIC ${COMMON_METAL_FRAMEWORK})
+    endif()
 endif()
 # A run holds the machine out of idle sleep (include/common/keep_awake.h):
 # Windows asks powrprof whether this is a Modern Standby machine; macOS takes

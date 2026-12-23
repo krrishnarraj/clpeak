@@ -449,6 +449,45 @@ std::string readLine(const std::string &path)
     return out;
 }
 
+// The root `compatible` of a Linux machine its device tree describes: the
+// board first, then what it is built on, the chip after the modules.  Empty
+// anywhere else -- an ARM server has ACPI, and a VM's board (QEMU's and
+// crosvm's) is virtual.
+[[maybe_unused]] std::vector<std::string> boardCompatible()
+{
+    std::vector<std::string> out;
+#if defined(__linux__) && !defined(__ANDROID__) && \
+    (defined(__aarch64__) || defined(__arm__) || defined(__riscv))
+    if (readDtStrings("/proc/device-tree/model").empty()) return out;
+    out = readDtStrings("/proc/device-tree/compatible");
+    if (std::find(out.begin(), out.end(), "linux,dummy-virt") != out.end()) out.clear();
+#endif
+    return out;
+}
+
+// The SoC's entry in it, "rockchip,rk3588", as docs/format-v4.md (System)
+// fixes it.  The last entry is the chip or the family it is of ("khadas,vim3",
+// "amlogic,a311d", "amlogic,g12b"), so it says who made the chip; the chip is
+// that maker's first word past the board's that reads as a part number.  A
+// maker's own boards and modules have a dash ("nvidia,p3701-0000",
+// "nvidia,tegra234"), or no digit ("nvidia,darcy", "nvidia,tegra210").
+[[maybe_unused]] std::string socCompatible(const std::vector<std::string> &compatible)
+{
+    if (compatible.size() < 2) return "";   // the board's alone
+    const std::string &last  = compatible.back();
+    const size_t       maker = last.find(',');
+    if (maker == std::string::npos || maker == 0 || maker + 1 == last.size()) return "";
+    for (size_t i = 1; i < compatible.size(); i++)
+    {
+        const std::string &c = compatible[i];
+        if (c.compare(0, maker + 1, last, 0, maker + 1) == 0 &&
+            c.find('-', maker) == std::string::npos &&
+            c.find_first_of("0123456789", maker) != std::string::npos)
+            return c;
+    }
+    return last;
+}
+
 std::string unameRelease()
 {
     utsname u{};
@@ -924,6 +963,14 @@ SystemInfo probeSystem()
                 s.manufacturer = compatible.front().substr(0, comma);
         }
     }
+    // Its SoC, in the same words Android's properties have: "rockchip
+    // rk3588".  An ARM laptop has DMI and a device tree both.
+    const std::string soc = socCompatible(boardCompatible());
+    if (const size_t comma = soc.find(','); comma != std::string::npos)
+    {
+        s.socModel = soc.substr(comma + 1);
+        s.soc      = soc.substr(0, comma) + " " + s.socModel;
+    }
     const std::string cpuinfo = readFile("/proc/cpuinfo");
     s.isVirtual  = s.isVirtual || linuxVirtual(cpuinfo);
     s.translated = translatedByKernel();
@@ -967,12 +1014,8 @@ bool systemIsSoc(const SystemInfo &s)
 
 bool deviceTreeSoc()
 {
-#if defined(__linux__) && !defined(__ANDROID__) && \
-    (defined(__aarch64__) || defined(__arm__) || defined(__riscv))
-    if (readDtStrings("/proc/device-tree/model").empty()) return false;
-    for (const std::string &c : readDtStrings("/proc/device-tree/compatible"))
-        if (c == "linux,dummy-virt") return false;
-    return true;
+#if defined(__linux__) && !defined(__ANDROID__)
+    return !boardCompatible().empty();
 #else
     return false;
 #endif
