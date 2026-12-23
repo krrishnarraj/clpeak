@@ -22,7 +22,7 @@ and GLSL compute shaders (in `shaders/`).  Built as `peak_vulkan` static library
 
 | File | Purpose |
 |------|---------|
-| `vk_peak.h` | The backend's declarations: `vkPeak`, `VulkanDevice`, `vk_device_info_t`, the coopmat tile and sub-group width helpers, the compute descriptors, `ScopeExit`, `vkWidthNote()`, the `vk_shaders` externs. The public entry header, `include/vulkan/vulkan_backend.h`, declares only `vulkanBackend()` |
+| `vk_peak.h` | The backend's declarations: `vkPeak`, `VulkanDevice`, `vk_device_info_t`, the coopmat tile and sub-group width helpers, the compute descriptors, `ScopeExit`, `vkWidthNote()`; it includes the generated `vk_shaders_generated.h`. The public entry header, `include/vulkan/vulkan_backend.h`, declares only `vulkanBackend()` |
 | `vk_peak.cpp` | `vkPeak` class: ctor, `initInstance()`, `cleanup()`, `runKernel()`, `runAll()`, `enumerate()`; `vulkanDescribe()`, each device's description (*Identity and description*); `vulkanBackend()`, the registry's entry |
 | `vulkan_device.cpp` | `VulkanDevice` class: `init()` (4-step: basic info → CU count → optional features → logical device), `cleanup()`, `createBuffer()`, `createComputePipeline()`, `submitAndWait()` |
 | `compute_kernel.cpp` | `vkPeak::runComputeKernel()` — shared compute-peak driver: buffer/descriptor/pipeline scaffolding used by all `runCompute*` wrappers |
@@ -39,7 +39,7 @@ and GLSL compute shaders (in `shaders/`).  Built as `peak_vulkan` static library
 | `shaders/coopmat_chain.glsl` | The MulAdd run every coopmat shader runs (`CM_TA`/`CM_TB`/`CM_TC`, `CM_DECLARE`, `CM_MMA_TRIP`, `CM_STORE_ALL`) on one accumulator or four — and why it is shaped that way |
 | `shaders/dp4a_chain.glsl` | The dot-product chains every `compute_int8_dp_v*` shader runs (`DP_DECL_X`, `DP_CHAIN_DECL`, `DP_CHAIN_16`, `DP_CHAIN_SUM`): an accumulator pair or a four-accumulator cycle — and the rules both keep |
 | `cmake/configure.cmake` | `XPUPEAK_ENABLE_VULKAN`, the Vulkan SDK / loader search and the configure-summary line; included by the root (the mobile superprojects set `Vulkan_*` themselves) |
-| `cmake/CompileShaders.cmake` | `compile_shaders()` — glslc → SPIR-V → embedded C++ arrays |
+| `cmake/CompileShaders.cmake` | `compile_shaders()` — glslc → SPIR-V → embedded C++ arrays, and the header that declares them (`vk_shaders_generated.h`, in the build tree: the `vk_shaders` externs, `VK_HAS_<NAME>` and `VK_ALT_SHADER(<name>)`) |
 
 ## Identity and description
 
@@ -105,8 +105,7 @@ See `include/common/AGENTS.md` § Test documentation.  Vulkan specifics:
   the note.  A width that could not run comes back as 0 with its error in
   `::failure`; a race in which none ran carries the first width's.  The prose
   goes on `metricDescription` — the test's own description covers the family.
-  int8 carries `metricUnit = "ops"`, which is what
-  lets it share the test instead of needing a `coopmat_int8` twin.
+  int8 carries `metricUnit = "ops"`, which is what lets it share the test.
 
 ## Reading dims
 
@@ -115,7 +114,7 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
 - `vk_compute_desc_t::dims` (the test it opens), `::metricDims` (the
   single-variant path's reading) and `vk_compute_variant_t::dims` (one
   reading, beside its note); `runComputeKernel()` forwards them on every
-  path, skips included, and sets the compute families' `revision`.
+  path, skips included.
 - Vector tests carry their data type on the test and `width` per reading;
   `bfloat16-compute` is `{dtype: bf16, acc: fp32}` (fp32 chains between bf16
   roundings), and the int8_dp rows are `chains`; `runComputeKernel()` spells
@@ -126,10 +125,6 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
 - Bandwidth: global `{op: read}` and `width`, local `width`, image
   `pixel_format: rgba32f`, transfer `direction` and `memory: pinned` (the
   HOST_VISIBLE buffer is the driver's own mapped memory).  Latency: `op`.
-- `revision` is 2 where a test's method changed in a release after it first
-  shipped, in a way that moved its numbers (the compute families, coopmat,
-  global, local and image bandwidth); the reason is beside the line that sets
-  it.  1 otherwise.  The native GPU backends count the same way.
 
 ## When You Change This Directory
 
@@ -140,8 +135,10 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   `ScopeExit` (`vk_peak.h`) on the next line, holding the call that frees it,
   so a failure part-way frees exactly what was made and the test keeps no
   cleanup list of its own.
-- If you add a new `.comp` shader → add to `XPUPEAK_VK_SHADERS` in `CMakeLists.txt`
-  and declare its extern in the `vk_shaders` namespace (`vk_peak.h`).
+- If you add a new `.comp` shader → add it to `XPUPEAK_VK_SHADERS` in
+  `CMakeLists.txt`, and put the code that uses `vk_shaders::<name>` under
+  `#ifdef VK_HAS_<NAME>`: a shader glslc rejects is left out with a warning, and
+  is then declared nowhere.
 - Shaders compile to **SPIR-V 1.5** (`--target-env=vulkan1.2`), not 1.6.  At 1.6
   a specialized work-group size becomes `OpExecutionModeId LocalSizeId`, gated on
   maintenance4; at 1.5 the same GLSL becomes the classic `LocalSize` mode plus a
@@ -167,12 +164,12 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   `-DMAD_CHAIN_AFFINE` for `mad_chain.glsl`, `-DCM_CHAIN_ALT` for
   `coopmat_chain.glsl`, `-DDP4A_CHAIN_ALT` for `dp4a_chain.glsl` -- and
   embedded as `<name>` and `<name>_alt`.  `CompileShaders.cmake` detects this
-  from the source, so adopting the shared chain is the only step; then declare
-  the `_alt` extern and its `VK_ALT_<name>` block in `vk_peak.h` and pass
-  `VK_ALT_SHADER(<name>)` as the variant's last field (a single-variant desc --
-  coopmat -- carries it in `altSpirv`; `bindCoopTile` drops it for a tile whose
-  four accumulators would not fit, and sizes the buffer for the four tiles the
-  alt stores).  The float families' and int8_dp's descs also set
+  from the source, so adopting the shared chain is the only step there; then
+  pass `VK_ALT_SHADER(<name>)`, the second build's (pointer, size) or
+  `nullptr, 0` where it has none, as the variant's last field (a
+  single-variant desc -- coopmat -- carries it in `altSpirv`; `bindCoopTile`
+  drops it for a tile whose four accumulators would not fit, and sizes the
+  buffer for the four tiles the alt stores).  The float families' and int8_dp's descs also set
   `raceHalfSubgroup`, and `runComputeKernel` then times the `_alt` module at
   half the pinned subgroup width too, where the device offers it.  It emits
   the fastest reading; `--verbose` prints them all.  Why the shapes and the
@@ -186,4 +183,5 @@ See `include/common/AGENTS.md` § `dims`.  Vulkan specifics:
   stay unpinned -- nothing measured says the width matters there.
 - If you change `vkPeak` interface → update `vk_peak.h`.
 - If you change `VulkanDevice` → update `vulkan_device.cpp` + `vk_peak.h`.
-- If you change `CompileShaders.cmake` → test that `glslc` is found or gracefully skipped.
+- If you change `CompileShaders.cmake` → build once with a shader glslc rejects,
+  and once with one whose second build alone fails.
