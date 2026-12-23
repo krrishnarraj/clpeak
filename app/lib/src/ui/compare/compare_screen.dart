@@ -42,8 +42,11 @@ import 'compare_words.dart';
 
 part 'compare_backends.dart';
 part 'compare_cross.dart';
-part 'compare_parts.dart';
+part 'compare_pairing.dart';
+part 'compare_rows.dart';
+part 'compare_runs.dart';
 part 'compare_same.dart';
+part 'compare_values.dart';
 
 /// What a run card asks History for: another run in place of the one at
 /// [slot], or with [slot] null, one more run -- [keep] staying as they are.
