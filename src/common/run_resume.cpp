@@ -4,6 +4,7 @@
 #include <common/logger.h>
 #include <common/run_checkpoint.h>
 #include <common/run_log.h>
+#include <common/system_read.h>
 #include <common/text.h>
 #include <version.h>
 
@@ -175,6 +176,27 @@ std::string osDescription(const OsInfo &os)
     return more.empty() ? s : s + " (" + more + ")";
 }
 
+// Why there is nothing to continue at `path`, which has no checkpoint beside
+// it where `partial` would be: what the file itself is, if there is one.
+std::string whyNoCheckpoint(const std::string &path, const std::string &partial)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec))
+        return "nothing to resume at " + path + ": a run that did not finish leaves " + partial +
+               " beside it, and there is none";
+    std::string text, why;
+    if (!xpupeak::readFile(path, text)) return "cannot resume " + path + ": cannot open it";
+    RunDocument doc;
+    RunProgress progress;
+    if (parsePartialJson(text, path, doc, progress, why))
+        return path + " is a run's checkpoint under another name; rename it to " + partial +
+               " to continue the run";
+    bool newerMinor = false;
+    if (!parseRunJson(text, path, doc, why, newerMinor))
+        return "cannot resume " + path + ": " + why;
+    return path + " is a finished run; there is nothing to resume";
+}
+
 } // namespace
 
 bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &error)
@@ -188,10 +210,7 @@ bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &erro
     {
         error = std::string(programName()) + ": " +
                 (byCheckpoint ? "nothing to resume at " + path + ": there is no such file"
-                 : std::filesystem::exists(path, ec)
-                     ? path + " is a finished run; there is nothing to resume"
-                     : "nothing to resume at " + path + ": a run that did not finish leaves " +
-                           partial + " beside it, and there is none");
+                              : whyNoCheckpoint(path, partial));
         return false;
     }
     std::string why;

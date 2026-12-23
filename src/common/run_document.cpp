@@ -1812,6 +1812,11 @@ bool parseRunJson(const std::string &text, const std::string &name, RunDocument 
         error = refusal3x(name);
         return false;
     }
+    if (!root.has("format_version"))
+    {
+        error = name + " is not an XpuPeak result file";   // another program's JSON
+        return false;
+    }
     if (root.str("schema") == kPartialSchema)
     {
         error = name + " is the checkpoint of a run that did not finish, not a result; "
