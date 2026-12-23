@@ -230,11 +230,6 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   spec.revision = 3;
   auto test = currentDeviceScope->beginTest(spec);
 
-  // runAll also clears per EP before dispatching; this entry clear keeps
-  // direct runGemm callers (tests, future entry points) from inheriting a
-  // stale record from an earlier run in the same process.
-  onnxClearGemmFolded(ep);
-
   // Set once any ladder on this provider is caught folding its resident
   // product.  A compiler that evaluated one constant matmul at build time
   // evaluates the next, and on QNN learning that again costs a minute of

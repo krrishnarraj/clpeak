@@ -720,7 +720,7 @@ int OnnxPeak::runAll()
     // Fresh folding record for this EP even when gemm itself is filtered
     // out: otherwise a stale entry from an earlier run in the same process
     // would suppress numeric-error rows that have no paired rate to stay in
-    // step with.  runGemm clears again and repopulates when it runs.
+    // step with.  runGemm fills it when it runs.
     if (isAllowed(Benchmark::Gemm) || isAllowed(Benchmark::NumericError))
       onnxClearGemmFolded(ep);
 
@@ -752,14 +752,14 @@ int OnnxPeak::runAll()
     // ---- Compute (FLOPS + OPS) ---------------------------
     phase(Benchmark::Gemm, &OnnxPeak::runGemm);
     phase(Benchmark::Conv, &OnnxPeak::runConv);
-    // ---- Phase 3: what the speed rows above cost in accuracy -------------
+    // ---- What the speed rows above cost in accuracy ----------------------
     phase(Benchmark::NumericError, &OnnxPeak::runNumericError);
-    // ---- Phase 4: AI composite (whole transformer block) -----------------
+    // ---- AI composite (whole transformer block) --------------------------
     phase(Benchmark::TransformerBlock, &OnnxPeak::runBlock);
-    // ---- Phase 5: bandwidth ----------------------------------------------
+    // ---- Bandwidth -------------------------------------------------------
     phase(Benchmark::GlobalBW, &OnnxPeak::runMemoryBandwidth);
     phase(Benchmark::TransferBW, &OnnxPeak::runTransferBandwidth);
-    // ---- Phase 6: latency ------------------------------------------------
+    // ---- Latency ---------------------------------------------------------
     phase(Benchmark::KernelLatency, &OnnxPeak::runDispatchLatency);
 
     // One line that says what happened, in place of the dozens of rows each

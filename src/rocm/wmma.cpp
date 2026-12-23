@@ -103,7 +103,7 @@ int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
 
   // The reading's own note rides along on every path, and the integer reading
   // carries its own unit -- that override is what lets it share the test with
-  // the floating-point ones instead of needing a twin.
+  // the floating-point ones.
   const std::string archBase = archBaseOf(dev.info.archName);
   auto unitOpts = [&](const WmmaEntry &en) {
     logger::EmitOptions o;

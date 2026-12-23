@@ -26,9 +26,9 @@
 // system, its packages and processors, which each device names
 // (`processor`) -- one processor seen through several backends is one key.
 //
-// The single serialization is JSON (`saveRunJson` / `loadRunJson`).  XML and
-// CSV are gone: XML's only advantage was nesting, which JSON has, and CSV
-// could not carry device metadata or documentation at all.
+// The single serialization is JSON (`saveRunJson` / `loadRunJson`): it nests
+// as the tree does, and carries device metadata and documentation beside the
+// numbers.
 //
 // Schema and vocabulary are documented in docs/format-v4.md, with the rules
 // that let the format change without breaking a file already shared
@@ -64,24 +64,27 @@ enum class ResultStatus {
 
 // Whether a test's metrics are comparable to one another.
 //
-//   Homogeneous   -- interchangeable variants of one measurement: float /
-//                    float2 / float4, int8_dp chain depths, or a test with a
-//                    single reading.  The best of them is the test's answer,
-//                    so a presenter may collapse the test to that one number.
+//   Homogeneous   -- interchangeable variants of one measurement: vector
+//                    widths x1 / x2 / x4, an int8 dot product's chain
+//                    counts, or a test with a single reading.  The best of
+//                    them is the test's answer, so a presenter may collapse
+//                    the test to that one number.
 //
-//   Heterogeneous -- each reading is its own measurement: cuBLASLt's nine
-//                    datatypes, memory_latency's L1/L2/L3/DRAM, transfer's
-//                    h2d vs d2h, a CPU test's ST vs MT.  There is no single
-//                    answer, and picking the largest reading invents one.
+//   Heterogeneous -- each reading is its own measurement: a GEMM's data
+//                    types, memory-latency's L1/L2/L3/DRAM, transfer's h2d
+//                    vs d2h, smt-scaling's one thread per core vs every
+//                    thread.  There is no single answer, and picking the
+//                    largest reading invents one.
 //
-// This cannot be derived from anything else.  `wmma_fp16` has one metric and
-// is homogeneous; `mps-gemm-fp` has three and is not; both are flops.  The
-// same tag even differs by backend -- a GPU's global_memory_bandwidth is a
-// vector-width sweep, the CPU's is read/copy/triad.  So it is authored at the
-// beginTest() call site, next to the description (include/common/AGENTS.md).
+// This cannot be derived from anything else.  `single-precision-compute` and
+// `gemm` both hold several readings in flops, and the first is homogeneous and
+// the second is not.  The same family even differs by backend -- a GPU's
+// global-memory-bandwidth is a vector-width sweep, the CPU's is
+// read/copy/triad.  So it is authored at the beginTest() call site, next to
+// the description (include/common/AGENTS.md).
 //
-// Heterogeneous is the default: it never invents a headline number.  A test
-// that has not been visited yet is therefore verbose, never wrong.  It is also
+// Heterogeneous is the default: it never invents a headline number, so a test
+// that does not say its shape is verbose, never wrong.  It is also
 // deliberately the zero value, so a C-style descriptor a backend clears with
 // `= {}` and forgets to classify lands on the conservative answer rather than
 // on a headline nobody chose.
@@ -179,8 +182,8 @@ Dims effectiveDims(const Dims &test, const Dims &reading);
 
 // One reading.  Unit fields are overrides: they are set only when this
 // reading is measured in something other than its test's unit, which is what
-// lets a single heterogeneous test hold both flops and ops readings instead
-// of being split into a `-fp` and a `-int` twin.
+// lets a single heterogeneous test hold both flops and ops readings: a GEMM
+// test's fp16 and int8.
 struct MetricResult {
     std::string  id;           // stable slug within the test: "fp8_e4m3"
     std::string  label;        // display form; empty means "same as id"
@@ -222,8 +225,8 @@ struct TestResult {
 
     // The mechanism the test ran through: an ISA ("AVX2+FMA", "NEON + SME2
     // (SVL=512b)"), a matrix interface ("cooperative matrix"), a library
-    // ("cuBLASLt").  Kept out of `id` on purpose -- baking it in is what made
-    // tags lossy and un-comparable across machines and backends.
+    // ("cuBLASLt").  Kept out of `id` on purpose: an id that held it could not
+    // be compared across machines and backends.
     std::string variant;
 
     // What varies from one metric to the next: "vector width", "data type",

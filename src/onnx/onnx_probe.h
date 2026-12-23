@@ -159,8 +159,8 @@ OnnxReduceView onnxGemmReduceView(const OrtRuntime &rt, const onnx_ep_info_t &ep
 // alone beside a rate that was refused as meaningless.
 // runGemm records each folded label here; runNumericError consults it.
 // Keyed by provider like the probe cache above, though not by runtime: it
-// only lives for a run.  Cleared per EP in runAll (and again at runGemm entry
-// for direct callers) so a stale run cannot suppress a later one.
+// only lives for a run.  Cleared per EP in runAll, so a stale run cannot
+// suppress a later one.
 void onnxNoteGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 bool onnxGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 void onnxClearGemmFolded(const onnx_ep_info_t &ep);

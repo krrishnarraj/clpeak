@@ -124,12 +124,9 @@ bool HipblasLtApi::load()
 // per-candidate diagnostics straight to the console while walking instruction
 // tables (e.g. FP4 on gfx942: pages of "Warning: Latency not found" and
 // rocRoller XCC FatalError lines), bypassing the HIPBLASLT_LOG_* mechanism.
-// hipBLASLt is muted through xpupeak::ScopedConsoleMute (common/console_mute.h)
-// while querying algorithms: its Tensile/rocRoller internals print
-// per-candidate diagnostics straight to the console (e.g. FP4 on gfx942:
-// pages of "Warning: Latency not found" and rocRoller XCC FatalError lines),
-// bypassing the HIPBLASLT_LOG_* mechanism.  The returned status and algo
-// count still tell the truth.
+// So the console is muted while it is asked (xpupeak::ScopedConsoleMute,
+// common/console_mute.h); the returned status and algorithm count still tell
+// the truth.
 
 // Run `n` hipblasLtMatmul calls between an event pair; return mean us/iter.
 double timeHipblasLt(hipStream_t stream, hipblasLtHandle_t lt,

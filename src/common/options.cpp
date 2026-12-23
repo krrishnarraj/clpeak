@@ -512,9 +512,8 @@ static bool parseDeviceList(const char *arg, std::vector<DeviceSelector> &out,
 // ---- Parser ------------------------------------------------------------------------
 
 // Parse outcome of the exit-free core.  parseCliOptions maps Help/Version/
-// Error onto the historical print-and-exit behavior; parseCliOptionsNoExit
-// surfaces them as a bool + message so embedders (xpupeak_ffi) never die on
-// a bad argv.
+// Error onto print-and-exit; parseCliOptionsNoExit surfaces them as a bool +
+// message so embedders (xpupeak_ffi) never die on a bad argv.
 enum class ParseResult
 {
   Ok,
