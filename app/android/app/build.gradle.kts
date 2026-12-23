@@ -72,8 +72,8 @@ android {
     namespace = "kr.clpeak"
     compileSdk = flutter.compileSdkVersion
     // NDK r30 (clang 21), not flutter.ndkVersion (r28c, clang 19): clang 19
-    // fails the CPU backend's SME probes (src/cpu/CMakeLists.txt), so an APK
-    // built with it carries no SME kernels and an SME phone (Snapdragon 8
+    // fails the CPU backend's SME probes (src/cpu/cmake/isa_tus.cmake), so an
+    // APK built with it carries no SME kernels and an SME phone (Snapdragon 8
     // Elite Gen 5) reports those matrix rows unsupported.  Drop the pin once
     // Flutter's default reaches r30.
     ndkVersion = "30.0.16248370"
@@ -151,7 +151,8 @@ android {
     }
 
     // The NPU runtime modules staged, and the chipsets Play delivers each
-    // to: the whitelist, kept current by hand (app/AGENTS.md).
+    // to: the whitelist, kept current by hand
+    // (app/android/AGENTS.md).
     dynamicFeatures += npuModules.map { it.path }
     bundle {
         deviceTargetingConfig.set(file("device_targeting_configuration.xml"))
