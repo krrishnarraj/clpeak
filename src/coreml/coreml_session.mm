@@ -201,6 +201,182 @@ struct CoremlSession::Impl
   }
 };
 
+namespace
+{
+
+// A session's transient footprint on disk is several times the model:
+// the package, the compiler's copy of it (.mlmodelc), and Core ML's own
+// cache entry, which holds the weights twice more (see
+// include/common/coreml_cache.h) -- 4.5 GB was measured for a 768 MB
+// model.  A volume that runs out under the Metal compiler at load aborts
+// the process ("LLVM ERROR: IO failure on output stream: No space left
+// on device") with no way to catch it, so six times the model plus
+// headroom is checked against real free space and the rung reports
+// itself unsupported instead.
+bool roomForModel(uint64_t modelBytes, std::string &error)
+{
+  const uint64_t needBytes = 6 * modelBytes + (1ull << 30);
+  const uint64_t freeBytes = tempFreeBytes();
+  if (!freeBytes || freeBytes >= needBytes)
+    return true;
+  error = "not enough free disk space for the model files: the temporary volume has " +
+          std::to_string(freeBytes >> 20) + " MB free and this model needs about " +
+          std::to_string(needBytes >> 20) +
+          " MB while it is compiled (what the system reports as available "
+          "includes purgeable space, which is not this)";
+  return false;
+}
+
+// The package Core ML compiles, written from the model's bytes and its weights:
+// Manifest.json, Data/com.apple.CoreML/model.mlmodel and
+// Data/com.apple.CoreML/weights/weight.bin -- the layout coremltools
+// writes and the compiler expects.  The item identifiers only have to be
+// unique within the manifest.
+// `package` is set as soon as there is anything to remove.
+bool writePackage(const std::string &model, const std::string &weights, NSURL *__strong &package, std::string &error)
+{
+  NSString *tmp = NSTemporaryDirectory();
+  NSString *dir = [tmp stringByAppendingPathComponent:
+                           [packagePrefix() stringByAppendingFormat:@"%u.mlpackage", g_packageSeq++]];
+  NSFileManager *fm = NSFileManager.defaultManager;
+  [fm removeItemAtPath:dir error:nil];
+  NSString *dataDir = [dir stringByAppendingPathComponent:@"Data/com.apple.CoreML/weights"];
+  NSError *err = nil;
+  if (![fm createDirectoryAtPath:dataDir withIntermediateDirectories:YES attributes:nil error:&err])
+  {
+    error = "cannot create a temporary model package: " + nsErrorText(err);
+    return false;
+  }
+  package = [NSURL fileURLWithPath:dir];
+
+  NSData *md = [NSData dataWithBytesNoCopy:(void *)model.data() length:model.size() freeWhenDone:NO];
+  if (![md writeToFile:[dir stringByAppendingPathComponent:@"Data/com.apple.CoreML/model.mlmodel"]
+               options:0 error:&err])
+  {
+    error = "cannot write the model: " + nsErrorText(err);
+    return false;
+  }
+  NSData *wd = [NSData dataWithBytesNoCopy:(void *)weights.data() length:weights.size() freeWhenDone:NO];
+  if (![wd writeToFile:[dataDir stringByAppendingPathComponent:@"weight.bin"] options:0 error:&err])
+  {
+    error = "cannot write the weights: " + nsErrorText(err);
+    return false;
+  }
+  NSString *manifest =
+      @"{\"fileFormatVersion\":\"1.0.0\",\"itemInfoEntries\":{"
+       "\"C1A5EA0B-0000-4000-8000-000000000001\":{\"author\":\"com.apple.CoreML\","
+       "\"description\":\"CoreML Model Specification\",\"name\":\"model.mlmodel\","
+       "\"path\":\"com.apple.CoreML/model.mlmodel\"},"
+       "\"C1A5EA0B-0000-4000-8000-000000000002\":{\"author\":\"com.apple.CoreML\","
+       "\"description\":\"CoreML Model Weights\",\"name\":\"weights\","
+       "\"path\":\"com.apple.CoreML/weights\"}},"
+       "\"rootModelIdentifier\":\"C1A5EA0B-0000-4000-8000-000000000001\"}";
+  if (![manifest writeToFile:[dir stringByAppendingPathComponent:@"Manifest.json"] atomically:NO
+                    encoding:NSUTF8StringEncoding error:&err])
+  {
+    error = "cannot write the package manifest: " + nsErrorText(err);
+    return false;
+  }
+  return true;
+}
+
+// Produces the .mlmodelc the runtime loads.  This is the generic
+// front-end; the per-device compilers (the Neural Engine's included) run
+// at load, which is why the load is timed separately.
+//
+// The synchronous form, deliberately.  Core ML's model parser raises an
+// NSException on some inputs it has no error path for -- an 8-bit float
+// weight in a blockwise decompression, on macOS 26.6 -- and the
+// asynchronous form runs on a dispatch worker where nothing can catch
+// it and the whole process dies.  On this thread it is an error string.
+NSURL *compilePackage(NSURL *package, std::string &error)
+{
+  NSURL *compiled = nil;
+  NSError *err = nil;
+  @try
+  {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    compiled = [MLModel compileModelAtURL:package error:&err];
+#pragma clang diagnostic pop
+  }
+  @catch (NSException *ex)
+  {
+    error = "Core ML's compiler raised " + std::string(ex.name ? ex.name.UTF8String : "an exception") +
+            (ex.reason ? ": " + std::string(ex.reason.UTF8String) : std::string());
+    return nil;
+  }
+  if (!compiled)
+    error = nsErrorText(err);
+  return compiled;
+}
+
+// The unit Core ML picked for each operation of a plan's main function, and
+// whether `kind` could have run it.  False when the plan holds no program.
+API_AVAILABLE(macos(14.4), ios(17.4))
+bool readPlacement(MLComputePlan *plan, CoremlDeviceKind kind, std::vector<CoremlPlacement> &placement)
+{
+  MLModelStructureProgram *program = plan.modelStructure.program;
+  MLModelStructureProgramFunction *fn = program ? program.functions[@"main"] : nil;
+  if (!fn)
+    return false;
+  for (MLModelStructureProgramOperation *op in fn.block.operations)
+  {
+    MLComputePlanDeviceUsage *du = [plan computeDeviceUsageForMLProgramOperation:op];
+    if (!du || !du.preferredComputeDevice)
+      continue;   // constants and compile-time decompressions
+    CoremlPlacement pl;
+    pl.opType = op.operatorName ? op.operatorName.UTF8String : "?";
+    pl.preferred = coremlKindOf(du.preferredComputeDevice);
+    pl.capable = false;
+    for (id<MLComputeDeviceProtocol> d in du.supportedComputeDevices)
+      if (coremlKindOf(d) == kind)
+        pl.capable = true;
+    MLComputePlanCost *cost = [plan estimatedCostOfMLProgramOperation:op];
+    pl.weight = cost ? cost.weight : -1.0;
+    placement.push_back(pl);
+  }
+  // A plan whose every operation is costed at zero has said where
+  // the work goes and nothing about how much of it -- Core ML
+  // answers that for a model it keeps on the CPU end to end (a
+  // 64-token transformer block under the Neural Engine
+  // configuration read 26 operations, all CPU, all 0.000000).
+  // Weighed, such a plan would pass onDevice() with every operation
+  // off the device; so the weights are marked unknown, which counts
+  // each operation whole.
+  bool anyCost = false;
+  for (const auto &pl : placement)
+    if (pl.weight > 0.0)
+      anyCost = true;
+  if (!anyCost)
+    for (auto &pl : placement)
+      pl.weight = -1.0;
+  return true;
+}
+
+// The compute plan of a compiled model, waited for; nil with `error` where Core
+// ML produced none.
+API_AVAILABLE(macos(14.4), ios(17.4))
+MLComputePlan *loadPlan(NSURL *compiled, MLModelConfiguration *cfg, std::string &error)
+{
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  __block MLComputePlan *plan = nil;
+  __block NSError *err = nil;
+  [MLComputePlan loadContentsOfURL:compiled
+                     configuration:cfg
+                 completionHandler:^(MLComputePlan *cp, NSError *e) {
+                   plan = cp;
+                   err = e;
+                   dispatch_semaphore_signal(sem);
+                 }];
+  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+  if (!plan)
+    error = nsErrorText(err);
+  return plan;
+}
+
+} // namespace
+
 std::unique_ptr<CoremlSession> CoremlSession::create(const coreml_device_info_t &dev,
                                                      const CoremlProgram &prog,
                                                      std::string &error)
@@ -217,80 +393,13 @@ std::unique_ptr<CoremlSession> CoremlSession::create(const coreml_device_info_t 
 
     sweepStalePackages();
 
-    // ---- Is there room? ------------------------------------------------------
-    // A session's transient footprint on disk is several times the model:
-    // the package, the compiler's copy of it (.mlmodelc), and Core ML's own
-    // cache entry, which holds the weights twice more (see
-    // include/common/coreml_cache.h) -- 4.5 GB was measured for a 768 MB
-    // model.  A volume that runs out under the Metal compiler at load aborts
-    // the process ("LLVM ERROR: IO failure on output stream: No space left
-    // on device") with no way to catch it, so six times the model plus
-    // headroom is checked against real free space and the rung reports
-    // itself unsupported instead.
     const std::string model = prog.buildModel();
-    const uint64_t modelBytes = (uint64_t)model.size() + (uint64_t)prog.weightBytes().size();
-    const uint64_t needBytes = 6 * modelBytes + (1ull << 30);
-    const uint64_t freeBytes = tempFreeBytes();
-    if (freeBytes && freeBytes < needBytes)
-    {
-      error = "not enough free disk space for the model files: the temporary volume has " +
-              std::to_string(freeBytes >> 20) + " MB free and this model needs about " +
-              std::to_string(needBytes >> 20) +
-              " MB while it is compiled (what the system reports as available "
-              "includes purgeable space, which is not this)";
+    if (!roomForModel((uint64_t)model.size() + (uint64_t)prog.weightBytes().size(), error))
       return nullptr;
-    }
 
-    // ---- Write the package -----------------------------------------------
-    // Manifest.json, Data/com.apple.CoreML/model.mlmodel and
-    // Data/com.apple.CoreML/weights/weight.bin -- the layout coremltools
-    // writes and the compiler expects.  The item identifiers only have to be
-    // unique within the manifest.
     const double t0 = nowUs();
-    NSString *tmp = NSTemporaryDirectory();
-    NSString *dir = [tmp stringByAppendingPathComponent:
-                             [packagePrefix() stringByAppendingFormat:@"%u.mlpackage", g_packageSeq++]];
-    NSFileManager *fm = NSFileManager.defaultManager;
-    [fm removeItemAtPath:dir error:nil];
-    NSString *dataDir = [dir stringByAppendingPathComponent:@"Data/com.apple.CoreML/weights"];
-    NSError *err = nil;
-    if (![fm createDirectoryAtPath:dataDir withIntermediateDirectories:YES attributes:nil error:&err])
-    {
-      error = "cannot create a temporary model package: " + nsErrorText(err);
+    if (!writePackage(model, prog.weightBytes(), s->impl->packageURL, error))
       return nullptr;
-    }
-    s->impl->packageURL = [NSURL fileURLWithPath:dir];
-    {
-      NSData *md = [NSData dataWithBytesNoCopy:(void *)model.data() length:model.size() freeWhenDone:NO];
-      if (![md writeToFile:[dir stringByAppendingPathComponent:@"Data/com.apple.CoreML/model.mlmodel"]
-                   options:0 error:&err])
-      {
-        error = "cannot write the model: " + nsErrorText(err);
-        return nullptr;
-      }
-      const std::string &w = prog.weightBytes();
-      NSData *wd = [NSData dataWithBytesNoCopy:(void *)w.data() length:w.size() freeWhenDone:NO];
-      if (![wd writeToFile:[dataDir stringByAppendingPathComponent:@"weight.bin"] options:0 error:&err])
-      {
-        error = "cannot write the weights: " + nsErrorText(err);
-        return nullptr;
-      }
-      NSString *manifest =
-          @"{\"fileFormatVersion\":\"1.0.0\",\"itemInfoEntries\":{"
-           "\"C1A5EA0B-0000-4000-8000-000000000001\":{\"author\":\"com.apple.CoreML\","
-           "\"description\":\"CoreML Model Specification\",\"name\":\"model.mlmodel\","
-           "\"path\":\"com.apple.CoreML/model.mlmodel\"},"
-           "\"C1A5EA0B-0000-4000-8000-000000000002\":{\"author\":\"com.apple.CoreML\","
-           "\"description\":\"CoreML Model Weights\",\"name\":\"weights\","
-           "\"path\":\"com.apple.CoreML/weights\"}},"
-           "\"rootModelIdentifier\":\"C1A5EA0B-0000-4000-8000-000000000001\"}";
-      if (![manifest writeToFile:[dir stringByAppendingPathComponent:@"Manifest.json"] atomically:NO
-                        encoding:NSUTF8StringEncoding error:&err])
-      {
-        error = "cannot write the package manifest: " + nsErrorText(err);
-        return nullptr;
-      }
-    }
 
     // The Neural Engine's compiler prints its failures straight to stderr
     // ("E5RT encountered an STL exception ... ANECCompile() FAILED") below
@@ -299,127 +408,45 @@ std::unique_ptr<CoremlSession> CoremlSession::create(const coreml_device_info_t 
     // Muted for the compile, load and plan; a no-op under --verbose.
     xpupeak::ScopedConsoleMute mute;
 
-    // ---- Compile -----------------------------------------------------------
-    // Produces the .mlmodelc the runtime loads.  This is the generic
-    // front-end; the per-device compilers (the Neural Engine's included) run
-    // at load, which is why the load is timed separately.
-    {
-      // The synchronous form, deliberately.  Core ML's model parser raises an
-      // NSException on some inputs it has no error path for -- an 8-bit float
-      // weight in a blockwise decompression, on macOS 26.6 -- and the
-      // asynchronous form runs on a dispatch worker where nothing can catch
-      // it and the whole process dies.  On this thread it is an error string.
-      NSURL *compiled = nil;
-      NSError *cerr = nil;
-      @try
-      {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        compiled = [MLModel compileModelAtURL:s->impl->packageURL error:&cerr];
-#pragma clang diagnostic pop
-      }
-      @catch (NSException *ex)
-      {
-        error = "Core ML's compiler raised " + std::string(ex.name ? ex.name.UTF8String : "an exception") +
-                (ex.reason ? ": " + std::string(ex.reason.UTF8String) : std::string());
-        return nullptr;
-      }
-      if (!compiled)
-      {
-        error = nsErrorText(cerr);
-        return nullptr;
-      }
-      s->impl->compiledURL = compiled;
-    }
+    s->impl->compiledURL = compilePackage(s->impl->packageURL, error);
+    if (!s->impl->compiledURL)
+      return nullptr;
     // The compiler copied everything it needs into the .mlmodelc; the
     // package is dead weight on disk from here, and at a gigabyte a side
     // that is the difference between a rung fitting and not.
-    [fm removeItemAtURL:s->impl->packageURL error:nil];
+    [NSFileManager.defaultManager removeItemAtURL:s->impl->packageURL error:nil];
     s->impl->packageURL = nil;
     const double t1 = nowUs();
     s->compileUs = t1 - t0;
 
-    // ---- Load --------------------------------------------------------------
     MLModelConfiguration *cfg = coremlConfigurationFor(dev);
+    NSError *lerr = nil;
+    s->impl->model = [MLModel modelWithContentsOfURL:s->impl->compiledURL configuration:cfg error:&lerr];
+    if (!s->impl->model)
     {
-      NSError *lerr = nil;
-      MLModel *m = [MLModel modelWithContentsOfURL:s->impl->compiledURL configuration:cfg error:&lerr];
-      if (!m)
-      {
-        error = nsErrorText(lerr);
-        return nullptr;
-      }
-      s->impl->model = m;
+      error = nsErrorText(lerr);
+      return nullptr;
     }
     const double t2 = nowUs();
     s->loadUs = t2 - t1;
 
-    // ---- Compute plan ------------------------------------------------------
     // Per-operation placement, which is the CPU-fallback guard of this
     // backend: Core ML never refuses a model for lack of a Neural Engine
     // kernel, it moves the operation, and only the plan says so.
     if (@available(macOS 14.4, iOS 17.4, *))
     {
-      dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-      __block MLComputePlan *plan = nil;
-      __block NSError *perr = nil;
-      [MLComputePlan loadContentsOfURL:s->impl->compiledURL
-                         configuration:cfg
-                     completionHandler:^(MLComputePlan *cp, NSError *e) {
-                       plan = cp;
-                       perr = e;
-                       dispatch_semaphore_signal(sem);
-                     }];
-      dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+      std::string why;
+      MLComputePlan *plan = loadPlan(s->impl->compiledURL, cfg, why);
       if (!plan && dev.kind != CoremlDeviceKind::Cpu)
       {
         // Without the plan nothing proves where the work ran, and an
         // accelerator row without that proof is the number this backend
         // exists not to publish.
         error = "Core ML produced no compute plan for this model, so nothing can prove "
-                "where it would run: " + nsErrorText(perr);
+                "where it would run: " + why;
         return nullptr;
       }
-      if (plan)
-      {
-        MLModelStructureProgram *program = plan.modelStructure.program;
-        MLModelStructureProgramFunction *fn = program ? program.functions[@"main"] : nil;
-        if (fn)
-        {
-          s->planKnown = true;
-          for (MLModelStructureProgramOperation *op in fn.block.operations)
-          {
-            MLComputePlanDeviceUsage *du = [plan computeDeviceUsageForMLProgramOperation:op];
-            if (!du || !du.preferredComputeDevice)
-              continue;   // constants and compile-time decompressions
-            CoremlPlacement pl;
-            pl.opType = op.operatorName ? op.operatorName.UTF8String : "?";
-            pl.preferred = coremlKindOf(du.preferredComputeDevice);
-            pl.capable = false;
-            for (id<MLComputeDeviceProtocol> d in du.supportedComputeDevices)
-              if (coremlKindOf(d) == dev.kind)
-                pl.capable = true;
-            MLComputePlanCost *cost = [plan estimatedCostOfMLProgramOperation:op];
-            pl.weight = cost ? cost.weight : -1.0;
-            s->placement.push_back(pl);
-          }
-          // A plan whose every operation is costed at zero has said where
-          // the work goes and nothing about how much of it -- Core ML
-          // answers that for a model it keeps on the CPU end to end (a
-          // 64-token transformer block under the Neural Engine
-          // configuration read 26 operations, all CPU, all 0.000000).
-          // Weighed, such a plan would pass onDevice() with every operation
-          // off the device; so the weights are marked unknown, which counts
-          // each operation whole.
-          bool anyCost = false;
-          for (const auto &pl : s->placement)
-            if (pl.weight > 0.0)
-              anyCost = true;
-          if (!anyCost)
-            for (auto &pl : s->placement)
-              pl.weight = -1.0;
-        }
-      }
+      s->planKnown = plan && readPlacement(plan, dev.kind, s->placement);
     }
     s->planUs = nowUs() - t2;
 
