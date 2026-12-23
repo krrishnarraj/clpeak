@@ -115,45 +115,19 @@ namespace
     return "?";
   }
 
-} // namespace
-
-int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                      benchmark_config_t &cfg)
-{
-  // The longest one run may be predicted to take: on a GPU, --max-time-ml-gpu
-  // (gpuRunCapUs); elsewhere 0, unbounded.
-  const double runCapUs = gpuRunCapUs(ep.deviceType, cfg);
-
-  logger::TestSpec spec{"flops",
-      "Matrix-multiply rate on this provider, one data type per row: sixteen "
-      "chained matmuls in one dispatch, swept over layer width -- and, where "
-      "wider square layers fell off, over taller activations against "
-      "narrower layers -- and reported at its best.  int8 runs a second time "
-      "as 1x1 convolutions and reports the faster.  A model the provider cannot "
-      "run entirely on its device, or does not run in the arithmetic its row is "
-      "named for, reports unsupported.",
-      TestShape::Heterogeneous, "data type"};
-  auto test = currentDeviceScope->beginTest(spec);
-
-  // Set once any ladder on this provider is caught folding its resident
-  // product.  A compiler that evaluated one constant matmul at build time
-  // evaluates the next, and on QNN learning that again costs a minute of
-  // compiling per row, so later rows start on their first live shape.  A
-  // live shape can never be the wrong answer, only a pass slower.
-  bool providerFolds = false;
-
-  // What one ladder -- one variant in one shape -- found.
-  struct Ladder
+  // What one ladder -- one variant in one live shape -- found, or why it has
+  // no reading (LadderFailure).
+  struct Found : LadderFailure
   {
     double best = 0.0;
     int64_t bestDim = 0;
-    OnnxLiveShape shape = OnnxLiveShape::ResultScaled;
-    std::string err;
-    ResultStatus errStatus = ResultStatus::Unsupported;
-    // Set by the folding guards below; drives the paired suppression in
+    // Rows of activations at the best rung: 0 for a square one, else a tall
+    // rung's (kTallCliffShare).
+    int64_t bestRows = 0;
+    int64_t firstDim = 0;   // the first measured size
+    // Set by the folding guards; drives the paired suppression in
     // runNumericError (see onnx_probe.h).
     bool folded = false;
-    int64_t firstDim = 0;
     std::string depthClause;   // where a quantized answer's proof stops (xpupeak::depthClause)
     // Sizes the provider's runtime sent elsewhere (onnx_session.h,
     // offDevice): below the first measured rung the ladder climbs past
@@ -162,23 +136,139 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     int64_t offDeviceAbove = 0;
     // The first measured size reduced through the rank-4 view, or 0.
     int64_t rank4From = 0;
-    // Rows of activations at the best rung: 0 for a square one, else a tall
-    // rung's (kTallCliffShare).
-    int64_t bestRows = 0;
+
+    // Withholds the whole row, whatever was measured.
+    void voided(const std::string &why)
+    {
+      best = 0.0;
+      bestRows = 0;
+      firstErr = why;
+      errStatus = ResultStatus::Error;
+    }
   };
 
-  // One doubling ladder.  `rowView` is the row's and sticks: it starts as the
-  // view the probe raced (onnxGemmReduceView), and one refused at some size
-  // falls back -- TwoStep to the column maxima, those to the rank-4 view --
-  // for every size after.  A rank-4 fallback is remembered for every later
-  // graph on the provider (onnxPrefersRank4Reduce).
-  auto ladder = [&](const Variant &v, const OnnxProbeResult &pr,
-                    OnnxLiveShape shape, int layers,
-                    OnnxReduceView &rowView) -> Ladder {
-    Ladder L;
-    L.shape = shape;
-    const bool foldable = (shape == OnnxLiveShape::ResultScaled);
-    const char *tag = v.label;
+  // ── One ladder ───────────────────────────────────────────────────────────
+
+  // One variant's ladder in one live shape: square layers doubling in width
+  // (climbSquare), then, where those fell off, narrower ones under taller
+  // activations (climbTall).
+  struct Ladder
+  {
+    Ladder(const OnnxPeak &onPeak, const OrtRuntime &onRt, const onnx_ep_info_t &onEp, const Variant &ofV,
+           const OnnxProbeResult &probe, OnnxLiveShape inShape, int layerCount, double capUs)
+        : peak(onPeak), rt(onRt), ep(onEp), v(ofV), pr(probe), shape(inShape), layers(layerCount),
+          runCapUs(capUs), foldable(inShape == OnnxLiveShape::ResultScaled),
+          tag("gemm[" + onEp.providerKey + "/" + ofV.label + "]")
+    {
+    }
+
+    // `upTo` is the widest a quantized answer was proven over.  `rowView` is
+    // the row's and sticks: it starts as the view the probe raced
+    // (onnxGemmReduceView), and one refused at some size falls back -- TwoStep
+    // to the column maxima, those to the rank-4 view -- for every size after.
+    // A rank-4 fallback is remembered for every later graph on the provider
+    // (onnxPrefersRank4Reduce).
+    Found climb(int64_t upTo, OnnxReduceView &rowView);
+
+    // A rung's session and what building it cost.
+    struct Built
+    {
+      GemmSetup g;            // no session where it could not be built: g.error says why
+      double us = 0.0;
+      bool refused = false;   // predicted past the cap, never built (MlBuild)
+      bool overran = false;   // built, past the cap
+      bool retried = false;   // refused, and refused again in every other view, each logged
+    };
+    // A rung as it was timed.
+    struct Timed
+    {
+      double probeUs = -1.0, us = -1.0;   // one run and the mean run, <= 0 where one failed
+      std::string wrong;                  // what the runs computed, where that is not finite
+    };
+    // What a rung would hold.
+    struct Memory
+    {
+      uint64_t operands = 0;    // the model's own
+      uint64_t held = 0;        // the session's, with every layer's output (onnxHeldBytes)
+      std::string onDevice;     // why a provider with memory of its own cannot take it
+    };
+    struct Rung
+    {
+      int64_t dim;
+      double rate, buildUs;
+    };
+
+    // The steps, in the order a rung takes them.
+    void timeScout();
+    void climbSquare(int64_t upTo);
+    Memory memoryOf(int64_t dim, int64_t rows = 0) const;
+    bool fitsMemory(int64_t dim) const;
+    bool quickEnough(int64_t dim);
+    Built buildRung(int64_t dim);
+    Built buildIn(OnnxReduceView rv, int64_t dim);
+    void retryReduction(int64_t dim, Built &b);
+    bool climbsPast(int64_t dim, const Built &b);
+    Timed timeRung(GemmSetup &g, const std::string &where);
+    bool foldedAt(int64_t dim, double us);
+    bool goesOn(int64_t dim, double rate, double us, double buildUs);
+    bool measuredPastCap(int64_t dim, double probeUs) const;
+    void checkWholeLadder();
+    bool fellOff() const;
+    void climbTall();
+    bool tallGoesOn(int64_t dim, int64_t rows, double rate);
+
+    GemmSetup make(int64_t dim, OnnxReduceView rv, int64_t rows = 0) const
+    {
+      return makeSetup(rt, ep, v, dim, /*profile=*/false, pr.actDtype, pr.reduceInFloat, pr.wgtDtype, shape,
+                       /*verifyPlacement=*/true, rv, layers, rows);
+    }
+    // What a size is called in this ladder's messages.
+    std::string sizeName(int64_t dim) const
+    {
+      return "a " + std::to_string(dim) + (layers > 1 ? "-wide chain" : "-cube multiply");
+    }
+    // A rung that fails is logged whatever the row ends up saying.  Above a
+    // measured rung the row publishes the rungs below it, and the failure
+    // would leave no trace of its own: an S24's WebGPU provider timed 1024
+    // and 2048 and lost its device at 4096, and only the runtime's log said
+    // so.
+    void logFailure(int64_t dim, const char *what, const std::string &why) const
+    {
+      XPUPEAK_VLOG("%s: %lld^3 x%d %s: %s\n", tag.c_str(), (long long)dim, layers, what,
+                   why.empty() ? "no reason given" : why.c_str());
+    }
+
+    const OnnxPeak &peak;
+    const OrtRuntime &rt;
+    const onnx_ep_info_t &ep;
+    const Variant &v;
+    const OnnxProbeResult &pr;
+    const OnnxLiveShape shape;
+    const int layers;
+    const double runCapUs;   // the longest one run may hold a GPU (gpuRunCapUs), 0 elsewhere
+    // Whether a compiler could evaluate the product while it builds.  The live
+    // shapes cannot fold, so their ladders are never second-guessed.
+    const bool foldable;
+    const std::string tag;   // of its log lines
+
+    // Where the climb is.
+    Found found;
+    OnnxReduceView view = OnnxReduceView::Rows;
+    int64_t startDim = kMinDim;
+    int rungs = 0;
+    double lastRate = 0.0;    // operations per microsecond, which predicts the next size
+    ChainBuilds builds;
+    LadderPeak top;
+    FoldCheck folds;
+    bool endedOnWork = false; // memory or measured time ended it: real work happened
+    // Every measured square rung, for the tall ones: whether the ladder fell
+    // off past its best, and what the best one took to build.
+    std::vector<Rung> measured;
+    int tallStrikes = 0;      // tall rungs in a row that gained too little
+  };
+
+  Found Ladder::climb(int64_t upTo, OnnxReduceView &rowView)
+  {
     // A foldable graph keeps the column maxima.  Its product is a constant,
     // and reduced to one value it is a constant small enough for a compiler
     // to evaluate while it builds: TensorRT did exactly that to NVFP4's
@@ -186,570 +276,406 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // a 55 us submission, a rung the column maxima had timed at 24 TFLOPS on
     // the way to 238 -- and folds none of the row-shaped forms.  A live shape
     // has nothing constant to evaluate, so the race decides there.
-    OnnxReduceView view = (foldable && rowView == OnnxReduceView::TwoStep)
-                              ? OnnxReduceView::Rows
-                              : rowView;
+    view = (foldable && rowView == OnnxReduceView::TwoStep) ? OnnxReduceView::Rows : rowView;
 
-    // A rung that fails is logged whatever the row ends up saying.  Above a
-    // measured rung the row publishes the rungs below it, and the failure
-    // would leave no trace of its own: an S24's WebGPU provider timed 1024
-    // and 2048 and lost its device at 4096, and only the runtime's log said
-    // so.
-    auto logFailure = [&](int64_t D, const char *what, const std::string &why) {
-      XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d %s: %s\n",
-                   ep.providerKey.c_str(), tag, (long long)D, layers, what,
-                   why.empty() ? "no reason given" : why.c_str());
-    };
+    timeScout();
+    climbSquare(upTo);
+    checkWholeLadder();
+    if (fellOff())
+      climbTall();
 
-    int rungs = 0;
-    // Why the ladder ended, for the single-rung verdict below.
-    bool endedOnWork = false; // memory or measured time: real work happened
+    // A fallback this ladder took holds for the row's later shapes; the
+    // foldable shape's own column maxima do not replace the raced view.
+    if (!foldable || view == OnnxReduceView::Rank4)
+      rowView = view;
+    if (found.best <= 0.0)
+      found.bestDim = 0;
+    return found;
+  }
 
-    // First and last timings with their sizes, to confirm the work actually
-    // happened (see the folding check after the loop).
-    double firstUs = 0.0, lastUs = 0.0;
-    int64_t lastDim = 0;
-    double lastRate = 0.0;
-    double prevCreateUs = 0.0, prevPrevCreateUs = 0.0;
-    double prevUs = 0.0;
-    int64_t prevD = 0;
-    LadderPlateau plateau;
-    // Every measured rung, for the tall rungs after the loop: whether the
-    // ladder fell off past its best, and what the best one took to build.
-    struct Rung
+  // ── The square ladder ────────────────────────────────────────────────────
+
+  // The first rung is predicted from a kScoutDim chain (mlLadderScouts).  A
+  // scout that cannot be built or run leaves it unpredicted, as it is on an
+  // NPU.
+  void Ladder::timeScout()
+  {
+    if (!mlLadderScouts(ep.deviceType) || xpupeak::cancelRequested())
+      return;
+    GemmSetup s;
+    xpupeak::MlBuild b({"gemm", v.label, std::to_string(kScoutDim) + "^3 x" + std::to_string(layers) + " scout",
+                        xpupeak::mlChainSize(v.label, (double)kScoutDim, (double)kScoutDim, layers)},
+                       xpupeak::MlBuildPlan::first(kOnnxMaxCreateUs));
+    if (b.run([&] {
+          s = make(kScoutDim, view);
+          return s.session != nullptr;
+        }))
+      builds.scoutUs = b.us();
+    double us = 0.0;
+    if (s.session && timeRuns(rt, s, 1) > 0.0) // compile + warmup
+      us = timeRuns(rt, s, 1);
+    if (us > 0.0)
     {
-      int64_t D;
-      double rate, createUs;
-    };
-    std::vector<Rung> measured;
-
-    // What a size is called in this ladder's messages.
-    auto sizeName = [&](int64_t D) {
-      return "a " + std::to_string(D) +
-             (layers > 1 ? "-wide chain" : "-cube multiply");
-    };
-
-    // The first rung is predicted from a kScoutDim chain (mlLadderScouts).
-    // A scout that cannot be built or run leaves it unpredicted, as it is on
-    // an NPU.
-    double scoutUs = 0.0, scoutBuildUs = 0.0;
-    int64_t startDim = kMinDim;
-    if (mlLadderScouts(ep.deviceType) && !xpupeak::cancelRequested())
-    {
-      GemmSetup s;
-      xpupeak::MlBuild b({"gemm", tag, std::to_string(kScoutDim) + "^3 x" + std::to_string(layers) + " scout",
-                          xpupeak::mlChainSize(tag, (double)kScoutDim, (double)kScoutDim, layers)},
-                         xpupeak::MlBuildPlan::first(kOnnxMaxCreateUs));
-      if (b.run([&] {
-            s = makeSetup(rt, ep, v, kScoutDim, /*profile=*/false, pr.actDtype, pr.reduceInFloat,
-                          pr.wgtDtype, shape, /*verifyPlacement=*/true, view, layers);
-            return s.session != nullptr;
-          }))
-        scoutBuildUs = b.us();
-      if (s.session && timeRuns(rt, s, 1) > 0.0) // compile + warmup
-        scoutUs = timeRuns(rt, s, 1);
-      if (scoutUs > 0.0)
-      {
-        lastRate = 2.0 * (double)kScoutDim * (double)kScoutDim *
-                   (double)kScoutDim * layers / scoutUs;
-        const double firstUs =
-            2.0 * (double)kMinDim * (double)kMinDim * (double)kMinDim * layers / lastRate;
-        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / layers > kLadderMaxPassUs)
-          startDim = kScoutDim;
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d scout %.1f ms%s\n",
-                     ep.providerKey.c_str(), tag, (long long)kScoutDim, layers,
-                     scoutUs / 1.0e3,
-                     startDim == kScoutDim
-                        ? ", too slow for the first size: climbing from the scout's"
-                        : "");
-      }
-      else
-      {
-        scoutUs = 0.0;
-        logFailure(kScoutDim, "scout failed, first rung unpredicted",
-                   s.error);
-      }
-      destroySetup(rt, s);
+      lastRate = chainOps(kScoutDim, layers) / us;
+      startDim = firstDimAfterScout(lastRate, layers, runCapUs);
+      XPUPEAK_VLOG("%s: %lld^3 x%d scout %.1f ms%s\n", tag.c_str(), (long long)kScoutDim, layers, us / 1.0e3,
+                   startDim == kScoutDim ? ", too slow for the first size: climbing from the scout's" : "");
     }
+    else
+      logFailure(kScoutDim, "scout failed, first rung unpredicted", s.error);
+    destroySetup(rt, s);
+  }
 
-    // The widest layers a quantized answer was proven over (ArithProof::upTo).
-    int64_t upTo = kMaxDim;
-    if (v.qdq || v.nvfp4)
-    {
-      const xpupeak::ArithProof &p = proof(rt, ep, v.label, shape);
-      L.depthClause = xpupeak::depthClause(p);
-      if (p.upTo > 0)
-        upTo = std::min(upTo, p.upTo);
-    }
-
+  void Ladder::climbSquare(int64_t upTo)
+  {
     for (int64_t D = startDim; D <= upTo; D *= 2)
     {
       if (xpupeak::cancelRequested())
         break;
-
-      // Would this size fit, and would one iteration finish in reasonable
-      // time at the rate the previous size managed?  The operand estimate
-      // follows the shape -- the float-scaled QDQ form holds its activations
-      // as fp32 -- and on a phone an under-estimate here is an out-of-memory
-      // kill rather than a slow row.
-      const uint64_t weightBytes = operandBytes(v, D, shape, layers);
-      const uint64_t outputBytes = (uint64_t)(layers + 1) * layerOutputBytes(v, D);
-      const uint64_t held = onnxHeldBytes(ep, weightBytes, outputBytes);
-      const uint64_t budget = maxRungBytes();
-      const std::string onDevice = onnxDeviceMemoryShortfall(ep, weightBytes, outputBytes);
-      if (weightBytes > kProtobufCeiling || held > budget || !onDevice.empty())
+      if (!fitsMemory(D) || !quickEnough(D))
       {
-        if (weightBytes > kProtobufCeiling)
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 needs %llu MB of operands, "
-                       "past protobuf's 2 GB, stopping\n",
-                       ep.providerKey.c_str(), tag,
-                       (long long)D, (unsigned long long)(weightBytes >> 20));
-        else if (held > budget)
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 needs %llu MB of a %llu MB "
-                       "budget, stopping\n",
-                       ep.providerKey.c_str(), tag, (long long)D,
-                       (unsigned long long)(held >> 20),
-                       (unsigned long long)(budget >> 20));
-        else
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3: %s, stopping\n", ep.providerKey.c_str(), tag,
-                       (long long)D, onDevice.c_str());
         endedOnWork = true;
         break;
       }
-      const double ops =
-          2.0 * (double)D * (double)D * (double)D * layers;
-      if (lastRate > 0.0)
+
+      Built b = buildRung(D);
+      if (!b.g.session)
       {
-        const double predictedUs = ops / lastRate;
-        const bool runTooLong = runCapUs > 0.0 && predictedUs > runCapUs;
-        if (runTooLong || predictedUs / layers > kLadderMaxPassUs)
-        {
-          if (runTooLong)
-            XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d would keep the GPU "
-                         "busy ~%.2f s a run, past --max-time-ml-gpu (%.2f s), "
-                         "stopping\n",
-                         ep.providerKey.c_str(), tag, (long long)D, layers,
-                         predictedUs / 1.0e6, runCapUs / 1.0e6);
-          else
-            XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 would take ~%.1f s per "
-                         "multiply, stopping\n",
-                         ep.providerKey.c_str(),
-                         tag, (long long)D, predictedUs / layers / 1.0e6);
-          // Before any rung that prediction is the scout's, and it is all
-          // the row has to say.
-          if (rungs == 0 && L.err.empty())
-          {
-            char buf[96];
-            std::snprintf(buf, sizeof buf, "%.1f s", predictedUs / 1.0e6);
-            L.err = (D == kScoutDim
-                         ? sizeName(kScoutDim) + " took about " + buf + " a run, "
-                         : "at the rate " + sizeName(kScoutDim) + " ran, " +
-                               sizeName(D) + " would take about " + buf + " a run, ") +
-                    (runTooLong
-                         ? "longer than --max-time-ml-gpu lets one run hold a "
-                           "GPU -- a driver may reset a GPU held longer -- "
-                         : "longer than one multiply may take, ") +
-                    "so no size was measured";
-            L.errStatus = ResultStatus::Error;
-          }
-          endedOnWork = true;
-          break;
-        }
-      }
-      // The compile cap, checked before paying for the build
-      // (xpupeak::MlBuild): each size is predicted from the ladder's last two
-      // builds (mlPredictCreateUs), the first from the scout's, one doubling
-      // narrower or the same width, and with neither it is a first build.
-      const xpupeak::MlBuildPlan plan =
-          prevCreateUs > 0.0
-              ? xpupeak::MlBuildPlan::doubling(prevCreateUs, prevPrevCreateUs,
-                                               /*confirming=*/plateau.flat > 0, kOnnxMaxCreateUs)
-              : xpupeak::MlBuildPlan::predicted(
-                    D == kScoutDim ? scoutBuildUs : xpupeak::mlPredictCreateUs(scoutBuildUs, 0.0, false),
-                    kOnnxMaxCreateUs);
-      bool refused = false;
-      auto build = [&](OnnxReduceView rv, double &createUs, bool &overran) {
-        GemmSetup g;
-        xpupeak::MlBuild b({"gemm", tag,
-                            std::to_string(D) + "^3 x" + std::to_string(layers) +
-                                (rv == OnnxReduceView::Rows ? std::string()
-                                                            : std::string(" (reduced ") + viewNameFor(rv) + ")"),
-                            xpupeak::mlChainSize(tag, (double)D, (double)D, layers)},
-                           plan);
-        if (b.refused())
-        {
-          g.error = b.reason();
-          refused = true;
-          return g;
-        }
-        b.run([&] {
-          g = makeSetup(rt, ep, v, D, /*profile=*/false, pr.actDtype, pr.reduceInFloat, pr.wgtDtype,
-                        shape, /*verifyPlacement=*/true, rv, layers);
-          return g.session != nullptr;
-        });
-        createUs = b.us();
-        overran = b.overran();
-        return g;
-      };
-      double createUs = 0.0;
-      bool overran = false;
-      GemmSetup g = build(view, createUs, overran);
-      if (refused)
-      {
-        // Before any rung, the scout's prediction is all the row has to say.
-        if (rungs == 0 && L.err.empty())
-        {
-          L.err = g.error;
-          L.errStatus = ResultStatus::Unsupported;
-        }
+        if (climbsPast(D, b))
+          continue;
         break;
       }
+      if (view == OnnxReduceView::Rank4 && found.rank4From == 0)
+        found.rank4From = D;
 
-      // A provider can take the multiply and refuse the reduction behind it
-      // at a real size -- the QNN Adreno backend did at every size from 1024,
-      // leaving the multiply in a partition fed by constants alone, which it
-      // then rejected as "Zero tensor size!".  The same values reduced in
-      // another view are the spellings worth a compile: TwoStep falls back to
-      // the column maxima every provider has taken, and those to the rank-4
-      // view.  Not after running out of memory, which says the size is too
-      // big however it is spelled.
-      // A convolution row reduces its 4-D product directly, so the view
-      // changes nothing there and a retry would only rebuild the same graph.
-      bool retried = false; // the retry logs every refusal itself
-      if (!g.session && !g.offDevice && view != OnnxReduceView::Rank4 &&
-          !v.conv1x1 &&
-          onnxFailureStatus(g.error) == ResultStatus::Unsupported &&
-          !onnxReasonIsOutOfMemory(g.error) && !xpupeak::cancelRequested())
+      const Timed t = timeRung(b.g, "at " + std::to_string(D) + (layers > 1 ? "-wide layers" : " cubed"));
+      if (t.us <= 0.0)
       {
-        retried = true;
-        std::vector<OnnxReduceView> next;
-        if (view == OnnxReduceView::TwoStep)
-          next.push_back(OnnxReduceView::Rows);
-        next.push_back(OnnxReduceView::Rank4);
-        std::string why = g.error;
-        for (OnnxReduceView nv : next)
-        {
-          if (xpupeak::cancelRequested())
-            break;
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 refused (%s); retrying the "
-                       "reduction %s\n",
-                       ep.providerKey.c_str(), tag, (long long)D, why.c_str(),
-                       viewNameFor(nv));
-          double retryUs = 0.0;
-          bool retryOverran = false;
-          GemmSetup r = build(nv, retryUs, retryOverran);
-          if (r.session)
-          {
-            // Every later size builds once, in this view, so this build's
-            // time is the one the compile gate should extrapolate from.
-            view = nv;
-            if (nv == OnnxReduceView::Rank4)
-              onnxNoteRank4Reduce(rt, ep);
-            destroySetup(rt, g);
-            g = std::move(r);
-            createUs = retryUs;
-            overran = retryOverran;
-            break;
-          }
-          why = r.error;
-          destroySetup(rt, r);
-        }
-        if (!g.session)
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 refused in every view (%s)\n",
-                       ep.providerKey.c_str(), tag, (long long)D, why.c_str());
-      }
-
-      if (!g.session)
-      {
-        if (L.err.empty())
-          L.err = g.error;
-        if (g.offDevice)
-        {
-          // The runtime placed this size on another unit.  Below the first
-          // rung that ran, too small for its planner is not too big for the
-          // unit -- Core ML's Neural Engine declines a 1024-cube and takes
-          // the 2048 -- so the ladder climbs on, for a few sizes: a shape
-          // the unit cannot run at all will not become runnable by growing,
-          // and each refused size still costs a compile.  Above a measured
-          // rung it is the unit declining larger work, which ends the
-          // ladder the way any other limit does.
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 %s\n", ep.providerKey.c_str(),
-                       tag, (long long)D, g.error.c_str());
-          if (rungs > 0)
-          {
-            L.offDeviceAbove = D;
-            break;
-          }
-          prevPrevCreateUs = prevCreateUs;
-          prevCreateUs = createUs;
-          if (++L.offDeviceBelow < kOnnxOffDevicePatience)
-            continue;
-        }
-        else if (!retried)
-          logFailure(D, "session failed", g.error);
-        // Larger sizes need strictly more of everything, so nothing above
-        // this one can succeed either.
+        logFailure(D, t.probeUs > 0.0 ? "timed runs failed" : "run failed", b.g.error);
+        found.fail(b.g.error.empty() ? "run failed" : b.g.error, ResultStatus::Error);
         break;
       }
-      if (view == OnnxReduceView::Rank4 && L.rank4From == 0)
-        L.rank4From = D;
-
-      const double per_iter_us =
-          warmAndProbe([&](unsigned n) { return timeRuns(rt, g, n); }, warmupCount);
-      if (per_iter_us <= 0.0)
-      {
-        logFailure(D, "run failed", g.error);
-        if (L.err.empty())
-        {
-          L.err = g.error.empty() ? "run failed" : g.error;
-          L.errStatus = ResultStatus::Error;
-        }
-        destroySetup(rt, g);
-        break;
-      }
-
-      unsigned int iters = pickIters(per_iter_us, kLadderSizeBudgetUs,
-                                     forceIters ? specifiedIters : 0,
-                                     xpupeak::kMlMaxIters);
-      // The probe was one whole iteration, so when the budget affords only
-      // one, it already is the measurement -- and at that end of the ladder
-      // repeating it is the most expensive thing the sweep does.
-      double mean_us = (iters > 1) ? timeRuns(rt, g, iters) : per_iter_us;
-      // A run the device is lost under can still come back a success -- on
-      // the S24 the run the reset cut short did, and only the next one failed
-      // -- so a size timed across a loss is no reading, whatever it returned.
-      if (mean_us > 0.0 && ep.deviceType != DeviceType::Cpu && onnxDeviceLost())
-      {
-        mean_us = -1.0;
-        g.error = "the device was lost while this size was timed";
-      }
-      if (mean_us <= 0.0)
-      {
-        logFailure(D, "timed runs failed", g.error);
-        if (L.err.empty())
-        {
-          L.err = g.error.empty() ? "run failed" : g.error;
-          L.errStatus = ResultStatus::Error;
-        }
-      }
-      // What the timed runs computed (onnxNonFiniteReason), read once they
-      // are over: the row of column maxima, or TwoStep's one value.
-      const std::string wrong =
-          (mean_us > 0.0)
-              ? onnxNonFiniteReason(g.outBuf.data(), g.outCount, g.outDtype,
-                                    layers > 1 ? "at " + std::to_string(D) +
-                                                     "-wide layers"
-                                               : "at " + std::to_string(D) +
-                                                     " cubed")
-              : std::string();
-      destroySetup(rt, g);
-      if (mean_us <= 0.0)
-        break;
       // A wrong answer withholds the whole row, not just the rungs from here
       // up: TensorRT's blocked-int8 fold returned finite garbage beside its
       // NaNs at one width, so a rung that came back finite is no alibi.  Nor
       // does the ladder drop to another live shape, which spells the same
       // arithmetic differently and is no way around a wrong answer.
-      if (!wrong.empty())
+      if (!t.wrong.empty())
       {
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d, %s: %s\n",
-                     ep.providerKey.c_str(), tag, (long long)D, layers,
-                     onnxLiveShapeName(shape), wrong.c_str());
-        L.best = 0.0;
-        L.err = wrong;
-        L.errStatus = ResultStatus::Error;
+        XPUPEAK_VLOG("%s: %lld^3 x%d, %s: %s\n", tag.c_str(), (long long)D, layers, onnxLiveShapeName(shape),
+                     t.wrong.c_str());
+        found.voided(t.wrong);
         break;
       }
 
       rungs++;
-      if (firstUs == 0.0)
-      {
-        firstUs = mean_us;
-        L.firstDim = D;
-      }
-      lastUs = mean_us;
-      lastDim = D;
-
-      const double rate = ops * 1.0e6 / mean_us;
-      // Rate per FLOP-count is what the ladder is searching on; the raw rate
-      // in ops/us drives the time prediction for the next rung.
-      lastRate = ops / mean_us;
-      XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d -> %.3f\n",
-                   ep.providerKey.c_str(), tag, (long long)D, layers, rate);
-
-      // Per-doubling fold detector, for the foldable shape only.  A folded
-      // graph leaves dispatch plus a reduction over D elements, so its time
-      // barely moves while the work grows 8x: QNN read ~170 us at both 1024
-      // and 2048.
-      //
-      // The comparison is on *work* -- the time left once the provider's
-      // per-submission charge is taken off, which the 32^3 probe measured on
-      // this same graph.  Raw times will not do.  Windows TensorRT charges
-      // 114 us to accept anything, so its nvfp4 rungs read 163.5 and 325.9
-      // us: 1.99x, a hair under the 2x a raw test demands, and the row was
-      // refused as folded on a card that measures 215 TFLOPS there.  Net of
-      // dispatch those rungs are 49.5 and 211.9 us -- 4.3x for 8x the work,
-      // exactly the climb of a provider approaching its peak.  A rate test
-      // is worse still for the same reason.
-      //
-      // A rung whose whole time is inside the dispatch charge computed
-      // nothing at all, which is a fold by itself (DirectML: 153.6 us at
-      // 1024 against a 156 us submission).  The live shapes cannot fold, so
-      // their ladders are never second-guessed.
-      const double dispatchUs = (pr.probeUs > 0.0) ? pr.probeUs : 0.0;
-      const double work = mean_us - dispatchUs;
-      const double prevWork = prevUs - dispatchUs;
-
-      // Two questions, and the first needs only one rung.  A rung whose work
-      // disappears into the cost of submitting it computed nothing: DirectML
-      // spent 153.6 us on a 1024-cube it charges 156 us merely to accept.
-      // That is a fold on its own, and catching it here rather than by
-      // comparing rungs is what lets a provider whose compile budget affords
-      // a single size still be judged.
-      const bool computedNothing =
-          foldable && dispatchUs > 0.0 && work < kFoldWorkFloor * dispatchUs;
-      // And then: did the work grow with the size?  Eight times the arithmetic
-      // has to cost at least twice the time however much the rate improves --
-      // a folded graph's residue is the reduction, which grows with D rather
-      // than D cubed.
-      const bool workFlat = foldable && prevUs > 0.0 && D == prevD * 2 &&
-                            prevWork > 0.0 && work < prevWork * 2.0;
-      if (computedNothing || workFlat)
-      {
-        if (computedNothing)
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 took %.1f us against a %.1f us "
-                       "submission -- it computed nothing, constants were "
-                       "folded\n",
-                       ep.providerKey.c_str(), tag, (long long)D, mean_us,
-                       dispatchUs);
-        else
-          XPUPEAK_VLOG("gemm[%s/%s]: %.1f us at %lld vs %.1f us at %lld, "
-                       "less a %.1f us submission -- %.2fx for 8x the work, "
-                       "constants were folded\n",
-                       ep.providerKey.c_str(), tag, prevUs,
-                       (long long)prevD, mean_us, (long long)D, dispatchUs,
-                       work / prevWork);
-        L.best = 0.0;
-        L.err = "this provider folded the operands at compile time: the "
-                "timed runs measure dispatch plus a reduction of a "
-                "precomputed result rather than the matrix multiply, so "
-                "the timings do not scale with the problem size and mean "
-                "nothing";
-        L.errStatus = ResultStatus::Error;
-        L.folded = true;
+      if (found.firstDim == 0)
+        found.firstDim = D;
+      const double ops = chainOps(D, layers), rate = ops * 1.0e6 / t.us;
+      lastRate = ops / t.us;
+      XPUPEAK_VLOG("%s: %lld^3 x%d -> %.3f\n", tag.c_str(), (long long)D, layers, rate);
+      if (foldable && foldedAt(D, t.us))
         break;
-      }
-      prevUs = mean_us;
-      prevD = D;
-      measured.push_back({D, rate, createUs});
+      measured.push_back({D, rate, b.us});
 
-      // Climb to the plateau (kOnnxPlateauGain, one grace size).
-      if (rate > L.best * kOnnxPlateauGain)
+      if (!goesOn(D, rate, t.us, b.us))
+        break;
+      if (measuredPastCap(D, t.probeUs))
       {
-        plateau.gained();
-        L.best = rate;
-        L.bestDim = D;
-      }
-      else
-      {
-        if (rate > L.best)
-        {
-          L.best = rate;
-          L.bestDim = D;
-        }
-        if (ladderDropEnds(rate, L.best, 8.0 * mean_us))
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 fell to %.0f%% of the best, and the next "
-                       "size would take ~%.0f s a run, stopping\n",
-                       ep.providerKey.c_str(), tag, (long long)D, 100.0 * rate / L.best,
-                       8.0 * mean_us / 1.0e6);
-          break;
-        }
-        if (plateau.ends(mean_us, createUs, kLadderStrikes))
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld^3\n",
-                       ep.providerKey.c_str(), tag, (long long)L.bestDim);
-          break;
-        }
-      }
-
-      // A rung that measured slower than the ceiling ends the ladder here.
-      //
-      // The gate at the top of the loop asks the same question of the *next*
-      // size, but it has to answer it by extrapolating from the rate of the
-      // size before -- and an extrapolation cannot see a cliff, which is
-      // exactly what it is being asked to look for.  A provider that falls
-      // off one reads as fast right up to the rung that collapses: Core ML
-      // runs fp16 at 6.1 TFLOPS at 4096 and 0.34 at 8192, so the prediction
-      // for 8192 came out nineteen times short of the truth.
-      //
-      // This one is not a prediction.  The rung has been measured, its
-      // multiplies took longer than one is allowed to take, and the next size
-      // is eight times the work -- so there is nothing above this worth the
-      // wait, whatever the rate did.
-      if (per_iter_us / layers > kLadderMaxPassUs)
-      {
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 measured %.1f s per multiply, "
-                     "stopping\n",
-                     ep.providerKey.c_str(), tag,
-                     (long long)D, per_iter_us / layers / 1.0e6);
         endedOnWork = true;
         break;
       }
-      // The same for a GPU's run (gpuRunCapUs): this one held the device
-      // longer than --max-time-ml-gpu and survived it, and the next would hold
-      // it eight times as long.
-      if (runCapUs > 0.0 && per_iter_us > runCapUs)
-      {
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d measured %.2f s a run, "
-                     "past --max-time-ml-gpu (%.2f s), stopping\n",
-                     ep.providerKey.c_str(), tag, (long long)D, layers,
-                     per_iter_us / 1.0e6, runCapUs / 1.0e6);
-        endedOnWork = true;
-        break;
-      }
-
       // A rung that compiled past the cap anyway is kept, and ends the
       // ladder.  The first rung is allowed past it once -- its time seeds
       // the next size's plan, which the guard then refuses, after the gates
       // above have said whether the ladder ended on real work.
-      if (D != startDim && overran)
+      if (D != startDim && b.overran)
       {
-        XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 compiled past the cap, stopping\n",
-                     ep.providerKey.c_str(), tag, (long long)D);
+        XPUPEAK_VLOG("%s: %lld^3 compiled past the cap, stopping\n", tag.c_str(), (long long)D);
         break;
       }
-      prevPrevCreateUs = prevCreateUs;
-      prevCreateUs = createUs;
+      builds.built(b.us);
     }
+  }
 
-    // Whole-ladder backstop for the foldable shape: real work grows with the
-    // cube of the size -- 64x across a 1024-to-8192 ladder -- so anything
-    // close to flat means nothing was computed.  The tolerance has to clear
-    // what a legitimately improving rate does to the time: TensorRT's int8
-    // improves 9.4x between 1024 and 16384, so its time grows 433x where the
-    // work grew 4096x, and a factor of 8 once threw away a correct 124 TOPS
-    // reading.  A rate improving 64x across one ladder has never been
-    // observed.
-    double expectedGrowth = 1.0;
-    for (int64_t d = L.firstDim; d > 0 && d < lastDim; d *= 2)
-      expectedGrowth *= 8.0; // each doubling is 8x work
-    if (foldable && L.best > 0.0 && firstUs > 0.0 && lastDim > L.firstDim &&
-        lastUs < firstUs * expectedGrowth / 64.0)
+  // The operand estimate follows the shape -- the float-scaled QDQ form holds
+  // its activations as fp32 -- and on a phone an under-estimate here is an
+  // out-of-memory kill rather than a slow row.
+  Ladder::Memory Ladder::memoryOf(int64_t dim, int64_t rows) const
+  {
+    Memory m;
+    m.operands = operandBytes(v, dim, shape, layers, rows);
+    const uint64_t outputs = (uint64_t)(layers + 1) * layerOutputBytes(v, dim, rows);
+    m.held = onnxHeldBytes(ep, m.operands, outputs);
+    m.onDevice = onnxDeviceMemoryShortfall(ep, m.operands, outputs);
+    return m;
+  }
+
+  bool Ladder::fitsMemory(int64_t dim) const
+  {
+    const Memory m = memoryOf(dim);
+    const uint64_t budget = maxRungBytes();
+    if (m.operands > kProtobufCeiling)
+      XPUPEAK_VLOG("%s: %lld^3 needs %llu MB of operands, past protobuf's 2 GB, stopping\n", tag.c_str(),
+                   (long long)dim, (unsigned long long)(m.operands >> 20));
+    else if (m.held > budget)
+      XPUPEAK_VLOG("%s: %lld^3 needs %llu MB of a %llu MB budget, stopping\n", tag.c_str(), (long long)dim,
+                   (unsigned long long)(m.held >> 20), (unsigned long long)(budget >> 20));
+    else if (!m.onDevice.empty())
+      XPUPEAK_VLOG("%s: %lld^3: %s, stopping\n", tag.c_str(), (long long)dim, m.onDevice.c_str());
+    else
+      return true;
+    return false;
+  }
+
+  // Whether one run would finish in reasonable time at the rate the size
+  // before managed.
+  bool Ladder::quickEnough(int64_t dim)
+  {
+    const double us = lastRate > 0.0 ? chainOps(dim, layers) / lastRate : 0.0;
+    const RunPast past = runPast(us, layers, runCapUs);
+    if (past == RunPast::Neither)
+      return true;
+    if (past == RunPast::GpuCap)
+      XPUPEAK_VLOG("%s: %lld^3 x%d would keep the GPU busy ~%.2f s a run, past --max-time-ml-gpu (%.2f s), "
+                   "stopping\n",
+                   tag.c_str(), (long long)dim, layers, us / 1.0e6, runCapUs / 1.0e6);
+    else
+      XPUPEAK_VLOG("%s: %lld^3 would take ~%.1f s per multiply, stopping\n", tag.c_str(), (long long)dim,
+                   us / layers / 1.0e6);
+    // Before any rung that prediction is the scout's, and it is all the row
+    // has to say.
+    if (rungs == 0)
+      found.fail(noSizeReason(dim, sizeName(kScoutDim), sizeName(dim), us, past, "a run"), ResultStatus::Error);
+    return false;
+  }
+
+  Ladder::Built Ladder::buildRung(int64_t dim)
+  {
+    Built b = buildIn(view, dim);
+    // A provider can take the multiply and refuse the reduction behind it
+    // at a real size -- the QNN Adreno backend did at every size from 1024,
+    // leaving the multiply in a partition fed by constants alone, which it
+    // then rejected as "Zero tensor size!".  The same values reduced in
+    // another view are the spellings worth a compile: TwoStep falls back to
+    // the column maxima every provider has taken, and those to the rank-4
+    // view.  Not after running out of memory, which says the size is too
+    // big however it is spelled.
+    // A convolution row reduces its 4-D product directly, so the view
+    // changes nothing there and a retry would only rebuild the same graph.
+    if (!b.refused && !b.g.session && !b.g.offDevice && view != OnnxReduceView::Rank4 && !v.conv1x1 &&
+        onnxFailureStatus(b.g.error) == ResultStatus::Unsupported && !onnxReasonIsOutOfMemory(b.g.error) &&
+        !xpupeak::cancelRequested())
+      retryReduction(dim, b);
+    return b;
+  }
+
+  // One rung built in one view of its product, within the compile cap
+  // (ChainBuilds::plan).
+  Ladder::Built Ladder::buildIn(OnnxReduceView rv, int64_t dim)
+  {
+    Built b;
+    xpupeak::MlBuild build({"gemm", v.label,
+                            std::to_string(dim) + "^3 x" + std::to_string(layers) +
+                                (rv == OnnxReduceView::Rows ? std::string()
+                                                            : std::string(" (reduced ") + viewNameFor(rv) + ")"),
+                            xpupeak::mlChainSize(v.label, (double)dim, (double)dim, layers)},
+                           builds.plan(dim, /*confirming=*/top.plateau.flat > 0));
+    b.refused = build.refused();
+    if (b.refused)
     {
-      XPUPEAK_VLOG("gemm[%s/%s]: %.1f us at %lld vs %.1f us at %lld -- "
-                   "work does not scale, constants were folded\n",
-                   ep.providerKey.c_str(), tag, firstUs,
-                   (long long)L.firstDim, lastUs, (long long)lastDim);
-      L.best = 0.0;
-      L.err = "this runtime folded the operands at load time: it accepted "
-              "the request to disable constant folding and ignored it, "
-              "which ONNX Runtime did before about 1.18, so the timings "
-              "do not scale with the problem size and mean nothing";
-      L.errStatus = ResultStatus::Error;
-      L.folded = true;
+      b.g.error = build.reason();
+      return b;
     }
+    build.run([&] {
+      b.g = make(dim, rv);
+      return b.g.session != nullptr;
+    });
+    b.us = build.us();
+    b.overran = build.overran();
+    return b;
+  }
 
+  // A rung `b` could not be built for: tried again in the views its own falls
+  // back to, `b` becoming the first that builds.
+  void Ladder::retryReduction(int64_t dim, Built &b)
+  {
+    b.retried = true;
+    std::vector<OnnxReduceView> next;
+    if (view == OnnxReduceView::TwoStep)
+      next.push_back(OnnxReduceView::Rows);
+    next.push_back(OnnxReduceView::Rank4);
+    std::string why = b.g.error;
+    for (OnnxReduceView nv : next)
+    {
+      if (xpupeak::cancelRequested())
+        break;
+      XPUPEAK_VLOG("%s: %lld^3 refused (%s); retrying the reduction %s\n", tag.c_str(), (long long)dim,
+                   why.c_str(), viewNameFor(nv));
+      Built r = buildIn(nv, dim);
+      if (r.g.session)
+      {
+        // Every later size builds once, in this view, so this build's
+        // time is the one the compile gate should extrapolate from.
+        view = nv;
+        if (nv == OnnxReduceView::Rank4)
+          onnxNoteRank4Reduce(rt, ep);
+        destroySetup(rt, b.g);
+        b = std::move(r);
+        return;
+      }
+      why = r.g.error;
+      destroySetup(rt, r.g);
+    }
+    XPUPEAK_VLOG("%s: %lld^3 refused in every view (%s)\n", tag.c_str(), (long long)dim, why.c_str());
+  }
+
+  // Whether the ladder goes on to the next size past one that gave no session.
+  bool Ladder::climbsPast(int64_t dim, const Built &b)
+  {
+    if (b.refused)
+    {
+      // Before any rung, the scout's prediction is all the row has to say.
+      if (rungs == 0)
+        found.fail(b.g.error);
+      return false;
+    }
+    found.fail(b.g.error);
+    // Larger sizes need strictly more of everything, so nothing above this
+    // one can succeed either.
+    if (!b.g.offDevice)
+    {
+      if (!b.retried)
+        logFailure(dim, "session failed", b.g.error);
+      return false;
+    }
+    // The runtime placed this size on another unit.  Below the first rung
+    // that ran, too small for its planner is not too big for the unit --
+    // Core ML's Neural Engine declines a 1024-cube and takes the 2048 -- so
+    // the ladder climbs on, for a few sizes: a shape the unit cannot run at
+    // all will not become runnable by growing, and each refused size still
+    // costs a compile.  Above a measured rung it is the unit declining larger
+    // work, which ends the ladder the way any other limit does.
+    XPUPEAK_VLOG("%s: %lld^3 %s\n", tag.c_str(), (long long)dim, b.g.error.c_str());
+    if (rungs > 0)
+    {
+      found.offDeviceAbove = dim;
+      return false;
+    }
+    builds.built(b.us);
+    return ++found.offDeviceBelow < kOnnxOffDevicePatience;
+  }
+
+  // Time a built rung, and let it go.  What its runs computed
+  // (onnxNonFiniteReason) is read once they are over: the row of column
+  // maxima, or TwoStep's one value.
+  Ladder::Timed Ladder::timeRung(GemmSetup &g, const std::string &where)
+  {
+    Timed t;
+    t.probeUs = probeRuns(rt, g, peak.warmupCount);
+    if (t.probeUs > 0.0)
+      t.us = batchRuns(rt, ep, g, t.probeUs, peak.forceIters ? peak.specifiedIters : 0);
+    if (t.us > 0.0)
+      t.wrong = onnxNonFiniteReason(g.outBuf.data(), g.outCount, g.outDtype, where);
+    destroySetup(rt, g);
+    return t;
+  }
+
+  // Whether a rung's time is a folded graph's (FoldCheck), which voids the
+  // ladder.  The submission's charge is what the 32^3 probe measured on this
+  // same graph.
+  bool Ladder::foldedAt(int64_t dim, double us)
+  {
+    const double chargeUs = (pr.probeUs > 0.0) ? pr.probeUs : 0.0;
+    switch (folds.take(dim, us, chargeUs))
+    {
+    case FoldCheck::Says::Multiplied:
+      return false;
+    case FoldCheck::Says::ComputedNothing:
+      XPUPEAK_VLOG("%s: %lld^3 took %.1f us against a %.1f us submission -- it computed nothing, constants were "
+                   "folded\n",
+                   tag.c_str(), (long long)dim, us, chargeUs);
+      break;
+    case FoldCheck::Says::WorkFlat:
+      XPUPEAK_VLOG("%s: %.1f us at %lld vs %.1f us at %lld, less a %.1f us submission -- %.2fx for 8x the work, "
+                   "constants were folded\n",
+                   tag.c_str(), folds.prevUs, (long long)folds.prevDim, us, (long long)dim, chargeUs,
+                   (us - chargeUs) / (folds.prevUs - chargeUs));
+      break;
+    }
+    found.voided("this provider folded the operands at compile time: the "
+                 "timed runs measure dispatch plus a reduction of a "
+                 "precomputed result rather than the matrix multiply, so "
+                 "the timings do not scale with the problem size and mean "
+                 "nothing");
+    found.folded = true;
+    return true;
+  }
+
+  // Climb to the plateau (kOnnxPlateauGain, one grace size).
+  bool Ladder::goesOn(int64_t dim, double rate, double us, double buildUs)
+  {
+    const double nextUs = 8.0 * us;
+    const LadderStep step = top.take(dim, rate, kOnnxPlateauGain, us, nextUs, buildUs);
+    found.best = top.best;
+    found.bestDim = top.bestSize;
+    if (step == LadderStep::Fell)
+      XPUPEAK_VLOG("%s: %lld^3 fell to %.0f%% of the best, and the next size would take ~%.0f s a run, stopping\n",
+                   tag.c_str(), (long long)dim, 100.0 * rate / top.best, nextUs / 1.0e6);
+    else if (step == LadderStep::Flat)
+      XPUPEAK_VLOG("%s: plateau past %lld^3\n", tag.c_str(), (long long)top.bestSize);
+    return step == LadderStep::GoesOn;
+  }
+
+  // Whether a rung measured slower than a ceiling, which ends the ladder.
+  //
+  // quickEnough() asks the same question of the *next* size, but it has to
+  // answer it by extrapolating from the rate of the size before -- and an
+  // extrapolation cannot see a cliff, which is exactly what it is being asked
+  // to look for.  A provider that falls off one reads as fast right up to the
+  // rung that collapses: Core ML runs fp16 at 6.1 TFLOPS at 4096 and 0.34 at
+  // 8192, so the prediction for 8192 came out nineteen times short of the
+  // truth.
+  //
+  // This one is not a prediction.  The rung has been measured, its multiplies
+  // took longer than one is allowed to take, and the next size is eight times
+  // the work -- so there is nothing above this worth the wait, whatever the
+  // rate did.  The same for a GPU's run (gpuRunCapUs): this one held the
+  // device longer than --max-time-ml-gpu and survived it, and the next would
+  // hold it eight times as long.
+  bool Ladder::measuredPastCap(int64_t dim, double probeUs) const
+  {
+    if (probeUs / layers > kLadderMaxPassUs)
+    {
+      XPUPEAK_VLOG("%s: %lld^3 measured %.1f s per multiply, stopping\n", tag.c_str(), (long long)dim,
+                   probeUs / layers / 1.0e6);
+      return true;
+    }
+    if (runCapUs > 0.0 && probeUs > runCapUs)
+    {
+      XPUPEAK_VLOG("%s: %lld^3 x%d measured %.2f s a run, past --max-time-ml-gpu (%.2f s), stopping\n",
+                   tag.c_str(), (long long)dim, layers, probeUs / 1.0e6, runCapUs / 1.0e6);
+      return true;
+    }
+    return false;
+  }
+
+  // What only the whole ladder shows of a foldable shape's reading.
+  void Ladder::checkWholeLadder()
+  {
+    if (!foldable || found.best <= 0.0)
+      return;
+    if (folds.ladderFlat())
+    {
+      XPUPEAK_VLOG("%s: %.1f us at %lld vs %.1f us at %lld -- work does not scale, constants were folded\n",
+                   tag.c_str(), folds.firstUs, (long long)folds.firstDim, folds.lastUs, (long long)folds.lastDim);
+      found.voided("this runtime folded the operands at load time: it accepted "
+                   "the request to disable constant folding and ignored it, "
+                   "which ONNX Runtime did before about 1.18, so the timings "
+                   "do not scale with the problem size and mean nothing");
+      found.folded = true;
+      return;
+    }
     // A foldable ladder that ended after one rung has nothing to compare
     // that rung against.  When it ended because the next size would not fit
     // or the rung itself took seconds, real work demonstrably happened; when
@@ -758,219 +684,161 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     // and the one timing is indistinguishable from dispatch.  QNN published
     // 12 TFLOPS fp32, 12 TFLOPS fp16 and 12 TOPS int8 from one rung each,
     // all the same 179 us, before this rule existed.
-    if (foldable && L.best > 0.0 && rungs == 1 && !endedOnWork)
+    if (rungs == 1 && !endedOnWork)
     {
-      XPUPEAK_VLOG("gemm[%s/%s]: one rung, ended on a compile-time gate; "
-                   "cannot rule out folding\n",
-                   ep.providerKey.c_str(), tag);
-      L.best = 0.0;
-      L.err = "only one size could be measured before the provider's "
-              "compile time ran out, so nothing confirms the timing "
-              "scaled with the work rather than measuring dispatch";
-      L.errStatus = ResultStatus::Error;
-      L.folded = true;
+      XPUPEAK_VLOG("%s: one rung, ended on a compile-time gate; cannot rule out folding\n", tag.c_str());
+      found.voided("only one size could be measured before the provider's "
+                   "compile time ran out, so nothing confirms the timing "
+                   "scaled with the work rather than measuring dispatch");
+      found.folded = true;
     }
+  }
 
-    // The tall rungs (kTallCliffShare): only on a chain that measured a best
-    // and then fell off it at a wider square rung.
-    const bool fellOff =
-        std::any_of(measured.begin(), measured.end(), [&](const Rung &r) {
-          return r.D > L.bestDim && r.rate < L.best * kTallCliffShare;
-        });
-    const int64_t K = L.bestDim / 2;
-    if (layers > 1 && L.best > 0.0 && !L.folded && fellOff && K >= kMinTallDim &&
-        !xpupeak::cancelRequested())
+  // ── The tall rungs (kTallCliffShare) ─────────────────────────────────────
+
+  // Only on a chain that measured a best and then fell off it at a wider
+  // square rung.
+  bool Ladder::fellOff() const
+  {
+    return layers > 1 && found.best > 0.0 && !found.folded && found.bestDim / 2 >= kMinTallDim &&
+           std::any_of(measured.begin(), measured.end(), [&](const Rung &r) {
+             return r.dim > found.bestDim && r.rate < found.best * kTallCliffShare;
+           }) &&
+           !xpupeak::cancelRequested();
+  }
+
+  void Ladder::climbTall()
+  {
+    const int64_t squareDim = found.bestDim, K = squareDim / 2;
+    XPUPEAK_VLOG("%s: fell off past %lld-wide layers; trying %lld-wide layers with taller activations\n",
+                 tag.c_str(), (long long)squareDim, (long long)K);
+    // The first tall rung does the best square rung's multiply-adds, so its
+    // time and compile are predicted from that rung's; each one after
+    // doubles the rows -- twice the run, about the same weights.
+    const int64_t firstRows = 4 * squareDim;
+    double predRate = found.best / 1.0e6; // ops per microsecond
+    double prevBuildUs = 0.0;
+    for (const Rung &r : measured)
+      if (r.dim == squareDim)
+        prevBuildUs = r.buildUs;
+
+    for (int64_t M = firstRows; M <= kMaxTallRowsPerDim * squareDim; M *= 2)
     {
-      const int64_t squareDim = L.bestDim;
-      XPUPEAK_VLOG("gemm[%s/%s]: fell off past %lld-wide layers; trying "
-                   "%lld-wide layers with taller activations\n",
-                   ep.providerKey.c_str(), tag, (long long)squareDim,
-                   (long long)K);
-      // The first tall rung does the best square rung's multiply-adds, so its
-      // time and compile are predicted from that rung's; each one after
-      // doubles the rows -- twice the run, about the same weights.
-      double predRate = L.best / 1.0e6; // ops per microsecond
-      double prevTallCreateUs = 0.0;
-      for (const Rung &r : measured)
-        if (r.D == squareDim)
-          prevTallCreateUs = r.createUs;
-      bool climbing = false;
-      int tallStrikes = 0;
-      for (int64_t M = 4 * squareDim; M <= kMaxTallRowsPerDim * squareDim;
-           M *= 2)
+      if (xpupeak::cancelRequested())
+        break;
+      const std::string size = std::to_string(M) + " x " + std::to_string(K);
+      const Memory m = memoryOf(K, M);
+      if (m.operands > kProtobufCeiling || m.held > maxRungBytes() || !m.onDevice.empty())
       {
-        if (xpupeak::cancelRequested())
-          break;
-        const std::string size = std::to_string(M) + " x " + std::to_string(K);
-        const uint64_t weightBytes = operandBytes(v, K, shape, layers, M);
-        const uint64_t outputBytes = (uint64_t)(layers + 1) * layerOutputBytes(v, K, M);
-        const uint64_t held = onnxHeldBytes(ep, weightBytes, outputBytes);
-        if (weightBytes > kProtobufCeiling || held > maxRungBytes() ||
-            !onnxDeviceMemoryShortfall(ep, weightBytes, outputBytes).empty())
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s needs %llu MB, past the memory "
-                       "budget or protobuf's 2 GB, stopping\n",
-                       ep.providerKey.c_str(), tag, size.c_str(),
-                       (unsigned long long)(std::max(weightBytes, held) >> 20));
-          break;
-        }
-        const double ops = 2.0 * (double)M * (double)K * (double)K * layers;
-        const double predictedUs = ops / predRate;
-        if ((runCapUs > 0.0 && predictedUs > runCapUs) ||
-            predictedUs / layers > kLadderMaxPassUs)
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s would take ~%.2f s a run, "
-                       "stopping\n",
-                       ep.providerKey.c_str(), tag, size.c_str(),
-                       predictedUs / 1.0e6);
-          break;
-        }
-        xpupeak::MlBuild b({"gemm", tag, size + " x" + std::to_string(layers),
-                            xpupeak::mlChainSize(tag, (double)M, (double)K, layers)},
-                           xpupeak::MlBuildPlan::predicted(
-                               xpupeak::mlPredictRowsCreateUs(prevTallCreateUs, M == 4 * squareDim ? 1.0 : 2.0),
-                               kOnnxMaxCreateUs));
-        if (b.refused())
-          break;
-        GemmSetup g;
-        b.run([&] {
-          g = makeSetup(rt, ep, v, K, /*profile=*/false, pr.actDtype, pr.reduceInFloat, pr.wgtDtype,
-                        shape, /*verifyPlacement=*/true, view, layers, M);
-          return g.session != nullptr;
-        });
-        const double createUs = b.us();
-        if (!g.session)
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d refused, stopping: %s\n",
-                       ep.providerKey.c_str(), tag, size.c_str(), layers,
-                       g.error.empty() ? "no reason given" : g.error.c_str());
-          destroySetup(rt, g);
-          break;
-        }
-        const double per_iter_us = warmAndProbe(
-            [&](unsigned n) { return timeRuns(rt, g, n); }, warmupCount);
-        double mean_us = per_iter_us;
-        if (per_iter_us > 0.0)
-        {
-          const unsigned int iters = pickIters(
-              per_iter_us, kLadderSizeBudgetUs, forceIters ? specifiedIters : 0,
-              xpupeak::kMlMaxIters);
-          if (iters > 1)
-            mean_us = timeRuns(rt, g, iters);
-        }
-        if (mean_us > 0.0 && ep.deviceType != DeviceType::Cpu &&
-            onnxDeviceLost())
-        {
-          mean_us = -1.0;
-          g.error = "the device was lost while this size was timed";
-        }
-        const std::string wrong =
-            (mean_us > 0.0)
-                ? onnxNonFiniteReason(g.outBuf.data(), g.outCount, g.outDtype,
-                                      "at " + std::to_string(K) +
-                                          "-wide layers with " +
-                                          std::to_string(M) +
-                                          "-row activations")
-                : std::string();
-        destroySetup(rt, g);
-        if (mean_us <= 0.0)
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d timed runs failed, stopping: "
-                       "%s\n",
-                       ep.providerKey.c_str(), tag, size.c_str(), layers,
-                       g.error.empty() ? "no reason given" : g.error.c_str());
-          break;
-        }
-        // A wrong answer withholds the row, as it does at a square rung.
-        if (!wrong.empty())
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d, %s: %s\n",
-                       ep.providerKey.c_str(), tag, size.c_str(), layers,
-                       onnxLiveShapeName(shape), wrong.c_str());
-          L.best = 0.0;
-          L.bestRows = 0;
-          L.err = wrong;
-          L.errStatus = ResultStatus::Error;
-          break;
-        }
-        // The square ladder's first question, asked again: a rung whose time
-        // all went on its submission computed nothing, and is no reading.
-        if (foldable && pr.probeUs > 0.0 &&
-            mean_us - pr.probeUs < kFoldWorkFloor * pr.probeUs)
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s took %.1f us against a %.1f us "
-                       "submission -- it computed nothing, stopping\n",
-                       ep.providerKey.c_str(), tag, size.c_str(), mean_us,
-                       pr.probeUs);
-          break;
-        }
-
-        const double rate = ops * 1.0e6 / mean_us;
-        predRate = ops / mean_us;
-        XPUPEAK_VLOG("gemm[%s/%s]: %s x%d -> %.3f\n",
-                     ep.providerKey.c_str(), tag, size.c_str(), layers, rate);
-        if (rate > L.best * kOnnxPlateauGain)
-        {
-          L.best = rate;
-          L.bestDim = K;
-          L.bestRows = M;
-          climbing = true;
-          tallStrikes = 0;
-        }
-        else
-        {
-          const bool gained = rate > L.best;
-          if (gained)
-          {
-            L.best = rate;
-            L.bestDim = K;
-            L.bestRows = M;
-          }
-          // A first tall rung slower than the square best ends the phase.
-          // One that beat it by any margin spends the rows' one grace
-          // instead: its rows are the fewest the phase tries, and on an Arc
-          // A380 they had not yet filled the card -- 8192, 16384 and 32768
-          // rows read 23.1, 24.7 and 25.6 TFLOPS at 1024-wide layers -- so
-          // the built-in OpenVINO's fp32, whose first rung came in 10.0% up
-          // to the third figure, stopped there at 22.7.
-          if (!climbing && !gained)
-          {
-            XPUPEAK_VLOG("gemm[%s/%s]: %s did not gain on %lld-wide "
-                         "layers, stopping\n",
-                         ep.providerKey.c_str(), tag, size.c_str(),
-                         (long long)squareDim);
-            break;
-          }
-          climbing = true;
-          if (++tallStrikes >= kLadderStrikes)
-          {
-            XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld x %lld\n",
-                         ep.providerKey.c_str(), tag,
-                         (long long)L.bestRows, (long long)K);
-            break;
-          }
-        }
-        // Measured past a cap: nothing taller is worth the wait.
-        if (per_iter_us / layers > kLadderMaxPassUs ||
-            (runCapUs > 0.0 && per_iter_us > runCapUs) || b.overran())
-        {
-          XPUPEAK_VLOG("gemm[%s/%s]: %s x%d took %.2f s a run and %.1f s "
-                       "to build, stopping\n",
-                       ep.providerKey.c_str(), tag, size.c_str(), layers,
-                       per_iter_us / 1.0e6, createUs / 1.0e6);
-          break;
-        }
-        prevTallCreateUs = createUs;
+        XPUPEAK_VLOG("%s: %s needs %llu MB, past the memory budget or protobuf's 2 GB, stopping\n", tag.c_str(),
+                     size.c_str(), (unsigned long long)(std::max(m.operands, m.held) >> 20));
+        break;
       }
+      const double ops = 2.0 * (double)M * (double)K * (double)K * layers;
+      const double predictedUs = ops / predRate;
+      if (runPast(predictedUs, layers, runCapUs) != RunPast::Neither)
+      {
+        XPUPEAK_VLOG("%s: %s would take ~%.2f s a run, stopping\n", tag.c_str(), size.c_str(),
+                     predictedUs / 1.0e6);
+        break;
+      }
+
+      xpupeak::MlBuild b({"gemm", v.label, size + " x" + std::to_string(layers),
+                          xpupeak::mlChainSize(v.label, (double)M, (double)K, layers)},
+                         xpupeak::MlBuildPlan::predicted(
+                             xpupeak::mlPredictRowsCreateUs(prevBuildUs, M == firstRows ? 1.0 : 2.0),
+                             kOnnxMaxCreateUs));
+      if (b.refused())
+        break;
+      GemmSetup g;
+      b.run([&] {
+        g = make(K, view, M);
+        return g.session != nullptr;
+      });
+      if (!g.session)
+      {
+        XPUPEAK_VLOG("%s: %s x%d refused, stopping: %s\n", tag.c_str(), size.c_str(), layers,
+                     g.error.empty() ? "no reason given" : g.error.c_str());
+        destroySetup(rt, g);
+        break;
+      }
+
+      const Timed t = timeRung(g, "at " + std::to_string(K) + "-wide layers with " + std::to_string(M) +
+                                      "-row activations");
+      if (t.us <= 0.0)
+      {
+        XPUPEAK_VLOG("%s: %s x%d timed runs failed, stopping: %s\n", tag.c_str(), size.c_str(), layers,
+                     g.error.empty() ? "no reason given" : g.error.c_str());
+        break;
+      }
+      // A wrong answer withholds the row, as it does at a square rung.
+      if (!t.wrong.empty())
+      {
+        XPUPEAK_VLOG("%s: %s x%d, %s: %s\n", tag.c_str(), size.c_str(), layers, onnxLiveShapeName(shape),
+                     t.wrong.c_str());
+        found.voided(t.wrong);
+        break;
+      }
+      // The square ladder's first question, asked again: a rung whose time
+      // all went on its submission computed nothing, and is no reading.
+      if (foldable && pr.probeUs > 0.0 && t.us - pr.probeUs < kFoldWorkFloor * pr.probeUs)
+      {
+        XPUPEAK_VLOG("%s: %s took %.1f us against a %.1f us submission -- it computed nothing, stopping\n",
+                     tag.c_str(), size.c_str(), t.us, pr.probeUs);
+        break;
+      }
+
+      const double rate = ops * 1.0e6 / t.us;
+      predRate = ops / t.us;
+      XPUPEAK_VLOG("%s: %s x%d -> %.3f\n", tag.c_str(), size.c_str(), layers, rate);
+      if (!tallGoesOn(K, M, rate))
+        break;
+      // Measured past a cap: nothing taller is worth the wait.
+      if (runPast(t.probeUs, layers, runCapUs) != RunPast::Neither || b.overran())
+      {
+        XPUPEAK_VLOG("%s: %s x%d took %.2f s a run and %.1f s to build, stopping\n", tag.c_str(), size.c_str(),
+                     layers, t.probeUs / 1.0e6, b.us() / 1.0e6);
+        break;
+      }
+      prevBuildUs = b.us();
     }
-    // A fallback this ladder took holds for the row's later shapes; the
-    // foldable shape's own column maxima do not replace the raced view.
-    if (!foldable || view == OnnxReduceView::Rank4)
-      rowView = view;
-    if (L.best <= 0.0)
-      L.bestDim = 0;
-    return L;
-  };
+  }
+
+  // Takes a tall rung's rate, and says whether a taller one is worth trying.
+  //
+  // A first tall rung slower than the square best ends the phase.  One that
+  // beat it by any margin spends the rows' one grace instead: its rows are the
+  // fewest the phase tries, and on an Arc A380 they had not yet filled the
+  // card -- 8192, 16384 and 32768 rows read 23.1, 24.7 and 25.6 TFLOPS at
+  // 1024-wide layers -- so the built-in OpenVINO's fp32, whose first rung came
+  // in 10.0% up to the third figure, stopped there at 22.7.
+  bool Ladder::tallGoesOn(int64_t dim, int64_t rows, double rate)
+  {
+    const bool climbed = rate > found.best * kOnnxPlateauGain;
+    if (rate > found.best)
+    {
+      found.best = rate;
+      found.bestDim = dim;
+      found.bestRows = rows;
+    }
+    if (climbed)
+    {
+      tallStrikes = 0;
+      return true;
+    }
+    if (found.bestRows == 0)
+    {
+      XPUPEAK_VLOG("%s: %lld x %lld did not gain on %lld-wide layers, stopping\n", tag.c_str(), (long long)rows,
+                   (long long)dim, (long long)(2 * dim));
+      return false;
+    }
+    if (++tallStrikes < kLadderStrikes)
+      return true;
+    XPUPEAK_VLOG("%s: plateau past %lld x %lld\n", tag.c_str(), (long long)found.bestRows, (long long)dim);
+    return false;
+  }
+
+  // ── A row ────────────────────────────────────────────────────────────────
 
   // One variant's reading, measured or the reason it is not: kept rather
   // than written, so the int8 chain's two spellings can be raced first.
@@ -982,30 +850,84 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     std::string reason;
     double value = 0.0;
     bool unproven = false; // refused because no shape's answer was the format's
-  };
-  auto measure = [&](const Variant &v) -> Row {
-    Row row;
-    auto refuse = [&](ResultStatus status, const std::string &reason) {
-      row.status = status;
-      row.reason = reason;
-      return row;
-    };
-    const bool isInt = isIntVariant(v);
-    // NVFP4 is the one row measured as a single multiply: chaining it would
-    // mean requantizing every layer's product to NVFP4 with block scales
-    // taken from the data at run time, which this test does not build.
-    const int layers = v.nvfp4 ? 1 : kChainLayers;
-    const bool chained = layers > 1;
 
-    logger::EmitOptions &o = row.o;
-    o.description = v.note;
-    o.dims = v.dims;
-    if (isInt)
-      o.unit = "ops";
+    void refuse(ResultStatus why, const std::string &said)
+    {
+      status = why;
+      reason = said;
+    }
+  };
+
+  // The test's rows on one provider.
+  struct GemmRows
+  {
+    OnnxPeak &peak;
+    const OrtRuntime &rt;
+    const onnx_ep_info_t &ep;
+    const double runCapUs;   // Ladder::runCapUs
+    // Set once any ladder on this provider is caught folding its resident
+    // product.  A compiler that evaluated one constant matmul at build time
+    // evaluates the next, and on QNN learning that again costs a minute of
+    // compiling per row, so later rows start on their first live shape.  A
+    // live shape can never be the wrong answer, only a pass slower.
+    bool providerFolds = false;
+
+    Row measure(const Variant &v);
+    bool raceInt8(Row &row);
+
+    // measure()'s steps.
+    const OnnxProbeResult *mayRun(const Variant &v, Row &row);
+    Found climbShapes(const Variant &v, const OnnxProbeResult &pr, int layers, std::string &unproven);
+    void describe(const Variant &v, const OnnxProbeResult &pr, int layers, const Found &found, Row &row);
+  };
+
+  Row GemmRows::measure(const Variant &v)
+  {
+    Row row;
+    row.o.description = v.note;
+    row.o.dims = v.dims;
+    if (isIntVariant(v))
+      row.o.unit = "ops";
     // The int8 chain's two spellings race for one reading, which its form
     // says the winner of, so a format is all an id names.
     row.id = xpupeak::readingId(v.dims, {Dim::Dtype, Dim::Acc});
 
+    const OnnxProbeResult *pr = mayRun(v, row);
+    if (!pr)
+      return row;
+
+    // NVFP4 is the one row measured as a single multiply: chaining it would
+    // mean requantizing every layer's product to NVFP4 with block scales
+    // taken from the data at run time, which this test does not build.
+    const int layers = v.nvfp4 ? 1 : kChainLayers;
+    std::string unproven;
+    const Found found = climbShapes(v, *pr, layers, unproven);
+
+    // No shape left with a proven answer.  The accuracy row stays: it says
+    // what the format costs here.
+    if (!unproven.empty() && found.best <= 0.0 && (found.folded || found.firstErr.empty()))
+    {
+      row.unproven = true;
+      row.refuse(ResultStatus::Unsupported, unproven);
+      return row;
+    }
+    if (found.best <= 0.0)
+    {
+      if (found.folded)
+        onnxNoteGemmFolded(ep, v.label);
+      row.refuse(onnxFailureStatus(found.firstErr, found.errStatus),
+                 found.firstErr.empty() ? "no supported datatype" : found.firstErr);
+      return row;
+    }
+    describe(v, *pr, layers, found, row);
+    row.value = found.best;
+    return row;
+  }
+
+  // What the probe found of the variant, or null with the row's reason where
+  // no ladder is worth building.
+  const OnnxProbeResult *GemmRows::mayRun(const Variant &v, Row &row)
+  {
     // The probe already learned, at 32^3, whether this provider can run the
     // variant at all, which quantization scheme fuses, and which graph shape
     // keeps the multiply live without changing its arithmetic.  The ladder
@@ -1014,31 +936,40 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     auto it = cache.find(v.label);
     if (it == cache.end())
     {
-      return refuse(ResultStatus::Unsupported,
-                    "no probe result for " + std::string(v.label));
+      row.refuse(ResultStatus::Unsupported, "no probe result for " + std::string(v.label));
+      return nullptr;
     }
     const OnnxProbeResult &pr = it->second;
     if (!pr.ok)
     {
-      return refuse(onnxFailureStatus(pr.reason), pr.reason);
+      row.refuse(onnxFailureStatus(pr.reason), pr.reason);
+      return nullptr;
     }
 
     // A provider whose answer for the format is wrong has no rate worth
     // publishing (wrongAnswer, numeric_error.cpp): the accuracy matmul is
     // checked before a ladder is built.
-    if (const std::string wrong = wrongAnswer(rt, ep, v.label); !wrong.empty())
+    if (const std::string wrong = peak.wrongAnswer(rt, ep, v.label); !wrong.empty())
     {
       XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wrong.c_str());
-      return refuse(ResultStatus::Error, wrong);
+      row.refuse(ResultStatus::Error, wrong);
+      return nullptr;
     }
     // Nor does a 16-bit float row whose multiply ran wider say anything of its
     // format.
     if (const std::string wider = onnxWidenedReason(ep, v.dtype, pr.ranWider); !wider.empty())
     {
       XPUPEAK_VLOG("gemm[%s/%s]: %s\n", ep.providerKey.c_str(), v.label, wider.c_str());
-      return refuse(ResultStatus::Unsupported, wider);
+      row.refuse(ResultStatus::Unsupported, wider);
+      return nullptr;
     }
+    return &pr;
+  }
 
+  // The ladder of the first live shape that settles the row.  `unproven` is
+  // why a shape was passed over for its answer.
+  Found GemmRows::climbShapes(const Variant &v, const OnnxProbeResult &pr, int layers, std::string &unproven)
+  {
     // The shapes the probe left, in the order this row takes them; where the
     // fold check catches one, the next.
     std::vector<OnnxLiveShape> shapes = ladderShapes(v, pr.shapes);
@@ -1061,63 +992,66 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         v.conv1x1 ? (onnxPrefersRank4Reduce(rt, ep) ? OnnxReduceView::Rank4
                                                     : OnnxReduceView::Rows)
                   : onnxGemmReduceView(rt, ep, reducedDtype);
-    Ladder L;
+    Found found;
     // A quantized shape whose answer is not the format's arithmetic is never
     // timed (unprovenAnswer): a provider may take one shape as an integer
     // multiply and another as floats.  A refutation says more than an answer
     // that could not be checked, so it is the reason kept.
-    std::string unproven;
     bool refuted = false;
     for (size_t shi = 0; shi < shapes.size(); shi++)
     {
-      if (const std::string why = unprovenAnswer(rt, ep, v.label, shapes[shi]); !why.empty())
+      const OnnxLiveShape shape = shapes[shi];
+      if (const std::string why = peak.unprovenAnswer(rt, ep, v.label, shape); !why.empty())
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %s: %s\n", ep.providerKey.c_str(), v.label,
-                     onnxLiveShapeName(shapes[shi]), why.c_str());
-        const bool says = proof(rt, ep, v.label, shapes[shi]).refuted();
+                     onnxLiveShapeName(shape), why.c_str());
+        const bool says = peak.proof(rt, ep, v.label, shape).refuted();
         if (unproven.empty() || (says && !refuted))
           unproven = why;
         refuted = refuted || says;
         continue;
       }
-      L = ladder(v, pr, shapes[shi], layers, view);
-      if (L.folded)
+
+      // The widest layers a quantized answer was proven over (ArithProof::upTo).
+      int64_t upTo = kMaxDim;
+      std::string depthClause;
+      if (v.qdq || v.nvfp4)
+      {
+        const xpupeak::ArithProof &p = peak.proof(rt, ep, v.label, shape);
+        depthClause = xpupeak::depthClause(p);
+        if (p.upTo > 0)
+          upTo = std::min(upTo, p.upTo);
+      }
+      found = Ladder(peak, rt, ep, v, pr, shape, layers, runCapUs).climb(upTo, view);
+      found.depthClause = depthClause;
+      if (found.folded)
         providerFolds = true;
       // Caught folding and another shape remains: drop to it (a live shape
       // the compiler cannot evaluate at build time) rather than reporting an
       // error.
-      if (L.folded && shi + 1 < shapes.size())
+      if (found.folded && shi + 1 < shapes.size())
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %s folded, retrying %s\n",
                      ep.providerKey.c_str(), v.label,
-                     onnxLiveShapeName(shapes[shi]), onnxLiveShapeName(shapes[shi + 1]));
+                     onnxLiveShapeName(shape), onnxLiveShapeName(shapes[shi + 1]));
         continue;
       }
       break; // settled: this shape produced the row (measurement or error)
     }
+    return found;
+  }
 
-    // No shape left with a proven answer.  The accuracy row stays: it says
-    // what the format costs here.
-    if (!unproven.empty() && L.best <= 0.0 && (L.folded || L.err.empty()))
-    {
-      row.unproven = true;
-      return refuse(ResultStatus::Unsupported, unproven);
-    }
-
-    if (L.best <= 0.0)
-    {
-      if (L.folded)
-        onnxNoteGemmFolded(ep, v.label);
-      return refuse(onnxFailureStatus(L.err, L.errStatus),
-                    L.err.empty() ? "no supported datatype" : L.err);
-    }
-
+  // A measured row's words: what its answer showed of the arithmetic, then
+  // one sentence about this run.
+  void GemmRows::describe(const Variant &v, const OnnxProbeResult &pr, int layers, const Found &found, Row &row)
+  {
+    logger::EmitOptions &o = row.o;
     // What the answer showed of the arithmetic: a 16-bit float row's total,
     // which is part of its name, and that a quantized row's is the format's.
     if (v.dtype == ONNX_DT_FLOAT16 || v.dtype == ONNX_DT_BFLOAT16)
     {
       const xpupeak::DType type = v.dtype == ONNX_DT_FLOAT16 ? xpupeak::DType::Fp16 : xpupeak::DType::Bf16;
-      const xpupeak::TotalProof &sum = runningTotal(rt, ep, v.label);
+      const xpupeak::TotalProof &sum = peak.runningTotal(rt, ep, v.label);
       o.dims.set({Dim::Acc, xpupeak::totalAcc(sum, type)});
       o.description = xpupeak::totalClause(sum, xpupeak::toString(type)) + ".";
       row.id = xpupeak::readingId(o.dims, {Dim::Dtype, Dim::Acc});
@@ -1125,47 +1059,102 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     else if (v.qdq || v.nvfp4)
       o.description += "  A check product came back exactly as " +
                        std::string(v.dims.find(toString(Dim::Dtype))->str()) +
-                       " arithmetic gives it." + L.depthClause;
+                       " arithmetic gives it." + found.depthClause;
 
     // The format's sentence, then one about this run: the size it peaked
     // at, the kernel that ran and what it had to work around.  The live pass
     // and the seed's widening multiply sit inside the figure unsaid
     // (OnnxLiveSeed); the 4-D view reduces the same values with the same work.
-    o.description += "  Fastest at " + std::to_string(L.bestDim) +
-                     (chained ? "-wide layers" : " cubed");
-    if (L.bestRows > 0)
-      o.description += " with " + std::to_string(L.bestRows) +
+    o.description += "  Fastest at " + std::to_string(found.bestDim) +
+                     (layers > 1 ? "-wide layers" : " cubed");
+    if (found.bestRows > 0)
+      o.description += " with " + std::to_string(found.bestRows) +
                        "-row activations";
     if (!pr.ranAs.empty())
     {
       o.description += " as " + pr.ranAs;
       // Only int8 has a choice of scheme (schemesFor); the rest have one.
-      if (isInt && pr.schemeName[0])
+      if (isIntVariant(v) && pr.schemeName[0])
         o.description += " with " + std::string(pr.schemeName);
     }
     if (pr.castedActs)
       o.description += ", activations cast first";
     if (pr.reduceInFloat)
       o.description += ", product cast to fp32 before the reduction";
-    if (L.rank4From > 0)
+    if (found.rank4From > 0)
       o.description += ", reduced via a 4-D view";
-    if (L.offDeviceBelow > 0 && L.offDeviceAbove > 0)
-      o.description += "; sizes below " + std::to_string(L.firstDim) +
-                       " and from " + std::to_string(L.offDeviceAbove) +
+    if (found.offDeviceBelow > 0 && found.offDeviceAbove > 0)
+      o.description += "; sizes below " + std::to_string(found.firstDim) +
+                       " and from " + std::to_string(found.offDeviceAbove) +
                        " ran on another unit";
-    else if (L.offDeviceBelow > 0)
-      o.description += "; sizes below " + std::to_string(L.firstDim) +
+    else if (found.offDeviceBelow > 0)
+      o.description += "; sizes below " + std::to_string(found.firstDim) +
                        " ran on another unit";
-    else if (L.offDeviceAbove > 0)
-      o.description += "; from " + std::to_string(L.offDeviceAbove) +
+    else if (found.offDeviceAbove > 0)
+      o.description += "; from " + std::to_string(found.offDeviceAbove) +
                        " it ran on another unit";
     o.description += ".";
-    if (xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's"))
+    if (xpupeak::markFp32Reduced(o.dims, o.description, v.note, peak.answerCheck(rt, ep, v.label), "this provider's"))
       row.id = xpupeak::readingId(o.dims, {Dim::Dtype, Dim::Precision, Dim::Acc});
-    o.dims.set({Dim::ProblemSize, L.bestDim});
-    row.value = L.best;
-    return row;
-  };
+    o.dims.set({Dim::ProblemSize, found.bestDim});
+  }
+
+  // The int8 chain as MatMul layers and as 1x1 convolutions, each over its
+  // whole ladder, and the faster reported with what the other read; neither
+  // measured, the MatMul spelling's reason.  False where the run was cancelled
+  // before both.
+  bool GemmRows::raceInt8(Row &row)
+  {
+    std::vector<Row> spellings;
+    for (size_t i = 0; i < kIntVariantCount && !xpupeak::cancelRequested(); i++)
+      spellings.push_back(measure(kIntVariants[i]));
+    if (spellings.size() != kIntVariantCount)
+      return false;
+
+    size_t win = 0;
+    for (size_t i = 1; i < spellings.size(); i++)
+      if (spellings[i].status == ResultStatus::Ok &&
+          (spellings[win].status != ResultStatus::Ok ||
+           spellings[i].value > spellings[win].value))
+        win = i;
+    row = spellings[win];
+    if (row.status != ResultStatus::Ok)
+      return true;
+    for (size_t i = 0; i < spellings.size(); i++)
+    {
+      const Row &other = spellings[i];
+      if (i == win || (other.status != ResultStatus::Ok && !other.unproven))
+        continue;
+      row.o.description += kIntVariants[i].conv1x1 ? "  As 1x1 convolutions" : "  As MatMuls";
+      if (other.unproven)
+        row.o.description += " it was not proven int8.";
+      else
+        row.o.description += " it read " +
+                             std::to_string((int)std::lround(100.0 * (1.0 - other.value / row.value))) +
+                             "% less.";
+    }
+    // The format's accuracy row reads the spelling that won
+    // (numeric_error.cpp); the first spelling's label is the format's.
+    noteRaceWinner(&peak, ep, kIntVariants[0].label, kIntVariants[win].label);
+    return true;
+  }
+
+} // namespace
+
+int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                      benchmark_config_t &cfg)
+{
+  logger::TestSpec spec{"flops",
+      "Matrix-multiply rate on this provider, one data type per row: sixteen "
+      "chained matmuls in one dispatch, swept over layer width -- and, where "
+      "wider square layers fell off, over taller activations against "
+      "narrower layers -- and reported at its best.  int8 runs a second time "
+      "as 1x1 convolutions and reports the faster.  A model the provider cannot "
+      "run entirely on its device, or does not run in the arithmetic its row is "
+      "named for, reports unsupported.",
+      TestShape::Heterogeneous, "data type"};
+  auto test = currentDeviceScope->beginTest(spec);
+
   auto write = [&](const Row &row) {
     if (row.status == ResultStatus::Ok)
       test.emit(row.id, (float)row.value, row.o);
@@ -1173,47 +1162,15 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       test.skip(row.id, row.status, row.reason, row.o);
   };
 
+  GemmRows rows{*this, rt, ep, gpuRunCapUs(ep.deviceType, cfg)};
   for (size_t i = 0; i < kFpVariantCount; i++)
   {
     if (xpupeak::cancelRequested()) break;
     if (!isWeightOnly(kFpVariants[i]))
-      write(measure(kFpVariants[i]));
+      write(rows.measure(kFpVariants[i]));
   }
-  // The int8 chain as MatMul layers and as 1x1 convolutions, each over its
-  // whole ladder, and the faster reported with what the other read; neither
-  // measured, the MatMul spelling's reason.
-  std::vector<Row> spellings;
-  for (size_t i = 0; i < kIntVariantCount && !xpupeak::cancelRequested(); i++)
-    spellings.push_back(measure(kIntVariants[i]));
-  if (spellings.size() == kIntVariantCount)
-  {
-    size_t win = 0;
-    for (size_t i = 1; i < spellings.size(); i++)
-      if (spellings[i].status == ResultStatus::Ok &&
-          (spellings[win].status != ResultStatus::Ok ||
-           spellings[i].value > spellings[win].value))
-        win = i;
-    Row &best = spellings[win];
-    for (size_t i = 0; i < spellings.size(); i++)
-    {
-      const Row &other = spellings[i];
-      if (i == win || best.status != ResultStatus::Ok ||
-          (other.status != ResultStatus::Ok && !other.unproven))
-        continue;
-      best.o.description += kIntVariants[i].conv1x1 ? "  As 1x1 convolutions" : "  As MatMuls";
-      if (other.unproven)
-        best.o.description += " it was not proven int8.";
-      else
-        best.o.description += " it read " +
-                              std::to_string((int)std::lround(100.0 * (1.0 - other.value / best.value))) +
-                              "% less.";
-    }
-    // The format's accuracy row reads the spelling that won
-    // (numeric_error.cpp); the first spelling's label is the format's.
-    if (best.status == ResultStatus::Ok)
-      noteRaceWinner(this, ep, kIntVariants[0].label, kIntVariants[win].label);
-    write(best);
-  }
+  if (Row int8; rows.raceInt8(int8))
+    write(int8);
 
   test.end();
   return 0;

@@ -6,9 +6,10 @@
 // build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share --
 // with a rung's time budget and the cap on one pass of its work, the warm-up
 // before its probe (warmAndProbe), when a falling ladder stops
-// (ladderDropEnds) and one that no longer gains (LadderPlateau), the reason a
-// form gives for having no reading (LadderFailure), the cap on one run on a
-// GPU (gpuRunCapUs) and whether a matmul ladder times a scout first
+// (ladderDropEnds) and one that no longer gains (LadderPlateau), the best of a
+// climb and whether it goes on (LadderPeak), the reason a form gives for
+// having no reading (LadderFailure), the cap on one run on a GPU
+// (gpuRunCapUs) and whether a matmul ladder times a scout first
 // (mlLadderScouts).
 //
 // Session creation -- writing, compiling and loading a model -- is capped,
@@ -27,6 +28,7 @@
 #include <common/benchmark_enums.h>
 #include <common/calibration.h>
 
+#include <cstdint>
 #include <string>
 
 namespace xpupeak
@@ -263,6 +265,40 @@ struct LadderPlateau
     if (slowBuild || runUs >= kLadderShortRunUs)
       counted++;
     return counted >= strikes || (slowBuild && flat >= strikes);
+  }
+};
+
+// What a size that ran means for its climb: it goes on, or it ends, at a size
+// that fell where the next would cost seconds (ladderDropEnds) or at one too
+// many without a gain (LadderPlateau).
+enum class LadderStep { GoesOn, Fell, Flat };
+
+// The best of one climb so far.
+struct LadderPeak
+{
+  double best = 0.0;      // the rate, 0 before any
+  int64_t bestSize = 0;   // the size it was read at
+  LadderPlateau plateau;
+
+  // Takes a size that ran at `rate`.  `gain` is what counts as one
+  // (kLadderGain, kOnnxPlateauGain), `runUs` one run of this size and
+  // `nextRunUs` of the next, `buildUs` what this one took to build.
+  LadderStep take(int64_t size, double rate, double gain, double runUs, double nextRunUs, double buildUs)
+  {
+    const bool gained = rate > best * gain;
+    if (rate > best)
+    {
+      best = rate;
+      bestSize = size;
+    }
+    if (gained)
+    {
+      plateau.gained();
+      return LadderStep::GoesOn;
+    }
+    if (ladderDropEnds(rate, best, nextRunUs))
+      return LadderStep::Fell;
+    return plateau.ends(runUs, buildUs, kLadderStrikes) ? LadderStep::Flat : LadderStep::GoesOn;
   }
 };
 

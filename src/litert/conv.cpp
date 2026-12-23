@@ -313,14 +313,14 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         {
           ln.plateau.gained();
           ln.best = r;
-          ln.bestSpatial = sp;
+          ln.bestSize = sp;
         }
         else
         {
           if (r > ln.best)
           {
             ln.best = r;
-            ln.bestSpatial = sp;
+            ln.bestSize = sp;
           }
           if (ladderDropEnds(r, ln.best, 4.0 * m.meanUs))
           {
@@ -409,7 +409,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         w = f;
     for (size_t f = 0; f < nf; f++)
       XPUPEAK_VLOG("convolution[%s/%s]:%s best %.3f at %lld\n", dev.displayName.c_str(), row.c_str(),
-                   what(f).c_str(), lanes[f].best, (long long)lanes[f].bestSpatial);
+                   what(f).c_str(), lanes[f].best, (long long)lanes[f].bestSize);
     const ConvLane &win = lanes[w];
     if (win.best > 0.0)
     {
@@ -422,7 +422,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
               : litertNameTotal(fmt.f,
                                 runningTotal(rt, dev, fmt.f, checked(w), shapeOf(w).kernel, shapeOf(w).stride),
                                 o.dims, fmt.note);
-      o.description += fastestAs(shapeOf(w), win.bestSpatial) + gpuWords(w);
+      o.description += fastestAs(shapeOf(w), win.bestSize) + gpuWords(w);
       if (!win.kernel.empty())
         o.description += ", as `" + win.kernel + "`";
       if (gpuForms[w % ng].floatIo)

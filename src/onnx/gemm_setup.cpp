@@ -668,6 +668,30 @@ double timeRuns(const OrtRuntime &rt, GemmSetup &g, unsigned int n)
   return onnxTimeRuns(rt, g.session, inNames, ins, g.zaVal ? 2 : 1, g.outName, g.outVal, n, g.error);
 }
 
+double probeRuns(const OrtRuntime &rt, GemmSetup &g, unsigned int warmup)
+{
+  return warmAndProbe([&](unsigned n) { return timeRuns(rt, g, n); }, warmup);
+}
+
+double batchRuns(const OrtRuntime &rt, const onnx_ep_info_t &ep, GemmSetup &g, double probeUs,
+                 unsigned int forced)
+{
+  const unsigned int iters = pickIters(probeUs, kLadderSizeBudgetUs, forced, xpupeak::kMlMaxIters);
+  // The probe was one whole iteration, so when the budget affords only
+  // one, it already is the measurement -- and at that end of the ladder
+  // repeating it is the most expensive thing the sweep does.
+  const double us = (iters > 1) ? timeRuns(rt, g, iters) : probeUs;
+  // A run the device is lost under can still come back a success -- on
+  // the S24 the run the reset cut short did, and only the next one failed
+  // -- so a size timed across a loss is no reading, whatever it returned.
+  if (us > 0.0 && ep.deviceType != DeviceType::Cpu && onnxDeviceLost())
+  {
+    g.error = "the device was lost while this size was timed";
+    return -1.0;
+  }
+  return us;
+}
+
 } // namespace onnxgemm
 
 #endif // ENABLE_ONNX

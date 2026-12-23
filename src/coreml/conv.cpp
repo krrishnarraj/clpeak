@@ -244,14 +244,14 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         {
           ln.plateau.gained();
           ln.best = r;
-          ln.bestSpatial = sp;
+          ln.bestSize = sp;
         }
         else
         {
           if (r > ln.best)
           {
             ln.best = r;
-            ln.bestSpatial = sp;
+            ln.bestSize = sp;
           }
           if (ladderDropEnds(r, ln.best, 4.0 * m.meanUs))
           {
@@ -296,8 +296,8 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
     const int w = lanes[1].best > lanes[0].best ? 1 : 0;
     const ConvLane &win = lanes[w];
     XPUPEAK_VLOG("convolution[%s/%s]: %s best %.3f at %lld, %s best %.3f at %lld\n", dev.displayName.c_str(),
-                 row.c_str(), kShapes[0].form, lanes[0].best, (long long)lanes[0].bestSpatial, kShapes[1].form,
-                 lanes[1].best, (long long)lanes[1].bestSpatial);
+                 row.c_str(), kShapes[0].form, lanes[0].best, (long long)lanes[0].bestSize, kShapes[1].form,
+                 lanes[1].best, (long long)lanes[1].bestSize);
     if (rowWrong.empty() && win.best > 0.0)
     {
       o.dims.set({xpupeak::Dim::Form, kShapes[w].form});
@@ -306,7 +306,7 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
         o.dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(*total[w], xpupeak::DType::Fp16)});
         o.description = xpupeak::totalClause(*total[w], "fp16") + ".";
       }
-      o.description += fastestAs(kShapes[w], win.bestSpatial) + win.offDeviceNote + win.glueNote + ".";
+      o.description += fastestAs(kShapes[w], win.bestSize) + win.offDeviceNote + win.glueNote + ".";
       xpupeak::markFp32Reduced(
           o.dims, o.description, dt.note,
           answerCheck(dev, format, /*conv1x1=*/true).layout[0],

@@ -245,6 +245,14 @@ GemmSetup makeConvProductSetup(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 // Mean microseconds per Run() over n runs; negative on failure.
 double timeRuns(const OrtRuntime &rt, GemmSetup &g, unsigned int n);
 
+// A ladder's size is timed in two steps, each in microseconds and <= 0 where a
+// run failed.  First one run, after `warmup` that are not timed (warmAndProbe).
+double probeRuns(const OrtRuntime &rt, GemmSetup &g, unsigned int warmup);
+// Then the mean of as many as fit a size's time (kLadderSizeBudgetUs) at
+// `probeUs` each, or of `forced` where that is not 0.
+double batchRuns(const OrtRuntime &rt, const onnx_ep_info_t &ep, GemmSetup &g, double probeUs,
+                 unsigned int forced);
+
 } // namespace onnxgemm
 
 #endif // ENABLE_ONNX
