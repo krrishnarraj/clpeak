@@ -217,15 +217,8 @@ class Verdict {
 
 /// The order the measure engine breaks ties in ([readingOrder]), over two
 /// runs' values: by backend, device index, test key, then reading id.
-int _valueOrder(CompareValue a, CompareValue b) {
-  var c = a.backend.compareTo(b.backend);
-  if (c != 0) return c;
-  c = a.device.index.compareTo(b.device.index);
-  if (c != 0) return c;
-  c = a.test.key.compareTo(b.test.key);
-  if (c != 0) return c;
-  return a.metric.id.compareTo(b.metric.id);
-}
+int _valueOrder(CompareValue a, CompareValue b) => placeOrder(
+    (a.device, a.test, a.metric), (b.device, b.test, b.metric));
 
 /// Readings of one backend's test -- one backend, one test id, whatever the
 /// variant -- at two revisions.
