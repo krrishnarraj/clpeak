@@ -261,8 +261,9 @@ private:
 
   // Time a kernel batched as `iters` dispatches, where `iters` is calibrated
   // from a one-shot warmup so the timed phase lands at ~targetTimeUs.  Returns
-  // mean per-launch time in microseconds.  forcedIters != 0 short-circuits
-  // calibration (matches --iters).
+  // mean per-launch time in microseconds, or -1 where the driver refused a
+  // launch (its error is on XPUPEAK_VLOG), which the caller reports as an
+  // Error row.  forcedIters != 0 short-circuits calibration (matches --iters).
   float runKernel(CudaDevice &dev, CUfunction fn,
                   uint32_t gridX, uint32_t blockX,
                   void **args,

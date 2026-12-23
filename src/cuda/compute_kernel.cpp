@@ -115,6 +115,11 @@ int CudaPeak::runComputeKernel(CudaDevice &dev, benchmark_config_t &cfg,
 
     float us = runKernel(dev, k.fn, numBlocks, blockSize, args,
                          cfg.targetTimeUs, forceIters ? specifiedIters : 0);
+    if (us <= 0.0f)
+    {
+      test.skip(v.label, ResultStatus::Error, "kernel launch failed", emitOpts(v));
+      continue;
+    }
     uint64_t totalThreads = (uint64_t)numBlocks * blockSize;
     float value = (float)((double)totalThreads * (double)d.workPerWI * 1e6 / us);
 

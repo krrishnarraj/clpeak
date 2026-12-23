@@ -217,44 +217,65 @@ float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
                           void **args,
                           unsigned int targetTimeUsLocal, unsigned int forcedIters)
 {
-  CUevent start, stop;
-  cuEventCreate(&start, CU_EVENT_DEFAULT);
-  cuEventCreate(&stop, CU_EVENT_DEFAULT);
+  // Every call is checked: a launch the driver refuses leaves the two events a
+  // moment apart, which would read as a very fast kernel.
+  auto ok = [](CUresult r, const char *call) {
+    if (r != CUDA_SUCCESS)
+      XPUPEAK_VLOG("CUDA: %s failed: %s\n", call, cuErrStr(r));
+    return r == CUDA_SUCCESS;
+  };
+  auto launch = [&] {
+    return ok(cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr),
+              "cuLaunchKernel");
+  };
 
-  // Time `n` launches batched as one stream submit; returns total us.
+  CUevent start = nullptr, stop = nullptr;
+
+  // Time `n` launches batched as one stream submit; returns total us, or -1.
   auto runBatch = [&](unsigned int n) -> float {
-    cuEventRecord(start, dev.stream);
+    if (!ok(cuEventRecord(start, dev.stream), "cuEventRecord"))
+      return -1.0f;
     for (unsigned int i = 0; i < n; i++)
-      cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr);
-    cuEventRecord(stop, dev.stream);
-    cuEventSynchronize(stop);
+      if (!launch())
+        return -1.0f;
     float ms = 0;
-    cuEventElapsedTime(&ms, start, stop);
+    if (!ok(cuEventRecord(stop, dev.stream), "cuEventRecord") ||
+        !ok(cuEventSynchronize(stop), "cuEventSynchronize") ||
+        !ok(cuEventElapsedTime(&ms, start, stop), "cuEventElapsedTime"))
+      return -1.0f;
     return ms * 1000.0f;
   };
 
-  // Phase 1: untimed warmup. Keep each warmup as its own completed launch so
-  // slow kernels do not get batched before calibration.
-  for (unsigned int w = 0; w < warmupCount; w++)
-  {
-    cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr);
-    cuStreamSynchronize(dev.stream);
-  }
+  // Returns us per launch, or -1.
+  auto measure = [&]() -> float {
+    // Phase 1: untimed warmup. Keep each warmup as its own completed launch so
+    // slow kernels do not get batched before calibration.
+    for (unsigned int w = 0; w < warmupCount; w++)
+      if (!launch() || !ok(cuStreamSynchronize(dev.stream), "cuStreamSynchronize"))
+        return -1.0f;
 
-  // Phase 2: timed calibration probe. Keep this to one launch so warmupCount
-  // does not force a multi-launch batch on slow kernels.
-  unsigned int probeIters = 1;
-  float probeUs = runBatch(probeIters);
-  double per_iter_us = (double)probeUs / (double)probeIters;
+    // Phase 2: timed calibration probe. Keep this to one launch so warmupCount
+    // does not force a multi-launch batch on slow kernels.
+    const float probeUs = runBatch(1);
+    if (probeUs <= 0.0f)
+      return -1.0f;
 
-  // Phase 3: real timed run with calibrated iter count.
-  unsigned int iters = pickIters(per_iter_us, targetTimeUsLocal, forcedIters);
-  float totalUs = runBatch(iters);
+    // Phase 3: real timed run with calibrated iter count.
+    const unsigned int iters = pickIters((double)probeUs, targetTimeUsLocal, forcedIters);
+    const float totalUs = runBatch(iters);
+    return totalUs > 0.0f ? totalUs / static_cast<float>(iters) : -1.0f;
+  };
 
-  cuEventDestroy(start);
-  cuEventDestroy(stop);
+  float us = -1.0f;
+  if (ok(cuEventCreate(&start, CU_EVENT_DEFAULT), "cuEventCreate") &&
+      ok(cuEventCreate(&stop, CU_EVENT_DEFAULT), "cuEventCreate"))
+    us = measure();
 
-  return totalUs / static_cast<float>(iters); // microseconds / iter
+  if (start)
+    cuEventDestroy(start);
+  if (stop)
+    cuEventDestroy(stop);
+  return us;
 }
 
 // What a driver that would not start, or that counts no device, comes to:

@@ -93,6 +93,12 @@ int CudaPeak::runGlobalBandwidth(CudaDevice &dev, benchmark_config_t &cfg)
     void *args[2] = {&inBuf, &outBuf};
     float us = runKernel(dev, k.fn, blocksU, blockSize, args,
                          cfg.targetTimeUs, forceIters ? specifiedIters : 0);
+    if (us <= 0.0f)
+    {
+      test.skip(key, ResultStatus::Error, "kernel launch failed",
+                cudaWidthNote(v.width), {{Dim::Width, v.width}});
+      continue;
+    }
     double bytes = (double)blocksU * blockSize * FETCH_PER_WI * v.width * sizeof(float);
     float bps = (float)(bytes / us * 1e6);
     test.emit(key, bps, cudaWidthNote(v.width), {{Dim::Width, v.width}});
