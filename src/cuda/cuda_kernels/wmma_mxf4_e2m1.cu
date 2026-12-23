@@ -25,13 +25,13 @@ extern "C" __global__ void wmma_mxf4_e2m1(float *out, float A)
     unsigned int scaleA = 0x3f3f3f3fu;
     unsigned int scaleB = 0x3f3f3f3fu;
 
-    MMA_8_ACCUMULATORS;
+    MMA_8_ACCUMULATORS(float);
 
     #pragma unroll 1
     for (int i = 0; i < 256; i++)
         asm(MMA_8_CHAINS("mma.sync.aligned.m16n8k64.row.col.kind::mxf4.block_scale.f32.e2m1.e2m1.f32.ue8m0",
                          "{%36,%37}", ", %38, {2, 1}, %39, {2, 3}")
-            : MMA_8_OUTPUTS
+            : MMA_8_OUTPUTS("+f")
             : "r"(a0),"r"(a1),"r"(a2),"r"(a3), "r"(b0),"r"(b1),
               "r"(scaleA), "r"(scaleB));
 
