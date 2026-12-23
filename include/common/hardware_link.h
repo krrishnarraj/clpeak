@@ -41,7 +41,8 @@
 // is opened (evidenceFrom()), HMACs under the run's evidence key, so the
 // document, its checkpoint and its log hold only tokens -- two devices in a
 // file can be seen to share an identifier, and nothing correlates across
-// files.  The linker reads only the tokens, so a file re-links the same way.
+// files.  The linker reads only the tokens, so a resumed run's devices link the
+// way a whole run's do.
 
 namespace xpupeak {
 
@@ -189,27 +190,18 @@ struct HardwareLink {
 HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,
                          const std::string &socName);
 
-// Where the host's CPU and the OS's GPUs come from.
-enum class HostFrom {
-    Probe,      // this machine (probeHostCpu(), probeHostGpus()): a run's own document, before it is saved
-    File,       // the document alone: re-linking a saved file, wherever it came from
-};
-
 // Link a run's document: replaces `packages` and `processors`, and sets
 // every device's `processor` and `link`.  The run calls it once
 // (runBenchmarks(), run_host.h), after the last backend and before the
 // document is saved; a resumed run's devices
 // are linked with the ones the parts before measured, from their tokens.
-void linkHardware(RunDocument &doc, HostFrom host = HostFrom::Probe);
+void linkHardware(RunDocument &doc);
 
-// ---- Reading a linked document -----------------------------------------------
+// ---- Processor ids -----------------------------------------------------------
 
 // "gpu0" from (gpu, 0), and back; false for a string that is not an id.
 std::string processorIdFor(ProcessorKind kind, unsigned ordinal);
 bool        parseProcessorId(const std::string &id, ProcessorKind &kind, unsigned &ordinal);
-
-// The devices that are views of a processor, in document order.
-std::vector<const DeviceResult *> devicesOf(const RunDocument &doc, const std::string &processorId);
 
 } // namespace xpupeak
 

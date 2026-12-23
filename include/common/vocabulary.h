@@ -78,7 +78,7 @@ DType usualAccumulator(DType t);
 // default is what an absent key means; a key with none is not applicable
 // where absent, and keyed wherever present.  A reader that meets a key it
 // does not know treats it as identity, so it never merges what it does not
-// understand.
+// understand.  What each key means is docs/format-v4.md, Dim keys.
 enum class Dim : unsigned char {
     Dtype, Weights, Acc, Quant, Sparsity, Scope, ThreadsPerCore, Level,
     Pattern, InFlight, Op, Direction, Memory, PixelFormat,
@@ -115,7 +115,6 @@ struct DimKeyInfo {
     DimKind     kind;
     DimDefault  def;
     const char *defaultValue;   // DimDefault::Value only, else ""
-    const char *meaning;        // one line, as docs/format-v4.md says it
 };
 
 const DimKeyInfo &dimInfo(Dim d);
@@ -199,21 +198,15 @@ const char *toString(E v) { return dimWord(WordOf<E>::key, static_cast<unsigned>
 // never which backend measures it.  The one table of them (kFamilies,
 // vocabulary.cpp) holds, per Benchmark, its flag -- the family's name, and
 // the id of every test of it (benchmarkFlag()) --, its title as a person says
-// it, its category (categoryOf(), its --help heading), its method, and for a
-// family of one data type that type, which its readings' `dtype` defaults
-// to.  `acc` is how its accumulator defaults: a vector family computes in its
-// own type, so an fp16 FMA accumulates in fp16; a matrix, dot-product,
-// library or graph family accumulates as usualAccumulator() says.
+// it, its category (categoryOf(), its --help heading), and for a family of one
+// data type that type, which its readings' `dtype` defaults to.  `acc` is how
+// its accumulator defaults: a vector family computes in its own type, so an
+// fp16 FMA accumulates in fp16; a matrix, dot-product, library or graph family
+// accumulates as usualAccumulator() says.
 //
 // A test's id, title and category are its family's, never authored
 // (logger::TestSpec): a backend says only how it measured (`variant`) and
 // what (`dims`).
-
-enum class FamilyMethod : unsigned char {
-    Vector, Matrix, Library, Graph, Memory, Latency, COUNT
-};
-const char *toString(FamilyMethod m);
-bool        fromString(const std::string &s, FamilyMethod &out);
 
 enum class AccRule : unsigned char {
     Usual,              // usualAccumulator(dtype)
@@ -226,7 +219,6 @@ struct FamilyInfo {
     const char  *flag;          // "half-precision-compute": --<flag>, `benchmark`, the test id
     const char  *title;         // "Half-precision compute": every test's title
     Category     category;      // its --help heading, and every test's category
-    FamilyMethod method;
     bool         hasDtype;      // a family of one data type
     DType        dtype;         // that type, when hasDtype
     AccRule      acc;
@@ -261,7 +253,6 @@ bool        fromString(const std::string &s, ProcessorKind &out);
 // joined to it.
 enum class PackageKind : unsigned char { Soc, Cpu, Discrete, COUNT };
 const char *toString(PackageKind k);
-bool        fromString(const std::string &s, PackageKind &out);
 
 // What linked a device to its processor (docs/format-v4.md, Linking): an
 // equal identifier (the strong four), executing on the host CPU, being the
@@ -272,19 +263,16 @@ enum class LinkEvidence : unsigned char {
     Uuid, Luid, PciBus, Registry, Host, Soc, Sole, Own, COUNT
 };
 const char *toString(LinkEvidence e);
-bool        fromString(const std::string &s, LinkEvidence &out);
 
 // A CPU's cluster: Cortex-X / big / LITTLE, Apple's P and E, Intel's P, E
 // and low-power E cores.  A CPU of one kind of core may leave it absent.
 enum class ClusterKind : unsigned char { Prime, Performance, Efficiency, LowPower, COUNT };
 const char *toString(ClusterKind k);
-bool        fromString(const std::string &s, ClusterKind &out);
 
 // A cache in a processor's facts.  Not the `level` dim, whose values name
 // where a reading's data lived (l1 there is l1d here).
 enum class CacheLevel : unsigned char { L1d, L1i, L2, L3, Slc, COUNT };
 const char *toString(CacheLevel l);
-bool        fromString(const std::string &s, CacheLevel &out);
 
 // A CPU's matrix engine: Intel's AMX tiles in every core, Apple's AMX and
 // SME units one per cluster.  A per-cluster engine's all-core number does
@@ -295,9 +283,6 @@ enum class EngineReach : unsigned char { Instructions, Library, COUNT };
 const char *toString(EngineKind k);
 const char *toString(EngineScope s);
 const char *toString(EngineReach r);
-bool        fromString(const std::string &s, EngineKind &out);
-bool        fromString(const std::string &s, EngineScope &out);
-bool        fromString(const std::string &s, EngineReach &out);
 
 // A CPU feature, as a processor's facts list them (`features`): one word per
 // capability, the same on every OS, and on both architectures where the
@@ -318,7 +303,6 @@ enum class CpuFeature : unsigned char {
     COUNT
 };
 const char *toString(CpuFeature f);
-bool        fromString(const std::string &s, CpuFeature &out);
 
 // Vendors, of processors and of the APIs' devices.
 enum class Vendor : unsigned char {
@@ -348,14 +332,12 @@ bool vendorFromName(const std::string &name, Vendor &out);
 
 enum class FormFactor : unsigned char { Mobile, Laptop, Desktop, Server, COUNT };
 const char *toString(FormFactor f);
-bool        fromString(const std::string &s, FormFactor &out);
 
 // The finer class under a form factor, when known: phone or tablet under
 // mobile, tablet under laptop (a Windows slate), embedded under desktop (a
 // Raspberry Pi, a Jetson).
 enum class FormFactorDetail : unsigned char { Phone, Tablet, Embedded, COUNT };
 const char *toString(FormFactorDetail d);
-bool        fromString(const std::string &s, FormFactorDetail &out);
 
 // What the form factor was read from, in the order docs/format-v4.md's
 // System section gives per OS; `default` is a desktop nothing else spoke for.
@@ -363,7 +345,6 @@ enum class FormFactorEvidence : unsigned char {
     Model, Os, Characteristics, Battery, PlatformRole, Chassis, DeviceTree, Default, COUNT
 };
 const char *toString(FormFactorEvidence e);
-bool        fromString(const std::string &s, FormFactorEvidence &out);
 
 enum class PowerSource : unsigned char { Ac, Battery, COUNT };
 const char *toString(PowerSource p);
@@ -378,7 +359,6 @@ bool        fromString(const std::string &s, PowerSource &out);
 // (Vulkan, OpenCL, ONNX Runtime, WebGPU), as against a vendor's own API.
 enum class BackendKind : unsigned char { Gpu, Cpu, Ai, COUNT };
 const char *toString(BackendKind k);
-bool        fromString(const std::string &s, BackendKind &out);
 
 BackendKind backendKind(Backend b);
 bool        backendPortable(Backend b);
@@ -407,7 +387,6 @@ enum class NativeApi : unsigned char {
     Webgpu, NativeCpu, COUNT
 };
 const char *toString(NativeApi a);
-bool        fromString(const std::string &s, NativeApi &out);
 
 } // namespace xpupeak
 
