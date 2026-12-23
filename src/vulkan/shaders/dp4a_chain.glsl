@@ -55,8 +55,8 @@
 // it reaches are both multiplicands, and consecutive members alternate banks
 // cleanly.  It also has two dots in flight per chain where the pair has one.
 // An Arc A380 read the pair at 13.0 TOPS pinned to SIMD32 and about 16 at the
-// SIMD16 its driver picks unpinned, against vkpeak's 19.5 for a fixed-operand
-// chain -- the shape the first rule above forbids.
+// SIMD16 its driver picks unpinned, against 19.5 for a fixed-operand chain --
+// the shape the first rule above forbids.
 
 #ifndef DP4A_CHAIN_GLSL
 #define DP4A_CHAIN_GLSL

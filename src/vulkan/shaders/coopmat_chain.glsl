@@ -75,8 +75,7 @@
 // in a row.  The single chain's cost shows in
 // int8, whose 8x8x32 tile is twice fp16's 8x8x16 and so must run at twice
 // its rate: an A380 read 22.0 TOPS int8 against 14.5 TFLOPS fp16 (1.52x),
-// where oneAPI's joint_matrix read 31.0 against 15.5 and vkpeak 32 against
-// 16.2 on the same driver.
+// where oneAPI's joint_matrix read 31.0 against 15.5 on the same driver.
 //
 // Four accumulators fed the same products would each differ from the first
 // by a constant -- derivable, not independent, whatever their seeds.  These
