@@ -114,7 +114,7 @@ Abbreviated; the values are illustrative.
       "properties": [ { "key": "Working set", "value": "21.3 GB" } ],
       "tests": [
         {
-          "id": "matrix-compute", "title": "Matrix compute", "variant": "simdgroup_matrix",
+          "id": "matrix-compute", "title": "Matrix engine", "variant": "simdgroup_matrix",
           "benchmark": "matrix-compute", "revision": 2,
           "category": "compute", "shape": "heterogeneous", "axis": "data type",
           "direction": "higher_is_better", "quantity": "flops", "unit": "FLOPS",
@@ -994,8 +994,8 @@ accumulator — except where the table says otherwise.
 | `fp8-dot-product-compute` | FP8 dot-product compute | compute | vector | — | usual |
 | `divide-sqrt-compute` | Divide and square-root compute | compute | vector | — | its own type |
 | `integer-divide-compute` | Integer divide compute | compute | vector | uint64 | its own type |
-| `matrix-compute` | Matrix compute | compute | matrix | — | usual |
-| `gemm` | GEMM | compute | library | — | usual |
+| `matrix-compute` | Matrix engine | compute | matrix | — | usual |
+| `gemm` | Matrix multiply | compute | library | — | usual |
 | `attention` | Attention | compute | library | — | usual |
 | `convolution` | Convolution | compute | graph | — | usual |
 | `numeric-error` | Numeric error | compute | graph | — | usual |

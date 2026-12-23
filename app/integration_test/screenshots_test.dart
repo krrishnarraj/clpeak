@@ -83,10 +83,8 @@ Map<String, dynamic> _readJson(String path) =>
     jsonDecode(File('$_repo/$path').readAsStringSync()) as Map<String, dynamic>;
 
 /// A saved run as the app holds it once it finishes.  The runs in results/
-/// were produced by the release candidate; the document's generator is
-/// relabelled to the release the screenshots ship with.  They are still
-/// format 3 until they are run again in format 4; RunDocument.fromJson reads
-/// their devices and tests all the same, since only the names changed.
+/// come from builds between releases, so the document's generator is
+/// relabelled to the release the screenshots ship with.
 ({RunDocument document, RunSummary summary}) _run(String path, String id) {
   final generator = GeneratorInfo(name: 'XpuPeak', version: _version);
   final json = _readJson(path)..['generator'] = generator.toJson();
@@ -103,6 +101,13 @@ Map<String, dynamic> _readJson(String path) =>
   );
   return (document: doc, summary: summary);
 }
+
+/// The title the run gives the test [id], which may be reworded where the id
+/// is not.
+String _titleOf(RunDocument doc, String id) => doc.runs
+    .expand((r) => r.tests)
+    .firstWhere((t) => t.id == id)
+    .title;
 
 /// One screen, in one theme, written to `<out>/<name>-<theme>.png`.
 Future<void> _shoot(
@@ -173,7 +178,11 @@ Future<void> _scrollTo(WidgetTester tester, String text,
     {double alignment = 0.12}) async {
   // Not .first until it exists: the list builds its rows lazily.
   final target = find.textContaining(text, findRichText: true);
-  final list = find.byType(Scrollable).first;
+  // The ListView's own: in the app shell the side rail scrolls too, and comes
+  // first.
+  final list = find
+      .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+      .first;
   await tester.scrollUntilVisible(target, 300, scrollable: list);
   await tester.pumpAndSettle();
   await Scrollable.ensureVisible(tester.element(target.first),
@@ -249,7 +258,7 @@ void main() {
         await _selectDevice(tester, 'CoreML', 'Apple Neural Engine');
       });
 
-      // A GPU: tensor cores on CUDA, one reading per data type.
+      // A GPU: matrix cores on CUDA, one reading per data type.
       await _shoot(tester,
           name: 'results-gpu',
           theme: theme,
@@ -257,7 +266,7 @@ void main() {
           settings: settings,
           history: history, arrange: (tester) async {
         await _selectDevice(tester, 'CUDA');
-        await _scrollTo(tester, 'Tensor cores (WMMA / mma.sync)');
+        await _scrollTo(tester, _titleOf(rtx.document, 'matrix-compute'));
       });
 
       // A CPU: ISA, core and cache topology, then the per-thread rates.

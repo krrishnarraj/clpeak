@@ -329,7 +329,7 @@ void main() {
         'driver': 'macOS',
         ...testHeader(
             test: 'matrix-compute',
-            title: 'Matrix compute',
+            title: 'Matrix engine',
             unit: 'FLOPS'),
         'metrics': ['fp16', 'bf16'],
         'status': 'unsupported',
@@ -406,12 +406,12 @@ void main() {
       final doc = RunDocument();
       final run = doc.runFor('CUDA', 'CUDA', 'RTX');
       run
-          .openTest(header(id: 'gemm', title: 'GEMM'))
+          .openTest(header(id: 'gemm', title: 'Matrix multiply'))
           .metrics
           .add(const MetricResult(id: 'fp32', value: 14.87));
       // The int phase reopens the same test with the same header.
       run
-          .openTest(header(id: 'gemm', title: 'GEMM'))
+          .openTest(header(id: 'gemm', title: 'Matrix multiply'))
           .metrics
           .add(const MetricResult(id: 'int8', value: 74.2));
 
@@ -437,7 +437,7 @@ void main() {
       final doc = RunDocument();
       final t = doc.runFor('CUDA', 'CUDA', 'RTX').openTest(header(
           id: 'gemm',
-          title: 'GEMM',
+          title: 'Matrix multiply',
           shape: TestShape.heterogeneous,
           axis: 'data type'));
       t.metrics.addAll(const [
@@ -536,7 +536,7 @@ void main() {
       // A test that measured most of its readings, missing one.
       run.openTest(header(
           id: 'gemm',
-          title: 'GEMM',
+          title: 'Matrix multiply',
           shape: TestShape.heterogeneous))
         ..metrics.add(const MetricResult(id: 'fp32', value: 14.87))
         ..metrics.add(const MetricResult(
@@ -544,7 +544,7 @@ void main() {
             status: ResultStatus.unsupported,
             reason: 'requires Blackwell'));
       // A test that measured nothing at all.
-      run.openTest(header(id: 'matrix-compute', title: 'Matrix compute')).metrics.add(
+      run.openTest(header(id: 'matrix-compute', title: 'Matrix engine')).metrics.add(
           const MetricResult(
               id: 'fp64',
               status: ResultStatus.unsupported,
@@ -554,7 +554,7 @@ void main() {
       expect(items, hasLength(2));
       // The whole-test one is named by the test alone.
       expect(items.map((i) => i.title),
-          ['GEMM › mxfp4', 'Matrix compute']);
+          ['Matrix multiply › mxfp4', 'Matrix engine']);
       // The measured test still shows up top with only its measurement.
       final gemm = run.categories.single.tests.first;
       expect(gemm.okMetrics.map((m) => m.id), ['fp32']);
@@ -622,7 +622,7 @@ void main() {
               },
               {
                 'id': 'matrix-compute',
-                'title': 'Matrix compute',
+                'title': 'Matrix engine',
                 'category': 'compute',
                 'shape': 'heterogeneous',
                 'direction': 'higher_is_better',

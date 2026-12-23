@@ -33,6 +33,7 @@ import '../../model/headlines.dart';
 import '../../model/measures.dart';
 import '../../model/run_document.dart';
 import '../../model/run_summary.dart';
+import '../../model/vocabulary.dart';
 import '../../services/compare_loading.dart';
 import '../../services/run_history_store.dart';
 import '../../theme/xpupeak_theme.dart';

@@ -1,6 +1,6 @@
 /// The words History and the compare screen put around the model's: how a
-/// person names a run, a family and this machine, and the
-/// compare's one reading of the two runs it was given ([isSameHardware]).
+/// person names a run and this machine, and the compare's one reading of the
+/// two runs it was given ([isSameHardware]).
 /// Everything a compare decides -- pairing, winners, ratios, revisions --
 /// is lib/src/model/compare.dart's; this only names things.
 library;
@@ -133,48 +133,6 @@ List<String> sideLabels(List<CompareRun> runs) {
               : days[i],
   ];
 }
-
-/// A family (a Benchmark, by its flag name) as a person reads it; a family
-/// this build does not know, as the file spells it.
-///
-/// The model names a measure by its family and [describeReading]'s words,
-/// and has no titles of its own for families, so these are the screen's
-/// until the vocabulary carries them (`families` in vocabulary.dart).
-String familyTitle(String family) => _familyTitles[family] ?? family;
-
-const _familyTitles = <String, String>{
-  'single-precision-compute': 'Single-precision compute',
-  'half-precision-compute': 'Half-precision compute',
-  'double-precision-compute': 'Double-precision compute',
-  'mixed-precision-compute': 'Mixed-precision compute',
-  'bfloat16-compute': 'BF16 compute',
-  'integer-compute': 'Integer compute',
-  'integer-compute-fast': 'Integer compute, fast 24-bit',
-  'integer-compute-char': 'Integer compute, 8-bit',
-  'integer-compute-short': 'Integer compute, 16-bit',
-  'int8-dot-product-compute': 'INT8 dot-product compute',
-  'int16-dot-product-compute': 'INT16 dot-product compute',
-  'fp8-dot-product-compute': 'FP8 dot-product compute',
-  'divide-sqrt-compute': 'Divide and square root',
-  'integer-divide-compute': 'Integer divide',
-  'matrix-compute': 'Matrix engine',
-  'gemm': 'Matrix multiply',
-  'attention': 'Attention',
-  'convolution': 'Convolution',
-  'numeric-error': 'Numeric error',
-  'smt-scaling': 'SMT scaling',
-  'global-memory-bandwidth': 'Memory bandwidth',
-  'local-memory-bandwidth': 'Local memory bandwidth',
-  'image-memory-bandwidth': 'Image memory bandwidth',
-  'transfer-bandwidth': 'Transfer bandwidth',
-  'cache-bandwidth': 'Cache bandwidth',
-  'texture-sample': 'Texture sampling',
-  'kernel-launch-latency': 'Launch latency',
-  'memory-latency': 'Memory latency',
-  'atomics': 'Atomic latency',
-  'branch-penalty': 'Branch mispredict',
-  'transformer-block': 'Transformer block',
-};
 
 /// A headline tile's caption: the data type the value was reached at, and
 /// the backend that reached it (`FP16 · Metal`).  A value with no data type

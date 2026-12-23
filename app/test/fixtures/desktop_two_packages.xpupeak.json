@@ -249,7 +249,7 @@
         },
         {
           "id": "matrix-compute",
-          "title": "Matrix compute",
+          "title": "Matrix engine",
           "variant": "WMMA / mma.sync",
           "benchmark": "matrix-compute",
           "category": "compute",
@@ -326,7 +326,7 @@
         },
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "variant": "cuBLASLt",
           "benchmark": "gemm",
           "category": "compute",
@@ -466,7 +466,7 @@
         },
         {
           "id": "matrix-compute",
-          "title": "Matrix compute",
+          "title": "Matrix engine",
           "variant": "cooperative matrix",
           "benchmark": "matrix-compute",
           "category": "compute",
@@ -908,7 +908,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -944,7 +944,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",
@@ -987,7 +987,7 @@
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
           "category": "compute",
           "shape": "heterogeneous",

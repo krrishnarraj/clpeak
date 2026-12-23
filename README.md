@@ -39,13 +39,13 @@ Backend: CUDA
     API            : CUDA 13.5
     Driver         : 620.73.04
 
-    Matrix compute [WMMA / mma.sync]
+    Matrix engine [WMMA / mma.sync]
       fp16     : 42.4 TFLOPS
       fp8_e4m3 : 85.2 TFLOPS
       nvfp4    : 329 TFLOPS
       int8     : 84.8 TOPS
 
-    GEMM [cuBLASLt]
+    Matrix multiply [cuBLASLt]
       fp16 acc_fp16 : 78.9 TFLOPS
       nvfp4         : 300 TFLOPS
 
@@ -63,7 +63,7 @@ Backend: CoreML
     Hardware       : 16 cores
     Accelerator    : Neural Engine
 
-    GEMM
+    Matrix multiply
       fp16     : 10.5 TFLOPS
       int8_qdq : 11.5 TOPS
 

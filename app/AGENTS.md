@@ -99,8 +99,8 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   - `compare_rows.dart`: the lazy list, its rows, the folds
   - `compare_values.dart`: a value's cell and tile, and the mark on the best
   - `compare_pairing.dart`: the dialog that pairs a processor by hand
-  - `compare_words.dart` (a library of its own): run names, family titles,
-    captions; `allSameHardware`, `sideLabels`
+  - `compare_words.dart` (a library of its own): run names, captions;
+    `allSameHardware`, `sideLabels`
 - Picking a compare's runs? → History's `_PickBar` (`history_bars.dart`)
 - History's list? → `lib/src/ui/history/`: `history_screen.dart` (the state:
   pick, select, import), `history_rows.dart` (a run's row, a dead run's, their
@@ -185,7 +185,7 @@ Build screens from the kit, not from `Card` / `Chip` / `Switch` / `AppBar` /
 - `surfaces.dart`: `CPanel`, `CKindCard`, `CSection`, `CSectionHeader`, `CFloatingBar`
 - `values.dart`: `CValue`, `CTag`, `CKindLabel`, `CCount`, `CLetterBadge`
 - `buttons.dart`: `CButton`, `CIconButton`, `CBackButton`
-- `controls.dart`: `CSwitch`, `CCheckbox`, `CChip`, `CDeviceChip`, `CSearchField`
+- `controls.dart`: `CSwitch`, `CChip`, `CDeviceChip`, `CSearchField`
 - `tabs.dart`: `CTabStrip`, `CSegmented`
 - `rows.dart`: `CRow`, `CFold`, `CExpander`
 - `page.dart`: `CHeader`, `CFormPage`, `CFormSection`, `CEmpty`, `CEmptyBox`, `CDialog`
