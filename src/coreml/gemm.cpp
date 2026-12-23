@@ -61,6 +61,7 @@
 #include "coreml_model.h"
 #include "coreml_session.h"
 
+#include <common/ml/ml_gemm.h>
 #include <common/reading_id.h>
 
 #include <algorithm>
@@ -68,47 +69,10 @@
 #include <string>
 #include <vector>
 
+using namespace xpupeak::ml_gemm;
+
 namespace
 {
-
-constexpr int64_t kMinDim = 1024;
-constexpr int64_t kMaxDim = 32768;
-
-// Layers per chain, and the width of the seed the runtime scalar scales: the
-// ONNX backend's (src/onnx/gemm.cpp, gemm_setup.h), so the rows divide.
-constexpr int kChainLayers = 16;
-constexpr int64_t kSeedWidth = 64;
-
-// A size counts as an improvement only if it beats the best so far by this
-// much; two failures in a row end the search, not counting a cheap one
-// (LadderPlateau), and so does one that fell where the next size would cost
-// seconds (ladderDropEnds; both include/common/ml/ml_ladder.h).
-constexpr double kImproveFactor = 1.03;
-constexpr int kMaxStrikes = 2;
-
-// One multiply, predicted from the previous rung's rate, must not take
-// longer than this; a rung that measures slower ends the ladder outright.
-// One multiply, not one prediction: bounding the sixteen together stops a
-// slow unit at a quarter of the width it would reach alone, as the ONNX
-// ladder found on a CPU provider.
-constexpr double kMaxIterUs = 2.0e6;
-
-// On a GPU one prediction is bounded too, at --max-time-ml-gpu (gpuRunCapUs).
-// Each layout's first rung, which has no rate to be predicted from, is
-// predicted from a chain this wide timed once beforehand (mlLadderScouts) --
-// the ONNX ladder's rule, for its reason (src/onnx/gemm.cpp).  The scout is
-// no rung: the row neither publishes it nor counts it toward the plateau.  A
-// layout it says is too slow for kMinDim climbs from kScoutDim instead.
-constexpr int64_t kScoutDim = 512;
-
-// Per-size budget for the timed phase.
-constexpr unsigned int kSizeBudgetUs = 2000000;
-
-// Everything a rung holds at once (rungBytes), capped at a quarter of
-// physical memory -- a fixed ceiling would be a crash on a phone and a
-// needless limit on a Mac Studio -- and at 8 GB, which still admits an
-// 8192-wide fp16 chain, for a GPU that runs one inside --max-time-ml-gpu.
-uint64_t maxRungBytes() { return xpupeak::memoryBudget(8ull << 30); }
 
 struct Variant
 {
@@ -223,8 +187,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
     double best = 0.0;
     int64_t bestDim = 0;
     bool bestTransposed = false;
-    std::string firstErr;
-    ResultStatus errStatus = ResultStatus::Unsupported;
+    LadderFailure failure;
     LadderPlateau plateau;
     bool wrong = false;
 
@@ -280,7 +243,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         lanes[t].lastRate = 2.0 * (double)kScoutDim * (double)kScoutDim * (double)kScoutDim * kChainLayers / us;
         const double firstUs = 2.0 * (double)kMinDim * (double)kMinDim * (double)kMinDim * kChainLayers /
                                lanes[t].lastRate;
-        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / kChainLayers > kMaxIterUs)
+        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / kChainLayers > kLadderMaxPassUs)
           lanes[t].startDim = kScoutDim;
         XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide x%d %s scout %.1f ms%s\n", dev.displayName.c_str(), label,
                      (long long)kScoutDim, kChainLayers, coremlLayoutName(t), us / 1.0e3,
@@ -318,7 +281,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         const char *layout = coremlLayoutName(t);
         const double runUs = ln.lastRate > 0.0 ? layerOps * kChainLayers / ln.lastRate : 0.0;
         const bool runTooLong = runCapUs > 0.0 && runUs > runCapUs;
-        if (runTooLong || runUs / kChainLayers > kMaxIterUs)
+        if (runTooLong || runUs / kChainLayers > kLadderMaxPassUs)
         {
           if (runTooLong)
             XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s would keep the GPU busy ~%.2f s a "
@@ -332,20 +295,20 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                          runUs / kChainLayers / 1.0e6);
           // Before any rung the prediction is the scout's, and it is all the
           // row has to say.
-          if (ln.rungs == 0 && firstErr.empty())
+          if (ln.rungs == 0)
           {
             char buf[32];
             std::snprintf(buf, sizeof buf, "%.1f", runUs / 1.0e6);
-            firstErr = (D == kScoutDim ? "a " + std::to_string(kScoutDim) + "-wide chain took about " + buf +
-                                             " s a prediction, "
-                                       : "at the rate a " + std::to_string(kScoutDim) + "-wide chain ran, a " +
-                                             std::to_string(D) + "-wide one would take about " + buf +
-                                             " s a prediction, ") +
-                       (runTooLong ? "longer than --max-time-ml-gpu lets one run hold a GPU -- a driver "
-                                     "may reset a GPU held longer -- "
-                                   : "longer than one multiply may take, ") +
-                       "so no size was measured";
-            errStatus = ResultStatus::Error;
+            failure.fail((D == kScoutDim ? "a " + std::to_string(kScoutDim) + "-wide chain took about " + buf +
+                                               " s a prediction, "
+                                         : "at the rate a " + std::to_string(kScoutDim) + "-wide chain ran, a " +
+                                               std::to_string(D) + "-wide one would take about " + buf +
+                                               " s a prediction, ") +
+                             (runTooLong ? "longer than --max-time-ml-gpu lets one run hold a GPU -- a driver "
+                                           "may reset a GPU held longer -- "
+                                         : "longer than one multiply may take, ") +
+                             "so no size was measured",
+                         ResultStatus::Error);
           }
           race.drop(t);
           continue;
@@ -367,8 +330,8 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         if (build.refused())
         {
           // Before any rung, the scout's prediction is all the row has to say.
-          if (ln.rungs == 0 && firstErr.empty())
-            firstErr = build.reason();
+          if (ln.rungs == 0)
+            failure.fail(build.reason(), build.status());
           race.drop(t);
           continue;
         }
@@ -381,8 +344,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s create failed: %s\n",
                        dev.displayName.c_str(), label, (long long)D, layout, err.c_str());
-          if (firstErr.empty())
-            firstErr = err;
+          failure.fail(err);
           // Larger sizes need strictly more of everything.
           race.drop(t);
           continue;
@@ -400,8 +362,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                        (long long)D, layout, why.c_str());
           if (ln.rungs == 0)
           {
-            if (firstErr.empty())
-              firstErr = why;
+            failure.fail(why);
             // Too small for the planner is not too big for the unit; the
             // ladder climbs on.  A shape the unit cannot run at all will not
             // become runnable by growing.
@@ -421,16 +382,12 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
 
         if (!coremlBindScalar(*s, "s", ioDtype, err))
         {
-          if (firstErr.empty())
-          {
-            firstErr = err;
-            errStatus = ResultStatus::Error;
-          }
+          failure.fail(err, ResultStatus::Error);
           race.drop(t);
           continue;
         }
 
-        auto m = coremlMeasure(*s, warmupCount, kSizeBudgetUs, forceIters, specifiedIters);
+        auto m = coremlMeasure(*s, warmupCount, kLadderSizeBudgetUs, forceIters, specifiedIters);
         std::string bad;
         if (m.meanUs > 0.0)
         {
@@ -445,11 +402,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           // publishes the widths below, and this failure would leave no trace.
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide %s run failed: %s\n", dev.displayName.c_str(), label,
                        (long long)D, layout, m.error.c_str());
-          if (firstErr.empty())
-          {
-            firstErr = m.error;
-            errStatus = m.status;
-          }
+          failure.fail(m.error, m.status);
           race.drop(t);
           continue;
         }
@@ -459,8 +412,8 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
         if (!bad.empty())
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s\n", dev.displayName.c_str(), label, bad.c_str());
-          firstErr = bad;
-          errStatus = ResultStatus::Error;
+          failure.firstErr = bad;
+          failure.errStatus = ResultStatus::Error;
           wrong = true;
           break;
         }
@@ -475,7 +428,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
 
         // Measured, not predicted: an extrapolation cannot see a cliff, and
         // the next size is eight times the work.
-        if (m.probeUs / kChainLayers > kMaxIterUs)
+        if (m.probeUs / kChainLayers > kLadderMaxPassUs)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %lld-wide layers %s measured %.1f s per multiply, "
                        "stopping\n",
@@ -524,7 +477,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
       if (rate[t] <= 0.0)
         continue;   // neither layout measured this width: the planner's size decision
 
-      if (rate[t] > best * kImproveFactor)
+      if (rate[t] > best * kLadderGain)
       {
         plateau.gained();
         best = rate[t];
@@ -548,7 +501,7 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
           break;
         }
         // The width was built once for each layout still in the race.
-        if (plateau.ends(runUs, createUs[0] + createUs[1], kMaxStrikes))
+        if (plateau.ends(runUs, createUs[0] + createUs[1], kLadderStrikes))
         {
           XPUPEAK_VLOG("gemm[%s/%s]: no further gain past %lld-wide layers\n",
                        dev.displayName.c_str(), label, (long long)bestDim);
@@ -581,7 +534,8 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
                 (float)best, o);
     }
     else
-      test.skip(id, errStatus, firstErr.empty() ? "no size could be measured" : firstErr, o);
+      test.skip(id, failure.errStatus,
+                failure.firstErr.empty() ? "no size could be measured" : failure.firstErr, o);
   }
 
   test.end();

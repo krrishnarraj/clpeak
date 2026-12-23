@@ -8,11 +8,9 @@
 //   prefill (a 512-token prompt at once)   compute-bound -> effective FLOPS
 //   decode  (1 token, 2048 of context)     memory-bound  -> effective B/s
 //
-// Geometry, points, precisions and reporting are the ONNX backend's
-// (src/onnx/block.cpp), so a Core ML row divides by an ONNX one: the block
-// is 2048 wide, 16 heads of 128, a 5504-wide SwiGLU feed-forward -- 50.6M
-// parameters, 101 MB at fp16 -- timed at one prompt and one context, one row
-// each per format.
+// Geometry, points and reporting are the three ML backends'
+// (include/common/ml/ml_block.h), so a Core ML row divides by an ONNX one:
+// one prompt and one context, one row each per format.
 //
 // A format can be written more than one way, and the row is the fastest
 // spelling, named in its dims.  Attention is Core ML's own fused op where
@@ -47,40 +45,16 @@
 #include "coreml_session.h"
 
 #include <common/form_race.h>
-#include <common/reading_id.h>
+#include <common/ml/ml_block.h>
 
 #include <algorithm>
-#include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
+using namespace xpupeak::ml_block;
+
 namespace
 {
-
-constexpr int64_t kDModel = 2048;
-constexpr int64_t kHeads = 16;
-constexpr int64_t kHeadDim = 128;
-constexpr int64_t kFfnHidden = 5504;
-// The two points: the prompt and the context every row is read at.
-constexpr int64_t kPrefillSeq = 512;
-constexpr int64_t kDecodeKv = 2048;
-constexpr unsigned int kBlockBudgetUs = 5000000;
-
-// On a GPU, the prompt a variant's 512-token pass may be predicted from, an
-// eighth of its arithmetic: timed first unless another format's rate leaves
-// kBorrowedRateMargin of room under --max-time-ml-gpu (src/onnx/block.cpp's
-// rule, which has the case).  Never a row.
-constexpr int64_t kScoutSeq = 64;
-constexpr double kBorrowedRateMargin = 8.0;
-
-// The width of the seed a prompt longer than it enters through
-// (CoremlBlockShape::seedWidth), the ONNX block's kSeedWidth.  A prompt no
-// longer than the seed, and decode's one row, gain nothing from one: the
-// seed's widening weights would be as large as the input they replace.  The
-// 64-token scout keeps the plain input for its magnitudes too -- seeded, its
-// largest value would grow from 2059 to 2716 (coremlBlockModel).
-constexpr int64_t kSeedWidth = 64;
 
 // One way of writing a format's block: how its weights are encoded, and how
 // attention is spelled.
@@ -151,52 +125,14 @@ uint64_t weightBytes(CoremlWeight w)
          coremlWeightBytes(w, kFfnHidden, kDModel);
 }
 
-// K and V, every head, at the arithmetic width the cache is stored in.
-uint64_t kvBytes(CoremlWeight w, int64_t kv)
+struct Point : RacedPoint
 {
-  return 2ull * (uint64_t)kHeads * (uint64_t)kv * (uint64_t)kHeadDim * coremlElemBytes(coremlActDtype(w), 1);
-}
-
-// Multiplies and adds of the seven projections, which are what a format
-// quantizes: an ops row counts these alone.
-double projectionFlops(int64_t seq)
-{
-  const double S = (double)seq, d = (double)kDModel, ffn = (double)kFfnHidden;
-  return 4.0 * 2.0 * S * d * d + 3.0 * 2.0 * S * d * ffn;
-}
-
-// And of every matmul in the block, the attention scores and context with
-// them, floating point in every format.
-double blockFlops(int64_t seq, int64_t ctx)
-{
-  const double attn = 2.0 * 2.0 * (double)kHeads * (double)seq * (double)ctx * (double)kHeadDim;
-  return projectionFlops(seq) + attn;
-}
-
-struct Point
-{
-  double us = -1.0;
-  std::string error;
-  ResultStatus status = ResultStatus::Ok;
   std::string glue;   // negligible operations the plan placed elsewhere
   // The plan sent the work elsewhere though this unit could run it: the
   // planner's size decision, which says nothing about the variant's other
-  // point.
+  // point, and is no refusal.
   bool plannerDeclined = false;
-  bool wrong = false;         // the answer came back NaN or infinite
-  bool slow = false;          // not timed: one run predicted past its bound
-  // Not timed: its build was predicted past the cap, or went past it
-  // (xpupeak::MlBuild).  What it cost, not what the unit can run.
-  bool capped = false;
-  // No spelling ran, and the unit refused every one that was tried, not for
-  // its size: a claim about the format, where a run that failed is one about
-  // the run.
-  bool refused = false;
   bool transposed = false;    // the weight layout `us` was measured in
-  double createUs = 0.0;
-  // The slowest time among the spellings and layouts that ran: what the
-  // next point holds a GPU for, which `us` may not be.
-  double slowestUs = -1.0;
   size_t spelling = 0;        // which of the variant's spellings this is
 };
 
@@ -240,15 +176,9 @@ struct VariantResult
 CoremlBlockShape shapeFor(const Spelling &sp, bool decode, int64_t kvLen, int64_t prefillSeq, int spec)
 {
   CoremlBlockShape sh;
-  sh.dModel = kDModel;
-  sh.heads = kHeads;
-  sh.headDim = kHeadDim;
-  sh.ffnHidden = kFfnHidden;
-  sh.seq = decode ? 1 : prefillSeq;
-  sh.kvLen = decode ? kvLen : 0;
+  setGeometry(sh, decode, kvLen, prefillSeq);
   sh.weights = sp.w;
   sh.fusedAttention = spec >= 9 && !sp.explicitAttention;
-  sh.seedWidth = sh.seq > kSeedWidth ? kSeedWidth : 0;
   return sh;
 }
 
@@ -275,26 +205,10 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     pt.transposed = transposed;
     const std::string spelling = " " + std::string(coremlWeightLabel(sp.w)) +
                                  (sh.fusedAttention ? " sdpa " : " explicit ") + coremlLayoutName(transposed);
-    const std::string what =
-        (decode ? "decode_kv" + std::to_string(kvLen) : "prefill_s" + std::to_string(prefillSeq)) + spelling;
-    // The build's plan: a 64-token scout is a first build, and predicts this
-    // spelling's 512-token prompt at eight times its own (the same weights
-    // over eight times the rows, mlPredictRowsCreateUs) and its token at its
-    // own; with no scout, nothing here predicts the point and it is a first
-    // build.
-    const std::string scoutKey = "prefill_s" + std::to_string(kScoutSeq) + spelling;
+    const std::string what = pointKey(decode, kvLen, prefillSeq) + spelling;
     xpupeak::MlBuild build(
-        {"transformer-block", v.label, what,
-         decode ? xpupeak::mlBlockSize(spelling.substr(1), kDModel, kHeads, kFfnHidden, 1, (double)kvLen,
-                                       (double)kvLen)
-                : xpupeak::mlBlockSize(spelling.substr(1), kDModel, kHeads, kFfnHidden, (double)prefillSeq,
-                                       (double)prefillSeq, 0.0)},
-        (!decode && prefillSeq == kScoutSeq)
-            ? xpupeak::MlBuildPlan::first(xpupeak::kMlMaxBlockCreateUs)
-            : xpupeak::mlPlanFrom("transformer-block", v.label, scoutKey,
-                                  decode ? 1.0
-                                         : xpupeak::mlPredictRowsCreateUs(1.0, (double)prefillSeq / kScoutSeq),
-                                  xpupeak::kMlMaxBlockCreateUs));
+        {"transformer-block", v.label, what, pointSize(spelling.substr(1), decode, kvLen, prefillSeq)},
+        pointPlan(v.label, spelling, decode, prefillSeq, xpupeak::kMlMaxBlockCreateUs));
     if (build.refused())
     {
       pt.error = build.reason();
@@ -357,7 +271,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", dev.displayName.c_str(), v.label, wrong.c_str());
       pt.error = wrong;
       pt.status = ResultStatus::Error;
-      pt.wrong = true;
+      pt.nonFinite = true;
       return;
     }
     pt.us = m.meanUs;
@@ -383,7 +297,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
         continue;
       tried[t] = true;
       measureOne(v, sp, decode, kvLen, prefillSeq, t, one[t]);
-      if (one[t].wrong)
+      if (one[t].nonFinite)
       {
         pt = one[t];
         return;
@@ -455,7 +369,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       measureLayouts(v, ss.sp, decode, kvLen, prefillSeq, race, one[i]);
       one[i].spelling = i;
       ran[i] = true;
-      if (one[i].wrong)
+      if (one[i].nonFinite)
       {
         pt = one[i];
         return;
@@ -603,13 +517,11 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       return false;
     }
     {
-      const uint64_t needed = wBytes + kvBytes(v.w, kDecodeKv) +
-                              (64ull << 20) * coremlElemBytes(coremlActDtype(v.w), 1) / 2;
-      const uint64_t budget = xpupeak::memoryBudget(~0ull, 8);
-      if (budget && budget < needed)
+      const uint64_t elem = coremlElemBytes(coremlActDtype(v.w), 1);
+      const uint64_t budget = memoryLimit();
+      if (budget && budget < wBytes + stateBytes(elem, elem))
       {
-        vr.skipReason = "not enough memory for the canonical block; its geometry is fixed so the "
-                        "numbers stay comparable, and a smaller layer would not be the same test";
+        vr.skipReason = kTooLarge;
         return false;
       }
     }
@@ -634,63 +546,16 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
   };
 
   double refPrefillRate = 0.0, refDecodeRate = 0.0;
-  // Why a point whose one pass is `flops` at `rate` (flops per microsecond,
-  // from the last point timed; 0 before any) is not worth timing, or empty
-  // when it is: past the whole budget for measuring it, or on a GPU past what
-  // one prediction may keep the device busy.  `what` is "one pass" or "one
-  // token".
-  auto tooSlow = [&](double flops, double rate, const char *what) -> std::string
-  {
-    if (rate <= 0.0)
-      return std::string();
-    const double us = flops / rate;
-    if (us > (double)kBlockBudgetUs)
-      return std::string(what) + " would take about " + std::to_string((long long)(us / 1.0e6)) +
-             " s on this compute unit, too slow to measure";
-    if (runCapUs > 0.0 && us > runCapUs)
-    {
-      char buf[32];
-      std::snprintf(buf, sizeof buf, "%.1f", us / 1.0e6);
-      return std::string(what) + " would keep this GPU busy for about " + buf +
-             " s, longer than --max-time-ml-gpu lets one run hold it -- a driver may reset a GPU held longer";
-    }
-    return std::string();
-  };
-
-  // The rate a prompt is predicted from.  Off a GPU, the last point timed,
-  // whichever variant's.  On a GPU that rate only with kBorrowedRateMargin
-  // of room under the cap: formats run several times apart, and so do
-  // layouts, and a 512-token pass predicted from another's rate can hold a
-  // GPU far longer than one prediction may.  Nearer, or with no rate yet,
-  // the variant's own 64-token scout, at the slowest spelling and layout,
-  // since every one runs at the prompt.  A scout the unit refuses settles
-  // the variant (`refused`); one that fails otherwise leaves the borrowed
-  // rate.
+  // The rate a prompt is predicted from (borrowsRate, scoutRate): the last
+  // point's, or the variant's own 64-token scout at the slowest spelling and
+  // layout.  A scout the unit refuses settles the variant (`refused`).
   auto promptRate = [&](const Variant &v, VariantResult &vr, Point &refused) -> double
   {
-    const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
-    if (runCapUs <= 0.0 || xpupeak::cancelRequested() ||
-        (refPrefillRate > 0.0 && flops / refPrefillRate * kBorrowedRateMargin <= runCapUs))
+    if (borrowsRate(refPrefillRate, runCapUs))
       return refPrefillRate;
     Point scout;
     measurePoint(v, vr, false, kDecodeKv, kScoutSeq, /*scout=*/true, scout);
-    if (scout.us <= 0.0)
-    {
-      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout failed: %s\n", dev.displayName.c_str(), v.label,
-                   (long long)kScoutSeq, scout.error.c_str());
-      if (scout.refused)
-      {
-        refused = scout;
-        refused.error = "refused at the " + std::to_string(kScoutSeq) + "-token scout: " + scout.error;
-      }
-      return refPrefillRate;
-    }
-    const double rate = blockFlops(kScoutSeq, kScoutSeq) / scout.slowestUs;
-    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout %.1f ms at the slowest form, predicting %.2f s "
-                 "for prefill_s%lld\n",
-                 dev.displayName.c_str(), v.label, (long long)kScoutSeq, scout.slowestUs / 1.0e3,
-                 flops / rate / 1.0e6, (long long)kPrefillSeq);
-    return rate;
+    return scoutRate(scout, refPrefillRate, dev.displayName.c_str(), v.label, refused);
   };
 
   // The prompt, once per variant.  The unit refusing every spelling of it
@@ -714,11 +579,10 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     const double rate = promptRate(v, vr, refused);
     if (!refused.error.empty())
       pt = refused;
-    else if (std::string slow = tooSlow(flops, rate, "one pass"); !slow.empty())
+    else if (std::string slow = tooSlow(flops, rate, runCapUs, "one pass", "this compute unit"); !slow.empty())
     {
       pt.status = ResultStatus::Error;
       pt.error = slow;
-      pt.slow = true;
     }
     else
     {
@@ -746,7 +610,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       pt.status = ResultStatus::Unsupported;
       pt.error = fence;
     }
-    else if (std::string slow = tooSlow(flops, refDecodeRate, "one token"); !slow.empty())
+    else if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this compute unit"); !slow.empty())
     {
       pt.status = ResultStatus::Error;
       pt.error = slow;
@@ -758,24 +622,6 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
         refDecodeRate = flops / pt.us;
     }
   };
-
-  // One reading's dims: its spelling's weight format (coremlWeightDims, whose
-  // `quant` names the encoding), its phase and context -- the prompt's
-  // tokens, or the cache's -- and how attention is spelled: Core ML's fused
-  // op where this OS has one and the spelling uses it (shapeFor), matmul,
-  // softmax and matmul otherwise.
-  auto pointDims = [&](const Spelling &sp, xpupeak::dim::Phase phase, int64_t context) {
-    Dims d = coremlWeightDims(sp.w);
-    d.set({xpupeak::Dim::Phase, phase});
-    d.set({xpupeak::Dim::Context, context});
-    d.set({xpupeak::Dim::Form, (spec >= 9 && !sp.explicitAttention) ? "sdpa" : "explicit"});
-    return d;
-  };
-
-  // One reading's id (reading_id.h): its format's word.  Each test holds one
-  // point, which its title names, and the spelling is a race's winner, which
-  // names nothing.
-  auto pointId = [&](const Dims &d) { return xpupeak::readingId(d, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}); };
 
   // The spelling a point is, for a row's description: the one the variant
   // reports where it races more than one.
@@ -809,14 +655,15 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       return std::string();
     return spellingClause(vr, ss->sp) + ", weights stored " + coremlLayoutName(pt.transposed) + ss->wrongNote;
   };
-  // The dims of a row: its point's spelling, or the variant's first where
-  // it has none.
+  // The dims of a row (pointDims): its point's spelling, or the variant's
+  // first where it has none.  `quant` names the encoding, and attention is
+  // Core ML's fused op where this OS has one and the spelling uses it
+  // (shapeFor).
   auto rowDims = [&](const Variant &v, const VariantResult &vr, const Point *pt, xpupeak::dim::Phase phase,
                      int64_t context) {
     const SpellingState *ss = pt ? spellingOf(vr, *pt) : nullptr;
-    if (ss)
-      return pointDims(ss->sp, phase, context);
-    return pointDims(spellingsOf(v, spec).front(), phase, context);
+    const Spelling sp = ss ? ss->sp : spellingsOf(v, spec).front();
+    return pointDims(coremlWeightDims(sp.w), phase, context, spec >= 9 && !sp.explicitAttention);
   };
 
   // An fp32 row the unit multiplied in something narrower says so, by the
@@ -880,38 +727,15 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       test.skip(metric, pt->status, pt->error, o);
   };
 
-  // A pass is fixed work, so the description states it: a duration is the
-  // count over the rate.
-  char passOps[32], projectionOps[32];
-  std::snprintf(passOps, sizeof passOps, "%.1f", blockFlops(kPrefillSeq, kPrefillSeq) / 1.0e9);
-  std::snprintf(projectionOps, sizeof projectionOps, "%.1f", projectionFlops(kPrefillSeq) / 1.0e9);
-  logger::TestSpec prefillSpec = {"flops",
-      std::string("Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU "
-                  "feed-forward, 50.6M parameters) at each precision a model ships in -- what "
-                  "sets time to the first token.  One pass over a ") +
-          std::to_string(kPrefillSeq) + "-token prompt is " + passOps +
-          " billion operations, every matmul's multiplies and adds; a row in OPS counts the " + projectionOps +
-          " billion of its integer projections, as attention stays in floating point.  " +
-          (spec >= 9 ? "Attention is Core ML's fused op, raced in fp16 against attention spelled out"
-                     : "Attention is explicit matmul, softmax and matmul") +
-          ", and the compute plan confirms the block ran on this unit.",
-      TestShape::Heterogeneous, "data type"};
-  prefillSpec.facet = xpupeak::TestFacet::Prefill;
-  logger::TestSpec prefillOpsSpec = {"ops",
-      prefillSpec.description, TestShape::Heterogeneous, "data type"};
-  prefillOpsSpec.facet = xpupeak::TestFacet::Prefill;
-  logger::TestSpec decodeSpec = {"bps",
-      "Weight-streaming rate of the same block generating one token at 2048 context, counting "
-      "the bytes each format's weights and cache are stored in.  A row is named for that storage "
-      "and says nothing of what multiplied it.  A narrow-weight row far below fp16 means this "
-      "compute unit unpacks the weights to full width first.",
-      TestShape::Heterogeneous, "data type"};
-  decodeSpec.facet = xpupeak::TestFacet::Decode;
+  const std::string closing =
+      std::string(spec >= 9 ? "  Attention is Core ML's fused op, raced in fp16 against attention spelled out"
+                            : "  Attention is explicit matmul, softmax and matmul") +
+      ", and the compute plan confirms the block ran on this unit.";
 
   // ---- Prefill, flops and ops ----------------------------------------------
   for (const bool ops : {false, true})
   {
-    auto test = currentDeviceScope->beginTest(ops ? prefillOpsSpec : prefillSpec);
+    auto test = currentDeviceScope->beginTest(prefillSpec(ops, closing, "data type"));
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested())
@@ -933,7 +757,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
 
   // ---- Decode --------------------------------------------------------------
   {
-    auto test = currentDeviceScope->beginTest(decodeSpec);
+    auto test = currentDeviceScope->beginTest(decodeSpec("and cache are stored in", "this compute unit", "data type"));
     const Point *fp16Decode = nullptr;   // the reference row's point, once measured
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
@@ -947,7 +771,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
       const SpellingState *ss = pt ? spellingOf(vr, *pt) : nullptr;
       const CoremlWeight w = ss ? ss->sp.w : v.w;
       uint64_t wBytes = weightBytes(w);
-      uint64_t kvB = kvBytes(w, kDecodeKv);
+      uint64_t kvB = kvBytes(kDecodeKv, coremlElemBytes(coremlActDtype(w), 1));
       // fp32 on a unit that holds it at half width moves two bytes an
       // element, and that is what the row is credited with
       // (xpupeak::fp32HeldNarrow) -- the LiteRT and ONNX blocks' rule.  The
@@ -970,9 +794,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
           narrowed = xpupeak::fp32HeldNarrowEvidence(width, "this compute unit");
         }
       }
-      const std::string token = std::string(v.stored) + "  One token at 2048 context: " +
-                                std::to_string((unsigned long long)(wBytes >> 20)) + " MB of weights, " +
-                                std::to_string((unsigned long long)(kvB >> 20)) + " MB of cache";
+      const std::string token = tokenNote(v.stored, wBytes, kvB);
       logger::EmitOptions o;
       o.description = token + ".";
       o.dims = rowDims(v, vr, pt, xpupeak::dim::Phase::Decode, kDecodeKv);

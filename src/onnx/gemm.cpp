@@ -54,6 +54,7 @@
 #include "onnx_probe.h"
 #include "onnx_session.h"
 
+#include <common/ml/ml_gemm.h>
 #include <common/reading_id.h>
 
 #include <chrono>
@@ -65,93 +66,13 @@
 #include <vector>
 
 using namespace onnxgemm;
+using namespace xpupeak::ml_gemm;
 using xpupeak::Dim;
 
 namespace
 {
 
-  // The ladder doubles the layer width from 1024 until the rate plateaus
-  // (kOnnxPlateauGain), and the peak is reported along with the width that
-  // produced it.
-  //
-  // Reporting a peak rather than "the rate at 4096" is what keeps this number
-  // comparable over time.  A fixed size has to be raised as hardware grows --
-  // today's largest rung will one day be too small to saturate anything -- and
-  // the moment it is raised, every result recorded before becomes a different
-  // measurement wearing the same name.  An extending search has no such
-  // horizon: faster hardware simply climbs further, and "the best this device
-  // can do at any size" means the same thing in ten years as it does now.
-  //
-  // It is also not a size chosen from a timing probe, which was the previous
-  // design.  A probe is unstable -- the size comes out of a cube root and is
-  // then bucketed, so a couple of percent of timing noise can push the estimate
-  // across a bucket edge and change the answer.  On an M1 Pro that made the
-  // fp16 row alternate between 5.8 and 6.2 TFLOPS depending on nothing else.
-  // And no single size is right anyway: fp32 there peaks at 4096 while fp16
-  // peaks at 2048, because different engines serve them.
-  constexpr int64_t kMinDim = 1024;
-  constexpr int64_t kMaxDim = 32768;
-
-  // Layers per chain.  Sixteen spreads what a dispatch costs besides its
-  // multiplies thin -- the reduction and the submission were 3% of a
-  // 4096-wide int8 chain on QNN's HTP, where they and the live pass were 48%
-  // of one multiply -- while a 4096-wide fp16 chain still fits the protobuf
-  // ceiling and compiles in under a minute there.
-  constexpr int kChainLayers = 16;
-
-  // A rung has to do at least this much work, as a share of what the provider
-  // charges to accept the submission, before it counts as having computed
-  // anything.  The two populations are far apart: across an RTX 5060 on
-  // DirectML, CUDA and TensorRT under three runtimes, the most dispatch-bound
-  // *real* rung is Windows TensorRT's nvfp4 at 1024, which does 43% of its
-  // submission cost, while every folded rung measured does under 4% or comes
-  // out negative.  0.15 sits in that gap with room on both sides -- room the
-  // threshold needs, because the charge is estimated by the 32^3 probe, whose
-  // graph carries a small reduction the estimate slightly overstates.
-  constexpr double kFoldWorkFloor = 0.15;
-
-  // Ceilings that keep the search from running away on either axis.  The time
-  // bound is predicted from the previous size's measured rate, so a slow
-  // provider stops early instead of spending minutes on one matrix, and it
-  // scales itself: hardware fast enough to make a bigger size cheap is exactly
-  // the hardware that should try it.
-  //
-  // It bounds one multiply, not one dispatch.  A chain dispatches sixteen,
-  // and bounding their sum stopped slow providers four times narrower than
-  // one multiply would have: ONNX Runtime's CPU provider on a Zen 2
-  // Threadripper, whose kernels are fastest at 8192, stopped at 2048 and
-  // read int4_weight 0.79 TFLOPS against the single multiply's 1.18.  Held to
-  // one multiply it climbs to 4096-8192 and reads 1.37, int8 1.80 TOPS
-  // against 1.47 -- at the price of iterations of up to half a minute there.
-  constexpr double kMaxIterUs = 2.0e6; // one multiply, predicted
-
-  // On a GPU one run is bounded too (gpuRunCapUs, --max-time-ml-gpu): a chain
-  // can reach the device as one submission, and a driver resets a GPU that
-  // one submission holds too long.  ONNX Runtime's WebGPU provider submits
-  // every sixteen dispatches, and on a Galaxy S24 the multiply cap let the
-  // 4096-wide fp32 chain through at half a second a multiply -- 7.4 s of
-  // work in its first submission, after 1024 and 2048 had read 262 and 259
-  // GFLOPS -- and the device was reset 2.8 s in.
-  //
-  // The first rung has no rate to be predicted from, and a 1024-wide chain is
-  // 34 GFLOP: past 1.5 s on a GPU slower than 23 GFLOPS.  So a chain this
-  // wide, an eighth of the work, is timed first (mlLadderScouts) and stands
-  // in for the rung before.  It is no rung itself: the row neither publishes
-  // it nor counts it toward the plateau.  A row it says is too slow for
-  // kMinDim climbs from kScoutDim instead.
-  constexpr int64_t kScoutDim = 512;
-
-  // Everything a rung holds at once (onnxHeldBytes: the operands, and every
-  // layer's output), capped at a quarter of physical memory -- a fixed
-  // ceiling here would be a crash on a phone and a needless limit on a
-  // workstation; see xpupeak::memoryBudget -- and at 8 GB, which still admits
-  // the 8192-wide integer and 4-bit chains CPU providers peak at.  On a
-  // Threadripper's CPU provider the 4096-wide fp32 chain, 1 GB of weights,
-  // peaked 3.2 GB above them, and a count of the operands alone admitted it
-  // on the 15.8 GB phone the same rung through LiteRT had killed.
-  static uint64_t maxRungBytes() { return xpupeak::memoryBudget(8ull << 30); }
-
-  // And the operands alone are capped by protobuf.  An ONNX model is a
+  // The operands alone are also capped by protobuf.  An ONNX model is a
   // protobuf message, whose serialized size cannot exceed 2 GiB, and the
   // weights live inside it as initializers -- so a size the machine has
   // memory for can still be unbuildable.  Operands of 2 GiB draw ORT's "Model
@@ -159,10 +80,6 @@ namespace
   // the format rather than of the device and does not belong in a memory
   // budget.  The slack leaves room for the graph around the weights.
   constexpr uint64_t kProtobufCeiling = (2ull << 30) - (64ull << 20);
-
-  // Per-size budget for the timed phase.  Lower than the 5 s a single-size test
-  // would use, since the ladder measures several.
-  constexpr unsigned int kSizeBudgetUs = 2000000;
 
   // Taller activations against narrower layers, after the square ladder.  A
   // square rung's weights grow with its activations, D^2 a layer, so past
@@ -337,7 +254,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                    (double)kScoutDim * layers / scoutUs;
         const double firstUs =
             2.0 * (double)kMinDim * (double)kMinDim * (double)kMinDim * layers / lastRate;
-        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / layers > kMaxIterUs)
+        if ((runCapUs > 0.0 && firstUs > runCapUs) || firstUs / layers > kLadderMaxPassUs)
           startDim = kScoutDim;
         XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d scout %.1f ms%s\n",
                      ep.providerKey.c_str(), tag, (long long)kScoutDim, layers,
@@ -405,7 +322,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       {
         const double predictedUs = ops / lastRate;
         const bool runTooLong = runCapUs > 0.0 && predictedUs > runCapUs;
-        if (runTooLong || predictedUs / layers > kMaxIterUs)
+        if (runTooLong || predictedUs / layers > kLadderMaxPassUs)
         {
           if (runTooLong)
             XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 x%d would keep the GPU "
@@ -591,7 +508,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         break;
       }
 
-      unsigned int iters = pickIters(per_iter_us, kSizeBudgetUs,
+      unsigned int iters = pickIters(per_iter_us, kLadderSizeBudgetUs,
                                      forceIters ? specifiedIters : 0,
                                      xpupeak::kMlMaxIters);
       // The probe was one whole iteration, so when the budget affords only
@@ -748,7 +665,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        8.0 * mean_us / 1.0e6);
           break;
         }
-        if (plateau.ends(mean_us, createUs, kOnnxPlateauStrikes))
+        if (plateau.ends(mean_us, createUs, kLadderStrikes))
         {
           XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld^3\n",
                        ep.providerKey.c_str(), tag, (long long)L.bestDim);
@@ -770,7 +687,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       // multiplies took longer than one is allowed to take, and the next size
       // is eight times the work -- so there is nothing above this worth the
       // wait, whatever the rate did.
-      if (per_iter_us / layers > kMaxIterUs)
+      if (per_iter_us / layers > kLadderMaxPassUs)
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %lld^3 measured %.1f s per multiply, "
                      "stopping\n",
@@ -900,7 +817,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         const double ops = 2.0 * (double)M * (double)K * (double)K * layers;
         const double predictedUs = ops / predRate;
         if ((runCapUs > 0.0 && predictedUs > runCapUs) ||
-            predictedUs / layers > kMaxIterUs)
+            predictedUs / layers > kLadderMaxPassUs)
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s would take ~%.2f s a run, "
                        "stopping\n",
@@ -936,7 +853,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         if (per_iter_us > 0.0)
         {
           const unsigned int iters = pickIters(
-              per_iter_us, kSizeBudgetUs, forceIters ? specifiedIters : 0,
+              per_iter_us, kLadderSizeBudgetUs, forceIters ? specifiedIters : 0,
               xpupeak::kMlMaxIters);
           if (iters > 1)
             mean_us = timeRuns(rt, g, iters);
@@ -1025,7 +942,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
             break;
           }
           climbing = true;
-          if (++tallStrikes >= kOnnxPlateauStrikes)
+          if (++tallStrikes >= kLadderStrikes)
           {
             XPUPEAK_VLOG("gemm[%s/%s]: plateau past %lld x %lld\n",
                          ep.providerKey.c_str(), tag,
@@ -1034,7 +951,7 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
           }
         }
         // Measured past a cap: nothing taller is worth the wait.
-        if (per_iter_us / layers > kMaxIterUs ||
+        if (per_iter_us / layers > kLadderMaxPassUs ||
             (runCapUs > 0.0 && per_iter_us > runCapUs) || b.overran())
         {
           XPUPEAK_VLOG("gemm[%s/%s]: %s x%d took %.2f s a run and %.1f s "

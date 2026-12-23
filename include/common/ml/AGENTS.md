@@ -3,15 +3,21 @@
 The ONNX Runtime (`src/onnx`), Core ML (`src/coreml`) and LiteRT
 (`src/litert`) backends reach their hardware through a vendor runtime that
 compiles whole graphs, and they measure it one way.  The rules below hold in
-all three.  Each backend's `AGENTS.md` says only how it differs, and each
-header here has the reasons and the measurements behind its numbers.
+all three.  What a test asks for, counts, says and refuses is written here
+once; a backend's file builds the graph, times it and says what its runtime
+did.  Each backend's `AGENTS.md` says only how it differs, and each header here
+has the reasons and the measurements behind its numbers.
 
 | File | What it holds |
 |------|---------|
-| `ml_ladder.h` | A rung's warm-up and probe (`warmAndProbe()`), the caps on iterations, compiles and one GPU run, the prediction of the next compile, when a ladder ends |
+| `ml_ladder.h` | A rung's warm-up and probe (`warmAndProbe()`), its time budget, the caps on iterations, compiles, one pass and one GPU run, the prediction of the next compile, when a ladder ends, and the reason it gives for having no reading (`LadderFailure`) |
 | `ml_build.h` | The guard every session is built through: plans, caps, the per-device build history, graph sizes |
-| `ml_stream.h` | The main-memory `read` row: its rungs, its plateau, its race (`mlStreamPlateau()`) |
-| `ml_block.h` | What a weight-only or a prompt row says its kernel multiplied in, in one wording |
+| `ml_gemm.h` | The chain gemm times, the widths its ladder climbs, and the most a rung may hold |
+| `ml_conv.h` | The convolution's two shapes, what they count and hold, one form's climb (`Climb`), the test's words |
+| `ml_block.h` | The transformer block's layer, counts and points, when one is too slow or too large, its build plans and its rows' words; and what a weight-only or a prompt row says its kernel multiplied in |
+| `ml_stream.h` | The main-memory `read` test: its rungs, its plateau, its race (`mlStreamPlateau()`), its row (`mlStreamRow()`) |
+| `ml_transfer.h` | The transfer sweep: its sizes, its build plans, a direction's best |
+| `ml_launch.h` | The launch-latency race of two smallest graphs, and its row (`mlLaunchRow()`) |
 | `answer_check.h` | Whether an answer is right (`wrongAnswerReason()`), finite (`nonFiniteReason()`), or fp32 in name only (`markFp32Reduced()`, `fp32HeldNarrow()`).  The CPU backend's Apple library rows use its figure too |
 
 Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`
@@ -31,8 +37,9 @@ Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`
   `int4_weight`: `formatWord()`), so a block reading on one backend divides by
   a gemm reading on another.
 - **The graphs are fixed.**  gemm is sixteen distinct square layers fed by a
-  64-wide live seed.  The block is one decoder layer: 2048 wide, 16 heads,
-  SwiGLU 5504.  A change to either is made in all three backends.
+  64-wide live seed (`ml_gemm.h`).  The block is one decoder layer: 2048 wide,
+  16 heads, SwiGLU 5504 (`ml_block.h`).  Their sizes are changed there; a change
+  to their operators is made in all three backends' models.
 
 ## Models
 
@@ -55,12 +62,13 @@ Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`
   Where the budget affords one run, the probe is the measurement.  Launch
   latency passes a larger cap: there the per-run overhead is what is measured.
 - **gemm and convolution double their size while each beats the best so far**
-  (`kOnnxPlateauGain`; `kImproveFactor` in Core ML and LiteRT).  They stop
-  after two sizes that do not (`LadderPlateau`, which forgives cheap ones) or
-  one that fell where the next would cost seconds a run (`ladderDropEnds()`).
+  (`kOnnxPlateauGain`; `kLadderGain` in Core ML and LiteRT).  They stop after
+  two sizes that do not (`LadderPlateau`, which forgives cheap ones) or one that
+  fell where the next would cost seconds a run (`ladderDropEnds()`).
 - **Every bound is a pair**: a prediction before the session is built, and the
-  measurement after.  There are three: one multiply (`kMaxIterUs`), one run on
-  a GPU (`gpuRunCapUs()`, `--max-time-ml-gpu`), and the compile.
+  measurement after.  There are three: one pass, which is a convolution or one
+  multiply of a chain (`kLadderMaxPassUs`), one run on a GPU (`gpuRunCapUs()`,
+  `--max-time-ml-gpu`), and the compile.
 - **The first size is predicted from a scout** on a GPU or a CPU (a 512-wide
   chain, `mlLadderScouts()`), and on a GPU the block predicts its 512-token
   prompt from a 64-token one.  A scout is never a row.

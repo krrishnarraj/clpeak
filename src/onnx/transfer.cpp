@@ -19,10 +19,8 @@
 #include "onnx_model.h"
 #include "onnx_session.h"
 
-#include <common/ml/ml_stream.h>
-#include <common/reading_id.h>
-
 #include <common/console_mute.h>
+#include <common/ml/ml_transfer.h>
 
 #include <chrono>
 #include <cstring>
@@ -32,30 +30,13 @@
 namespace
 {
 
-constexpr int64_t  kMinElems       = 8ll << 20;    // 16 MB of fp16
-// Transfer rate saturates early -- a link is a fixed number of bytes per
-// second, not something that improves with problem size -- so unlike the
-// compute sweeps this ceiling is a safety bound rather than a measurement
-// limit.  The improvement rule normally stops well before it.
-static uint64_t maxTensorBytes() { return xpupeak::memoryBudget(128ull << 20); }
 constexpr unsigned int kSizeBudgetUs = 300000;
 
-struct Run
-{
-  double us = -1.0;
-  std::string error;
-  ResultStatus status = ResultStatus::Ok;
-};
+using Run = xpupeak::MlTransferRun;
 
 const char *dirName(OnnxTransfer dir)
 {
   return dir == OnnxTransfer::ToDevice ? "h2d" : dir == OnnxTransfer::RoundTrip ? "roundtrip" : "compute-only";
-}
-
-// A size's build key in the history (xpupeak::MlBuild).
-std::string sizeKey(int64_t elems)
-{
-  return std::to_string(elems) + " elems";
 }
 
 // Each graph is a fixed point, held to the cap before (`plan`) and after
@@ -70,7 +51,7 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 
   OrtSession *session = nullptr;
   {
-    xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems),
+    xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), xpupeak::mlTransferKey(elems),
                             xpupeak::mlTransferSize(std::string("fp16 ") + dirName(dir), (double)elems)},
                            plan);
     if (build.refused())
@@ -171,9 +152,7 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   if (r.us <= 0.0 && r.status == ResultStatus::Ok)
     r.status = ResultStatus::Error;
   if (r.us <= 0.0)
-    XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: run failed: %s\n", ep.providerKey.c_str(),
-                 (dir == OnnxTransfer::ToDevice) ? "h2d"
-                 : (dir == OnnxTransfer::RoundTrip) ? "roundtrip" : "compute-only",
+    XPUPEAK_VLOG("transfer-bandwidth[%s/%s]: run failed: %s\n", ep.providerKey.c_str(), dirName(dir),
                  r.error.empty() ? "no error text" : r.error.c_str());
 
   if (inVal)  rt.api->ReleaseValue(inVal);
@@ -216,25 +195,16 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   std::string firstErr;
   ResultStatus errStatus = ResultStatus::Unsupported;
 
-  for (int64_t elems = kMinElems;; elems *= 2)
+  for (int64_t elems = xpupeak::kMlTransferMinElems;; elems *= 2)
   {
     if (xpupeak::cancelRequested())
       break;
-    if ((uint64_t)elems * 2ull > maxTensorBytes())
+    if ((uint64_t)elems * 2ull > xpupeak::mlTransferMaxBytes())
       break;
 
-    // Each size's build is predicted from the last two (a doubled tensor,
-    // mlStreamPredictCreateUs), the first is a first build.
-    const xpupeak::MlBuildHistory *h = xpupeak::mlBuildHistory();
-    const xpupeak::MlBuildRecord *prev = h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 2)) : nullptr;
-    const xpupeak::MlBuildRecord *prevPrev =
-        h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 4)) : nullptr;
     Run r = measure(rt, ep, OnnxTransfer::ToDevice, elems, warmupCount,
                     forceIters, specifiedIters,
-                    xpupeak::MlBuildPlan::predicted(
-                        prev ? xpupeak::mlStreamPredictCreateUs(prev->buildUs, prevPrev ? prevPrev->buildUs : 0.0)
-                             : 0.0,
-                        kOnnxMaxCreateUs));
+                    xpupeak::mlTransferPlan(elems, kOnnxMaxCreateUs));
     if (r.us <= 0.0)
     {
       if (firstErr.empty())
@@ -278,14 +248,8 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
                    (long long)((lastElems * 2) >> 20));
   }
 
-  using xpupeak::Dim;
-  namespace dim = xpupeak::dim;
-  const Dims h2dDims{{Dim::Direction, dim::Direction::H2d}};
-  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
-  const Dims rtDims{{Dim::Direction, dim::Direction::Roundtrip}};
-  const std::string rtId = xpupeak::readingId(rtDims, {Dim::Direction});
-  const Dims d2hDims{{Dim::Direction, dim::Direction::D2h}};
-  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
+  const xpupeak::MlTransferRow h2d(xpupeak::dim::Direction::H2d), roundtrip(xpupeak::dim::Direction::Roundtrip),
+      d2h(xpupeak::dim::Direction::D2h);
 
   const std::string h2dNote =
       "Host to device: a tensor in, one row of it back.  Reported at the "
@@ -297,12 +261,12 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       "by pointer and no copy takes place";
 
   if (lastBps > 0.0 && transfers)
-    test.emit(h2dId, (float)lastBps, h2dNote.c_str(), h2dDims);
+    test.emit(h2d.id, (float)lastBps, h2dNote.c_str(), h2d.dims);
   else if (lastBps > 0.0)
-    test.skip(h2dId, ResultStatus::Unsupported, sharedNote, h2dNote, h2dDims);
+    test.skip(h2d.id, ResultStatus::Unsupported, sharedNote, h2dNote, h2d.dims);
   else
-    test.skip(h2dId, errStatus, firstErr.empty() ? "unsupported" : firstErr,
-              h2dNote, h2dDims);
+    test.skip(h2d.id, errStatus, firstErr.empty() ? "unsupported" : firstErr,
+              h2dNote, h2d.dims);
 
   // ---- Round trip: one measurement, at the smallest rung.
   //
@@ -317,7 +281,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   // configuration, which refuses that row, while the round trip's
   // elementwise pass over 16 MB is exactly the smallest thing its planner
   // sends to the Neural Engine.
-  const int64_t rtElems = (firstElems > 0) ? firstElems : kMinElems;
+  const int64_t rtElems = (firstElems > 0) ? firstElems : xpupeak::kMlTransferMinElems;
   const std::string rtSize = std::to_string((rtElems * 2) >> 20) + " MB";
   // Includes the elementwise pass, which dominates on hardware slow at that;
   // measured small where h2d is reported large, so the two rows are not one
@@ -326,12 +290,12 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       "The whole cost of offloading a trivial operation: a tensor out, one "
       "elementwise pass, the result back, at " + rtSize + ".";
   double roundUs = 0.0;
-  if ((uint64_t)rtElems * 2ull <= maxTensorBytes() && !xpupeak::cancelRequested())
+  if ((uint64_t)rtElems * 2ull <= xpupeak::mlTransferMaxBytes() && !xpupeak::cancelRequested())
   {
     // The same tensor's trip out predicts the round trip's build.
     Run r = measure(rt, ep, OnnxTransfer::RoundTrip, rtElems, warmupCount,
                     forceIters, specifiedIters,
-                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", sizeKey(rtElems), 1.0,
+                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", xpupeak::mlTransferKey(rtElems), 1.0,
                                         kOnnxMaxCreateUs));
     if (r.us > 0.0)
     {
@@ -340,17 +304,17 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
                    ep.providerKey.c_str(),
                    (long long)((rtElems * 2) >> 20), bps);
-      test.emit(rtId, (float)bps, rtNote.c_str(), rtDims);
+      test.emit(roundtrip.id, (float)bps, rtNote.c_str(), roundtrip.dims);
     }
     else
     {
-      test.skip(rtId, r.status,
-                r.error.empty() ? "run failed" : r.error, rtNote, rtDims);
+      test.skip(roundtrip.id, r.status,
+                r.error.empty() ? "run failed" : r.error, rtNote, roundtrip.dims);
     }
   }
   else
   {
-    test.skip(rtId, ResultStatus::Error, "no usable size", rtNote, rtDims);
+    test.skip(roundtrip.id, ResultStatus::Error, "no usable size", rtNote, roundtrip.dims);
   }
 
   // ---- Trip back, by difference ------------------------------------------
@@ -366,7 +330,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
 
   if (!transfers)
   {
-    test.skip(d2hId, ResultStatus::Unsupported, sharedNote, d2hNote, d2hDims);
+    test.skip(d2h.id, ResultStatus::Unsupported, sharedNote, d2hNote, d2h.dims);
   }
   else
   {
@@ -376,7 +340,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     {
       compute = measure(rt, ep, OnnxTransfer::ComputeOnly, rtElems,
                         warmupCount, forceIters, specifiedIters,
-                        xpupeak::mlPlanFrom("transfer-bandwidth", "roundtrip", sizeKey(rtElems), 1.0,
+                        xpupeak::mlPlanFrom("transfer-bandwidth", "roundtrip", xpupeak::mlTransferKey(rtElems), 1.0,
                                             kOnnxMaxCreateUs));
       if (compute.us > 0.0)
         computeUs = compute.us;
@@ -385,28 +349,28 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
     }
 
     if (computeUs > 0.0 && roundUs > computeUs)
-      test.emit(d2hId,
+      test.emit(d2h.id,
                 (float)((double)rtElems * 2.0 /
                         ((roundUs - computeUs) * 1.0e-6)),
-                d2hNote.c_str(), d2hDims);
+                d2hNote.c_str(), d2h.dims);
     else if (roundUs <= 0.0)
-      test.skip(d2hId, ResultStatus::Error,
+      test.skip(d2h.id, ResultStatus::Error,
                 "the round trip it is derived from could not be measured",
-                d2hNote, d2hDims);
+                d2hNote, d2h.dims);
     else if (computeUs <= 0.0)
       // The graph that keeps the result on the device could not be run --
       // on the CoreML provider because Core ML costs the one-row gather at
       // half the plan and places it on the CPU, which is itself the return
       // journey: the round trip cannot be separated into its halves there.
-      test.skip(d2hId, compute.status,
+      test.skip(d2h.id, compute.status,
                 "the graph that keeps its result on the device could not be measured, so "
                 "the return trip cannot be separated from the round trip: " +
                     (compute.error.empty() ? std::string("run failed") : compute.error),
-                d2hNote, d2hDims);
+                d2hNote, d2h.dims);
     else
-      test.skip(d2hId, ResultStatus::Error,
+      test.skip(d2h.id, ResultStatus::Error,
                 "returning the result cost no more than keeping it on device",
-                d2hNote, d2hDims);
+                d2hNote, d2h.dims);
   }
 
   test.end();

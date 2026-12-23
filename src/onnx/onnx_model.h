@@ -521,8 +521,8 @@ std::string onnxTransferModel(OnnxTransfer dir, int64_t elems);
 // ---------------------------------------------------------------------------
 
 // Geometry of one llama-style decoder block.  Fixed by the caller so every
-// device runs byte-identical work; see src/onnx/block.cpp for the values and
-// why they are what they are.
+// device runs byte-identical work; include/common/ml/ml_block.h has the values
+// and why they are what they are.
 struct OnnxBlockShape
 {
   int64_t dModel;

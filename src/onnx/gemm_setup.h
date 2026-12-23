@@ -11,6 +11,8 @@
 #include "onnx_model.h"
 #include "onnx_session.h"
 
+#include <common/ml/ml_gemm.h>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -30,9 +32,8 @@ constexpr int64_t kProbeDim = 32;
 // accident.
 constexpr float kNvfp4GlobalScale = 0.125f;
 
-// Width of the seed a chain's live pass runs over (OnnxLiveSeed): wide
-// enough for every matrix unit's tile, and 1/64 of a 4096-wide layer.
-constexpr int64_t kSeedWidth = 64;
+// Width of the seed a chain's live pass runs over (OnnxLiveSeed).
+using xpupeak::ml_gemm::kSeedWidth;
 
 struct Variant
 {

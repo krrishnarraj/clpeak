@@ -63,8 +63,11 @@
 
 #include <common/diagnostics.h>
 #include <common/form_race.h>
+#include <common/host_resources.h>
+#include <common/logger.h>
 #include <common/ml/ml_build.h>
 #include <common/ml/ml_ladder.h>
+#include <common/reading_id.h>
 #include <common/run_cancel.h>
 #include <common/run_document.h>
 
@@ -158,6 +161,27 @@ inline bool mlStreamCreateCliff(double buildUs, double prevUs)
 {
   return prevUs > 0.0 && buildUs > kMlCreateGrowthFloor &&
          buildUs > prevUs * kMlStreamCreateGrowthMax;
+}
+
+// The budget one rung's timed batch is sized against: the mean of a second's
+// runs, or the probe alone when one takes that long.
+constexpr unsigned int kMlStreamRungBudgetUs = 1000000;
+
+// The memory gate's ceiling, for a host whose memory cannot be read: the
+// 4 GB top rung as the most a held session could need.  Anywhere memory is
+// known, memoryBudget()'s quarter of it is the bound.
+constexpr uint64_t kMlStreamBudgetCeiling = 16ull << 30;
+
+// Why a rung does not fit that gate, or empty when it does: `held` is what
+// the backend counts its `holder` ("a model", "a session") to hold.  The
+// weight is held as any constant is, and the vectors are nothing beside it.
+inline std::string mlStreamOverBudget(const char *holder, uint64_t held)
+{
+  const uint64_t budget = memoryBudget(kMlStreamBudgetCeiling);
+  if (held <= budget)
+    return std::string();
+  return std::string(holder) + " would hold " + std::to_string(held >> 20) + " MB of a " +
+         std::to_string(budget >> 20) + " MB memory budget";
 }
 
 // What a backend's timing callback returns for one rung in one form.  It
@@ -535,6 +559,41 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
   }
   XPUPEAK_VLOG("memory-bandwidth[%s]: %s\n", tag, res.reason.c_str());
   return res;
+}
+
+// The test's header: `through` is what the weight is read through ("Core
+// ML"), `weight` what it is ("fp16 weight").
+inline logger::TestSpec mlStreamSpec(const std::string &through, const std::string &weight)
+{
+  logger::TestSpec spec{"bps",
+                        "Main-memory read rate through " + through +
+                            ": a matrix-vector product against a resident " + weight +
+                            ", the shape of generating a token, timed as the weight doubles until time "
+                            "over bytes is a straight line.",
+                        TestShape::Heterogeneous, "operation"};
+  spec.dims = {{Dim::Op, dim::Op::Read}};
+  return spec;
+}
+
+// The whole test in its open scope: climb (mlStreamPlateau, whose arguments
+// these are), then file the row, its `form` the name of the one that won, or
+// its skip.  Closes the test.
+template <class Time, class Fits>
+void mlStreamRow(logger::TestScope &test, const std::vector<std::string> &forms, const MlStreamBounds &bounds,
+                 Time &&time, Fits &&fits, const char *tag)
+{
+  const MlStreamResult r = mlStreamPlateau(forms, bounds, std::forward<Time>(time), std::forward<Fits>(fits), tag);
+  Dims dims{{Dim::Op, dim::Op::Read}};
+  const std::string id = readingId(dims, {Dim::Op});
+  if (r.measured)
+  {
+    dims.set({Dim::Form, forms[r.form]});
+    test.emit(id, (float)r.bps, mlStreamNote(r).c_str(), dims);
+  }
+  else if (!r.cancelled)
+    test.skip(id, r.status, r.reason,
+              "Main-memory read rate of a resident weight through a matrix-vector product.", dims);
+  test.end();
 }
 
 } // namespace xpupeak

@@ -22,8 +22,7 @@
 #include "litert_model.h"
 #include "litert_session.h"
 
-#include <common/ml/ml_stream.h>
-#include <common/reading_id.h>
+#include <common/ml/ml_transfer.h>
 
 #include <chrono>
 #include <cstring>
@@ -33,26 +32,13 @@
 namespace
 {
 
-constexpr int64_t kMinElems = 8ll << 20;    // 16 MB of fp16
-uint64_t maxTensorBytes() { return xpupeak::memoryBudget(128ull << 20); }
 constexpr unsigned int kSizeBudgetUs = 300000;
 
-struct Run
-{
-  double us = -1.0;
-  std::string error;
-  ResultStatus status = ResultStatus::Ok;
-};
+using Run = xpupeak::MlTransferRun;
 
 const char *dirName(LitertTransfer dir)
 {
   return dir == LitertTransfer::RoundTrip ? "roundtrip" : "h2d";
-}
-
-// A size's build key in the history (xpupeak::MlBuild).
-std::string sizeKey(int64_t elems)
-{
-  return std::to_string(elems) + " elems";
 }
 
 // Each graph is a fixed point, held to the cap before (`buildPlan`) and
@@ -63,7 +49,7 @@ Run measure(const LitertRuntime &rt, const litert_device_info_t &dev, const Lite
 {
   Run r;
   std::string err;
-  xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), sizeKey(elems),
+  xpupeak::MlBuild build({"transfer-bandwidth", dirName(dir), xpupeak::mlTransferKey(elems),
                           xpupeak::mlTransferSize(std::string("fp16 ") + dirName(dir), (double)elems)},
                          buildPlan);
   if (build.refused())
@@ -155,14 +141,8 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
        "round trip at the smallest, and the trip back is their difference.",
        TestShape::Heterogeneous, "direction"});
 
-  using xpupeak::Dim;
-  namespace dim = xpupeak::dim;
-  const Dims h2dDims{{Dim::Direction, dim::Direction::H2d}};
-  const std::string h2dId = xpupeak::readingId(h2dDims, {Dim::Direction});
-  const Dims rtDims{{Dim::Direction, dim::Direction::Roundtrip}};
-  const std::string rtId = xpupeak::readingId(rtDims, {Dim::Direction});
-  const Dims d2hDims{{Dim::Direction, dim::Direction::D2h}};
-  const std::string d2hId = xpupeak::readingId(d2hDims, {Dim::Direction});
+  const xpupeak::MlTransferRow h2d(xpupeak::dim::Direction::H2d), roundtrip(xpupeak::dim::Direction::Roundtrip),
+      d2h(xpupeak::dim::Direction::D2h);
   const char *h2dNote = "Host to accelerator: a tensor handed to LiteRT and one element read back.";
   const char *rtNote = "Round trip: the tensor in, squared, and the whole result back.";
   const char *d2hNote = "Accelerator to host: the round trip less the trip in at the same size.";
@@ -171,24 +151,15 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
   std::string h2dErr;
   ResultStatus h2dStatus = ResultStatus::Unsupported;
   int64_t smallElems = 0;
-  for (int64_t elems = kMinElems;; elems *= 2)
+  for (int64_t elems = xpupeak::kMlTransferMinElems;; elems *= 2)
   {
     if (xpupeak::cancelRequested())
       break;
     const uint64_t bytes = (uint64_t)elems * elem;
-    if (bytes > maxTensorBytes())
+    if (bytes > xpupeak::mlTransferMaxBytes())
       break;
-    // Each size's build is predicted from the last two (a doubled tensor,
-    // mlStreamPredictCreateUs), the first is a first build.
-    const xpupeak::MlBuildHistory *h = xpupeak::mlBuildHistory();
-    const xpupeak::MlBuildRecord *prev = h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 2)) : nullptr;
-    const xpupeak::MlBuildRecord *prevPrev =
-        h ? h->latestBuilt("transfer-bandwidth", "h2d", sizeKey(elems / 4)) : nullptr;
     Run r = measure(rt, dev, plan, LitertTransfer::ToDevice, elems, warmupCount, forceIters, specifiedIters,
-                    xpupeak::MlBuildPlan::predicted(
-                        prev ? xpupeak::mlStreamPredictCreateUs(prev->buildUs, prevPrev ? prevPrev->buildUs : 0.0)
-                             : 0.0,
-                        xpupeak::kMlMaxCreateUs));
+                    xpupeak::mlTransferPlan(elems, xpupeak::kMlMaxCreateUs));
     if (r.us <= 0.0)
     {
       if (h2dErr.empty())
@@ -212,15 +183,15 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
       break;   // the link saturated
   }
   if (h2dBest > 0.0)
-    test.emit(h2dId, (float)h2dBest, h2dNote, h2dDims);
+    test.emit(h2d.id, (float)h2dBest, h2dNote, h2d.dims);
   else
-    test.skip(h2dId, h2dStatus, h2dErr.empty() ? "no size could be measured" : h2dErr, h2dNote, h2dDims);
+    test.skip(h2d.id, h2dStatus, h2dErr.empty() ? "no size could be measured" : h2dErr, h2dNote, h2d.dims);
 
   if (smallElems > 0)
   {
     // The same tensor's trip out predicts the round trip's build.
     Run r = measure(rt, dev, plan, LitertTransfer::RoundTrip, smallElems, warmupCount, forceIters, specifiedIters,
-                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", sizeKey(smallElems), 1.0,
+                    xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", xpupeak::mlTransferKey(smallElems), 1.0,
                                         xpupeak::kMlMaxCreateUs));
     const uint64_t bytes = (uint64_t)smallElems * elem;
     if (r.us > 0.0)
@@ -228,27 +199,27 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
       const double bps = 2.0 * (double)bytes / (r.us * 1.0e-6);
       XPUPEAK_VLOG("transfer-bandwidth[%s]: roundtrip %llu MB -> %.2f GB/s (%.1f us)\n", dev.displayName.c_str(),
                    (unsigned long long)(bytes >> 20), bps / 1.0e9, r.us);
-      test.emit(rtId, (float)bps, rtNote, rtDims);
+      test.emit(roundtrip.id, (float)bps, rtNote, roundtrip.dims);
       const double backUs = r.us - h2dSmallUs;
       if (backUs > 0.05 * r.us)
-        test.emit(d2hId, (float)((double)bytes / (backUs * 1.0e-6)), d2hNote, d2hDims);
+        test.emit(d2h.id, (float)((double)bytes / (backUs * 1.0e-6)), d2hNote, d2h.dims);
       else
-        test.skip(d2hId, ResultStatus::Error,
+        test.skip(d2h.id, ResultStatus::Error,
                   "the round trip took no longer than the trip out, so the return copy cannot "
                   "be separated from it -- on a unified-memory device the result is read in "
                   "place",
-                  d2hNote, d2hDims);
+                  d2hNote, d2h.dims);
     }
     else
     {
-      test.skip(rtId, r.status, r.error.empty() ? "run failed" : r.error, rtNote, rtDims);
-      test.skip(d2hId, r.status, "the round trip could not be measured", d2hNote, d2hDims);
+      test.skip(roundtrip.id, r.status, r.error.empty() ? "run failed" : r.error, rtNote, roundtrip.dims);
+      test.skip(d2h.id, r.status, "the round trip could not be measured", d2hNote, d2h.dims);
     }
   }
   else
   {
-    test.skip(rtId, h2dStatus, "no size could be measured", rtNote, rtDims);
-    test.skip(d2hId, h2dStatus, "no size could be measured", d2hNote, d2hDims);
+    test.skip(roundtrip.id, h2dStatus, "no size could be measured", rtNote, roundtrip.dims);
+    test.skip(d2h.id, h2dStatus, "no size could be measured", d2hNote, d2h.dims);
   }
 
   test.end();

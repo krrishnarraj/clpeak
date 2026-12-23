@@ -9,49 +9,29 @@
 // and full-integer int8, at a fixed 256 channels: a 3x3 at stride 2 raced
 // against a 1x1 (arithmetically a matmul per pixel) at every feature-map
 // size, each swept until its rate stops improving, the faster reported and
-// named in `form`.  The recipe is the ONNX and Core ML backends'
-// (src/onnx/conv.cpp, whose kShapes says why the 3x3's stride is 2: at 1,
-// the GPU accelerator runs it as `convolution_winograd_3x3`, about a quarter
-// of the multiplies counted), so the rows divide row for row; the int8 row
-// is this backend's own, because TFLite is where int8 convolution ships, and
-// is there only for a shape whose answer is exact int8 arithmetic
+// named in `form`.  The recipe is the three ML backends'
+// (include/common/ml/ml_conv.h, whose kShapes says why the 3x3's stride is 2:
+// at 1, the GPU accelerator runs it as `convolution_winograd_3x3`); the int8
+// row is this backend's own, because TFLite is where int8 convolution ships,
+// and is there only for a shape whose answer is exact int8 arithmetic
 // (proof.cpp).
 
-#include <common/form_race.h>
 #include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/ml/ml_conv.h>
 #include <common/reading_id.h>
 
 #include <algorithm>
 #include <string>
 #include <vector>
 
+using namespace xpupeak::ml_conv;
+
 namespace
 {
-
-constexpr int64_t kChannels = 256;
-constexpr int64_t kMinSpatial = 32;
-constexpr int64_t kMaxSpatial = 4096;
-// The gemm ladder's climb (gemm.cpp): a size gains by kImproveFactor, two
-// that do not end the climb, not counting a cheap one (LadderPlateau), and
-// so does one that fell where the next size would cost seconds
-// (ladderDropEnds).
-constexpr double kImproveFactor = 1.03;
-constexpr int kMaxStrikes = 2;
-constexpr double kMaxIterUs = 2.0e6;
-constexpr unsigned int kSizeBudgetUs = 2000000;
-
-// A row's forms race only on feature maps large enough to be work, not
-// dispatch: a size settles a race once every form timed there took this many
-// times as long a pass as at its first size.  A GPU's 8-bit kernels are used
-// for large layers only, and on an M1 Pro both forms of every int8 row tied
-// at 64 by 64, where a pass is the cost of asking.  The shapes need it too:
-// where a pass is the cost of asking, the 3x3 -- 2.25 times the arithmetic
-// of a 1x1 on the same map -- reads 2.25 times the rate.
-constexpr double kRaceWorkFactor = 8.0;
 
 // Everything a rung holds at once (litertHeldBytes), capped at a quarter of
 // physical memory and at a ceiling that still admits the 1024-square int8
@@ -68,18 +48,6 @@ struct Format
   const char *note;
 };
 
-// A spelling of the row's work: the shape, its `form` word, and what the
-// row's description calls it.  A depthwise 3x3 is not raced: it reads two
-// orders of magnitude under the dense shapes (src/onnx/conv.cpp), never the
-// peak.
-struct Shape
-{
-  int64_t kernel;
-  int64_t stride;
-  const char *form;
-  const char *note;
-};
-
 // A row's first sentence is its format's -- once it is known, with what the
 // winner's answer shows was multiplied (proof.cpp) -- the second which form
 // won and where it peaked.
@@ -89,39 +57,11 @@ const Format kFormats[] = {
     {LitertFormat::Int8Qdq, "int8 activations and per-channel int8 weights."},
 };
 
-const Shape kShapes[2] = {
-    {3, 2, "conv3x3s2", "the stride-2 3x3"},
-    {1, 1, "conv1x1", "the 1x1"},
-};
-constexpr size_t kShapeCount = 2;
-
-double convFlops(const Shape &v, int64_t spatial)
-{
-  const double out = (double)(spatial / v.stride);   // the output's side
-  return 2.0 * (double)kChannels * out * out * (double)kChannels * (double)(v.kernel * v.kernel);
-}
-
 // One form's climb over feature-map sizes: a shape, through one of the
 // GPU's choices.
-struct ConvLane
+struct ConvLane : Climb
 {
-  double best = 0.0;
-  int64_t bestSp = 0;
-  double firstUs = 0.0;   // the mean pass at its first size: what asking costs
-  std::string firstErr, kernel;
-  ResultStatus errStatus = ResultStatus::Unsupported;
-  double lastRate = 0.0, prevCreateUs = 0.0;
-  int rungs = 0;
-  LadderPlateau plateau;
-
-  void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
-  {
-    if (firstErr.empty())
-    {
-      firstErr = why;
-      errStatus = status;
-    }
-  }
+  std::string kernel;
 };
 
 } // namespace
@@ -132,14 +72,9 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
   // (gpuRunCapUs); elsewhere 0, unbounded.
   const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
 
-  logger::TestSpec testSpec{"flops",
-      "2-D convolution rate on this accelerator at 256 channels: a stride-2 3x3 "
-      "raced against a 1x1 over feature-map size, the faster reported at its "
-      "best.  Set against the matmul rows, it shows how well this accelerator "
-      "handles convolution.  A format whose answer is not the arithmetic it is "
-      "named for reports unsupported.",
-      TestShape::Heterogeneous, "format"};
-  auto test = currentDeviceScope->beginTest(testSpec);
+  auto test = currentDeviceScope->beginTest(
+      convSpec("this accelerator",
+               "  A format whose answer is not the arithmetic it is named for reports unsupported.", "format"));
 
   for (const Format &fmt : kFormats)
   {
@@ -246,14 +181,12 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         const LitertForm &gf = gpuForms[f % ng];
         const LitertPlan fp = litertFormPlan(plan, gf);
         const std::string form = what(f);
-        // The feature map and the filter are constants (litertHeldBytes);
-        // the scaled copy of the map and the result, a quarter of it at
-        // stride 2, are activations.
+        const Elements n = elementsOf(v, sp);
         LitertHeld held;
-        held.grid = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp;
-        held.weights = (uint64_t)(kChannels * kChannels * v.kernel * v.kernel);
-        held.weightBytes = litertElemBytes(plan.weight, (int64_t)held.weights);
-        held.activations = held.grid + held.grid / (uint64_t)(v.stride * v.stride);
+        held.grid = n.map;
+        held.weights = n.filter;
+        held.weightBytes = litertElemBytes(plan.weight, (int64_t)n.filter);
+        held.activations = n.activations;
         const uint64_t bytes = litertHeldBytes(plan, dev.accel, held), budget = maxRungBytes(dev.accel);
         if (bytes > budget)
         {
@@ -263,7 +196,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           race.drop(f);
           continue;
         }
-        if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kMaxIterUs)
+        if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kLadderMaxPassUs)
         {
           XPUPEAK_VLOG("convolution[%s/%s]: %lld%s would take too long, stopping\n", dev.displayName.c_str(),
                        row.c_str(), (long long)sp, form.c_str());
@@ -291,8 +224,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         const xpupeak::MlBuildPlan buildPlan = xpupeak::MlBuildPlan::predicted(
             ln.prevCreateUs > 0.0 ? floorUs + (ln.prevCreateUs - floorUs) * 4.0 : 0.0, xpupeak::kMlMaxCreateUs);
         const std::string key = std::to_string(sp) + form;
-        const xpupeak::MlGraphSize size =
-            xpupeak::mlConvSize(row + form, (double)kChannels, (double)sp, (double)v.kernel, (double)v.stride);
+        const xpupeak::MlGraphSize size = graphSize(row + form, v, sp);
         xpupeak::MlBuild build({"convolution", row, key, size}, buildPlan);
         if (build.refused())
         {
@@ -336,12 +268,10 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           race.drop(f);
           continue;
         }
-        auto m = litertMeasure(*s, warmupCount, kSizeBudgetUs, forceIters, specifiedIters);
+        auto m = litertMeasure(*s, warmupCount, kLadderSizeBudgetUs, forceIters, specifiedIters);
         const double readyUs = createUs + s->firstRunUs;   // the race's build cost, as in gemm.cpp
         const std::string nonFinite =
-            (m.meanUs > 0.0) ? litertNonFiniteReason(*s, litertIoType(fp),
-                                                     "on a " + std::to_string(sp) + "x" + std::to_string(sp) +
-                                                         " feature map as " + v.note + gpuWords(f))
+            (m.meanUs > 0.0) ? litertNonFiniteReason(*s, litertIoType(fp), whereRead(v, sp) + gpuWords(f))
                              : std::string();
         s.reset();
         if (m.meanUs <= 0.0)
@@ -370,10 +300,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
           rowWrong = true;
           break;
         }
-        ln.rungs++;
-        if (ln.firstUs == 0.0)
-          ln.firstUs = m.meanUs;
-        workBound[f] = m.meanUs >= kRaceWorkFactor * ln.firstUs;
+        workBound[f] = ln.doesWork(m.meanUs);
         const double flops = convFlops(v, sp);
         const double r = flops * 1.0e6 / m.meanUs;
         ln.lastRate = flops / m.meanUs;
@@ -382,18 +309,18 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         rate[f] = r;
         createUsAt[f] = readyUs;
 
-        if (r > ln.best * kImproveFactor)
+        if (r > ln.best * kLadderGain)
         {
           ln.plateau.gained();
           ln.best = r;
-          ln.bestSp = sp;
+          ln.bestSpatial = sp;
         }
         else
         {
           if (r > ln.best)
           {
             ln.best = r;
-            ln.bestSp = sp;
+            ln.bestSpatial = sp;
           }
           if (ladderDropEnds(r, ln.best, 4.0 * m.meanUs))
           {
@@ -403,10 +330,10 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
                          4.0 * m.meanUs / 1.0e6);
             race.drop(f);
           }
-          else if (ln.plateau.ends(m.meanUs, bu, kMaxStrikes))
+          else if (ln.plateau.ends(m.meanUs, bu, kLadderStrikes))
             race.drop(f);
         }
-        if (race.runs(f) && m.probeUs > kMaxIterUs)
+        if (race.runs(f) && m.probeUs > kLadderMaxPassUs)
           race.drop(f);
         else if (race.runs(f) && runCapUs > 0.0 && m.probeUs > runCapUs)
         {
@@ -482,7 +409,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
         w = f;
     for (size_t f = 0; f < nf; f++)
       XPUPEAK_VLOG("convolution[%s/%s]:%s best %.3f at %lld\n", dev.displayName.c_str(), row.c_str(),
-                   what(f).c_str(), lanes[f].best, (long long)lanes[f].bestSp);
+                   what(f).c_str(), lanes[f].best, (long long)lanes[f].bestSpatial);
     const ConvLane &win = lanes[w];
     if (win.best > 0.0)
     {
@@ -495,8 +422,7 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
               : litertNameTotal(fmt.f,
                                 runningTotal(rt, dev, fmt.f, checked(w), shapeOf(w).kernel, shapeOf(w).stride),
                                 o.dims, fmt.note);
-      o.description += "  Fastest as " + std::string(shapeOf(w).note) + ", at a " + std::to_string(win.bestSp) +
-                       "x" + std::to_string(win.bestSp) + " feature map" + gpuWords(w);
+      o.description += fastestAs(shapeOf(w), win.bestSpatial) + gpuWords(w);
       if (!win.kernel.empty())
         o.description += ", as `" + win.kernel + "`";
       if (gpuForms[w % ng].floatIo)
@@ -509,19 +435,11 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
     }
     else
     {
-      const ConvLane *l = nullptr;
-      for (const ConvLane &ln : lanes)
-        if (!ln.firstErr.empty() && (!l || (ln.errStatus == ResultStatus::Error && l->errStatus != ResultStatus::Error)))
-          l = &ln;
-      std::string why = l ? l->firstErr : std::string();
-      ResultStatus status = l ? l->errStatus : ResultStatus::Unsupported;
-      for (size_t g = 0; g < ng && why.empty(); g++)
+      LadderFailure l = ladderFailure(lanes);
+      for (size_t g = 0; g < ng && l.firstErr.empty(); g++)
         if (!wrong[g].empty())
-        {
-          why = wrong[g];
-          status = ResultStatus::Error;
-        }
-      test.skip(row, status, why.empty() ? "no size could be measured" : why, o);
+          l = {wrong[g], ResultStatus::Error};
+      test.skip(row, l.errStatus, l.firstErr.empty() ? "no size could be measured" : l.firstErr, o);
     }
   }
 
