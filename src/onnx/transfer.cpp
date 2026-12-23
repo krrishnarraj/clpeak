@@ -204,7 +204,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
 
     const double bps = (double)elems * 2.0 / (r.us * 1.0e-6);
     XPUPEAK_VLOG("transfer-bandwidth[%s/h2d]: %lld MB -> %.1f GB/s\n",
-                 ep.providerKey.c_str(), (long long)((elems * 2) >> 20), bps);
+                 ep.providerKey.c_str(), (long long)((elems * 2) >> 20), bps / 1.0e9);
     lastBps = bps;
   }
 
@@ -287,7 +287,7 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
       const double bps = 2.0 * (double)rtElems * 2.0 / (r.us * 1.0e-6);
       XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
                    ep.providerKey.c_str(),
-                   (long long)((rtElems * 2) >> 20), bps);
+                   (long long)((rtElems * 2) >> 20), bps / 1.0e9);
       test.emit(roundtrip.id, (float)bps, rtNote.c_str(), roundtrip.dims);
     }
     else
