@@ -76,6 +76,10 @@ The kernels and how one is picked:
 A TU a platform does not build is not detected there either, so the probe never
 claims what cannot run.
 
+The `generic` TU, the floor, runs before any check, so its flags are the oldest
+chip the binary installs on: Armv8.0 on iOS, an M1 on a Mac.  fp16, fp16fml and
+dotprod are in a Mac's floor, and TUs of their own on every other Arm platform.
+
 ## Rules for a kernel
 
 - **It carries a real dependency through its loop, and reduces every

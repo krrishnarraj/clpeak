@@ -11,8 +11,9 @@ project(xpupeak_ffi_ios LANGUAGES C CXX OBJCXX)
 #              (env-gated exactly like the retired ios/ app)
 #   simulator: the same minus Vulkan (the loader framework is device-only)
 #
-# Configure with -DCMAKE_SYSTEM_NAME=iOS and either
-# -DCMAKE_OSX_SYSROOT=iphoneos or =iphonesimulator.
+# Configure with -DCMAKE_SYSTEM_NAME=iOS, -DCMAKE_OSX_ARCHITECTURES=arm64 and
+# either -DCMAKE_OSX_SYSROOT=iphoneos or =iphonesimulator.  Without the
+# architecture the CPU backend builds none of its feature kernels.
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET 16.0)
 set(CMAKE_CXX_STANDARD 17)
