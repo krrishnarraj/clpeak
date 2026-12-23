@@ -337,29 +337,23 @@ class TestHeader {
   String get key => variant.isEmpty ? id : '$id@$variant';
 
   /// From a saved test object.
-  factory TestHeader.fromJson(Map<String, dynamic> m) => TestHeader(
-        id: m['id'] as String? ?? '',
-        title: m['title'] as String? ?? m['id'] as String? ?? '',
-        variant: m['variant'] as String? ?? '',
-        axis: m['axis'] as String? ?? '',
-        description: m['description'] as String? ?? '',
-        category: BenchCategory.fromTag(m['category'] as String? ?? ''),
-        shape: TestShape.fromString(m['shape'] as String? ?? ''),
-        direction: Direction.fromString(m['direction'] as String? ?? ''),
-        units: Units.fromJson(m),
-        benchmark: m['benchmark'] as String? ?? '',
-        revision: _revision(m['revision']),
-        dims: dimsFromJson(m['dims']),
-      );
+  factory TestHeader.fromJson(Map<String, dynamic> m) =>
+      TestHeader._read(m, id: 'id', description: 'description');
 
   /// From a `test_begin` / `test_skipped` event, which names the test `test`
   /// and its documentation `desc`.
-  factory TestHeader.fromEvent(Map<String, dynamic> m) => TestHeader(
-        id: m['test'] as String? ?? '',
-        title: m['title'] as String? ?? m['test'] as String? ?? '',
+  factory TestHeader.fromEvent(Map<String, dynamic> m) =>
+      TestHeader._read(m, id: 'test', description: 'desc');
+
+  /// [id] and [description] are the keys the two spell differently.
+  factory TestHeader._read(Map<String, dynamic> m,
+          {required String id, required String description}) =>
+      TestHeader(
+        id: m[id] as String? ?? '',
+        title: m['title'] as String? ?? m[id] as String? ?? '',
         variant: m['variant'] as String? ?? '',
         axis: m['axis'] as String? ?? '',
-        description: m['desc'] as String? ?? '',
+        description: m[description] as String? ?? '',
         category: BenchCategory.fromTag(m['category'] as String? ?? ''),
         shape: TestShape.fromString(m['shape'] as String? ?? ''),
         direction: Direction.fromString(m['direction'] as String? ?? ''),
