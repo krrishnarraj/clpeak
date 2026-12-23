@@ -200,15 +200,19 @@ function(xpupeak_amx_probe outvar tile_ops)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# Target arch.  A CMake iOS build leaves CMAKE_SYSTEM_PROCESSOR empty, so it
-# matches neither and gets the floor alone, without the pin.
+# Target arch.  CMake leaves CMAKE_SYSTEM_PROCESSOR empty when it builds for iOS
+# (device and simulator), so there it is the arch the compiler is given.
 # ---------------------------------------------------------------------------
+set(_xpupeak_arch "${CMAKE_SYSTEM_PROCESSOR}")
+if(IOS)
+    set(_xpupeak_arch "${CMAKE_OSX_ARCHITECTURES}")
+endif()
 set(_xpupeak_x86 OFF)
 set(_xpupeak_arm OFF)
 set(_xpupeak_arm64 OFF)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86|x86")
+if(_xpupeak_arch MATCHES "x86_64|AMD64|i.86|x86")
     set(_xpupeak_x86 ON)
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm|aarch64|ARM64")
+elseif(_xpupeak_arch MATCHES "arm|aarch64|ARM64")
     set(_xpupeak_arm ON)
     # The NEON kernels are AArch64-only (fused FMA + horizontal reduce); 32-bit
     # ARMv7 (armeabi-v7a) lacks those, so it gets the scalar generic TU only and
@@ -245,12 +249,22 @@ endif()
 #
 # First the always-on floor, merged ungated by the dispatcher so kernels() is
 # never null: SSE2 on x86-64, NEON on aarch64, scalar elsewhere (an unknown arch
-# gets nothing more).  On Apple, AppleClang defaults to the *host* CPU, which
-# would bake host-only features (e.g. M4 bf16/i8mm) into this ungated floor and
-# SIGILL on an older Mac, so pin it to the oldest Apple Silicon (apple-m1:
-# NEON+fp16+dotprod+fp16fml, common to every Apple Silicon Mac).
+# gets nothing more).
+#
+# On Apple it is pinned, because AppleClang's own default can be newer than the
+# oldest chip the binary runs on, and what it bakes into this ungated floor is a
+# SIGILL there:
+#   - macOS: the default is the *host* CPU (e.g. M4 bf16/i8mm).  The pin is the
+#     oldest Apple Silicon (apple-m1: NEON+fp16+dotprod+fp16fml, common to every
+#     Apple Silicon Mac).
+#   - iOS: the default is an M1 in the simulator, and on a device it rises with
+#     the deployment target.  The pin is plain Armv8.0: the app installs on
+#     iPhones and iPads from before fp16 (A9, A10) and before dotprod and
+#     fp16fml (up to A12), so those are feature TUs there.
 # ---------------------------------------------------------------------------
-if(APPLE AND _xpupeak_arm)
+if(IOS AND _xpupeak_arm)
+    xpupeak_add_isa_tu(generic FLAGS -march=armv8-a)
+elseif(APPLE AND _xpupeak_arm)
     xpupeak_add_isa_tu(generic FLAGS -mcpu=apple-m1)
 endif()
 if(NOT TARGET peak_cpu_tu_generic)   # nothing to pin, or a compiler without that flag
@@ -312,19 +326,20 @@ elseif(_xpupeak_x86)
     endif()
 
 elseif(_xpupeak_arm64 AND NOT _xpupeak_real_msvc)
-    # Linux / Android / Windows clang-cl / macOS aarch64, runtime-gated by HWCAP,
-    # registry ID registers and sysctlbyname(FEAT_*).  cl.exe has no -march flags
-    # and defines no __ARM_FEATURE_* macros, so it stays at the NEON floor.
+    # Linux / Android / Windows clang-cl / macOS / iOS aarch64, runtime-gated by
+    # HWCAP, registry ID registers and sysctlbyname(FEAT_*).  cl.exe has no
+    # -march flags and defines no __ARM_FEATURE_* macros, so it stays at the
+    # NEON floor.
     #
-    # Apple's floor already holds fp16 / fp16fml / dotprod (and the menu gets
+    # A Mac's floor already holds fp16 / fp16fml / dotprod (and the menu gets
     # them from there), so building them again would only duplicate those rows.
-    if(NOT APPLE)
+    if(IOS OR NOT APPLE)
         xpupeak_add_isa_tu(fp16    FLAGS -march=armv8.2-a+fp16)
         xpupeak_add_isa_tu(fp16fml FLAGS -march=armv8.2-a+fp16fml)
         xpupeak_add_isa_tu(dotprod FLAGS -march=armv8.2-a+dotprod)
     endif()
-    # BF16 dot + BFMMLA, and SMMLA (Apple: M2+).  Neither flag enables FullFP16,
-    # so these TUs don't re-emit the fp16 kernel.
+    # BF16 dot + BFMMLA, and SMMLA (Apple: M2+, A15+).  Neither flag enables
+    # FullFP16, so these TUs don't re-emit the fp16 kernel.
     xpupeak_add_isa_tu(bf16 FLAGS -march=armv8.6-a+bf16)
     xpupeak_add_isa_tu(i8mm FLAGS -march=armv8.6-a+i8mm)
     # NEON fp8 4-way dot (FEAT_FP8DOT4; NVIDIA Vera first, no Apple core yet).
@@ -349,12 +364,13 @@ elseif(_xpupeak_arm64 AND NOT _xpupeak_real_msvc)
     endif()
 
     # SME (streaming matrix engine): Snapdragon X2 Elite / 8 Elite Gen 5,
-    # Grace/Vera successors, Apple M4+ (SVL=512b, in place of the private AMX).
-    # +sme deliberately does NOT imply +sve, so this TU's non-streaming code
-    # stays NEON-only (its SVE kernels are excluded via !__ARM_FEATURE_SME) --
-    # required for any SME-without-SVE core, which every Apple one is.  The
-    # optional outer products (fp64, and int16 two ways: into int64 tiles, and
-    # SME2's 2-way one into int32 tiles) are each their own TU + runtime gate.
+    # Grace/Vera successors, Apple M4+ and A18+ (SVL=512b, in place of the
+    # private AMX).  +sme deliberately does NOT imply +sve, so this TU's
+    # non-streaming code stays NEON-only (its SVE kernels are excluded via
+    # !__ARM_FEATURE_SME) -- required for any SME-without-SVE core, which every
+    # Apple one is.  The optional outer products (fp64, and int16 two ways: into
+    # int64 tiles, and SME2's 2-way one into int32 tiles) are each their own TU +
+    # runtime gate.
     if(_xpupeak_sve_ok)
         xpupeak_add_isa_tu(sme    FLAGS -march=armv8.6-a+sme
                                   PROBE "${_xpupeak_probe_sme}")

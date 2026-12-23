@@ -376,7 +376,7 @@ const CpuKernelMenu &kernelMenu()
       add(m.int16, t->int16, genIsa, nullptr);
       add(m.int8, t->int8, genIsa, nullptr);
       addDivSqrt(t, genIsa, nullptr);
-      // On Apple the generic (apple-m1) floor also carries the advanced NEON
+      // On a Mac the generic (apple-m1) floor also carries the advanced NEON
       // dtypes; push whatever it actually provides, labeled by feature.
       // Elsewhere these are null and the feature TUs below supply them; the
       // gap recorded here only shows if those cannot either.
