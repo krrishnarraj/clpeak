@@ -438,7 +438,6 @@ namespace
   }
 
   // Mean microseconds per block; negative on failure.
-  // (declared before measure(), which uses it)
   double timeRuns(const OrtRuntime &rt, BlockRun &r, unsigned int n)
   {
     static const char *inNames[] = {"S"};
@@ -524,92 +523,6 @@ namespace
     return r;
   }
 
-  // Time one regime end to end.  Returns mean us/block, or negative with
-  // `error` set.  `key` names the build in the history, `plan` predicts it.
-  double measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                 const Variant &v, bool decode, int qActDtype,
-                 unsigned int warmup, bool forceIters, unsigned int forced,
-                 std::string &error, ResultStatus &status,
-                 int64_t kvLen, int64_t prefillSeq,
-                 const std::string &key, const xpupeak::MlBuildPlan &plan)
-  {
-    xpupeak::MlBuild build({"transformer-block", v.label, key, pointSize(arithOf(v), decode, kvLen, prefillSeq)}, plan);
-    if (build.refused())
-    {
-      error = build.reason();
-      status = build.status();
-      return -1.0;
-    }
-    BlockRun r;
-    build.run([&] {
-      r = makeRun(rt, ep, v, decode, kvLen, prefillSeq, qActDtype, /*profile=*/false);
-      return r.session != nullptr;
-    });
-    // A fixed point built past its cap is refused, its build paid.
-    if (r.session && build.overran())
-    {
-      error = build.reason();
-      status = build.status();
-      destroyRun(rt, r);
-      return -1.0;
-    }
-    if (!r.session)
-    {
-      error = r.error;
-      status = onnxFailureStatus(r.error);
-      return -1.0;
-    }
-
-    const double per_iter_us = warmAndProbe([&](unsigned n) { return timeRuns(rt, r, n); }, warmup);
-    if (per_iter_us <= 0.0)
-    {
-      error = r.error.empty() ? "run failed" : r.error;
-      status = ResultStatus::Error;
-      destroyRun(rt, r);
-      return -1.0;
-    }
-
-    unsigned int iters = pickIters(per_iter_us, kBlockBudgetUs,
-                                   forceIters ? forced : 0,
-                                   xpupeak::kMlMaxIters);
-    // The probe was one whole block; when the budget affords only one, it
-    // already is the measurement.
-    double mean_us = (iters > 1) ? timeRuns(rt, r, iters) : per_iter_us;
-    // A point timed across a device loss is no reading, whatever its runs
-    // returned (gemm.cpp says why).
-    if (mean_us > 0.0 && ep.deviceType != DeviceType::Cpu && onnxDeviceLost())
-    {
-      mean_us = -1.0;
-      r.error = "the device was lost while this point was timed";
-    }
-    if (mean_us <= 0.0)
-    {
-      error = r.error.empty() ? "run failed" : r.error;
-      status = ResultStatus::Error;
-    }
-    else
-    {
-      // What the timed runs computed, read once they are over.  A wrong
-      // answer withholds this point alone: each point is its own graph and
-      // its own row.
-      const std::string wrong = nonFiniteRow(
-          rt, r.outVals[0], v.actDtype,
-          decode ? "for one token against " + std::to_string(kvLen) +
-                       " of context"
-                 : "for a " + std::to_string(prefillSeq) + "-token prompt");
-      if (!wrong.empty())
-      {
-        XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(),
-                     v.label, wrong.c_str());
-        error = wrong;
-        status = ResultStatus::Error;
-        mean_us = -1.0;
-      }
-    }
-    destroyRun(rt, r);
-    return mean_us;
-  }
-
   // Everything measured for one precision, plus why it was not.
   struct VariantResult
   {
@@ -667,47 +580,29 @@ namespace
     return 1;
   }
 
-} // namespace
-
-int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
-                       benchmark_config_t &cfg)
-{
-  // The longest one pass may be predicted to take: on a GPU, --max-time-ml-gpu
-  // (gpuRunCapUs); elsewhere 0, unbounded.
-  const double runCapUs = gpuRunCapUs(ep.deviceType, cfg);
-
-  constexpr size_t kNVariants = sizeof(kVariants) / sizeof(kVariants[0]);
-  std::vector<VariantResult> results(kNVariants);
-
-  auto isIntVariant = [](const Variant &v) -> bool
+  // Why the runtime cannot parse a variant's model, or empty.  Naming the
+  // datatype that raised the opset turns "IR version 9 is not supported" into
+  // a sentence about the row.
+  std::string runtimeTooOld(const OrtRuntime &rt, const Variant &v)
   {
-    return v.unit != nullptr;
-  };
-
-  // The fp16 variant is kVariants[0] and is measured first, which makes it
-  // the reference every other decode row is compared against: same layer,
-  // same context, differing only in the width each declares.
-  constexpr size_t kRefVariant = 0;
-  double refDecodeUs = 0.0, refDecodeBytes = 0.0;
-
-  // What this provider demonstrably streams, measured (see onnxStreamBps).
-  // The decode rows count the bytes the model *declares*, which is all XpuPeak
-  // can know: a provider is free to store them narrower than asked, and no
-  // vendor publishes which do.  A row implying more traffic than the device
-  // has been seen to move is that happening, and it is caught by measurement
-  // rather than by a list of provider names -- the point being that a
-  // provider nobody here has run gets the same treatment.
-  const double streamBps = onnxStreamBps(rt, ep);
-  // The one narrowing the probe can prove rather than suspect: fp32 held at
-  // half width (onnxFp32Narrowed).  Where it is proven the fp32 row is
-  // credited the bytes that move, instead of carrying a note beside a figure
-  // twice what the device streamed.
-  const bool fp32Narrowed = onnxFp32Narrowed(rt, ep);
+    std::string why = onnxDtypeUnsupportedReason(rt, v.wDtype);
+    if (why.empty())
+      why = onnxDtypeUnsupportedReason(rt, v.actDtype);
+    if (!why.empty())
+      return why;
+    const int opset = variantOpset(v);
+    const uint32_t needApi = onnxMinOrtApiForOpset(opset);
+    if (needApi && rt.apiVersion < needApi)
+      return "needs opset " + std::to_string(opset) +
+             ", which arrived in ONNX Runtime 1." + std::to_string(needApi) +
+             "; this runtime is " + rt.versionString;
+    return std::string();
+  }
 
   // What only a run can say, as a clause for a row's second sentence: the
   // kernel the provider fused to, the scheme it settled on, and whether it
   // converted the activations first.
-  auto provenance = [](const Variant &v, const VariantResult &vr)
+  std::string provenance(const Variant &v, const VariantResult &vr)
   {
     if (vr.ranAs.empty())
       return std::string();
@@ -718,130 +613,96 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     if (vr.castedActs)
       s += ", activations cast first";
     return s;
-  };
+  }
 
-  // The affordability seed, carried across variants.  Each one's point has
-  // no measurement of its own to predict from, and letting every variant pay
-  // full price on a provider that has already proved itself slow is how this
-  // test would come to take tens of minutes.  The most recent measured rate
-  // is the estimate: precisions differ by a factor of a few, not orders --
-  // close enough to judge the budget, not to hold a GPU to one run
-  // (firstPromptRate).
-  double refPrefillRate = 0.0, refDecodeRate = 0.0;
-
-  // The rate a variant's prompt is predicted from (borrowsRate): the last
-  // variant's, or its own 64-token scout -- one run to compile and warm, one
-  // timed.  A scout that cannot be built or run leaves the borrowed rate, and
-  // settles nothing: what a provider refuses is asked of the format's own
-  // probes (validateVariant).
-  auto firstPromptRate = [&](const Variant &v, const VariantResult &vr) -> double
-  {
-    if (borrowsRate(refPrefillRate, runCapUs))
-      return refPrefillRate;
-    BlockRun s = makeScoutRun(rt, ep, v, vr.qActDtype, /*profile=*/false);
-    double us = 0.0;
-    if (s.session && timeRuns(rt, s, 1) > 0.0) // compile + warmup
-      us = timeRuns(rt, s, 1);
-    destroyRun(rt, s);
-    if (us <= 0.0)
-    {
-      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout failed, the "
-                   "prompt predicted from the last variant's rate: %s\n",
-                   ep.providerKey.c_str(), v.label,
-                   (long long)kScoutSeq, s.error.c_str());
-      return refPrefillRate;
-    }
-    const double rate = blockFlops(kScoutSeq, kScoutSeq) / us;
-    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout %.1f ms, predicting "
-                 "%.2f s for prefill_s%lld\n",
-                 ep.providerKey.c_str(), v.label, (long long)kScoutSeq,
-                 us / 1.0e3, blockFlops(kPrefillSeq, kPrefillSeq) / rate / 1.0e6, (long long)kPrefillSeq);
-    return rate;
-  };
-
-  // What the projections' answer shows of the kernel, as the prompt row's last
-  // sentence, with its `acc` into `dims`; true where they multiplied integers.
-  auto nameKernel = [&](const Variant &v, int qActDtype, Dims &dims, std::string &says) -> bool
-  {
-    if (v.qdq)
-    {
-      says = xpupeak::provenKernel(v.wDtype == ONNX_DT_INT8 ? "int8" : "fp8_e4m3",
-                                   proof(rt, ep, v.label, OnnxLiveShape::OperandScaled, qActDtype));
-      return v.wDtype == ONNX_DT_INT8;
-    }
-    if (v.wBlock > 0)
-    {
-      const xpupeak::MultiplyShown shown = weightOnlyKernel(rt, ep, v.label);
-      says = xpupeak::nameWeightOnly(shown, dims, DType::Fp16, "The projections'",
-                                     [&]() -> const xpupeak::TotalProof & { return runningTotal(rt, ep, v.label); });
-      return shown.integer();
-    }
-    if (v.actDtype != ONNX_DT_FLOAT)
-    {
-      const xpupeak::TotalProof &sum = runningTotal(rt, ep, v.label);
-      dims.set({Dim::Acc, xpupeak::totalAcc(sum, v.actDtype == ONNX_DT_FLOAT16 ? DType::Fp16 : DType::Bf16)});
-      says = xpupeak::floatKernel(sum, v.label);
-    }
-    return false;
-  };
-
-  // The prompt row's provenance: the fp16 form's, or -- where the layer's
-  // floating-point parts ran in fp32 because that was faster -- the fp32
-  // form's, naming that winner.
-  auto prefillProvenance = [&](const Variant &v, const VariantResult &vr) -> std::string
+  // The prompt row's: the fp16 form's, or -- where the layer's floating-point
+  // parts ran in fp32 because that was faster -- the fp32 form's, naming that
+  // winner.
+  std::string prefillProvenance(const Variant &v, const VariantResult &vr)
   {
     if (!vr.prefillFp32)
       return provenance(v, vr);
     return vr.prefillProv + ", attention and other float work in fp32, faster here";
-  };
+  }
 
-  auto emitPrefillTo = [&](logger::TestScope &test, const Variant &v,
-                           const VariantResult &vr)
+  constexpr size_t kNVariants = sizeof(kVariants) / sizeof(kVariants[0]);
+
+  // The fp16 variant is kVariants[0] and is measured first, which makes it
+  // the reference every other decode row is compared against: same layer,
+  // same context, differing only in the width each declares.
+  constexpr size_t kRefVariant = 0;
+
+  // The int8 rows, whose prompt counts ops.
+  bool isIntVariant(const Variant &v) { return v.unit != nullptr; }
+
+  // The rows on one provider.
+  struct BlockRows
   {
-    logger::EmitOptions o;
-    o.description = std::string(v.note) + "  A " + std::to_string(kPrefillSeq) +
-                    "-token prompt" + prefillProvenance(v, vr) + ".";
-    o.dims = rowDims(v, dim::Phase::Prefill, kPrefillSeq);
-    const std::string metric = pointId(o.dims);
-    if (v.unit)
-      o.unit = v.unit;
-    if (!vr.usable)
-    {
-      test.skip(metric, vr.skipStatus, vr.skipReason, o);
-      return;
-    }
-    if (!vr.prefillDone)
-      return; // cancelled before it was reached
-    if (vr.prefill.us > 0.0)
-    {
-      // A weight-only format's graph is fp16 arithmetic over narrow weights,
-      // counted in flops -- unless the provider's kernel quantizes the
-      // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits
-      // does at the accuracy level its DQ-MatMul fusion defaults to (4: 3760
-      // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
-      // it counts ops.
-      std::string says;
-      const bool integer = nameKernel(v, vr.qActDtype, o.dims, says);
-      if (!says.empty())
-        o.description += "  " + says;
-      if (integer)
-        o.unit = "ops";
-      xpupeak::markFp32Reduced(o.dims, o.description, v.note, answerCheck(rt, ep, v.label), "this provider's");
-      const double count = integer ? projectionFlops(kPrefillSeq) : blockFlops(kPrefillSeq, kPrefillSeq);
-      test.emit(pointId(o.dims), (float)(count * 1.0e6 / vr.prefill.us), o);
-    }
-    else
-      test.skip(metric, vr.prefill.status, vr.prefill.error, o);
+    OnnxPeak &peak;
+    const OrtRuntime &rt;
+    const onnx_ep_info_t &ep;
+    const double runCapUs;   // the longest one pass may hold a GPU (gpuRunCapUs), 0 elsewhere
+
+    // What this provider demonstrably streams, measured (see onnxStreamBps).
+    // The decode rows count the bytes the model *declares*, which is all XpuPeak
+    // can know: a provider is free to store them narrower than asked, and no
+    // vendor publishes which do.  A row implying more traffic than the device
+    // has been seen to move is that happening, and it is caught by measurement
+    // rather than by a list of provider names -- the point being that a
+    // provider nobody here has run gets the same treatment.
+    const double streamBps = onnxStreamBps(rt, ep);
+    // The one narrowing the probe can prove rather than suspect: fp32 held at
+    // half width (onnxFp32Narrowed).  Where it is proven the fp32 row is
+    // credited the bytes that move, instead of carrying a note beside a figure
+    // twice what the device streamed.
+    const bool fp32Narrowed = onnxFp32Narrowed(rt, ep);
+
+    VariantResult results[kNVariants];
+    // The affordability seed, carried across variants.  Each one's point has
+    // no measurement of its own to predict from, and letting every variant pay
+    // full price on a provider that has already proved itself slow is how this
+    // test would come to take tens of minutes.  The most recent measured rate
+    // is the estimate: precisions differ by a factor of a few, not orders --
+    // close enough to judge the budget, not to hold a GPU to one run
+    // (promptRate).
+    double refPrefillRate = 0.0, refDecodeRate = 0.0;
+    // The reference variant's token (kRefVariant).
+    double refDecodeUs = 0.0, refDecodeBytes = 0.0;
+
+    // The prompt's rows of one unit, and the token's.
+    void prefill(logger::TestScope &test, bool ops);
+    void decode(logger::TestScope &test);
+
+    // Whether a variant is worth timing.
+    bool validateVariant(const Variant &v, VariantResult &vr);
+    bool fitsMemory(const Variant &v) const;
+    bool proveFusion(const Variant &v, VariantResult &vr);
+
+    // Timing its points.
+    void timeForm(const Variant &v, int qActDtype, bool decode, const std::string &key,
+                  const xpupeak::MlBuildPlan &plan, TimedPoint &pt);
+    double promptRate(const Variant &v, const VariantResult &vr);
+    void measurePrefill(const Variant &v, VariantResult &vr);
+    void raceFp32Floats(const Variant &v, VariantResult &vr);
+    void measureDecode(const Variant &v, VariantResult &vr);
+
+    // Filing its rows.
+    bool nameKernel(const Variant &v, int qActDtype, Dims &dims, std::string &says);
+    void filePrefill(logger::TestScope &test, const Variant &v, const VariantResult &vr);
+    std::string trafficClause(double bytes, double us, bool isRef) const;
+    void fileDecode(logger::TestScope &test, const Variant &v, VariantResult &vr);
   };
 
-  // Everything that has to be true before a variant is worth timing, in one
-  // place: the tiny gemm probe's verdict for the datatype, the opset the
-  // runtime can parse, the memory the fixed geometry needs, and -- for the
-  // quantized forms -- one profiled session proving the provider fused
-  // rather than dequantizing 101 MB of weights on every run.  Sets
-  // vr.usable, or vr.skipReason saying which of them failed.  Three call
-  // sites (both prefill units and decode) asked the same four questions.
-  auto validateVariant = [&](const Variant &v, VariantResult &vr) -> bool
+  // ── Whether a variant is worth timing ────────────────────────────────────
+
+  // Everything that has to be true first, in one place: the tiny gemm probe's
+  // verdict for the datatype, the opset the runtime can parse, the memory the
+  // fixed geometry needs, and -- for the quantized forms -- one profiled
+  // session proving the provider fused rather than dequantizing 101 MB of
+  // weights on every run.  Sets vr.usable, or vr.skipReason saying which of
+  // them failed.  The prompt and the token ask the same questions, and the
+  // second is answered from what the first recorded.
+  bool BlockRows::validateVariant(const Variant &v, VariantResult &vr)
   {
     if (vr.usable || !vr.skipReason.empty())
       return vr.usable; // already decided by an earlier scope
@@ -871,54 +732,21 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         vr.promptWhy = onnxWidenedReason(ep, v.wDtype, it == probe.end() ? std::string() : it->second.ranWider);
     }
 
-    // Naming the datatype that raised the opset turns "IR version 9 is not
-    // supported" into a sentence about the row.
+    if (const std::string why = runtimeTooOld(rt, v); !why.empty())
     {
-      std::string why = onnxDtypeUnsupportedReason(rt, v.wDtype);
-      if (why.empty())
-        why = onnxDtypeUnsupportedReason(rt, v.actDtype);
-      if (why.empty())
-      {
-        const int opset = variantOpset(v);
-        const uint32_t needApi = onnxMinOrtApiForOpset(opset);
-        if (needApi && rt.apiVersion < needApi)
-          why = "needs opset " + std::to_string(opset) +
-                ", which arrived in ONNX Runtime 1." + std::to_string(needApi) +
-                "; this runtime is " + rt.versionString;
-      }
-      if (!why.empty())
-      {
-        vr.skipReason = why;
-        return false;
-      }
+      vr.skipReason = why;
+      return false;
     }
-
-    // The geometry is fixed, so this test cannot shrink to fit: a device too
-    // small reports unsupported rather than measuring a smaller layer under
-    // the same name.
+    if (!fitsMemory(v))
     {
-      const uint64_t elem = onnxElemBytes(v.actDtype, 1);
-      const uint64_t needed = weightBytes(v) + stateBytes(elem, elem);
-      const uint64_t budget = memoryLimit();
-      const std::string onDevice = onnxDeviceMemoryShortfall(ep, needed, 0);
-      if (!onDevice.empty())
-        XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(), v.label,
-                     onDevice.c_str());
-      if ((budget && budget < needed) || !onDevice.empty())
-      {
-        XPUPEAK_VLOG("transformer-block[%s/%s]: needs %llu MB, budget %llu MB\n",
-                     ep.providerKey.c_str(), v.label,
-                     (unsigned long long)(needed >> 20),
-                     (unsigned long long)(budget >> 20));
-        vr.skipReason = kTooLarge;
-        return false;
-      }
+      vr.skipReason = kTooLarge;
+      return false;
     }
 
     // A provider whose answer for the projections' format is wrong has no
     // rate worth publishing (wrongAnswer, numeric_error.cpp) -- the gemm
     // row's format, whose label the variant shares.
-    if (const std::string wrong = wrongAnswer(rt, ep, v.label); !wrong.empty())
+    if (const std::string wrong = peak.wrongAnswer(rt, ep, v.label); !wrong.empty())
     {
       XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(), v.label,
                    wrong.c_str());
@@ -926,97 +754,227 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       vr.skipStatus = ResultStatus::Error;
       return false;
     }
-
-    if (v.qdq || v.wBlock > 0)
-    {
-      std::string tried, firstErr;
-      const size_t expected = kProjections;
-      size_t triedFused = 0;
-      Scheme schemes[2];
-      const size_t nSchemes = v.qdq ? qdqSchemesFor(v, schemes) : 1;
-      for (size_t si = 0; si < nSchemes; si++)
-      {
-        if (xpupeak::cancelRequested())
-          break;
-        const int qAct = v.qdq ? schemes[si].actDtype : ONNX_DT_INT8;
-        const char *what = v.qdq ? schemes[si].name : "weight-only";
-        BlockRun probe = makeScoutRun(rt, ep, v, qAct, /*profile=*/true);
-        if (!probe.session)
-        {
-          if (firstErr.empty())
-            firstErr = probe.error;
-          XPUPEAK_VLOG("transformer-block[%s/%s]: %s rejected: %s\n",
-                       ep.providerKey.c_str(), v.label, what, probe.error.c_str());
-          continue;
-        }
-        timeRuns(rt, probe, 1);
-        auto ops = onnxCollectExecutedOps(rt, probe.session);
-        destroyRun(rt, probe);
-        const std::string joined = onnxJoinOps(ops);
-        XPUPEAK_VLOG("transformer-block[%s/%s]: %s executed %s\n",
-                     ep.providerKey.c_str(), v.label, what, joined.c_str());
-        const size_t fused = quantizedMatmulsFused(ops, expected);
-        if (fused < expected)
-          XPUPEAK_VLOG("transformer-block[%s/%s]: %s fused %zu of %zu quantized "
-                       "matmuls\n", ep.providerKey.c_str(), v.label, what,
-                       fused, expected);
-        if (fused == expected)
-        {
-          // The projections' answer in the gemm probe's graph, which is theirs:
-          // the runtime scalar ahead of the quantize, in this scheme.  A
-          // scheme it proves is taken over one it does not; with none proven
-          // the first that fused runs the token, and the prompt has no row.
-          const std::string why =
-              v.qdq ? unprovenAnswer(rt, ep, v.label, OnnxLiveShape::OperandScaled, qAct, kDModel)
-                    : std::string();
-          if (why.empty() || vr.ranAs.empty())
-          {
-            vr.qActDtype = qAct;
-            vr.schemeName = v.qdq ? schemes[si].name : "";
-            if (!v.qdq)
-              vr.castedActs = onnxCountOp(ops, "Cast") > 0;
-            const std::string named = onnxQuantizedKernelName(ops);
-            vr.ranAs = named.empty() ? "a kernel it compiled itself" : named;
-            vr.promptWhy = why;
-          }
-          if (why.empty())
-            break;
-        }
-        if (!ops.empty())
-        {
-          tried = joined;
-          triedFused = fused;
-        }
-      }
-      if (vr.ranAs.empty())
-      {
-        const std::string how =
-            triedFused == 0
-                ? std::string("provider did not fuse a quantized matmul -- it "
-                              "dequantized the weights")
-                : "provider fused only " + std::to_string(triedFused) +
-                      " of the " + std::to_string(expected) +
-                      " quantized matmuls -- it dequantized the rest of the weights";
-        vr.skipReason =
-            tried.empty()
-                ? (firstErr.empty()
-                       ? std::string("this provider accepted no session for ") + v.label
-                       : firstErr)
-                : how + " to full width and multiplied in floating point, a "
-                        "complete pass over them on every run, so this is not "
-                        "a " + v.label + " rate (ran: " + tried + ")";
-        return false;
-      }
-    }
+    if ((v.qdq || v.wBlock > 0) && !proveFusion(v, vr))
+      return false;
 
     vr.usable = true;
     return true;
-  };
+  }
 
-  // The prompt, timed once per variant: predicted first (firstPromptRate),
+  // The geometry is fixed, so this test cannot shrink to fit: a device too
+  // small reports unsupported rather than measuring a smaller layer under
+  // the same name.
+  bool BlockRows::fitsMemory(const Variant &v) const
+  {
+    const uint64_t elem = onnxElemBytes(v.actDtype, 1);
+    const uint64_t needed = weightBytes(v) + stateBytes(elem, elem);
+    const uint64_t budget = memoryLimit();
+    const std::string onDevice = onnxDeviceMemoryShortfall(ep, needed, 0);
+    if (!onDevice.empty())
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(), v.label,
+                   onDevice.c_str());
+    if ((budget && budget < needed) || !onDevice.empty())
+    {
+      XPUPEAK_VLOG("transformer-block[%s/%s]: needs %llu MB, budget %llu MB\n",
+                   ep.providerKey.c_str(), v.label,
+                   (unsigned long long)(needed >> 20),
+                   (unsigned long long)(budget >> 20));
+      return false;
+    }
+    return true;
+  }
+
+  // Runs a quantized variant's 64-token layer once per scheme, profiled, until
+  // one has every projection in a quantized kernel.  Sets the scheme and what
+  // the kernel is, or vr.skipReason.
+  bool BlockRows::proveFusion(const Variant &v, VariantResult &vr)
+  {
+    std::string tried, firstErr;
+    const size_t expected = kProjections;
+    size_t triedFused = 0;
+    Scheme schemes[2];
+    const size_t nSchemes = v.qdq ? qdqSchemesFor(v, schemes) : 1;
+    for (size_t si = 0; si < nSchemes; si++)
+    {
+      if (xpupeak::cancelRequested())
+        break;
+      const int qAct = v.qdq ? schemes[si].actDtype : ONNX_DT_INT8;
+      const char *what = v.qdq ? schemes[si].name : "weight-only";
+      BlockRun probe = makeScoutRun(rt, ep, v, qAct, /*profile=*/true);
+      if (!probe.session)
+      {
+        if (firstErr.empty())
+          firstErr = probe.error;
+        XPUPEAK_VLOG("transformer-block[%s/%s]: %s rejected: %s\n",
+                     ep.providerKey.c_str(), v.label, what, probe.error.c_str());
+        continue;
+      }
+      timeRuns(rt, probe, 1);
+      auto ops = onnxCollectExecutedOps(rt, probe.session);
+      destroyRun(rt, probe);
+      const std::string joined = onnxJoinOps(ops);
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s executed %s\n",
+                   ep.providerKey.c_str(), v.label, what, joined.c_str());
+      const size_t fused = quantizedMatmulsFused(ops, expected);
+      if (fused < expected)
+        XPUPEAK_VLOG("transformer-block[%s/%s]: %s fused %zu of %zu quantized "
+                     "matmuls\n", ep.providerKey.c_str(), v.label, what,
+                     fused, expected);
+      if (fused == expected)
+      {
+        // The projections' answer in the gemm probe's graph, which is theirs:
+        // the runtime scalar ahead of the quantize, in this scheme.  A
+        // scheme it proves is taken over one it does not; with none proven
+        // the first that fused runs the token, and the prompt has no row.
+        const std::string why =
+            v.qdq ? peak.unprovenAnswer(rt, ep, v.label, OnnxLiveShape::OperandScaled, qAct, kDModel)
+                  : std::string();
+        if (why.empty() || vr.ranAs.empty())
+        {
+          vr.qActDtype = qAct;
+          vr.schemeName = v.qdq ? schemes[si].name : "";
+          if (!v.qdq)
+            vr.castedActs = onnxCountOp(ops, "Cast") > 0;
+          const std::string named = onnxQuantizedKernelName(ops);
+          vr.ranAs = named.empty() ? "a kernel it compiled itself" : named;
+          vr.promptWhy = why;
+        }
+        if (why.empty())
+          break;
+      }
+      if (!ops.empty())
+      {
+        tried = joined;
+        triedFused = fused;
+      }
+    }
+    if (!vr.ranAs.empty())
+      return true;
+
+    const std::string how =
+        triedFused == 0
+            ? std::string("provider did not fuse a quantized matmul -- it "
+                          "dequantized the weights")
+            : "provider fused only " + std::to_string(triedFused) +
+                  " of the " + std::to_string(expected) +
+                  " quantized matmuls -- it dequantized the rest of the weights";
+    vr.skipReason =
+        tried.empty()
+            ? (firstErr.empty()
+                   ? std::string("this provider accepted no session for ") + v.label
+                   : firstErr)
+            : how + " to full width and multiplied in floating point, a "
+                    "complete pass over them on every run, so this is not "
+                    "a " + v.label + " rate (ran: " + tried + ")";
+    return false;
+  }
+
+  // ── Timing its points ────────────────────────────────────────────────────
+
+  // One regime end to end into `pt`: mean us a block, or negative with its
+  // error and status set.  `key` names the build in the history, `plan`
+  // predicts it.
+  void BlockRows::timeForm(const Variant &v, int qActDtype, bool decode, const std::string &key,
+                           const xpupeak::MlBuildPlan &plan, TimedPoint &pt)
+  {
+    auto fail = [&](const std::string &why, ResultStatus status) {
+      pt.us = -1.0;
+      pt.error = why;
+      pt.status = status;
+    };
+    xpupeak::MlBuild build({"transformer-block", v.label, key, pointSize(arithOf(v), decode, kDecodeKv, kPrefillSeq)},
+                           plan);
+    if (build.refused())
+      return fail(build.reason(), build.status());
+    BlockRun r;
+    build.run([&] {
+      r = makeRun(rt, ep, v, decode, kDecodeKv, kPrefillSeq, qActDtype, /*profile=*/false);
+      return r.session != nullptr;
+    });
+    if (!r.session)
+      return fail(r.error, onnxFailureStatus(r.error));
+    // A fixed point built past its cap is refused, its build paid.
+    if (build.overran())
+    {
+      destroyRun(rt, r);
+      return fail(build.reason(), build.status());
+    }
+
+    const double probeUs = warmAndProbe([&](unsigned n) { return timeRuns(rt, r, n); }, peak.warmupCount);
+    double us = probeUs;
+    if (probeUs > 0.0)
+    {
+      const unsigned int iters = pickIters(probeUs, kBlockBudgetUs, peak.forceIters ? peak.specifiedIters : 0,
+                                           xpupeak::kMlMaxIters);
+      // The probe was one whole block; when the budget affords only one, it
+      // already is the measurement.
+      if (iters > 1)
+        us = timeRuns(rt, r, iters);
+    }
+    // A point timed across a device loss is no reading, whatever its runs
+    // returned (batchRuns, gemm_setup.cpp, says why).
+    if (us > 0.0 && ep.deviceType != DeviceType::Cpu && onnxDeviceLost())
+    {
+      us = -1.0;
+      r.error = "the device was lost while this point was timed";
+    }
+    if (us <= 0.0)
+    {
+      destroyRun(rt, r);
+      return fail(r.error.empty() ? "run failed" : r.error, ResultStatus::Error);
+    }
+
+    // What the timed runs computed, read once they are over.  A wrong
+    // answer withholds this point alone: each point is its own graph and
+    // its own row.
+    const std::string wrong = nonFiniteRow(
+        rt, r.outVals[0], v.actDtype,
+        decode ? "for one token against " + std::to_string(kDecodeKv) + " of context"
+               : "for a " + std::to_string(kPrefillSeq) + "-token prompt");
+    destroyRun(rt, r);
+    if (!wrong.empty())
+    {
+      XPUPEAK_VLOG("transformer-block[%s/%s]: %s\n", ep.providerKey.c_str(),
+                   v.label, wrong.c_str());
+      return fail(wrong, ResultStatus::Error);
+    }
+    pt.us = us;
+  }
+
+  // The rate a variant's prompt is predicted from (borrowsRate): the last
+  // variant's, or its own 64-token scout -- one run to compile and warm, one
+  // timed.  A scout that cannot be built or run leaves the borrowed rate, and
+  // settles nothing: what a provider refuses is asked of the format's own
+  // probes (validateVariant).
+  double BlockRows::promptRate(const Variant &v, const VariantResult &vr)
+  {
+    if (borrowsRate(refPrefillRate, runCapUs))
+      return refPrefillRate;
+    BlockRun s = makeScoutRun(rt, ep, v, vr.qActDtype, /*profile=*/false);
+    double us = 0.0;
+    if (s.session && timeRuns(rt, s, 1) > 0.0) // compile + warmup
+      us = timeRuns(rt, s, 1);
+    destroyRun(rt, s);
+    if (us <= 0.0)
+    {
+      XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout failed, the "
+                   "prompt predicted from the last variant's rate: %s\n",
+                   ep.providerKey.c_str(), v.label,
+                   (long long)kScoutSeq, s.error.c_str());
+      return refPrefillRate;
+    }
+    const double rate = blockFlops(kScoutSeq, kScoutSeq) / us;
+    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld scout %.1f ms, predicting "
+                 "%.2f s for prefill_s%lld\n",
+                 ep.providerKey.c_str(), v.label, (long long)kScoutSeq,
+                 us / 1.0e3, blockFlops(kPrefillSeq, kPrefillSeq) / rate / 1.0e6, (long long)kPrefillSeq);
+    return rate;
+  }
+
+  // The prompt, timed once per variant: predicted first (promptRate),
   // and skipped with the prediction as its reason where one pass would take
   // longer than its budget or than a GPU may be held.
-  auto measurePrefill = [&](const Variant &v, VariantResult &vr)
+  void BlockRows::measurePrefill(const Variant &v, VariantResult &vr)
   {
     if (vr.prefillDone)
       return;
@@ -1030,7 +988,7 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       return;
     }
     const double flops = blockFlops(kPrefillSeq, kPrefillSeq);
-    if (std::string slow = tooSlow(flops, firstPromptRate(v, vr), runCapUs, "one pass", "this provider");
+    if (std::string slow = tooSlow(flops, promptRate(v, vr), runCapUs, "one pass", "this provider");
         !slow.empty())
     {
       pt.status = ResultStatus::Error;
@@ -1040,26 +998,110 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                    pt.error.c_str());
       return;
     }
-    pt.us = measure(rt, ep, v, false, vr.qActDtype, warmupCount, forceIters,
-                    specifiedIters, pt.error, pt.status, kDecodeKv, kPrefillSeq,
-                    pointKey(false, kDecodeKv, kPrefillSeq),
-                    pointPlan(v.label, "", false, kPrefillSeq, kOnnxMaxBlockCreateUs));
+    timeForm(v, vr.qActDtype, false, pointKey(false, kDecodeKv, kPrefillSeq),
+             pointPlan(v.label, "", false, kPrefillSeq, kOnnxMaxBlockCreateUs), pt);
     if (pt.us > 0.0)
       refPrefillRate = flops / pt.us;
-  };
+  }
 
-  // ---- Prefill: flops vs ops split, single header per unit, per-variant ----
+  // The layer's floating-point parts again, in fp32.  On a GPU an int8
+  // layer ships as int8 projections inside fp16 attention, and there that
+  // is the faster form: TensorRT on an RTX 5060 read 93 TOPS against 79
+  // with the float parts in fp32.  On a CPU, where W8A8 models ship with
+  // fp32 float parts, it is the other way round: ONNX Runtime's CPU
+  // provider read 0.73 TOPS against 0.33 on a Zen 2 Threadripper and 1.25
+  // against 1.18 on an M1 Pro.  No single width is right, so the prompt
+  // takes whichever this provider runs faster, and says which.  Both
+  // forms keep attention in floating point, the fp32 one because
+  // `create` holds QDQ propagation off.  Decode stays fp16: it is
+  // memory-bound, and its row counts the bytes the cache declares.
+  void BlockRows::raceFp32Floats(const Variant &v, VariantResult &vr)
   {
-    auto testFlops = currentDeviceScope->beginTest(prefillSpec(/*ops=*/false, "", "data type"));
+    if (!v.qdq || v.wDtype != ONNX_DT_INT8 || v.actDtype == ONNX_DT_FLOAT ||
+        vr.prefill.us <= 0.0 || xpupeak::cancelRequested())
+      return;
+    // The fp32 form does the fp16 form's arithmetic, so the time just
+    // measured is its prediction, and on a GPU it has to fit one run.
+    if (runCapUs > 0.0 && vr.prefill.us > runCapUs)
+    {
+      XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: the "
+                   "fp16 form held the GPU %.2f s a run, past --max-time-ml-gpu "
+                   "(%.2f s)\n",
+                   ep.providerKey.c_str(), v.label, vr.prefill.us / 1.0e6,
+                   runCapUs / 1.0e6);
+      return;
+    }
+    // The fp32 form is proven fused on its own (validateVariant) before it
+    // is timed: unfused it would be float arithmetic, which on the x86 CPU
+    // provider runs faster than its fused int8 and would win the race
+    // under the int8 label.
+    Variant v32 = v;
+    v32.actDtype = ONNX_DT_FLOAT;
+    VariantResult vr32;
+    if (!validateVariant(v32, vr32) || !vr32.promptWhy.empty())
+    {
+      XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: "
+                   "%s\n",
+                   ep.providerKey.c_str(), v.label,
+                   (vr32.usable ? vr32.promptWhy : vr32.skipReason).c_str());
+      return;
+    }
+    TimedPoint pt32;
+    // Its build is predicted by the fp16 form's, as its run is.
+    const std::string key = pointKey(false, kDecodeKv, kPrefillSeq);
+    timeForm(v32, vr32.qActDtype, false, key + " fp32-float",
+             xpupeak::mlPlanFrom("transformer-block", v.label, key, 1.0, kOnnxMaxBlockCreateUs), pt32);
+    XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld %.1f us with fp16 "
+                 "float parts, %.1f us with fp32\n",
+                 ep.providerKey.c_str(), v.label,
+                 (long long)kPrefillSeq, vr.prefill.us, pt32.us);
+    if (pt32.us > 0.0 && pt32.us < vr.prefill.us)
+    {
+      vr.prefillFp32 = true;
+      vr.prefillProv = provenance(v32, vr32);
+      vr.prefill = pt32;
+    }
+  }
+
+  void BlockRows::measureDecode(const Variant &v, VariantResult &vr)
+  {
+    if (vr.decodeDone)
+      return;
+    vr.decodeDone = true;
+    TimedPoint &pt = vr.decode;
+    const double flops = blockFlops(1, kDecodeKv);
+    if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this provider");
+        !slow.empty())
+    {
+      pt.status = ResultStatus::Error;
+      pt.error = slow;
+      XPUPEAK_VLOG("transformer-block[%s/%s]: skipping decode kv%lld, %s\n",
+                   ep.providerKey.c_str(), v.label, (long long)kDecodeKv,
+                   pt.error.c_str());
+      return;
+    }
+    // Fusion is already validated, and vr.qActDtype set.
+    timeForm(v, vr.qActDtype, true, pointKey(true, kDecodeKv, kPrefillSeq),
+             pointPlan(v.label, "", true, kPrefillSeq, kOnnxMaxBlockCreateUs), pt);
+    if (pt.us > 0.0)
+      refDecodeRate = flops / pt.us;
+  }
+
+  // ── The prompt's rows ────────────────────────────────────────────────────
+
+  void BlockRows::prefill(logger::TestScope &test, bool ops)
+  {
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested()) break;
       const Variant &v = kVariants[vi];
-      if (isIntVariant(v)) continue;
+      if (isIntVariant(v) != ops) continue;
       VariantResult &vr = results[vi];
       if (validateVariant(v, vr))
       {
         measurePrefill(v, vr);
+        if (ops)
+          raceFp32Floats(v, vr);
         // Seed the decode affordability gate from the prefill rate, so the
         // first decode point of the run is not measured blind.  It has to be
         // a *rate* -- flops per microsecond -- and both regimes report one,
@@ -1068,214 +1110,197 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
         // decode token will take as long as a whole 512-token prompt, and a
         // provider whose prefill overran the budget then had its
         // millisecond-scale decode rows skipped as too slow to measure.
-        if (vr.prefill.us > 0.0)
+        else if (vr.prefill.us > 0.0)
           refDecodeRate = blockFlops(kPrefillSeq, kPrefillSeq) / vr.prefill.us;
       }
-      emitPrefillTo(testFlops, v, vr);
+      filePrefill(test, v, vr);
     }
-    testFlops.end();
   }
+
+  void BlockRows::filePrefill(logger::TestScope &test, const Variant &v, const VariantResult &vr)
   {
-    auto testOps = currentDeviceScope->beginTest(prefillSpec(/*ops=*/true, "", "data type"));
+    logger::EmitOptions o;
+    o.description = std::string(v.note) + "  A " + std::to_string(kPrefillSeq) +
+                    "-token prompt" + prefillProvenance(v, vr) + ".";
+    o.dims = rowDims(v, dim::Phase::Prefill, kPrefillSeq);
+    const std::string metric = pointId(o.dims);
+    if (v.unit)
+      o.unit = v.unit;
+    if (!vr.usable)
+    {
+      test.skip(metric, vr.skipStatus, vr.skipReason, o);
+      return;
+    }
+    if (!vr.prefillDone)
+      return; // cancelled before it was reached
+    if (vr.prefill.us > 0.0)
+    {
+      // A weight-only format's graph is fp16 arithmetic over narrow weights,
+      // counted in flops -- unless the provider's kernel quantizes the
+      // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits
+      // does at the accuracy level its DQ-MatMul fusion defaults to (4: 3760
+      // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
+      // it counts ops.
+      std::string says;
+      const bool integer = nameKernel(v, vr.qActDtype, o.dims, says);
+      if (!says.empty())
+        o.description += "  " + says;
+      if (integer)
+        o.unit = "ops";
+      xpupeak::markFp32Reduced(o.dims, o.description, v.note, peak.answerCheck(rt, ep, v.label), "this provider's");
+      const double count = integer ? projectionFlops(kPrefillSeq) : blockFlops(kPrefillSeq, kPrefillSeq);
+      test.emit(pointId(o.dims), (float)(count * 1.0e6 / vr.prefill.us), o);
+    }
+    else
+      test.skip(metric, vr.prefill.status, vr.prefill.error, o);
+  }
+
+  // What the projections' answer shows of the kernel, as the prompt row's last
+  // sentence, with its `acc` into `dims`; true where they multiplied integers.
+  bool BlockRows::nameKernel(const Variant &v, int qActDtype, Dims &dims, std::string &says)
+  {
+    if (v.qdq)
+    {
+      says = xpupeak::provenKernel(v.wDtype == ONNX_DT_INT8 ? "int8" : "fp8_e4m3",
+                                   peak.proof(rt, ep, v.label, OnnxLiveShape::OperandScaled, qActDtype));
+      return v.wDtype == ONNX_DT_INT8;
+    }
+    if (v.wBlock > 0)
+    {
+      const xpupeak::MultiplyShown shown = peak.weightOnlyKernel(rt, ep, v.label);
+      says = xpupeak::nameWeightOnly(shown, dims, DType::Fp16, "The projections'",
+                                     [&]() -> const xpupeak::TotalProof & { return peak.runningTotal(rt, ep, v.label); });
+      return shown.integer();
+    }
+    if (v.actDtype != ONNX_DT_FLOAT)
+    {
+      const xpupeak::TotalProof &sum = peak.runningTotal(rt, ep, v.label);
+      dims.set({Dim::Acc, xpupeak::totalAcc(sum, v.actDtype == ONNX_DT_FLOAT16 ? DType::Fp16 : DType::Bf16)});
+      says = xpupeak::floatKernel(sum, v.label);
+    }
+    return false;
+  }
+
+  // ── The token's rows ─────────────────────────────────────────────────────
+
+  void BlockRows::decode(logger::TestScope &test)
+  {
     for (size_t vi = 0; vi < kNVariants; vi++)
     {
       if (xpupeak::cancelRequested()) break;
-      const Variant &v = kVariants[vi];
-      if (!isIntVariant(v)) continue;
-      VariantResult &vr = results[vi];
-      if (!validateVariant(v, vr))
-      {
-        emitPrefillTo(testOps, v, vr);
-        continue;
-      }
-      measurePrefill(v, vr);
-
-      // The layer's floating-point parts again, in fp32.  On a GPU an int8
-      // layer ships as int8 projections inside fp16 attention, and there that
-      // is the faster form: TensorRT on an RTX 5060 read 93 TOPS against 79
-      // with the float parts in fp32.  On a CPU, where W8A8 models ship with
-      // fp32 float parts, it is the other way round: ONNX Runtime's CPU
-      // provider read 0.73 TOPS against 0.33 on a Zen 2 Threadripper and 1.25
-      // against 1.18 on an M1 Pro.  No single width is right, so the prompt
-      // takes whichever this provider runs faster, and says which.  Both
-      // forms keep attention in floating point, the fp32 one because
-      // `create` holds QDQ propagation off.  Decode stays fp16: it is
-      // memory-bound, and its row counts the bytes the cache declares.
-      //
-      // The fp32 form is proven fused on its own (validateVariant) before it
-      // is timed: unfused it would be float arithmetic, which on the x86 CPU
-      // provider runs faster than its fused int8 and would win the race
-      // under the int8 label.
-      if (v.qdq && v.wDtype == ONNX_DT_INT8 && v.actDtype != ONNX_DT_FLOAT &&
-          vr.prefill.us > 0.0 && !xpupeak::cancelRequested())
-      {
-        // The fp32 form does the fp16 form's arithmetic, so the time just
-        // measured is its prediction, and on a GPU it has to fit one run.
-        if (runCapUs > 0.0 && vr.prefill.us > runCapUs)
-          XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: the "
-                       "fp16 form held the GPU %.2f s a run, past --max-time-ml-gpu "
-                       "(%.2f s)\n",
-                       ep.providerKey.c_str(), v.label, vr.prefill.us / 1.0e6,
-                       runCapUs / 1.0e6);
-        else
-        {
-          Variant v32 = v;
-          v32.actDtype = ONNX_DT_FLOAT;
-          VariantResult vr32;
-          if (validateVariant(v32, vr32) && vr32.promptWhy.empty())
-          {
-            TimedPoint pt32;
-            // Its build is predicted by the fp16 form's, as its run is.
-            pt32.us = measure(rt, ep, v32, false, vr32.qActDtype, warmupCount,
-                              forceIters, specifiedIters, pt32.error,
-                              pt32.status, kDecodeKv, kPrefillSeq,
-                              pointKey(false, kDecodeKv, kPrefillSeq) + " fp32-float",
-                              xpupeak::mlPlanFrom("transformer-block", v.label,
-                                                  pointKey(false, kDecodeKv, kPrefillSeq), 1.0,
-                                                  kOnnxMaxBlockCreateUs));
-            XPUPEAK_VLOG("transformer-block[%s/%s]: prefill_s%lld %.1f us with fp16 "
-                         "float parts, %.1f us with fp32\n",
-                         ep.providerKey.c_str(), v.label,
-                         (long long)kPrefillSeq, vr.prefill.us, pt32.us);
-            if (pt32.us > 0.0 && pt32.us < vr.prefill.us)
-            {
-              vr.prefillFp32 = true;
-              vr.prefillProv = provenance(v32, vr32);
-              vr.prefill = pt32;
-            }
-          }
-          else
-            XPUPEAK_VLOG("transformer-block[%s/%s]: fp32 float parts not measured: "
-                         "%s\n",
-                         ep.providerKey.c_str(), v.label,
-                         (vr32.usable ? vr32.promptWhy : vr32.skipReason).c_str());
-        }
-      }
-      emitPrefillTo(testOps, v, vr);
-    }
-    testOps.end();
-  }
-
-  // ---- Decode: single header, per-variant streaming ---------------------------
-  {
-    auto test = currentDeviceScope->beginTest(decodeSpec("and cache are stored in", "this provider", "data type"));
-    for (size_t vi = 0; vi < kNVariants; vi++)
-    {
-      if (xpupeak::cancelRequested()) break;
-      const Variant &v = kVariants[vi];
-      VariantResult &vr = results[vi];
-      const std::string metric = pointId(rowDims(v, dim::Phase::Decode, kDecodeKv));
-      uint64_t wBytes = weightBytes(v);
-      uint64_t kvB = kvBytes(kDecodeKv, onnxElemBytes(v.actDtype, 1));
-      // fp32 tensors on a provider proven to hold them at half width move
-      // two bytes an element, and that is what the row is credited with.
-      const bool halfWidth =
-          fp32Narrowed && v.wBlock == 0 &&
-          (v.wDtype == ONNX_DT_FLOAT || v.actDtype == ONNX_DT_FLOAT);
-      if (halfWidth && v.wDtype == ONNX_DT_FLOAT)
-        wBytes /= 2;
-      if (halfWidth && v.actDtype == ONNX_DT_FLOAT)
-        kvB /= 2;
-      const double bytes = (double)(wBytes + kvB);
-      // The row's second sentence, built up as clauses: what one token
-      // reads, then what the run found.
-      std::string desc = tokenNote(v.stored, wBytes, kvB);
-      if (halfWidth)
-        desc += ", fp32 counted at the 2 bytes this provider holds it in";
-      logger::EmitOptions o;
-      o.description = desc + ".";
-      o.dims = rowDims(v, dim::Phase::Decode, kDecodeKv);
-
-      // Prefill settled every variant already; validateVariant answers from
+      // The prompt settled every variant already; validateVariant answers from
       // what it recorded.
-      if (!validateVariant(v, vr))
-      {
-        test.skip(metric, vr.skipStatus, vr.skipReason, o);
-        continue;
-      }
-      desc += provenance(v, vr);
-      o.description = desc + ".";
-
-      if (!vr.decodeDone)
-      {
-        vr.decodeDone = true;
-        TimedPoint &pt = vr.decode;
-        const double flops = blockFlops(1, kDecodeKv);
-        if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this provider");
-            !slow.empty())
-        {
-          pt.status = ResultStatus::Error;
-          pt.error = slow;
-          XPUPEAK_VLOG("transformer-block[%s/%s]: skipping decode kv%lld, %s\n",
-                       ep.providerKey.c_str(), v.label, (long long)kDecodeKv,
-                       pt.error.c_str());
-        }
-        else
-        {
-          // Fusion is already validated, and vr.qActDtype set.
-          pt.us = measure(rt, ep, v, true, vr.qActDtype, warmupCount, forceIters,
-                          specifiedIters, pt.error, pt.status, kDecodeKv, kPrefillSeq,
-                          pointKey(true, kDecodeKv, kPrefillSeq), pointPlan(v.label, "", true, kPrefillSeq, kOnnxMaxBlockCreateUs));
-          if (pt.us > 0.0)
-            refDecodeRate = flops / pt.us;
-        }
-      }
-      const TimedPoint &pt = vr.decode;
-      if (pt.us <= 0.0)
-      {
-        test.skip(metric, pt.status, pt.error, o);
-        continue;
-      }
-      const double bps = bytes / (pt.us * 1.0e-6);
-      // More traffic than this provider has been seen to move means it is
-      // not moving what the format declares -- it stored the weights
-      // narrower than asked, which several accelerators do to an fp32
-      // graph by default.  Measured, so it holds for any provider.
-      const bool aboveStream = streamBps > 0.0 && bps > streamBps;
-      if (aboveStream)
-        desc += "; above the " +
-                std::to_string((long long)(streamBps / 1.0e9)) +
-                " GB/s this provider streams, so stored narrower";
-
-      // The cheaper and far more sensitive version of the same question,
-      // and it needs no second measurement: this row and the fp16
-      // reference ran the identical layer and differ only in the width
-      // they declare.  If one declares half again as many bytes as the
-      // other and takes the same time to move them, the byte count is not
-      // describing the traffic -- and which of the two is wrong depends on
-      // the provider, so the row says what was seen rather than guessing.
-      //
-      // OpenVINO's GPU serves an fp32 graph at 16 bits, so its fp32 row
-      // declares 235 MB against fp16's 117 and reads 104 GB/s against
-      // 52.6 -- off the same 2.2 ms.  ONNX Runtime's x86 CPU EP has the
-      // opposite fault, converting fp16 up, and lands in exactly the same
-      // place from the other side.  The absolute check above misses both:
-      // 104 GB/s is comfortably under what that device streams.  A row
-      // the absolute check already caught says only that.
-      if (!aboveStream && refDecodeUs > 0.0 && refDecodeBytes > 0.0 &&
-          vi != kRefVariant)
-      {
-        const double byteRatio = bytes / refDecodeBytes;
-        const double timeRatio = pt.us / refDecodeUs;
-        if (byteRatio >= 1.5 && timeRatio > 0.9 && timeRatio < 1.25)
-          desc += "; the same time as fp16 for " +
-                  std::to_string((long long)(byteRatio * 10) / 10) + "." +
-                  std::to_string((long long)(byteRatio * 10) % 10) +
-                  "x the bytes, so one of the two counts is off";
-      }
-      o.description = desc + ".";
-      if (vi == kRefVariant)
-      {
-        refDecodeUs = pt.us;
-        refDecodeBytes = bytes;
-      }
-      xpupeak::markFp32Reduced(o.dims, o.description, std::string(), answerCheck(rt, ep, v.label),
-                               "this provider's");
-      test.emit(pointId(o.dims), (float)bps, o);
+      if (validateVariant(kVariants[vi], results[vi]))
+        measureDecode(kVariants[vi], results[vi]);
+      fileDecode(test, kVariants[vi], results[vi]);
     }
+  }
+
+  void BlockRows::fileDecode(logger::TestScope &test, const Variant &v, VariantResult &vr)
+  {
+    uint64_t wBytes = weightBytes(v);
+    uint64_t kvB = kvBytes(kDecodeKv, onnxElemBytes(v.actDtype, 1));
+    // fp32 tensors on a provider proven to hold them at half width move
+    // two bytes an element, and that is what the row is credited with.
+    const bool halfWidth =
+        fp32Narrowed && v.wBlock == 0 &&
+        (v.wDtype == ONNX_DT_FLOAT || v.actDtype == ONNX_DT_FLOAT);
+    if (halfWidth && v.wDtype == ONNX_DT_FLOAT)
+      wBytes /= 2;
+    if (halfWidth && v.actDtype == ONNX_DT_FLOAT)
+      kvB /= 2;
+    const double bytes = (double)(wBytes + kvB);
+    // The row's second sentence, built up as clauses: what one token
+    // reads, then what the run found.
+    std::string desc = tokenNote(v.stored, wBytes, kvB);
+    if (halfWidth)
+      desc += ", fp32 counted at the 2 bytes this provider holds it in";
+    if (vr.usable)
+      desc += provenance(v, vr);
+    logger::EmitOptions o;
+    o.description = desc + ".";
+    o.dims = rowDims(v, dim::Phase::Decode, kDecodeKv);
+    const std::string metric = pointId(o.dims);
+    if (!vr.usable)
+    {
+      test.skip(metric, vr.skipStatus, vr.skipReason, o);
+      return;
+    }
+    const TimedPoint &pt = vr.decode;
+    if (pt.us <= 0.0)
+    {
+      test.skip(metric, pt.status, pt.error, o);
+      return;
+    }
+
+    const bool isRef = &v == &kVariants[kRefVariant];
+    o.description = desc + trafficClause(bytes, pt.us, isRef) + ".";
+    if (isRef)
+    {
+      refDecodeUs = pt.us;
+      refDecodeBytes = bytes;
+    }
+    xpupeak::markFp32Reduced(o.dims, o.description, std::string(), peak.answerCheck(rt, ep, v.label),
+                             "this provider's");
+    test.emit(pointId(o.dims), (float)(bytes / (pt.us * 1.0e-6)), o);
+  }
+
+  // What the token's time says of the `bytes` its format declares, where that
+  // is not what moved.
+  std::string BlockRows::trafficClause(double bytes, double us, bool isRef) const
+  {
+    // More traffic than this provider has been seen to move means it is
+    // not moving what the format declares -- it stored the weights
+    // narrower than asked, which several accelerators do to an fp32
+    // graph by default.  Measured, so it holds for any provider.
+    if (streamBps > 0.0 && bytes / (us * 1.0e-6) > streamBps)
+      return "; above the " + std::to_string((long long)(streamBps / 1.0e9)) +
+             " GB/s this provider streams, so stored narrower";
+
+    // The cheaper and far more sensitive version of the same question,
+    // and it needs no second measurement: this row and the fp16
+    // reference ran the identical layer and differ only in the width
+    // they declare.  If one declares half again as many bytes as the
+    // other and takes the same time to move them, the byte count is not
+    // describing the traffic -- and which of the two is wrong depends on
+    // the provider, so the row says what was seen rather than guessing.
+    //
+    // OpenVINO's GPU serves an fp32 graph at 16 bits, so its fp32 row
+    // declares 235 MB against fp16's 117 and reads 104 GB/s against
+    // 52.6 -- off the same 2.2 ms.  ONNX Runtime's x86 CPU EP has the
+    // opposite fault, converting fp16 up, and lands in exactly the same
+    // place from the other side.  The absolute check above misses both:
+    // 104 GB/s is comfortably under what that device streams.  A row
+    // the absolute check already caught says only that.
+    if (refDecodeUs > 0.0 && refDecodeBytes > 0.0 && !isRef)
+    {
+      const double byteRatio = bytes / refDecodeBytes;
+      const double timeRatio = us / refDecodeUs;
+      if (byteRatio >= 1.5 && timeRatio > 0.9 && timeRatio < 1.25)
+        return "; the same time as fp16 for " +
+               std::to_string((long long)(byteRatio * 10) / 10) + "." +
+               std::to_string((long long)(byteRatio * 10) % 10) +
+               "x the bytes, so one of the two counts is off";
+    }
+    return std::string();
+  }
+
+} // namespace
+
+int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                       benchmark_config_t &cfg)
+{
+  BlockRows rows{*this, rt, ep, gpuRunCapUs(ep.deviceType, cfg)};
+  // Flops and ops are separate tests, one unit each.
+  for (const bool ops : {false, true})
+  {
+    auto test = currentDeviceScope->beginTest(prefillSpec(ops, "", "data type"));
+    rows.prefill(test, ops);
     test.end();
   }
-
+  auto test = currentDeviceScope->beginTest(decodeSpec("and cache are stored in", "this provider", "data type"));
+  rows.decode(test);
+  test.end();
   return 0;
 }
 
