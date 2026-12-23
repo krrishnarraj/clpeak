@@ -273,7 +273,7 @@ overrun, whose gate stands likewise for an older ABI.
 
 ### Constant tensor sharing is never sent to the WebGPU accelerator
 
-- **Gate**: `LitertSession::create()` in `src/litert/litert_session.cpp`,
+- **Gate**: `gpuOptions()` in `src/litert/litert_session.cpp`,
   where the GPU options are written: `enable_constant_tensors_sharing` is
   left out when the device's GPU backend is WebGPU.
 - **Withheld**: the option, not a row.  `int8_weight`'s form with the
