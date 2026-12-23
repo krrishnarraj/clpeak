@@ -274,7 +274,8 @@ bool CpuFacts::empty() const
 
 bool HardwareFacts::empty() const
 {
-    return vendorId.empty() && deviceId.empty() && vendorName.empty() && arch.empty() &&
+    return vendorId.empty() && deviceId.empty() && revisionId.empty() && vendorName.empty() &&
+           arch.empty() &&
            !computeUnits && computeUnit.empty() && !clockMhz && !memoryBytes && integrated < 0 &&
            cpu.empty();
 }
@@ -510,6 +511,7 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
     w.strIf("form_factor",        s.formFactor);
     w.strIf("form_factor_detail", s.formFactorDetail);
     w.strIf("form_factor_from",   s.formFactorFrom);
+    if (s.chassisType > 0) w.uint("chassis_type", static_cast<unsigned>(s.chassisType));
     if (s.isVirtual)  w.boolean("virtual", true);
     if (s.translated) w.boolean("translated", true);
     w.strIf("manufacturer", s.manufacturer);
@@ -896,6 +898,7 @@ void writeFacts(JsonWriter &w, const HardwareFacts &f)
 {
     w.strIf("vendor_id", f.vendorId);
     w.strIf("device_id", f.deviceId);
+    w.strIf("revision_id", f.revisionId);
     w.strIf("vendor_name", f.vendorName);
     w.strIf("arch", f.arch);
     if (f.integrated >= 0) w.boolean("integrated", f.integrated != 0);
@@ -1423,6 +1426,7 @@ void readSystem(const JsonValue &v, SystemInfo &s)
     s.formFactor       = v.str("form_factor");
     s.formFactorDetail = v.str("form_factor_detail");
     s.formFactorFrom   = v.str("form_factor_from");
+    s.chassisType      = static_cast<int>(readUint(v, "chassis_type"));
     s.isVirtual        = v.flag("virtual");
     s.translated       = v.flag("translated");
     s.manufacturer     = v.str("manufacturer");
@@ -1481,6 +1485,7 @@ void readFacts(const JsonValue &v, HardwareFacts &f)
     if (!v.isObject()) return;
     f.vendorId     = v.str("vendor_id");
     f.deviceId     = v.str("device_id");
+    f.revisionId   = v.str("revision_id");
     f.vendorName   = v.str("vendor_name");
     f.arch         = v.str("arch");
     f.integrated   = readTri(v, "integrated");

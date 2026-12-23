@@ -107,7 +107,7 @@ namespace
     if (!s.model.empty() && s.model != title)
       id += (id.empty() ? "" : " ") + s.model;
     parts.push_back(id);
-    if (!s.board.empty() && s.board != title)
+    if (!s.board.empty() && s.board != title && s.board != s.model)
       parts.push_back("board " + s.board);
     std::string os = s.os.distribution;
     if (os.empty())
@@ -170,7 +170,8 @@ namespace
       }
     }
     else if (f.integrated != 1 && !f.vendorId.empty() && !f.deviceId.empty())
-      lines.push_back("PCI " + f.vendorId + ":" + f.deviceId);
+      lines.push_back("PCI " + f.vendorId + ":" + f.deviceId +
+                      (f.revisionId.empty() ? "" : " rev " + f.revisionId));
     return lines;
   }
 

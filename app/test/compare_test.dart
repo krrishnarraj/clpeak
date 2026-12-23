@@ -192,6 +192,35 @@ void main() {
       expect(model(desktop, 'gpu0'), 'gpu|pci=10de:2d05');
     });
 
+    test('an AMD card is known by its revision, and by its name without one', () {
+      String key(String vendor, String device, String? revision, String name) {
+        final run = _run(_oneLatency(1e-6).replaceAll(
+            '"name":"Some GPU"',
+            '"name":"$name","vendor_id":"$vendor","device_id":"$device"'
+                '${revision == null ? '' : ',"revision_id":"$revision"'}'));
+        return modelKey(run.document, run.measures.forProcessor('gpu0')!);
+      }
+
+      const xtx = 'AMD Radeon RX 7900 XTX';
+      expect(key('1002', '744c', 'c8', xtx), 'gpu|pci=1002:744c|rev=c8');
+      expect(key('1002', '744c', 'ce', 'AMD Radeon RX 7900 GRE'),
+          'gpu|pci=1002:744c|rev=ce');
+      // Whatever a driver calls it, and however the id is written.
+      expect(key('1002', '744c', '0C8', 'GPU'), 'gpu|pci=1002:744c|rev=c8');
+      expect(key('1002', '74a1', '00', 'AMD Instinct MI300X'),
+          'gpu|pci=1002:74a1|rev=0');
+      // No revision, or none a PCI device has.
+      const named = 'gpu|pci=1002:744c|name=amd radeon rx 7900 xtx';
+      expect(key('1002', '744c', null, xtx), named);
+      expect(key('1002', '744c', '', xtx), named);
+      expect(key('1002', '744c', '1c8', xtx), named);
+      expect(key('1002', '744c', 'zz', xtx), named);
+      expect(key('1002', '744c', null, 'GPU'), 'gpu|pci=1002:744c');
+      // Another vendor's is the chip's stepping, which no key has.
+      expect(key('10de', '2d05', 'a1', 'NVIDIA GeForce RTX 5060'),
+          'gpu|pci=10de:2d05');
+    });
+
     test('a processor nothing names is no known model', () {
       final run = _oneLatency(1e-6).replaceAll('"Some GPU"', '"GPU"');
       final c = _compare(run, run);

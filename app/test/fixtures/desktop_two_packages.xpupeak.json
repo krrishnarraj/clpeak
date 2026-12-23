@@ -63,6 +63,7 @@
   "system": {
     "form_factor": "desktop",
     "form_factor_from": "chassis",
+    "chassis_type": 3,
     "manufacturer": "ASUSTeK COMPUTER INC.",
     "board": "Pro WS WRX80E-SAGE SE WIFI",
     "soc": "AMD Ryzen Threadripper PRO 3955WX 16-Cores",
@@ -162,12 +163,14 @@
       "name": "NVIDIA GeForce RTX 5060",
       "vendor_id": "10de",
       "device_id": "2d05",
+      "revision_id": "a1",
       "arch": "sm_120",
       "integrated": false,
       "compute_units": 30,
       "compute_unit": "SM",
       "clock_mhz": 2497,
-      "memory_bytes": 8150581248
+      "memory_bytes": 8150581248,
+      "evidence": {"pci_bus": "7e05b9d1c2a84f36"}
     }
   ],
   "devices": [

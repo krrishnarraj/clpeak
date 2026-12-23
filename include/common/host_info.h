@@ -19,7 +19,9 @@
 // identify the unit or the person who ran it.  Every field below is a
 // property of the hardware model or the OS build, not of its owner, and the
 // probes never read the ones that are not (they are absent from the code,
-// not filtered out of its output).
+// not filtered out of its output).  Windows hands over the firmware's SMBIOS
+// table whole, serial numbers and all: one byte of it is read, the chassis
+// type, and none of its strings.
 //
 // Fields the platform cannot answer are left empty / zero; the writer omits
 // them rather than emitting a placeholder.
@@ -46,6 +48,7 @@ struct SystemInfo {
     std::string formFactor;
     std::string formFactorDetail;
     std::string formFactorFrom;
+    int         chassisType = 0;    // the firmware's SMBIOS chassis type, 0 unknown
     bool        isVirtual  = false;   // a VM, an emulator or a simulator ran it
     bool        translated = false;   // an x86 binary under Rosetta or Prism
 
@@ -55,7 +58,7 @@ struct SystemInfo {
     std::string codename;       // Android's ro.product.device: "e1s"
     std::string name;           // the OS's marketing name, never a table's
     std::string family;         // DMI product_family, SMBIOS SystemFamily
-    std::string board;          // the board, where the product name is an OEM placeholder
+    std::string board;          // the board, wherever the firmware names it: "B550M Pro4"
     std::string soc;            // "Apple M1 Pro"; the CPU brand where there is no SoC name
     std::string socModel;       // Android's ro.soc.model, apart from its maker: "SM8650"
 

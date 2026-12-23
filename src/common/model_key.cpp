@@ -99,6 +99,17 @@ std::string pciId(const std::string &hex)
     return id;
 }
 
+// A PCI revision the same way, where 0 is a revision like any other: "c8",
+// "0", or empty for what is none.
+std::string pciRevision(const std::string &hex)
+{
+    std::string id = fieldText(hex);
+    if (id.empty()) return "";
+    id.erase(0, id.find_first_not_of('0'));
+    if (id.empty()) return "0";
+    return id.size() <= 2 && id.find_first_not_of("0123456789abcdef") == std::string::npos ? id : "";
+}
+
 // "41:d0b": a MIDR's implementer and part, without its variant and revision,
 // which are steppings.
 std::string midrPart(const std::string &hex)
@@ -142,10 +153,14 @@ std::string ownKey(const std::string &kind, const std::string &vendor, const std
 {
     const std::string vid = pciId(f.vendorId), did = pciId(f.deviceId);
     const std::string named = namesHardware(name) ? field("name", name) : "";
-    // One AMD device id covers the cards cut from one chip: 1002:744c is the
-    // RX 7900 XTX, XT and GRE.
     if (!vid.empty() && !did.empty())
-        return kind + field("pci", vid + ":" + did) + (vid == "1002" ? named : "");
+    {
+        // One AMD device id covers the cards cut from one chip: 1002:744c is
+        // the RX 7900 XTX, XT and GRE, which their revisions tell apart.
+        const std::string rev = field("rev", pciRevision(f.revisionId));
+        return kind + field("pci", vid + ":" + did) +
+               (vid != "1002" ? "" : !rev.empty() ? rev : named);
+    }
     return named.empty() ? "" : kind + field("vendor", vendor) + named;
 }
 

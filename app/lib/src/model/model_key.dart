@@ -127,6 +127,18 @@ String _pciId(String hex) {
   return _pciIdForm.hasMatch(id) ? id : '';
 }
 
+final _pciRevisionForm = RegExp(r'^[0-9a-f]{1,2}$');
+
+/// A PCI revision the same way, where 0 is a revision like any other: `c8`,
+/// `0`, or empty for what is none.
+String _pciRevision(String hex) {
+  final text = _text(hex);
+  if (text.isEmpty) return '';
+  final id = text.replaceFirst(_leadingZeros, '');
+  if (id.isEmpty) return '0';
+  return _pciRevisionForm.hasMatch(id) ? id : '';
+}
+
 /// `41:d0b`: a MIDR's implementer and part, without its variant and
 /// revision, which are steppings.
 String _midrPart(String hex) {
@@ -157,10 +169,12 @@ String _ownCpuKey(String vendor, String name, CpuFacts c) {
 String _ownKey(String kind, String vendor, String name, HardwareFacts f) {
   final vid = _pciId(f.vendorId), did = _pciId(f.deviceId);
   final named = _namesHardware(name) ? _field('name', name) : '';
-  // One AMD device id covers the cards cut from one chip: 1002:744c is the
-  // RX 7900 XTX, XT and GRE.
   if (vid.isNotEmpty && did.isNotEmpty) {
-    return '$kind|pci=$vid:$did${vid == '1002' ? named : ''}';
+    // One AMD device id covers the cards cut from one chip: 1002:744c is the
+    // RX 7900 XTX, XT and GRE, which their revisions tell apart.
+    final rev = _field('rev', _pciRevision(f.revisionId));
+    final amd = rev.isNotEmpty ? rev : named;
+    return '$kind|pci=$vid:$did${vid == '1002' ? amd : ''}';
   }
   return named.isEmpty ? '' : '$kind${_field('vendor', vendor)}$named';
 }

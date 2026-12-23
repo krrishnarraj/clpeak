@@ -37,6 +37,7 @@ class SystemInfo {
     this.formFactor = '',
     this.formFactorDetail = '',
     this.formFactorFrom = '',
+    this.chassisType = 0,
     this.isVirtual = false,
     this.translated = false,
     this.manufacturer = '',
@@ -67,6 +68,10 @@ class SystemInfo {
   /// What [formFactor] was read from.
   final String formFactorFrom;
 
+  /// The firmware's SMBIOS chassis type, finer than [formFactor]: 13 is an
+  /// all-in-one, 35 a mini PC.  0 where the file has none.
+  final int chassisType;
+
   final bool isVirtual;
 
   /// An x86 binary under Rosetta or Prism.
@@ -90,6 +95,9 @@ class SystemInfo {
   final String name;
 
   final String family;
+
+  /// The board, wherever the firmware names it.  A PC built from parts has
+  /// no [model], or its board's name for one.
   final String board;
 
   /// "Apple M1 Pro"; the CPU brand where there is no SoC name.
@@ -116,6 +124,7 @@ class SystemInfo {
       formFactor: _str(m, 'form_factor'),
       formFactorDetail: _str(m, 'form_factor_detail'),
       formFactorFrom: _str(m, 'form_factor_from'),
+      chassisType: _int(m, 'chassis_type'),
       isVirtual: _bool(m, 'virtual') ?? false,
       translated: _bool(m, 'translated') ?? false,
       manufacturer: _str(m, 'manufacturer'),
@@ -443,6 +452,7 @@ class HardwareFacts {
   const HardwareFacts({
     this.vendorId = '',
     this.deviceId = '',
+    this.revisionId = '',
     this.vendorName = '',
     this.arch = '',
     this.integrated,
@@ -456,6 +466,10 @@ class HardwareFacts {
   /// The PCI ids, lower-case hex: a model's ids, not a unit's.
   final String vendorId;
   final String deviceId;
+
+  /// The PCI revision, `c8`, the same way; `0` is one, and empty is none
+  /// known.  It tells apart the AMD cards of one [deviceId].
+  final String revisionId;
 
   /// The vendor's own string, as the API gives it: `NVIDIA Corporation`.
   /// A device's; a processor keeps its own in [ProcessorInfo.vendorName].
@@ -475,6 +489,7 @@ class HardwareFacts {
   bool get isEmpty =>
       vendorId.isEmpty &&
       deviceId.isEmpty &&
+      revisionId.isEmpty &&
       vendorName.isEmpty &&
       arch.isEmpty &&
       integrated == null &&
@@ -491,6 +506,7 @@ class HardwareFacts {
     return HardwareFacts(
       vendorId: _str(m, 'vendor_id'),
       deviceId: _str(m, 'device_id'),
+      revisionId: _str(m, 'revision_id'),
       vendorName: _str(m, 'vendor_name'),
       arch: _str(m, 'arch'),
       integrated: _bool(m, 'integrated'),

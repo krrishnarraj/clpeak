@@ -712,7 +712,8 @@ class SystemPanel extends StatelessWidget {
     final entries = <(String, String)>[
       ('Model name', other(s.name)),
       ('Model', other(s.model)),
-      ('Board', other(s.board)),
+      // A PC built from parts can have its board's name for a model.
+      ('Board', s.board == s.model ? '' : other(s.board)),
       ('Maker', other(s.manufacturer)),
       ('OS', os),
       ('Architecture', s.arch),

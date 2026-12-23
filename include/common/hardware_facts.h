@@ -64,6 +64,10 @@ struct CpuFacts {
 struct HardwareFacts {
     std::string   vendorId;        // the API's vendor id, lower-case hex: "10de", "10005"
     std::string   deviceId;        // the PCI device id, lower-case hex: a model id
+    // The PCI revision id, the same way: "c8", and "0" is one.  AMD sells the
+    // cards cut from one chip under one device id and a revision each.  The
+    // OS's own to say; no compute API has it.
+    std::string   revisionId;
     // The vendor's own string, as the API gives it: "NVIDIA Corporation".  A
     // device's; a processor keeps its own in ProcessorInfo::vendorName.
     std::string   vendorName;

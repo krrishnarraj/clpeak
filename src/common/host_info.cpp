@@ -37,7 +37,8 @@
 // serial numbers (DMI product_serial, board_serial, ro.serialno), DMI
 // product_uuid, IORegistry product-id and IOPlatformUUID, hostnames, MAC
 // addresses, and names the user set (Android's device_name, iOS's
-// UIDevice.name, a simulator's SIMULATOR_DEVICE_NAME).
+// UIDevice.name, a simulator's SIMULATOR_DEVICE_NAME).  Windows' copy of the
+// SMBIOS table has the first two in it: chassisTypeIn() steps over them.
 
 #if defined(__APPLE__)
 // host_info_apple.mm: what only IOKit and Foundation answer.
@@ -195,8 +196,10 @@ std::string lenovoName(const std::string &vendor, const std::string &version)
 }
 
 // The system's identity from the SMBIOS strings.  A custom build's product
-// name is a placeholder: then there is no model, and the board stands in for
-// it, its maker for the system's.
+// name is a placeholder, and then there is no model and the board stands in
+// for it, its maker for the system's -- or it is the board's own name again,
+// so the board is kept beside every model: only the two together tell a PC
+// built from parts from a product.
 void fromSmbios(SystemInfo &s, const std::string &vendor, const std::string &product,
                 const std::string &family, const std::string &version,
                 const std::string &boardVendor, const std::string &boardName)
@@ -204,11 +207,19 @@ void fromSmbios(SystemInfo &s, const std::string &vendor, const std::string &pro
     if (!isPlaceholder(vendor)) s.manufacturer = trim(vendor);
     else if (!isPlaceholder(boardVendor)) s.manufacturer = trim(boardVendor);
     if (!isPlaceholder(product)) s.model = trim(product);
-    else if (!isPlaceholder(boardName)) s.board = trim(boardName);
+    if (!isPlaceholder(boardName)) s.board = trim(boardName);
     if (!isPlaceholder(family)) s.family = trim(family);
     s.name = lenovoName(vendor, version);
     s.isVirtual = s.isVirtual || namesVirtualMachine(vendor, product) ||
                   namesVirtualMachine(boardVendor, boardName);
+}
+
+// SMBIOS's chassis type as the firmware wrote it, finer than any form factor:
+// a mini PC, an all-in-one and a tower are each a desktop.  1 is "other" and
+// 2 "unknown", which say nothing.
+void setChassisType(SystemInfo &s, int type)
+{
+    if (type > 2) s.chassisType = type;
 }
 
 // ACPI's preferred power-management profile, which Windows reports as the
@@ -289,6 +300,40 @@ bool regDword(const char *subkey, const char *value, DWORD &out)
     DWORD size = sizeof(out);
     return RegGetValueA(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_DWORD,
                         nullptr, &out, &size) == ERROR_SUCCESS;
+}
+
+// The chassis type in a raw SMBIOS table (DMTF DSP0134): the byte at 5 of the
+// first system enclosure structure, type 3, whose top bit says only that the
+// chassis has a lock.  0 where there is none.  A structure is its formatted
+// part, as long as its second byte says, then its strings, ended by two NULs;
+// they are stepped over, never read, since serial numbers are among them.
+int chassisTypeIn(const unsigned char *table, size_t size)
+{
+    size_t at = 0;
+    while (at + 4 <= size)
+    {
+        const unsigned type = table[at], length = table[at + 1];
+        if (length < 4 || length > size - at || type == 127) break;   // 127 ends the table
+        if (type == 3) return length > 5 ? table[at + 5] & 0x7f : 0;
+        at += length;
+        while (at + 1 < size && (table[at] || table[at + 1])) at++;
+        at += 2;
+    }
+    return 0;
+}
+
+// The registry has the SMBIOS strings but no documented value for this.
+int windowsChassisType()
+{
+    const DWORD provider = 0x52534D42;   // 'RSMB'
+    const UINT  size     = GetSystemFirmwareTable(provider, 0, nullptr, 0);
+    if (size <= 8) return 0;
+    std::vector<unsigned char> raw(size);
+    if (GetSystemFirmwareTable(provider, 0, raw.data(), size) != size) return 0;
+    // RawSMBIOSData: four bytes of version, the table's length, the table.
+    DWORD length = 0;
+    std::memcpy(&length, raw.data() + 4, sizeof(length));
+    return chassisTypeIn(raw.data() + 8, std::min<size_t>(length, size - 8));
 }
 
 const char *const kCurrentVersion = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
@@ -813,6 +858,7 @@ SystemInfo probeSystem()
     fromSmbios(s, regString(kSmbios, "SystemManufacturer"), regString(kSmbios, "SystemProductName"),
                regString(kSmbios, "SystemFamily"), regString(kSmbios, "SystemVersion"),
                regString(kSmbios, "BaseBoardManufacturer"), regString(kSmbios, "BaseBoardProduct"));
+    setChassisType(s, windowsChassisType());
     if (!formFromPlatformRole(static_cast<int>(PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2)), s))
     {
         // An unspecified role: a battery, where Windows knows (128 is "no
@@ -888,6 +934,7 @@ SystemInfo probeSystem()
     // MacBook), which is why the battery is asked first.
     const std::string chassis = dmi("chassis_type");
     const std::string role    = readLine("/sys/firmware/acpi/pm_profile");
+    setChassisType(s, std::atoi(chassis.c_str()));
     if (!(!chassis.empty() && formFromChassis(std::atoi(chassis.c_str()), s)) &&
         !(!role.empty() && formFromPlatformRole(std::atoi(role.c_str()), s)))
     {

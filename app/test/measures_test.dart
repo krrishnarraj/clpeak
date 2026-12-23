@@ -127,6 +127,9 @@ void main() {
           ['pkg0:cpu', 'pkg1:discrete']);
       expect(doc.processorById('gpu0')!.package, 'pkg1');
       expect(doc.processorById('gpu0')!.facts.memoryBytes, 8150581248);
+      // The OS's to say, so on the processor and on no device.
+      expect(doc.processorById('gpu0')!.facts.revisionId, 'a1');
+      expect(doc.devicesOf('gpu0').map((r) => r.facts.revisionId).toSet(), {''});
       final cpu = doc.processorById('cpu0')!.facts.cpu;
       expect(cpu.threads, 32);
       expect(cpu.cpuidFamily, 23);
@@ -135,6 +138,7 @@ void main() {
       // without it the board would.
       expect(meta.systemInfo.name, isEmpty);
       expect(meta.systemInfo.board, 'Pro WS WRX80E-SAGE SE WIFI');
+      expect(meta.systemInfo.chassisType, 3);
       expect(meta.systemName, 'Threadripper workstation');
       expect(meta.conditions.cpuGovernor, 'schedutil');
       expect(meta.systemInfo.osDistribution, 'Ubuntu 24.04.3 LTS');

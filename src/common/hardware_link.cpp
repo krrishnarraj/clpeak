@@ -189,6 +189,11 @@ std::string pciIdText(std::uint32_t id)
     return buf;
 }
 
+std::string pciRevisionText(std::uint32_t revision)
+{
+    return revision ? pciIdText(revision) : "0";
+}
+
 std::string pciDeviceIdAt(const std::string &pciBus)
 {
 #if defined(__linux__)
@@ -1136,8 +1141,9 @@ int kindRank(ProcessorKind k)
 // Facts merged from the views of one processor, most native first (run
 // order is the registry's): each field from the first view that gives it,
 // the vendor and device ids together from the first view whose vendor id is
-// a known one, and a count together with what it counts.  The OS's own view
-// comes last, so it only fills what no API gave.
+// a known one with the revision of the first that has those two, and a count
+// together with what it counts.  The OS's own view comes last, so it only
+// fills what no API gave.
 HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
 {
     HardwareFacts m;
@@ -1163,6 +1169,9 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
     for (const LinkDevice *d : views)
     {
         const HardwareFacts &f = d->facts;
+        if (m.revisionId.empty() && !m.deviceId.empty() && f.vendorId == m.vendorId &&
+            f.deviceId == m.deviceId)
+            m.revisionId = f.revisionId;
         if (m.vendorName.empty()) m.vendorName = f.vendorName;
         if (m.arch.empty()) m.arch = f.arch;
         if (!m.computeUnits && f.computeUnits)

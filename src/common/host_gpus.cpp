@@ -131,6 +131,8 @@ std::vector<HostGpuUse> listAdapters(bool isVirtual, bool use)
                 HostGpu   &g = u.gpu;
                 g.facts.vendorId = pciIdText(id.vendorID);
                 g.facts.deviceId = pciIdText(id.deviceID);
+                if (id.vendorID <= 0xffff)   // an Adreno's are ACPI's, which has no such revision
+                    g.facts.revisionId = pciRevisionText(id.revision);
                 if (get(DXCoreAdapterProperty::InstanceLuid, sizeof(luid), &luid))
                     g.identity.luid = luidText(static_cast<std::uint32_t>(luid.LowPart),
                                                static_cast<std::int32_t>(luid.HighPart));
@@ -263,6 +265,12 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
                 g.name           = textProperty(entry, CFSTR("model"), true);
                 g.facts.vendorId = pciIdText(vid);
                 g.facts.deviceId = pciIdText(numberProperty(entry, CFSTR("device-id"), true));
+                if (CFTypeRef revision = property(entry, CFSTR("revision-id"), true))
+                {
+                    CFRelease(revision);
+                    g.facts.revisionId =
+                        pciRevisionText(numberProperty(entry, CFSTR("revision-id"), true));
+                }
                 // No Mac has an Intel card, or an AMD or NVIDIA GPU on its CPU.
                 g.facts.integrated = vendor == Vendor::Intel ? 1 : 0;
                 out.push_back(std::move(g));
@@ -366,6 +374,8 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
         g.identity.pciBus  = pciBusFromText(name);
         g.facts.vendorId   = pciIdText(maker);
         g.facts.deviceId   = pciIdText(pciNumber(path + "/device"));
+        if (std::ifstream(path + "/revision"))   // Linux 4.10 on
+            g.facts.revisionId = pciRevisionText(pciNumber(path + "/revision"));
         g.facts.integrated = integratedAt(name, vendor, functions, system.isVirtual);
         out.push_back(std::move(g));
     }
