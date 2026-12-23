@@ -65,6 +65,29 @@ id<MTLLibrary> mtlGetLibrary(MetalDevice &dev, const char *src, const char *srcN
 id<MTLComputePipelineState> mtlGetPipeline(MetalDevice &dev, const char *src,
                                            const char *srcName, const char *fnName);
 
+// One dispatch of a kernel and what it binds: its texture, buffers 0 and 1, or
+// a constant in buffer 1's place.  What is nil is not bound.
+struct MtlDispatch {
+    id<MTLComputePipelineState> pso;
+    id<MTLTexture> texture;
+    id<MTLBuffer>  outBuf;
+    id<MTLBuffer>  secondBuf;
+    const void    *scalarArg;
+    uint32_t       scalarSize;
+    MTLSize        gridSize;
+    MTLSize        tgSize;
+};
+
+// GPU time in microseconds of `n` dispatches in one command buffer.
+float mtlTimeBatch(MetalDevice &dev, const MtlDispatch &d, unsigned int n);
+
+// Warm up and time one dispatch: how many of them fill ~targetTimeUs.
+// forcedIters != 0 is the answer instead (matches --iters).
+unsigned int mtlCalibrate(MetalDevice &dev, const MtlDispatch &d, unsigned int warmup,
+                          unsigned int targetTimeUs, unsigned int forcedIters);
+
+// Both of the above: mean microseconds per dispatch of a kernel without a
+// texture.
 float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
                        id<MTLBuffer> outBuf, const void *scalarArg, uint32_t scalarSize,
                        id<MTLBuffer> secondBuf,
