@@ -10,9 +10,9 @@ has the reasons and the measurements behind its numbers.
 
 | File | What it holds |
 |------|---------|
-| `ml_ladder.h` | A rung's warm-up and probe (`warmAndProbe()`), its time budget, the caps on iterations, compiles, one pass and one GPU run, the prediction of the next compile, when a ladder ends, and the reason it gives for having no reading (`LadderFailure`) |
+| `ml_ladder.h` | A rung's warm-up and probe (`warmAndProbe()`), its time budget, the caps on iterations, compiles, one pass and one GPU run, the prediction of the next compile, the best of a climb and when it ends (`LadderPeak`), and the reason it gives for having no reading (`LadderFailure`) |
 | `ml_build.h` | The guard every session is built through: plans, caps, the per-device build history, graph sizes |
-| `ml_gemm.h` | The chain gemm times, the widths its ladder climbs, and the most a rung may hold |
+| `ml_gemm.h` | The chain gemm times, the widths its ladder climbs, the most a rung may hold, what the scout says of the first size, the prediction of a size's build (`ChainBuilds`), and whether a compiler folded the chain away (`FoldCheck`) |
 | `ml_conv.h` | The convolution's two shapes, what they count and hold, one form's climb (`Climb`), the test's words |
 | `ml_block.h` | The transformer block's layer, counts and points, when one is too slow or too large, its build plans and its rows' words; and what a weight-only or a prompt row says its kernel multiplied in |
 | `ml_stream.h` | The main-memory `read` test: its rungs, its plateau, its race (`mlStreamPlateau()`), its row (`mlStreamRow()`) |
@@ -59,7 +59,15 @@ Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`
 
 ## Timing and ladders
 
-- **A rung has three phases** (`*Measure()`, inline in ONNX): an untimed
+- **A test's file is a row and its steps.**  gemm and convolution have one
+  struct per row and one per form's climb, the block one for all its rows; each
+  struct's declaration lists the steps in the order they run.  The same step has
+  the same name in all three backends (`mayRun`, `timeScout`, `climb`,
+  `quickEnough`, `buildRung`, `timeRung`, `goesOn`, `fileRow`; the block's
+  `validateVariant`, `timeForm`, `raceForms`, `filePrefill`, `fileDecode`), so a
+  change to one is looked for in the others under that name.
+- **A rung has three phases** (`coremlMeasure()`, `litertMeasure()`, and ONNX's
+  `probeRuns()` and `batchRuns()`): an untimed
   warm-up, one timed probe, then `pickIters()` runs capped at `kMlMaxIters`.
   Where the budget affords one run, the probe is the measurement.  Launch
   latency passes a larger cap: there the per-run overhead is what is measured.

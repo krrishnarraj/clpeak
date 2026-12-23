@@ -28,7 +28,6 @@
 #include <common/reading_id.h>
 
 #include <string>
-#include <vector>
 
 using namespace onnxgemm;
 using namespace xpupeak::ml_conv;
