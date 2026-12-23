@@ -322,17 +322,12 @@ int LitertPeak::runBlock(const LitertRuntime &rt, const litert_device_info_t &de
         pt.form = f;
         return;
       }
-    size_t w = nf, failed = nf;
-    for (size_t f = 0; f < nf; f++)
-    {
-      if (rate[f] > 0.0 && (w == nf || rate[f] > rate[w] * xpupeak::kFormRaceTie ||
-                            (rate[f] * xpupeak::kFormRaceTie >= rate[w] && build[w] >= build[f] * xpupeak::kFormRaceBuildGap)))
-        w = f;
-      if (failed == nf && !pts[f].error.empty())
-        failed = f;
-    }
+    const size_t w = xpupeak::MultiFormRace::pick(rate, build);
     if (w == nf)
     {
+      size_t failed = 0;
+      while (failed < nf && pts[failed].error.empty())
+        failed++;
       if (failed != nf)
       {
         pt = pts[failed];

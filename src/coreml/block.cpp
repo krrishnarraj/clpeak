@@ -359,6 +359,7 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
     const size_t n = vr.spellings.size();
     std::vector<Point> one(n);
     std::vector<bool> ran(n, false);
+    std::vector<double> rate(n, 0.0), build(n, 0.0);
     for (size_t i = 0; i < n; i++)
     {
       SpellingState &ss = vr.spellings[i];
@@ -374,17 +375,13 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
         pt = one[i];
         return;
       }
+      if (one[i].us > 0.0)
+      {
+        rate[i] = 1.0 / one[i].us;
+        build[i] = one[i].createUs;
+      }
     }
-    size_t w = n;
-    for (size_t i = 0; i < n; i++)
-    {
-      if (!ran[i] || one[i].us <= 0.0)
-        continue;
-      if (w == n || one[w].us > one[i].us * xpupeak::kFormRaceTie ||
-          (one[i].us * xpupeak::kFormRaceTie >= one[w].us &&
-           one[w].createUs >= one[i].createUs * xpupeak::kFormRaceBuildGap))
-        w = i;
-    }
+    const size_t w = xpupeak::MultiFormRace::pick(rate, build);
     // A spelling the unit cannot run in this form -- not one the planner
     // kept back for its size -- is not asked again at the token.
     if (!decode && !scout)

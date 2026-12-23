@@ -125,6 +125,25 @@ public:
   }
   void drop(size_t form) { open_[form] = false; }
 
+  // The form to take from a point, FormRace::pick's rule over every form it
+  // timed: `rate[i]` is higher for faster and zero for a form it did not time,
+  // `buildUs[i]` what each took to build.  Returns the number of forms where
+  // it timed none.
+  static size_t pick(const std::vector<double> &rate, const std::vector<double> &buildUs)
+  {
+    const size_t none = rate.size();
+    size_t taken = none;
+    for (size_t i = 0; i < rate.size(); i++)
+    {
+      if (rate[i] <= 0.0)
+        continue;
+      if (taken == none || rate[i] > rate[taken] * kFormRaceTie ||
+          (rate[i] * kFormRaceTie >= rate[taken] && buildUs[taken] >= buildUs[i] * kFormRaceBuildGap))
+        taken = i;
+    }
+    return taken;
+  }
+
   // Close what a point settles: `rate[i]` is higher for faster and zero for a
   // form the point did not time, `buildUs[i]` what each took to build.
   void settle(const std::vector<double> &rate, const std::vector<double> &buildUs)
