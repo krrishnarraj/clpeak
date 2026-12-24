@@ -235,7 +235,7 @@ std::string onnxTrivialMulModel(int64_t width = 64);
 // must receive: TensorRT imports float8 initializers and answers "input onnx
 // tensor data type: 17 not supported" for the same type as a graph input.
 // Every number handed in is already exactly representable in the target type,
-// so the added QuantizeLinear rounds nothing again.
+// so the added QuantizeLinear rounds nothing.
 //
 // `conv1x1` spells the multiply as a 1x1 Conv, as onnxMatMulModel's does.
 std::string onnxQdqMatMulModel(int64_t M, int64_t K, int64_t N,

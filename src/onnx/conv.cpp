@@ -1,14 +1,7 @@
 // convolution: 2-D convolution peak through an ONNX Runtime execution provider.
-//
-// Worth measuring separately from the matmul rows because neural accelerators
-// were built for convolution first: the gap between this and gemm says what a
-// device's hardware was shaped for.
-//
 // One row per data type (fp32, fp16; see kDTypes for why bf16 is not here),
-// each a race of the two dense shapes real networks are made of: the three ML
-// backends' recipe (include/common/ml/ml_conv.h).  Neither shape wins
-// everywhere: through Core ML the Neural Engine reads 4.66 TFLOPS as a 1x1
-// against 4.24 as the 3x3, and the CPU 1.32 against 2.00.
+// each a race of the two shapes of the three ML backends' recipe
+// (include/common/ml/ml_conv.h).
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"

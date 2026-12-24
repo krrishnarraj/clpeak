@@ -6,6 +6,12 @@
 // over feature-map sizes (namespace ml_conv).  One copy, so the rows divide.
 // What each backend keeps is how it runs a size, and the most a size may hold
 // (its maxRungBytes()), which the copies its runtime makes decide.
+//
+// Worth measuring beside gemm because neural accelerators were built for
+// convolution first: the gap between the two says what a device's hardware was
+// shaped for.  The shapes race because neither wins everywhere: through Core ML
+// the Neural Engine reads 4.66 TFLOPS as the 1x1 against 4.24 as the 3x3, and
+// the CPU 1.32 against 2.00.
 
 #include <common/form_race.h>
 #include <common/logger.h>

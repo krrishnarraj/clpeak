@@ -1017,9 +1017,9 @@ namespace
 // overflows fp16 at every prompt length, and every fp16-arithmetic variant
 // (fp16, int4_weight, int8_weight) would ReduceMax into inf.  At the halved
 // range the largest value anywhere in the block is 1954, at the 64-token
-// prompt, 33x under fp16's 65504.  Nor does the block compute on denormals,
-// whose slow paths would time something else: at most 9% of any tensor lands
-// under fp16's smallest normal.
+// prompt, 33x under fp16's 65504.  Nor do they sit on the denormal slow paths
+// raw random bit patterns would hit: at most 9% of any tensor lands under
+// fp16's smallest normal.
 //
 // Position-hashed rather than a running sequence, because
 // onnxFillBlockedWeights has to visit each block twice, and drawing from the
