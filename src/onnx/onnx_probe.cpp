@@ -167,7 +167,7 @@ struct VariantProbe
 
   // Its steps.
   std::string notBuilt() const;
-  void tryScheme(const QuantScheme &qs);
+  void tryScheme(const QuantScheme &qs, const std::vector<OnnxLiveShape> &shapes);
   Build buildShape(const QuantScheme &qs, OnnxLiveShape shape, bool &reduceInFloat) const;
   void keep(const QuantScheme &qs, OnnxLiveShape shape, bool reduceInFloat, const Build &b);
   void settle();
@@ -204,7 +204,7 @@ OnnxProbeResult VariantProbe::run(const OnnxProbeStep &step)
   QuantScheme schemes[2];
   const size_t nSchemes = schemesFor(v, schemes);
   for (size_t si = 0; si < nSchemes && !r.ok && !xpupeak::cancelRequested(); si++)
-    tryScheme(schemes[si]);
+    tryScheme(schemes[si], liveShapesFor(v));
   settle();
   return r;
 }
@@ -236,10 +236,10 @@ std::string VariantProbe::notBuilt() const
 
 // Builds every candidate shape in one scheme and sorts them: refused, unfused,
 // widened or kept.
-void VariantProbe::tryScheme(const QuantScheme &qs)
+void VariantProbe::tryScheme(const QuantScheme &qs, const std::vector<OnnxLiveShape> &shapes)
 {
   bool reduceInFloat = false;
-  for (OnnxLiveShape shape : liveShapesFor(v))
+  for (OnnxLiveShape shape : shapes)
   {
     if (xpupeak::cancelRequested())
       break;
@@ -381,6 +381,27 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt, const onnx_ep_info_t 
   for (size_t i = 0; i < kIntVariantCount; i++)
     out[kIntVariants[i].label] = VariantProbe{rt, ep, kIntVariants[i]}.run(step);
   return out;
+}
+
+OnnxProbeResult onnxProbeNextScheme(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                    const std::string &label, const OnnxProbeResult &settled)
+{
+  OnnxProbeResult none;
+  none.reason = "no other scheme";
+  const Variant *v = findVariant(label);
+  if (!v || !settled.ok)
+    return none;
+  QuantScheme schemes[2];
+  const size_t n = schemesFor(*v, schemes);
+  size_t next = 0;
+  while (next < n && schemes[next].actDtype != settled.actDtype)
+    next++;
+  if (++next >= n)
+    return none;
+  VariantProbe probe{rt, ep, *v};
+  probe.tryScheme(schemes[next], {OnnxLiveShape::OperandScaled});
+  probe.settle();
+  return probe.r;
 }
 
 const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt, const onnx_ep_info_t &ep,

@@ -1,6 +1,8 @@
 #ifndef XPUPEAK_ONNX_PEAK_H
 #define XPUPEAK_ONNX_PEAK_H
 
+#include "onnx_probe.h"
+
 #include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
@@ -203,6 +205,11 @@ public:
   // every other format.  Built and run once, then memoised.
   const xpupeak::ArithProof &proof(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                    const std::string &label, OnnxLiveShape shape, int actDtype = 0);
+  // The probe result gemm builds `label`'s ladder from: the one the device's
+  // probe settled on, or the next scheme's where no answer in the first is the
+  // format's and one in the next is.  DirectML multiplies int8 activations
+  // inexactly and uint8 ones exactly.  Only for a label the probe cache holds.
+  const OnnxProbeResult &gemmProbe(const OrtRuntime &rt, const onnx_ep_info_t &ep, const std::string &label);
   // Empty when `label` claims no quantized multiply or its answer in `shape`
   // proves one, over sums of `depth` products where that is given; otherwise
   // the reason its rate row is skipped with, as Unsupported.
@@ -236,6 +243,8 @@ private:
   std::map<std::string, AnswerCheck> answerChecks_;
   // (provider, device, label, live shape), and a scheme that is not gemm's
   std::map<std::string, xpupeak::ArithProof> proofs_;
+  // (provider, device, label): the next scheme's probe, where gemm asked
+  std::map<std::string, OnnxProbeResult> nextSchemes_;
   // (provider, device, label), or a convolution's kernel and stride
   std::map<std::string, xpupeak::TotalProof> totals_;
 };

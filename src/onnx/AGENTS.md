@@ -152,7 +152,8 @@ the only form Qualcomm's now has.  `--onnx-ep NAME=PATH` names one, and
 - **A quantized row profiles one run and looks for the failure**: a bare
   floating-point `MatMul` beside the dequantize nodes.  No int8 scheme fuses on
   every provider, so the probe tries signed, then unsigned.  This is a first
-  filter, and the proof decides.
+  filter, and the proof decides: where no signed answer is int8's, gemm tries
+  unsigned (`OnnxPeak::gemmProbe()`).
 - **A 16-bit float row needs its multiply at that width**
   (`onnxWidenedReason()`), by the host CPU's features and by the profile's
   input types, since neither covers the other.

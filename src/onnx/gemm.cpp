@@ -911,7 +911,7 @@ namespace
       row.refuse(ResultStatus::Unsupported, wider);
       return nullptr;
     }
-    return &pr;
+    return &peak.gemmProbe(rt, ep, v.label);
   }
 
   // The ladder of the first live shape that settles the row.  `unproven` is
@@ -949,11 +949,11 @@ namespace
     for (size_t shi = 0; shi < shapes.size(); shi++)
     {
       const OnnxLiveShape shape = shapes[shi];
-      if (const std::string why = peak.unprovenAnswer(rt, ep, v.label, shape); !why.empty())
+      if (const std::string why = peak.unprovenAnswer(rt, ep, v.label, shape, pr.actDtype); !why.empty())
       {
         XPUPEAK_VLOG("gemm[%s/%s]: %s: %s\n", ep.providerKey.c_str(), v.label,
                      onnxLiveShapeName(shape), why.c_str());
-        const bool says = peak.proof(rt, ep, v.label, shape).refuted();
+        const bool says = peak.proof(rt, ep, v.label, shape, pr.actDtype).refuted();
         if (unproven.empty() || (says && !refuted))
           unproven = why;
         refuted = refuted || says;
@@ -965,7 +965,7 @@ namespace
       std::string depthClause;
       if (v.qdq || v.nvfp4)
       {
-        const xpupeak::ArithProof &p = peak.proof(rt, ep, v.label, shape);
+        const xpupeak::ArithProof &p = peak.proof(rt, ep, v.label, shape, pr.actDtype);
         depthClause = xpupeak::depthClause(p);
         if (p.upTo > 0)
           upTo = std::min(upTo, p.upTo);

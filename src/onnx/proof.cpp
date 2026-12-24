@@ -347,6 +347,32 @@ const xpupeak::ArithProof &OnnxPeak::proof(const OrtRuntime &rt, const onnx_ep_i
   return verdict;
 }
 
+const OnnxProbeResult &OnnxPeak::gemmProbe(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                           const std::string &label)
+{
+  const OnnxProbeResult &settled = onnxProbeGemmCache(rt, ep).at(label);
+  const Variant *v = findVariant(label);
+  if (!v || !claimsProof(*v) || !settled.ok)
+    return settled;
+  auto stop = [&] { return xpupeak::cancelRequested() || deviceGone(ep); };
+  // In the ladder's order, up to the shape it will time.
+  for (OnnxLiveShape shape : ladderShapes(*v, settled.shapes))
+    if (stop() || proof(rt, ep, label, shape).proven())
+      return settled;
+
+  const auto at = nextSchemes_.try_emplace(onnxDeviceKey(ep) + '\x1f' + label);
+  OnnxProbeResult &next = at.first->second;
+  if (at.second)
+  {
+    if (auto step = riskyStep("probing the next scheme of " + label, kSkipped))
+      next = onnxProbeNextScheme(rt, ep, label, settled);
+    else
+      next.reason = endedThere(step);
+  }
+  // Probed in one shape.
+  return next.ok && !stop() && proof(rt, ep, label, next.shapes.front(), next.actDtype).proven() ? next : settled;
+}
+
 std::string OnnxPeak::unprovenAnswer(const OrtRuntime &rt, const onnx_ep_info_t &ep, const std::string &label,
                                      OnnxLiveShape shape, int actDtype, int64_t depth)
 {
@@ -426,11 +452,8 @@ void OnnxPeak::proveArithmetic(const OrtRuntime &rt, const onnx_ep_info_t &ep)
       // The transformer block's formats, in its projections' one shape.
       if (block && !stop() && (v.label == std::string("int8_qdq") || v.label == std::string("fp8_e4m3")))
         (void)proof(rt, ep, v.label, OnnxLiveShape::OperandScaled);
-      // In the ladder's order, up to the shape it will time.
       if (rates)
-        for (OnnxLiveShape shape : ladderShapes(v, pr.shapes))
-          if (stop() || proof(rt, ep, v.label, shape).proven())
-            break;
+        (void)gemmProbe(rt, ep, v.label);
     }
     // An accuracy row names its total whether or not the rate row stands.
     else if (v.dtype != ONNX_DT_FLOAT && !stop() &&
