@@ -14,6 +14,7 @@
 #include <common/console_mute.h>
 #include <common/ml/ml_transfer.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -155,6 +156,9 @@ struct Trips
   // The trip out, at the smallest and the largest size it ran, 0 where none.
   int64_t firstElems = 0, lastElems = 0;
   double firstUs = 0.0, lastUs = 0.0;
+  // The least time any size took.  A tensor takes no longer than a larger one,
+  // so this bounds the smallest size's time where that read high.
+  double leastUs = 0.0;
   std::string outErr;       // why it stopped short
   ResultStatus outStatus = ResultStatus::Unsupported;
   bool transfers = true;    // whether anything is copied at all
@@ -174,7 +178,7 @@ struct Trips
   // round trip.  The trip back is measured against the same gather.
   std::string outIsNoCopy() const
   {
-    if (firstUs <= 0.0 || round.us <= 0.0 || firstUs <= round.us * kTripTie)
+    if (leastUs <= 0.0 || round.us <= 0.0 || leastUs <= round.us * kTripTie)
       return std::string();
     char us[96];
     std::snprintf(us, sizeof us, "(%.0f us at %s) than to take it in, square it and return all of it (%.0f us)",
@@ -225,6 +229,7 @@ void Trips::timeOut()
 
     if (firstElems == 0) { firstUs = r.us; firstElems = elems; }
     lastUs = r.us; lastElems = elems;
+    leastUs = leastUs > 0.0 ? std::min(leastUs, r.us) : r.us;
 
     const double bps = (double)elems * 2.0 / (r.us * 1.0e-6);
     XPUPEAK_VLOG("transfer-bandwidth[%s/h2d]: %lld MB -> %.1f GB/s\n",
@@ -236,16 +241,18 @@ void Trips::timeOut()
   // the CPU EP returns the same 4 us for 16 MB and 128 MB.  The test is that
   // the time grew, not that it grew in proportion, since a transfer amortises
   // its fixed cost as it gets bigger: TensorRT takes 3437 us for 16 MB and
-  // 11169 us for 128 MB.
-  if (lastElems > firstElems && firstUs > 0.0)
+  // 11169 us for 128 MB.  Grew from the least time, not the first, which a
+  // device or its link still waking can stretch: TensorRT for RTX on an RTX
+  // 4060 took 6739 us for 16 MB, 2750 for 32 and 10601 for 128.
+  if (lastElems > firstElems && leastUs > 0.0)
   {
-    transfers = (lastUs > firstUs * 2.0);
+    transfers = (lastUs > leastUs * 2.0);
     if (!transfers)
-      XPUPEAK_VLOG("transfer-bandwidth[%s]: %.0f us at %lld MB and %.0f us at "
-                   "%lld MB -- time barely moved, nothing is copied\n",
+      XPUPEAK_VLOG("transfer-bandwidth[%s]: %.0f us at %lld MB, %.0f us at "
+                   "%lld MB and %.0f us at the least -- time barely moved, nothing is copied\n",
                    ep.providerKey.c_str(), firstUs,
                    (long long)((firstElems * 2) >> 20), lastUs,
-                   (long long)((lastElems * 2) >> 20));
+                   (long long)((lastElems * 2) >> 20), leastUs);
   }
 }
 

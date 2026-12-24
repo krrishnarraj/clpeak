@@ -83,6 +83,14 @@ OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt,
                                      const onnx_ep_info_t &ep,
                                      const OnnxProbeStep &step = {});
 
+// The same probe in a scheme `settled` did not reach: one after its own, in the
+// shape the transformer block's projections take (OnnxLiveShape::OperandScaled).
+// gemm asks for it where no answer in the settled scheme is the format's
+// (OnnxPeak::gemmProbe).  Not ok, with the reason, where the format has no
+// further scheme or none fuses.
+OnnxProbeResult onnxProbeNextScheme(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                    const std::string &label, const OnnxProbeResult &settled);
+
 // Can this EP run anything at all?  Tries, cheapest first: provider attach
 // with no model, one trivial-Mul session (the dispatch-latency graph), then
 // one tiny session each for fp32, fp16 and int8 QDQ (both spellings),
