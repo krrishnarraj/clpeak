@@ -1,41 +1,33 @@
-/// Two runs side by side (docs/format-v4.md, Two runs side by side): the
-/// app's compare, as data for its screens to lay out.
+/// Two runs side by side, by docs/format-v4.md (Two runs side by side,
+/// Revisions): the app's compare, as data for its screens to lay out.
 ///
 /// What a compare says follows from what its two sides share:
 ///
 /// - **One processor model, seen by the same backends** -- one machine
-///   before and after a driver update, a rebuild or another OS: reading by
-///   reading, each device both runs saw on it -- described alike, or the
-///   only one left of its backend and path on each side -- then test key and
-///   reading id ([PairCompare.devices]).
+///   before and after a change: reading by reading, on each device both runs
+///   saw, matched by being described alike or the only one left of its
+///   backend and path on each side, never by index or place
+///   ([PairCompare.devices]).
+/// - **Two processors** -- two runs, or two in one run: the headlines, then
+///   the measure keys both have, each side's best with the backend that
+///   reached it, which side won and by what factor, then the keys of one side
+///   alone ([PairCompare]).  And the same through each backend both were seen
+///   through, each side's best of that backend alone ([PairCompare.backends]).
 /// - **One processor, its backends against each other** -- one run, each
 ///   backend's view of it in a run's place: [BackendCompare].
-/// - **Two processors** -- two runs, or two in one run: the measure keys
-///   both have, each side's best with the backend that reached it, which
-///   side won and by what factor, then the keys of one side alone; the
-///   headlines first ([PairCompare]).  And the same through each backend
-///   both were seen through, each side's best of that backend alone: an
-///   M1 Pro's GPU and an RTX 5060 through Vulkan, then through OpenCL
-///   ([PairCompare.backends]).
-///
-/// The two backend views, [PairCompare.backends] and [BackendCompare], are
-/// the app's alone -- `--compare` prints neither -- and add no rule: they
-/// judge the measure engine's bests of one backend, or of one device, as a
-/// pair's.  So is a compare of more than two runs ([ManyCompare],
-/// compare_many.dart): the first run against each of the others by these
-/// rules, merged by the first run's processors, each row's best value and
-/// its lead over the next best judged as two runs' values are ([Standing]).
 ///
 /// Processors pair by kind, then by model ([modelKey]), and a person
 /// may pair them otherwise ([RunCompare.withPair]).  Where the two values
-/// set side by side are readings of one backend's test at two revisions, a
-/// compare says the method changed instead of giving a ratio.
+/// are readings of one backend's test at two revisions, a compare says the
+/// method changed instead of giving a ratio.
 ///
-/// Pure Dart over two [RunDocument]s from anywhere -- two runs from history,
-/// a file imported from another machine, one file twice -- built on the
-/// measure engine (measures.dart), whose keys and bests it sets side by
-/// side, so a compare elsewhere that follows docs/format-v4.md gives the
-/// same answers.  Numbers, sides, winners, factors and the reading's words
+/// `--compare` (include/common/run_compare.h) gives the same pairs, verdicts
+/// and order.  The backend views and a compare of more than two runs
+/// ([ManyCompare], compare_many.dart) are the app's alone, and add no rule.
+///
+/// Pure Dart over two [RunDocument]s from anywhere -- history, an imported
+/// file, one file twice -- built on the measure engine (measures.dart).
+/// Numbers, sides, winners, factors and the reading's words
 /// ([describeReading]); the words a screen puts around them are its own.
 library;
 
@@ -832,10 +824,8 @@ class PairCompare {
 }
 
 /// Two processors side by side through one backend both were seen through:
-/// each side's best of that backend alone, where [PairCompare.both] takes
-/// each side's best of every backend.  An M1 Pro's GPU and an RTX 5060
-/// through Vulkan: the M1 Pro's shader peak there, though Metal reaches
-/// more, against the RTX's cooperative matrices, though CUDA reaches more.
+/// each side's best of that backend alone, though it may reach more through
+/// another, where [PairCompare.both] takes each side's best of every backend.
 ///
 /// The pair's rules, over the measure engine's bests of one backend
 /// (`MeasureBest.byBackend`, `HeadlineValue.byBackend`): both values are
@@ -992,9 +982,8 @@ class RunCompare {
 
   /// The devices of a backend both runs have that no pair sets side by side
   /// through it, in their run's order: on a processor whose partner has no
-  /// device of that backend -- the Threadripper's llvmpipe through Vulkan,
-  /// against an M1 Pro whose CPU no Vulkan device reaches -- or on one no
-  /// pair holds.
+  /// device of that backend (llvmpipe through Vulkan, against a CPU no Vulkan
+  /// device reaches), or on one no pair holds.
   final List<DeviceRun> unpairedDevicesA;
   final List<DeviceRun> unpairedDevicesB;
 
@@ -1055,7 +1044,7 @@ class BackendView {
 }
 
 /// One processor of one run, up to [maxCompareRuns] of its backends' views
-/// against each other: the RTX 5060 through CUDA, Vulkan, OpenCL and WebGPU.
+/// against each other: a GPU through CUDA, Vulkan, OpenCL and WebGPU.
 ///
 /// The compare of several runs with a view in each run's place: its rows
 /// and headlines are that one's ([ManyKey], [ManyHeadline]), each value the

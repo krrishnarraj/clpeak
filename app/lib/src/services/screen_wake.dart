@@ -3,23 +3,19 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-/// Holds the phone's screen on for the length of a run.
+/// Holds the phone's screen on for the length of a run, which has no touch
+/// input to keep the idle timer from firing.
 ///
-/// A full run is minutes of native compute with no touch input, which is
-/// exactly what a handset's idle timer waits for.  Letting it fire costs more
-/// than the live progress: the engine stops presenting frames once the display
-/// sleeps, so the GPU contention the live-run screen is carefully budgeted for
-/// (see the trap in app/AGENTS.md) disappears partway through and the tests
-/// after the blackout are measured under different conditions than the ones
-/// before it.  A run should be uniform end to end, watched or not.
+/// Once the display sleeps the engine stops presenting frames, so the GPU
+/// contention of the live-run screen (the trap in app/AGENTS.md) goes away
+/// partway through, and the tests after it are measured under other
+/// conditions than the ones before.  A run should be uniform end to end.
 ///
 /// Mobile only.  On desktop the native launch holds the machine out of idle
-/// sleep itself, as the CLI does, and leaves the display to its own timeout
-/// except on a Windows Modern Standby machine (include/common/keep_awake.h).
+/// sleep itself (include/common/keep_awake.h).
 ///
-/// Every call is best-effort.  The lock is a convenience, not part of the
-/// measurement, so a platform that has no implementation or an OS that
-/// refuses must never take a run down with it.
+/// Every call is best-effort: a platform with no implementation, or an OS that
+/// refuses, must never take a run down with it.
 class ScreenWake {
   const ScreenWake._();
 

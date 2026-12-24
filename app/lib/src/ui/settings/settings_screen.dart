@@ -19,27 +19,22 @@ part 'settings_runtimes.dart';
 /// Appearance, which ONNX Runtime, LiteRT and WebGPU libraries those
 /// backends measure, and whether runs record verbose diagnostics.
 ///
-/// The runtime picker is the reason this screen exists.  Unlike every other
-/// backend, ONNX has no single driver on a machine: NPU vendors ship their own
-/// builds, and which one is loaded decides which execution providers appear at
-/// all — a stock build offers CPU and nothing else.  So the library is a
-/// setting.  Where the backends run in the app's process (mobile) it is set
-/// once per launch: the first runtime that loads fixes it (with Windows ML,
-/// which can choose the runtime and adds providers to it), so a change made
-/// after that is saved for the next launch, and the panel shows both — the
-/// runtime active now, and the one the next launch loads.  On desktop each
-/// backend's scan and run is a worker process of its own that loads the
-/// setup afresh, so a change applies to the next one
-/// ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's and
-/// WebGPU's libraries work the same way; WebGPU's section shows only in a
-/// build with that backend.  Plugin libraries stay live.  Nothing relaunches
-/// the app to apply a change: a process that has loaded every backend's
-/// runtime is slow and visible to quit.
+/// The library is a setting because no one build serves a machine: NPU vendors
+/// ship their own ONNX Runtime, and which one is loaded decides which
+/// execution providers appear.  Where the backends run in the app's process
+/// (mobile) the first runtime that loads fixes the setup, Windows ML
+/// included, so a later change is saved for the next launch, and the panel
+/// shows both.  On desktop each scan and run is a worker process that loads
+/// the setup afresh, so a change applies to the next one
+/// ([BenchmarkService.runtimeFixedOnceLoaded]).  Plugin libraries stay live.
+/// WebGPU's section shows only in a build with that backend.
 ///
-/// The verbose switch is how a problem on a phone reaches a maintainer: with
-/// it on, the saved document carries the backends' debug output, the device
-/// inventory and the runtimes' own messages, and the exported file is the
-/// bug report.
+/// Nothing relaunches the app to apply a change: a process that has loaded
+/// every backend's runtime is slow and visible to quit.
+///
+/// With the verbose switch on, the saved document carries the backends' debug
+/// output, the device inventory and the runtimes' own messages: the exported
+/// file is the bug report.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -137,20 +132,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Where the chosen library should live so it is still there next launch.
   ///
-  /// Android's picker goes through the storage-access framework and hands back
-  /// a copy it made under `{cacheDir}/{uuid}/`, which the OS is free to evict
-  /// whenever it wants the space — a runtime chosen today would simply be gone
-  /// tomorrow, and the setting would look like it had forgotten itself.  So
-  /// the file is copied somewhere durable inside the sandbox, which is also
-  /// the only place Android will dlopen from.  One library is kept at a time;
-  /// it is ~27 MB.
+  /// Android's picker hands back a copy under `{cacheDir}/{uuid}/`, which the
+  /// OS may evict at any time.  So the file is copied somewhere durable inside
+  /// the sandbox, which is also the only place Android will dlopen from.  One
+  /// library is kept at a time; it is ~27 MB.
   ///
   /// The copy is stamped per pick: vendor builds are usually all named
-  /// libonnxruntime.so, so reusing the bare basename would land every pick at
-  /// the same destination path and the native loader -- which keys runtimes
-  /// by path and never unmaps -- would see the same key and keep measuring
-  /// the first file.  Desktop pickers return the real file, already stable
-  /// and not ours to duplicate.
+  /// libonnxruntime.so, and the native loader keys runtimes by path and never
+  /// unmaps, so a second pick at the same path would keep measuring the first
+  /// file.  Desktop pickers return the real file, already stable and not ours
+  /// to duplicate.
   Future<String> _durablePath(_Runtime which, String picked) async {
     if (!Platform.isAndroid) return picked;
     final dir = Directory(

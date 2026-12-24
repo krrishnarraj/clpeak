@@ -9,14 +9,11 @@
 ///   reading two or more runs took, backend by backend and device by device.
 ///
 /// Run A is the base: every other run's processors pair with A's
-/// ([ManyCompare]).  Colour says which run a thing is, and only ever as a
-/// fill: the letter badges, the run cards, a soft tint behind the best
-/// value, which is also bold, and the pill beside it that says how far it
-/// leads the next best; the numbers stay ink.  Which value is best, which
-/// read the same and which were measured another way is the model's
-/// (`Standing`); this screen lays it out and adds only its own words
-/// (compare_words.dart).  Its rows build lazily: one device of one run can
-/// hold hundreds of readings.
+/// ([ManyCompare]).  Which value is best, which read the same and which were
+/// measured another way is the model's (`Standing`); this screen lays it out
+/// and adds only its own words (compare_words.dart).  What the colours mean:
+/// app/AGENTS.md, Design language.  Its rows build lazily: one device of one
+/// run can hold hundreds of readings.
 ///
 /// And one run's backends against each other, a device at a time
 /// ([BackendCompareScreen], compare_backends.dart), out of the same parts.

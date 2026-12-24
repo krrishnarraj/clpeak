@@ -14,10 +14,8 @@
 # release names.  Every fetch finishes before anything is written, so a bad
 # version leaves the tree and the pins as they were.
 #
-# The backends dlopen their runtimes, so XpuPeak needs only these headers to
-# build; they are checked in rather than submoduled because each upstream is
-# a whole runtime (ONNX Runtime ~814 MB at --depth 1, LiteRT over 1 GB) to
-# deliver a few files.
+# The headers are checked in rather than submoduled because each upstream is a
+# whole runtime, up to 1 GB, to deliver a few files.
 #
 # Uses curl, unzip, git ls-remote and the base system: nothing to install.
 set -eu

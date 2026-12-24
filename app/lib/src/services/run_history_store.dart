@@ -12,15 +12,13 @@ import 'process_exit.dart';
 /// Persists every run under `<base>/runs/`:
 ///   `<id>.xpupeak.json` the run document, written by the NATIVE side
 ///                       (xpupeak_launch -o) — also the export artifact
-///   `<id>.xpupeak.log`  the run's diagnostic stream, streamed line by line
-///                       by the native side WHILE the run is in flight and
-///                       removed once the document is written.  One that
-///                       outlives its run is the record of a run the
-///                       process died in — see [listCrashLogs]
+///   `<id>.xpupeak.log`  the run's diagnostic stream, written by the native
+///                       side WHILE the run is in flight and removed with the
+///                       document saved.  One that outlives its run is the
+///                       record of a run the process died in ([listCrashLogs])
 ///   `<id>.xpupeak.partial.json`
-///                       the run's checkpoint, rewritten by the native side
-///                       as each benchmark finishes and removed with the
-///                       log: what such a run finished, which `--resume`
+///                       the run's checkpoint, native too and removed with
+///                       the log: what such a run finished, which `--resume`
 ///                       continues (include/common/run_checkpoint.h)
 ///   `<id>.xpupeak.resume.json`
 ///                       the app's own note on a run in flight: the device
@@ -37,10 +35,8 @@ import 'process_exit.dart';
 /// Orphan documents (present on disk but missing from the index, e.g. after
 /// an app kill mid-finalize) are re-adopted on load.
 ///
-/// Files are read here with dart:convert rather than through the native
-/// library: the saved document is already the shape the UI renders, so a
-/// round trip through FFI would buy nothing — and history stays readable even
-/// when the native library cannot be loaded at all.
+/// Files are read here with dart:convert, not through the native library, so
+/// history stays readable when that cannot be loaded.
 class RunHistoryStore {
   RunHistoryStore({
     Directory? directoryOverride,

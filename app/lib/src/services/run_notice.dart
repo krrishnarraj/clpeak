@@ -6,14 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// The notification a run posts when the app leaves the screen mid-run.
 ///
-/// Off screen a run holds at its next boundary between readings (include/
-/// common/screen_hold.h), and a phone soon freezes the app and may end it,
-/// so a run can sit there for as long as it takes the person to remember
-/// it.  The notification says it is waiting, and tapping it brings the app
+/// Off screen a run holds at its next boundary between readings
+/// (include/common/screen_hold.h), and the phone may freeze or end the app.
+/// The notification says the run is waiting, and tapping it brings the app
 /// back, which lets the run go on -- or, when the phone ended the app
 /// meanwhile, opens it on the offer to continue the run.  It is posted the
-/// moment the app is hidden, while the process still runs: a Galaxy Z Fold8
-/// froze XpuPeak 45 to 70 s after it left.
+/// moment the app is hidden, while the process still runs.
 ///
 /// Android and iOS only, and best effort: without the permission nothing is
 /// shown, and the run behaves the same.  The platform halves are

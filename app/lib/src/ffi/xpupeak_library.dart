@@ -13,13 +13,11 @@ import 'package:path/path.dart' as p;
 ///  - Android: libxpupeak_ffi.so packed in the APK (built by Gradle/NDK)
 ///  - iOS:     Frameworks/xpupeak_ffi.framework (vendored xcframework pod)
 ///
-/// Development override: set XPUPEAK_FFI_PATH to the full path of the built
-/// library (e.g. .../build-gui/xpupeak_ffi.framework/xpupeak_ffi) to run the
-/// app before the native artifact is staged into the runner.
+/// XPUPEAK_FFI_PATH overrides it in development: the full path of the built
+/// library (e.g. .../build-gui/xpupeak_ffi.framework/xpupeak_ffi).
 ///
 /// On desktop the library finds its worker host, `xpupeak-engine`, by its
-/// own path (src/ffi/engine.cpp): beside it at the build root, or in the
-/// bundle beside the runner.
+/// own path (src/ffi/engine.cpp).
 DynamicLibrary openXpuPeakLibrary() {
   final override = Platform.environment['XPUPEAK_FFI_PATH'];
   if (override != null && override.isNotEmpty) {
