@@ -3,30 +3,24 @@
 
 // The global-bandwidth working set has to be big enough that re-reading it
 // misses the device's last-level cache.  Every backend warms the buffer up and
-// then re-reads that same buffer for the whole timed phase, so whatever stays
-// cache-resident is counted as memory traffic it never was: a Ryzen 7 5700X3D
-// (96 MB of V-Cache) reads 70-99 GBPS through a 128 MB working set, twice the
-// 47.6 GBPS its dual-channel DDR4-3600 actually delivers.  Eight times
-// the cache leaves the residual hit rate in the low percent.  The ceiling is
-// only a guard against a driver reporting nonsense: the working set reaches it
-// solely on a device reporting half a gigabyte of cache, which is a machine
-// with the memory to spare, and each backend still clamps to its own allocation
-// budget (maxAllocSize / 2, totalGlobalMem / 4) underneath.
+// then re-reads it for the whole timed phase, so whatever stays cache-resident
+// is counted as memory traffic: a Ryzen 7 5700X3D (96 MB of V-Cache) reads
+// twice what its DRAM delivers through a 128 MB working set.  Eight times the
+// cache leaves the residual hit rate in the low percent.  The ceiling only
+// guards against a driver reporting nonsense, and each backend still clamps to
+// its own allocation budget (maxAllocSize / 2, totalGlobalMem / 4).
 static const uint64_t GLOBAL_BW_CACHE_ESCAPE     = 8;
 static const uint64_t GLOBAL_BW_MAX_WORKING_SET  = 4ULL << 30;
 
 // Fraction of a discrete device's own memory to use when the reported cache
-// size is missing or known to be incomplete.  Two APIs need it.  AMD's MALL /
-// Infinity Cache sits in front of memory but is excluded from what HIP and
-// OpenCL report as the cache -- 96 MB on an RX 7900 XTX, 256 MB on MI300X --
-// so the reported figure escapes an L2 that was never the last level, and the
-// working set falls back to the 512 MB floor: twice the MALL on MI300X, not
-// eight times it.  Vulkan has no cache query at all and would sit on that same
-// floor everywhere.  Board memory is the one number both APIs do report, and
-// across current discrete parts the last level runs about 1/256 of it, so
-// memory/32 reproduces the 8x escape -- on an RTX 5090 (128 MB L2, 32 GB) the
-// two rules agree on 1 GB exactly.  It is a proxy, not a measurement: it only
-// ever raises the working set, and the ceiling below still caps it.
+// size is missing or known to be incomplete.  HIP and OpenCL leave AMD's MALL /
+// Infinity Cache out of the cache they report, so on an MI300X, with 256 MB of
+// it, the working set would fall back to the 512 MB floor: twice the last
+// level, not eight times.  Vulkan has no cache query at all.  Both do report
+// board memory, and the last level of current discrete parts is about 1/256 of
+// that, so memory/32 reproduces the 8x escape.  It is a proxy, not a
+// measurement: it only ever raises the working set, and the ceiling still caps
+// it.
 static const uint64_t GLOBAL_BW_MEM_FRACTION     = 32;
 
 benchmark_config_t benchmark_config_t::forDevice(DeviceType type,

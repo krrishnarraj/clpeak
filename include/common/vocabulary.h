@@ -15,23 +15,19 @@
 // its processor, and the families tests belong to.  docs/format-v4.md lists
 // every one; the Dart side mirrors them (app/lib/src/model/).
 //
-// The file carries the strings.  The enums are for the C++ that writes them,
-// so a producer cannot misspell one, and for the C++ that reasons about them.
-// A reader meets strings it does not know -- a newer build's -- and keeps
-// them as written: nothing here is ever the only way to read a file.
+// The file carries the strings.  The enums are for the C++ that writes them or
+// reasons about them.  A reader keeps a string it does not know, a newer
+// build's, as written.
 //
 // Every list is append-only (docs/format-v4.md, Compatibility).  A value's
 // string never changes and is never reused, and a dim key's class and
 // default never change.  A missing value goes at the end of its list, in a
-// commit of its own, so tasks working in parallel merge cleanly.  Only the
-// strings reach a file, so an enum's numeric values are free to follow the
-// list's order.
+// commit of its own.  Only the strings reach a file, so an enum's numeric
+// values are free.
 //
-// Everything is in namespace xpupeak: the ONNX and Core ML convolution tests
-// have a `DType` of their own.  A file that authors dims says
-// `using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;`
-// and then writes the compact form, `{{Dim::Dtype, DType::Fp16},
-// {Dim::Acc, DType::Fp16}}` (include/common/AGENTS.md).
+// Everything is in namespace xpupeak, since the ONNX and Core ML convolution
+// tests have a `DType` of their own.  How a file authors dims:
+// include/common/AGENTS.md.
 
 namespace xpupeak {
 
@@ -195,18 +191,17 @@ const char *toString(E v) { return dimWord(WordOf<E>::key, static_cast<unsigned>
 // ── Families ───────────────────────────────────────────────────────────────
 //
 // A family is a Benchmark, named in a file by its flag: what is measured,
-// never which backend measures it.  The one table of them (kFamilies,
-// vocabulary.cpp) holds, per Benchmark, its flag -- the family's name, and
-// the id of every test of it (benchmarkFlag()) --, its title as a person says
-// it, its category (categoryOf(), its --help heading), and for a family of one
-// data type that type, which its readings' `dtype` defaults to.  `acc` is how
-// its accumulator defaults: a vector family computes in its own type, so an
-// fp16 FMA accumulates in fp16; a matrix, dot-product, library or graph family
-// accumulates as usualAccumulator() says.
+// never which backend measures it.  kFamilies (vocabulary.cpp) is the one
+// table of them, and holds per Benchmark:
 //
-// A test's id, title and category are its family's, never authored
-// (logger::TestSpec): a backend says only how it measured (`variant`) and
-// what (`dims`).
+//   * its flag, which is the id of every test of it (benchmarkFlag());
+//   * its title, and its category (categoryOf(), its --help heading);
+//   * the data type its readings' `dtype` defaults to, where it has only one;
+//   * how `acc` defaults.  A vector family computes in its own type, so an
+//     fp16 FMA accumulates in fp16; a matrix, dot-product, library or graph
+//     family accumulates as usualAccumulator() says.
+//
+// A test never authors its id, title or category (logger::TestSpec).
 
 enum class AccRule : unsigned char {
     Usual,              // usualAccumulator(dtype)

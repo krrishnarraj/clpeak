@@ -4,19 +4,16 @@
 #
 # -Version defaults to the winml pin in third_party\runtimes.properties.
 #
-# Windows ML (Windows 11 24H2+) installs the vendor execution providers --
-# Qualcomm QNN, Intel OpenVINO, AMD Vitis AI, NVIDIA TensorRT for RTX -- from
+# Windows ML (Windows 11 24H2+) installs the vendor execution providers from
 # the Microsoft Store and hands an app the path of each one's plugin library.
-# The API for that lives in Microsoft.Windows.AI.MachineLearning.dll, which
-# Microsoft ships in the Microsoft.Windows.AI.MachineLearning NuGet package
-# beside the onnxruntime.dll its providers were built against.  XpuPeak does
-# not carry either DLL: this script downloads the package (a zip) from
-# nuget.org and copies its native DLLs for one architecture, with Microsoft's
-# license and third-party notices, into build\winml\<arch>\ (git-ignored).
-# DirectML.dll comes along (~19 MB of the ~50 MB package): that runtime
-# delay-loads it the moment its DirectML provider is attached, which XpuPeak's
-# viability probe does, and a delay-load with no DLL to find is a crash, not
-# a refusal.
+# Its API is Microsoft.Windows.AI.MachineLearning.dll, in the NuGet package of
+# that name beside the onnxruntime.dll its providers were built against.
+# XpuPeak carries neither: this script downloads the package from nuget.org and
+# copies its native DLLs for one architecture, with Microsoft's license and
+# third-party notices, into build\winml\<arch>\ (git-ignored).  DirectML.dll has
+# to come along: that runtime delay-loads it as its DirectML provider is
+# attached, which XpuPeak's viability probe does, and a delay-load with no DLL
+# to find is a crash, not a refusal.
 #
 # Then:
 #   build\xpupeak.exe --onnx --onnx-winml build\winml\<arch> --list-devices

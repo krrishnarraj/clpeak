@@ -4,20 +4,17 @@
 // ===========================================================================
 // ARM SVE (vector-length-agnostic) compute + matrix kernels.  SVE registers are
 // "sizeless": svfloat32_t etc. can't be array/struct members, so the NACC
-// independent accumulator chains are declared as individual named registers via
-// the SVE_REP macros instead of the acc[NACC] loop the fixed-width kernels use.
-// The kernels are VL-agnostic (one binary runs 128-bit Oryon/Vera, 256-bit
-// Graviton3, ...); the op count is therefore VL-dependent and computed from
-// svcntw()/svcntd()/svcntb() at table-build time (only ever reached when SVE is
-// the running host's ISA).  b/c coefficients ride in loop-invariant Z registers,
-// so each svmad is one back-to-back MAD with no reload -- the SVE analogue of the
-// NEON FMLA chain.
+// independent accumulator chains are named registers via the SVE_REP macros
+// instead of the acc[NACC] loop the fixed-width kernels use.  The op count is
+// VL-dependent and computed from svcntw()/svcntd()/svcntb() at table-build time
+// (only ever reached when SVE is the running host's ISA).  b/c coefficients ride
+// in loop-invariant Z registers, so each svmad is one back-to-back MAD with no
+// reload.
 //
-// The whole set is #if-gated on __ARM_FEATURE_SVE and excluded under
-// XPUPEAK_CORE_ONLY, so this header only contributes kernels in an SVE TU.
-// Also excluded when the TU has SME (__ARM_FEATURE_SME): these are
-// NON-streaming SVE kernels, and an SME TU must never pick them up -- on Apple
-// Silicon (SME without any non-streaming SVE) they would SIGILL if selected.
+// Gated on __ARM_FEATURE_SVE and excluded under XPUPEAK_CORE_ONLY.  Also
+// excluded when the TU has SME (__ARM_FEATURE_SME): these are NON-streaming SVE
+// kernels, and on Apple Silicon (SME without any non-streaming SVE) they would
+// SIGILL if selected.
 // ===========================================================================
 
 #include "cpu_kernels.h"

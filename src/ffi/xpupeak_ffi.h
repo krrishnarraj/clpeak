@@ -4,15 +4,13 @@
 // ── XpuPeak C ABI ────────────────────────────────────────────────────────────
 //
 // The single native bridge for every XpuPeak GUI (Flutter desktop, Android,
-// iOS — all consume this via Dart FFI, in the app's own process).  Exposes
-// device enumeration, a blocking benchmark launch with a streaming event
-// callback, cooperative cancellation, and the runtime setup.
+// iOS, all through Dart FFI): device enumeration, a blocking benchmark launch
+// with a streaming event callback, cooperative cancellation, and the runtime
+// setup.
 //
-// On desktop the app's process only supervises: each backend's device scan
-// and each backend's run happen in a worker process of their own
-// (xpupeak_runs_in_workers, xpupeak_engine_main), so a vendor runtime never
-// loads beside the GUI toolkit and its GL driver, nor beside another
-// backend's runtime, and a native crash costs one backend instead of the
+// On desktop the app's process only supervises: each backend's device scan and
+// run happen in a worker process of their own (xpupeak_runs_in_workers,
+// xpupeak_engine_main), so a native crash costs one backend instead of the
 // app.  On Android and iOS everything runs in the app's process.
 //
 // String ownership: functions returning `char *` return a malloc'd UTF-8
@@ -70,23 +68,18 @@ XPUPEAK_FFI_EXPORT int xpupeak_runs_in_workers(void);
 XPUPEAK_FFI_EXPORT void xpupeak_free_string(char *s);
 
 // Choose which onnxruntime shared library the ONNX backend loads, ahead of
-// the platform's conventional names.  Pass an
-// absolute path, or NULL/"" to go back to searching.  This is the settings-
-// screen entry point: the CLI grammar's `--onnx-lib` cannot serve it, because
-// xpupeak_copy_backend_catalog_json() takes no arguments and enumeration is
-// what loads the runtime -- so the choice has to be in place before the
-// catalog is asked for.
+// the platform's conventional names: an absolute path, or NULL/"" to go back to
+// searching.  Call it before the catalog is asked for, since enumeration is
+// what loads the runtime, and between runs only.
 //
 // The library and the Windows ML catalog (xpupeak_set_onnx_winml) are one
 // runtime setup.  With workers (xpupeak_runs_in_workers) every scan and run
-// loads it afresh, so a choice takes effect on the next one.  In this
-// process it is fixed by the first runtime that loads
-// (src/onnx/onnx_runtime.h): until one has, a choice takes effect on the
-// next enumeration or run, however many attempts that takes; after, it is
-// kept and loads the next time the process starts
-// (xpupeak_copy_onnx_status_json's `pendingRuntime`).  Call it between runs
-// only.  A no-op on builds that link ONNX Runtime statically (iOS) or omit
-// the backend entirely.
+// loads it afresh, so a choice takes effect on the next one.  In this process
+// the first runtime that loads fixes it (src/onnx/onnx_runtime.h).  Until one
+// has, a choice takes effect on the next enumeration or run; after, it is kept
+// and loads the next time the process starts (xpupeak_copy_onnx_status_json's
+// `pendingRuntime`).  A no-op on builds that link ONNX Runtime statically
+// (iOS) or omit the backend.
 XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_library(const char *path);
 
 // Plugin execution-provider libraries to register on the ONNX Runtime
@@ -121,34 +114,32 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_onnx_winml(int enabled, const char *path);
 // loaded) and, when a choice waits for the next start, `pendingRuntime`
 // {"path":str, ...}; then the runtime's own keys.  Without the backend each
 // is {"builtIn":false,"available":false,"version":"","path":"",
-// "error":"<backend> backend not built in"}.  With workers
-// (xpupeak_runs_in_workers) each is what the last catalog's worker for that
-// backend loaded -- before any catalog, nothing, with an empty `error`; for
-// a scan that died, its end in `error` -- since nothing loads in this
-// process.
+// "error":"<backend> backend not built in"}.  With workers nothing loads in
+// this process, and each is what the last catalog's worker for that backend
+// loaded: nothing, with an empty `error`, before any catalog, and for a scan
+// that died its end in `error`.
 //
-// State of the ONNX Runtime, for a settings screen to report back with:
+// State of the ONNX Runtime:
 //   {"builtIn":true,"available":bool,"linkedIn":bool,"version":str,"path":str,"error":str,
 //    "epLibraries":[{"name":str,"path":str,"named":bool,"registered":bool,
 //                    "error":str,"replaces":[str]}],
 //    "winml":{"enabled":bool,"path":str,"error":str},
 //    "pendingRuntime"?:{"path":str,"winml":{"enabled":bool,"path":str}}}
-// `linkedIn` means the runtime is built into this binary (iOS) and
-// xpupeak_set_onnx_library() has nothing to do.  `path` is what was loaded,
-// the resolved file even when it was found by name (empty only when
-// statically linked).  `error` says why nothing loaded --
-// naming a library that cannot be opened is the ordinary way to get here.
-// `epLibraries` is what the environment registered, so a library set since
-// the last enumeration is absent until the next one; an entry's `replaces`
-// names the Windows ML providers ("<name> <version>") left out because that
-// library, added by hand, provides the same one.  `winml.path` is
-// the catalog DLL that answered and `winml.error` why it did not.  When
-// enabled but nothing has resolved the catalog yet both are empty --
-// pending until the next enumeration or run, like `epLibraries`.
-// `winml` is the catalog as the runtime was set up with it.
-// `pendingRuntime`, present only then, is a setup chosen after the runtime
-// loaded (see xpupeak_set_onnx_library), which loads at the next start: the
-// library (`path`, empty = the default search) and the catalog.
+//
+//   linkedIn        the runtime is built into this binary (iOS), and
+//                   xpupeak_set_onnx_library() has nothing to do
+//   path            the file that was loaded, resolved even when it was found
+//                   by name; empty only when statically linked
+//   epLibraries     what the environment registered, so a library set since
+//                   the last enumeration is absent until the next.  `replaces`
+//                   names the Windows ML providers ("<name> <version>") left
+//                   out because that library, added by hand, provides the same
+//   winml           the catalog as the runtime was set up with it: the DLL
+//                   that answered, or why it did not.  Enabled with both
+//                   empty, nothing has resolved it yet
+//   pendingRuntime  a setup chosen after the runtime loaded, which loads at
+//                   the next start: the library (`path`, empty = the default
+//                   search) and the catalog
 XPUPEAK_FFI_EXPORT char *xpupeak_copy_onnx_status_json(void);
 
 // The same two entry points for LiteRT: which libLiteRt to load (absolute
@@ -204,66 +195,55 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_webgpu_status_json(void);
 // ---- Event stream -------------------------------------------------------------
 
 // Every run event arrives as one malloc'd UTF-8 JSON document.  OWNERSHIP
-// TRANSFERS to the callee: it must release the string with
-// xpupeak_free_string() once consumed.  This makes the callback safe for
-// asynchronous consumers (Dart NativeCallable.listener) that decode the
-// payload after the native call has already returned.
+// TRANSFERS to the callee, which must release the string with
+// xpupeak_free_string(): an asynchronous consumer (Dart's
+// NativeCallable.listener) decodes it after the native call has returned.
 //
-// The documents mirror LogEvent (include/common/logger.h).  Kinds ("t"):
-//   backend_begin {backend}
-//   device        {backend, platform, device, platform_index,
-//                  type, props:[{k,v}...], software?, facts?}
+// The documents mirror LogEvent (include/common/logger.h).  Every event of a
+// backend carries `backend`, `platform`, `device` and `device_index`: a name
+// does not identify a device on its own (MoltenVK exposes one GPU twice), and
+// two devices whose readings merge produce a test with two of everything.
+// Kinds ("t"), with what each adds:
+//
+//   backend_begin {}
+//   device        {platform_index, type, props:[{k,v}...], software?, facts?}
 //                  -- `software` and `facts` in the result's shapes
-//
-// Every event carries `backend`, `platform`, `device` and `device_index`.  The index is part of the device's identity, not a detail of
-// the device event: a name does not identify a device on its own (MoltenVK
-// exposes one GPU twice, and a multi-GPU box has N identical cards), and two
-// devices whose readings merge produce a test with two of everything.
-//   test_begin    {..., test, title, variant, axis, category, shape,
-//                  direction, quantity, unit, desc, reopened}
-//   metric        {..., test, variant, metric, label,
+//   test_begin    {test, title, variant, axis, category, shape,
+//                  direction, quantity, unit, desc, benchmark?, revision?,
+//                  dims?, reopened}
+//   metric        {test, variant, metric, label,
 //                  value | (status, reason),
 //                  unit, quantity, direction,   // only when overriding
-//                  minfo}
+//                  minfo, dims?}
 //   test_skipped  {... same header as test_begin ...,
 //                  metrics:[...], status, reason}
-//
-// The test header arrives once, on test_begin, and a `metric` carries only
-// what identifies its test plus the reading itself -- so a consumer builds
-// the test node up front and appends readings to it.  `shape` says whether
-// the readings may be collapsed to one number (homogeneous) or each stands
-// alone (heterogeneous); `direction` which way is better; `unit` is an
-// SI base unit (flops, ops, bps, texels, s) and the presenter picks G/T/P/µ/n
-// prefixes from it.  `reopened` marks a test_begin that resumes an already-
-// announced test to append readings.
-//
-// A reading omits `status` when it succeeded (it has a `value` instead), and
-// carries unit fields only when it overrides its test's -- the case that lets
-// one test hold both flops and ops readings.
-//
-// `desc` explains what the test measures and `minfo` what one reading means;
-// both are empty for tests and readings that carry no documentation.  A
-// reading's note travels with the reading, never up-front, because that is
-// where it is authored (logger::EmitOptions::description).
 //   test_end      {}          device_end {}          backend_end {}
-//   log           {..., test, variant, level, source, elapsed_s, message}
+//   log           {test, variant, level, source, elapsed_s, message}
 //   done          {status, cancelled, duration_s}   // ALWAYS the last event of a launch
 //
-// `log` is one line of the run's diagnostic stream -- the same entry the
-// saved document holds in its `log` array (docs/format-v4.md): `level` is
-// error | warning | info | debug, `source` names the library a message was
-// relayed from ("onnxruntime", "vulkan", "opencl", "webgpu", "console") or is
-// empty for XpuPeak's own, `elapsed_s` is seconds since the run started, and the
-// scope fields say where it fired.  Debug entries arrive only when argv has
-// --verbose.  The scope fields are empty for a message outside any backend
-// (a rejected argument, a backend not in this build).
+// The test header arrives once, on test_begin; `reopened` marks one that
+// resumes an announced test to append readings.  `shape` says whether the
+// readings may be collapsed to one number (homogeneous) or each stands alone
+// (heterogeneous), `direction` which way is better.  `unit` is an SI base unit
+// (flops, ops, bps, texels, s), and the presenter picks the G/T/P/µ/n prefix.
+//
+// A reading has a `value`, or a `status` and `reason`, and carries unit fields
+// only where it overrides its test's, as in a test of both flops and ops.
+// `desc` says what the test measures and `minfo` what the reading means; both
+// may be empty.
+//
+// `log` is one line of the run's diagnostic stream, the entry the saved
+// document holds in its `log` array (docs/format-v4.md): `level` is error |
+// warning | info | debug, `source` names the library a message was relayed
+// from ("onnxruntime", "vulkan", "opencl", "webgpu", "console") or is empty for
+// XpuPeak's own, `elapsed_s` is seconds since the run started.  Its scope
+// fields are empty for a message outside any backend.  Debug entries arrive
+// only when argv has --verbose.
 //
 // Callbacks fire on the thread that called xpupeak_launch(), except `log`
-// events relayed from a vendor runtime's own logging callback or a console
-// capture, which fire on whatever thread produced them.  The Dart listener
-// (NativeCallable.listener) is built for exactly that.  With workers a
-// backend's events are made in its worker and arrive on the launching
-// thread, in the order they were made, among the launch's own.
+// events from a vendor runtime's logging callback or a console capture, which
+// fire on whatever thread produced them.  With workers a backend's events
+// arrive on the launching thread, in the order they were made.
 typedef void (*XpuPeakEventCallback)(void *user_data, char *event_json);
 
 // ---- Run -----------------------------------------------------------------------
@@ -274,25 +254,24 @@ typedef void (*XpuPeakEventCallback)(void *user_data, char *event_json);
 #define XPUPEAK_RUN_CANCELLED (-2) /* xpupeak_request_cancel() honored         */
 #define XPUPEAK_RUN_BUSY      (-3) /* another launch is already in progress   */
 
-// Run benchmarks.  Blocking — call from a worker thread; events stream via
-// on_event as they happen and a final `done` event is emitted before this
-// returns (including on bad args, and on XPUPEAK_RUN_BUSY: then the only
-// event on this call's callback, the launch in flight's untouched).  argv follows the CLI flag grammar
-// (src/common/options.cpp); --help/--version/--list-devices are not
-// meaningful here and are rejected.  `-o <file>` is honored at the end of the
-// run exactly like the CLI, so partial results of a cancelled run still get
-// saved -- with `"cancelled": true` in the document to say they are partial.
-// While the run is in flight, `<file>` with `.json` swapped for `.log` holds
-// the diagnostic stream so far, one JSON object per line (run_log.h), and
-// `<file>` with `.json` swapped for `.partial.json` what has finished
-// (run_checkpoint.h); both are removed once the document is written, so ones
-// left behind mean the process died mid-run -- except that a cancelled run
-// keeps its checkpoint beside the document it saved.  `--resume <file>` then
-// continues that run into the same document, with its own options
-// (run_resume.h).  With workers a backend whose worker dies part-way keeps
-// what it had finished; one that died in a test goes on in a new worker
-// with that test recorded as crashed (include/common/run_workers.h).
-// Never calls exit().
+// Run benchmarks.  Blocking: call from a worker thread.  Events stream via
+// on_event, and a final `done` is emitted before this returns, on bad args and
+// on XPUPEAK_RUN_BUSY too (then the only event on this call's callback; the
+// launch in flight is untouched).  Never calls exit().
+//
+// argv follows the CLI flag grammar (src/common/options.cpp), and
+// --help/--version/--list-devices are rejected.  `-o <file>` saves at the end
+// of the run as the CLI does, a cancelled run's partial results included, with
+// `"cancelled": true`.  Until then `<file>` with `.json` swapped for `.log`
+// holds the diagnostic stream so far (run_log.h), and with `.partial.json`
+// what has finished (run_checkpoint.h).  Both are removed once the document is
+// written, so ones left behind mean the process died mid-run; a cancelled run
+// keeps its checkpoint.  `--resume <file>` continues that run into the same
+// document, with its own options (run_resume.h).
+//
+// With workers a backend whose worker dies part-way keeps what it had
+// finished, and one that died in a test goes on in a new worker with that test
+// recorded as crashed (include/common/run_workers.h).
 XPUPEAK_FFI_EXPORT int xpupeak_launch(int argc, const char **argv,
                                       XpuPeakEventCallback on_event,
                                       void *user_data);
@@ -353,19 +332,18 @@ XPUPEAK_FFI_EXPORT void xpupeak_set_host_facts(const char *json);
 //
 //   xpupeak-engine <this library> [setup...] --worker <phase> <backend> ...
 //
-// argv here starts after <this library>.  The setup is the runtime setup as
-// the xpupeak_set_* calls stored it in the app's process, each option the
-// call of the same name, applied before anything loads:
+// argv here starts after <this library>.  The setup is what the xpupeak_set_*
+// calls stored in the app's process, each option the call of the same name,
+// applied before anything loads:
 //   --set-onnx-library PATH   --set-onnx-ep [!]NAME=PATH (one per library)
 //   --set-onnx-winml PATH (switches the catalog on; PATH may be "")
 //   --set-litert-library PATH   --set-litert-npu-dir DIR
 //   --set-webgpu-library PATH
-// The rest is the worker's argv, from `--worker` on.  A `run` worker's
-// backend reports through this library's event logger, each event going to
-// the app's process as an `E` frame, which its launch hands to the launch's
-// callback.  Returns only on a usage error (64); otherwise the process ends
-// when the worker is done, without static destructors -- runtime teardown is
-// where some crash.
+// A `run` worker's backend reports through this library's event logger, each
+// event an `E` frame that the app's process hands to the launch's callback.
+// Returns only on a usage error (64).  Otherwise the process ends when the
+// worker is done, without static destructors, since some runtimes crash in
+// their teardown.
 XPUPEAK_FFI_EXPORT int xpupeak_engine_main(int argc, const char **argv);
 
 // ---- Saved results ------------------------------------------------------------------

@@ -64,22 +64,21 @@ namespace dim = xpupeak::dim;
 
 // Run one compute variant single-threaded (1T, on the fastest core) and across
 // all logical cores (NT), emitting both metrics.  `v.fn(iters)` performs
-// `iters` outer iterations of the kernel and returns a sink value (kept live so
-// the compiler can't elide the work); `v.opsPerIter` is the op count one
-// thread performs in one outer iteration (flops for FP, ops for INT).  `unit`,
-// when non-empty, overrides the test's for these two readings -- what lets an
-// int8 row live inside an otherwise floating-point test.  `named` are the
-// keys of `dims` that tell this pair apart from the test's other readings;
-// each reading's id is them and its scope (`fp32 fdiv ST`, or `ST` alone).
+// `iters` outer iterations of the kernel and returns a sink value, kept live so
+// the compiler can't elide the work; `v.opsPerIter` is the op count one thread
+// performs in one of them (flops for FP, ops for INT).
+//
+// `unit`, when non-empty, overrides the test's for these two readings.
+// `dims` are the two readings' own; the ST reading adds `scope: core`, and MT
+// keeps the default, the whole processor.  `named` are the keys of `dims` that
+// tell this pair apart from the test's other readings: each reading's id is
+// them and its scope (`fp32 fdiv ST`, or `ST` alone).
 //
 // A variant with other spellings (ChainVariant::alts) races them in each
-// reading: every form runs for a quarter of the budget, and the fastest -- the
-// earlier on a tie (kFormRaceTie) -- is timed again over the whole of it, so
-// the reading is one measurement rather than the best of several noisy ones.
-// Its note names the form, and so does the reading's `form` dim; --verbose
-// logs every form's rate.  `dims` are the two readings' own (a family row's
-// data type or operation); the ST reading adds `scope: core` -- one thread on
-// one core -- while MT keeps the default, the whole processor.
+// reading: every form runs for a quarter of the budget, and the fastest, the
+// earlier on a tie (kFormRaceTie), is timed again over the whole of it, so the
+// reading is one measurement rather than the best of several noisy ones.  Its
+// note and its `form` dim name the form; --verbose logs every form's rate.
 [[maybe_unused]] static void emitCompute(CpuPeak &peak, logger::TestScope &test,
                                          const std::vector<Dim> &named,
                                          const xpupeak_cpu::ChainVariant &v,
@@ -235,18 +234,11 @@ namespace dim = xpupeak::dim;
                          const char *unsupReason, benchmark_config_t &cfg)
 {
   logger::TestSpec spec = base;
-  // Every test routed through emitCompute reports the same kernel at one thread
-  // and at all of them.  That is homogeneous: the larger reading is the chip's
-  // real peak for this kernel, not a number invented by picking the biggest of
-  // several unrelated ones, which is the case the distinction exists to catch.
-  // The per-core figure is one tap away, exactly as x2 is under x4.
-  //
-  // smt-scaling is the deliberate exception, and opens its own scope: there the
+  // One kernel at one thread and at all of them, a property of this runner.
+  // That is homogeneous: the larger reading is the chip's real peak for this
+  // kernel.  smt-scaling is the exception, and opens its own scope: there the
   // comparison between the two thread counts IS the result, so collapsing to
   // the larger would delete the finding.
-  //
-  // Set here rather than at thirty call sites because it is a property of this
-  // runner -- every test it drives has exactly this pair of readings.
   spec.shape = TestShape::Homogeneous;
   if (spec.axis.empty()) spec.axis = "threads";
 
@@ -285,17 +277,14 @@ struct FamilyRow {
   Dims dims{};
 };
 
-// Run a family of related kernels as ONE test per ISA, instead of one test per
-// row.  The CPU matrix engine is six data types on one unit and the divide /
-// sqrt rows are four operations on one unit; as separate tests they were six
-// and four near-identical lines whose names carried the only difference.
+// Run a family of related kernels as ONE test per ISA: the CPU matrix engine is
+// six data types on one unit, the divide / sqrt rows four operations.
 //
-// Rows are grouped by ISA rather than the other way round because the ISA is
-// what makes two readings incomparable: bf16 on AMX and bf16 on SME are
-// different hardware, while bf16 and fp16 on the same AMX are the same unit
-// asked for a different format.  A row the host cannot run at all still
-// appears, as a skip, so the reader sees which formats the engine lacks; a
-// row another ISA runs skips in this ISA's test naming that ISA instead.
+// Rows are grouped by ISA because that is what makes two readings
+// incomparable: bf16 on AMX and bf16 on SME are different hardware, while bf16
+// and fp16 on the same AMX are one unit asked for another format.  A row the
+// host cannot run at all still appears, as a skip; one another ISA runs skips
+// in this ISA's test naming that ISA.
 //
 // `named` are the keys of the rows' dims that tell them apart -- the same on
 // every machine, so a row's id does not change with which rows a build has:

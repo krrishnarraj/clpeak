@@ -12,33 +12,29 @@
 
 // ── The run's checkpoint ───────────────────────────────────────────────────
 //
-// A phone ends an app it has frozen off screen once it wants the memory, a
-// user swipes it away, a driver crashes the process -- and a run can take
-// most of an hour.  So with -o the finished part of the run is kept on disk
-// as it goes: `<output>.partial.json` (`.json` swapped for `.partial.json`),
-// a v4 document of every Benchmark finished so far with schema
-// "xpupeak/run-partial", no log (the sidecar keeps that, run_log.h), and the
-// run's progress: the backends finished, and per device the whole device or
-// the Benchmarks finished on it.
+// With -o the finished part of a run is kept on disk as it goes, since a phone
+// may end the app, or a driver crash it, most of an hour in.  It is
+// `<output>.partial.json` (`.json` swapped for `.partial.json`): a v4 document
+// of every Benchmark finished so far, with schema "xpupeak/run-partial", no
+// log (the sidecar keeps that, run_log.h), and the run's progress -- the
+// backends finished, and per device the whole device or the Benchmarks
+// finished on it.
 //
-// It is rewritten whole, through a temporary file and a rename so that a
-// death mid-write leaves the one before, at each boundary that adds to it: a
-// Benchmark finishing (Peak::admit's guard), a device or a backend closing
-// (the logger's scopes), and the run about to wait at a boundary between
-// readings -- a hold or a thermal pause, during which a phone may end the
-// app.  Nothing is being timed at those moments.  It is
-// removed with the sidecar once the document is saved, so one left behind is
-// a run that did not finish, and `--resume <output>` continues it
-// (run_resume.h) -- except that a cancelled run keeps it beside the document
-// it saved, which can then be continued the same way.
+// It is rewritten whole, through a temporary file and a rename, so a death
+// mid-write leaves the one before.  That happens where nothing is being timed:
+// a Benchmark finishing (Peak::admit's guard), a device or a backend closing
+// (the logger's scopes), and the run about to wait between readings, a hold or
+// a thermal pause.
+//
+// It is removed with the sidecar once the document is saved, so one left
+// behind is a run that did not finish, and `--resume <output>` continues it
+// (run_resume.h).  A cancelled run keeps it beside the document it saved, and
+// can be continued the same way.
 //
 // One per run, owned by the host beside its RunLog and current() while it
-// lives.  Called on the run's thread only.
-//
-// A backend run in a worker process of its own (include/common/run_workers.h)
-// has one there too, which writes no file: it relays each write and each
-// Benchmark admitted to the supervisor, whose checkpoint takes the worker's
-// part into its own file (relayed()).
+// lives.  Called on the run's thread only.  In a backend's worker process
+// (run_workers.h) it writes no file: it relays each write and each Benchmark
+// admitted to the supervisor, whose checkpoint takes them in (relayed()).
 class RunCheckpoint
 {
 public:

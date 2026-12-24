@@ -136,15 +136,12 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   }
 
   // ---- Several threads ----------------------------------------------------
-  // An equal share each, timed to the slowest thread, measures the slowest
-  // core times the thread count.  On a heterogeneous chip that is the whole
-  // row: a Galaxy S24's fp32 MT read 144 GFLOPS -- eight threads at the pace
-  // of its two A520s, which share one vector unit -- against ~390 for the
-  // cores together.  And one thread the OS holds up drags every other one
-  // down with it.  So each thread claims a slice of the work at a time, sized
-  // to about `chunkUs` of its own core's time, until none is left: a fast
-  // core takes more slices than a slow one, and a stalled thread just takes
-  // fewer.
+  // Each thread claims a slice of the work at a time, sized to about `chunkUs`
+  // of its own core's time, until none is left.  An equal share each, timed to
+  // the slowest thread, would measure the slowest core times the thread count:
+  // a Galaxy S24's fp32 MT read 144 GFLOPS so, at the pace of its two A520s,
+  // against ~390 for the cores together.  One thread the OS holds up would
+  // drag down every other one.
   const double chunkUs =
       std::min(std::max((double)targetTimeUsLocal / 2000.0, 100.0), 1000.0);
 
@@ -162,21 +159,14 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   std::vector<Slot> slot((size_t)nThreads);
 
   // Settle the package into the clock/power state that belongs to THIS thread
-  // count before timing.  On parts whose boost tracks core residency this is
-  // not optional: an MT measurement taken straight after the (2 s, full-boost)
-  // single-thread phase spends part of its window still limited by the
-  // single-core boost state.  Observed on a Threadripper PRO 3955WX, where the
-  // 32-thread fp32 row read 1874 GFLOPS while the *same kernel* at 32 threads
-  // measured 2089 in the SMT test -- which runs after an all-core phase -- and
-  // 16 threads alone measured 1967.  A 32-thread result below the 16-thread
-  // one cannot be caused by SMT, so the short-warmup row was the wrong number.
+  // count before timing.  Where boost tracks core residency, an MT batch taken
+  // straight after the single-thread phase spends part of its window in the
+  // single-core boost state: a Threadripper PRO 3955WX read fp32 a tenth low.
   // The `body(tid,1)` warmup above is microseconds and cannot do this job.
   //
-  // Scale with the measurement budget: AMD's boost limits move on moving
-  // averages measured in hundreds of ms, so a fixed 100 ms was far too short
-  // (it recovered only ~1.4% of an 11% error on a 3955WX).  A quarter of the
-  // budget, capped at 500 ms, keeps the cost proportional (~10% of total run
-  // time) and scales down when the user lowers --max-time-cpu.
+  // AMD's boost limits move on averages of hundreds of ms, so a fixed 100 ms
+  // is too short.  A quarter of the budget, capped at 500 ms, keeps the cost
+  // near 10% of the run and scales down with --max-time-cpu.
   //
   // Every thread runs until the deadline rather than through a fixed share, so
   // no core idles at a barrier while the package settles, and each one sizes
@@ -295,20 +285,16 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
 }
 
 // The CPU as a device, for the listing and the run alike
-// (include/common/AGENTS.md § What a backend describes at beginDevice()).
-// The host CPU, and its facts: the ones the CPU processor has in every run
-// (probeHostCpu(), docs/format-v4.md, Hardware) -- its clusters, caches,
-// clock, ISA, engines and features, the OS's and CPUID's word.  Its vendor's own
-// string -- CPUID's, the MIDR implementer's name, Apple's -- is the one an
-// Apple CPU, with neither CPUID nor a MIDR to read, is known by.  The memory
-// and an x86 binary's translation on ARM64 are the system's
-// (`system.memory_bytes`, `system.translated`).
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).  Its
+// facts are the host CPU's in every run (probeHostCpu(), docs/format-v4.md,
+// Hardware), with its vendor's own string, by which an Apple CPU, with neither
+// CPUID nor a MIDR to read, is known.  The memory and an x86 binary's
+// translation on ARM64 are the system's.
 //
-// What stays a property explains a number and only this backend knows it:
-// the CPUs this process may use where that is fewer than all (an Android
-// app's cpuset, taskset, a container), which every multi-thread row
-// measures alone; the core the single-thread rows run on, where the cores
-// differ; and a cache size the OS withheld and the probe measured
+// A property explains a number and only this backend knows it: the CPUs this
+// process may use where that is fewer than all (an Android app's cpuset,
+// taskset, a container); the core the single-thread rows run on, where the
+// cores differ; and a cache size the OS withheld and the probe measured
 // (probeCacheSizes), which only a run has, since a listing does not probe.
 static DeviceDescription cpuDescribe(const cpu_device_info_t &info)
 {

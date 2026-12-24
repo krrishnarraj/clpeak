@@ -11,14 +11,12 @@
 
 // ── Linking devices to the hardware they ran on ────────────────────────────
 //
-// A device is one backend's view of a processor: the M1 Pro's GPU is the
-// Metal, Vulkan, OpenCL, Core ML and LiteRT devices of one run.  Each backend
-// passes what its API says about who the device is (logger::Identity: a UUID,
-// a LUID, a PCI bus address, a Metal registry ID, "runs on the host CPU", "is
-// the SoC's NPU", "is the platform's default GPU") with what it says about the
-// hardware (HardwareFacts), and the linker merges the views into processors
-// and the processors into packages, by the rules of docs/format-v4.md,
-// Linking:
+// A device is one backend's view of a processor: one GPU can be the Metal,
+// Vulkan, OpenCL, Core ML and LiteRT devices of one run.  Each backend passes
+// what its API says about who the device is (logger::Identity) with what it
+// says about the hardware (HardwareFacts).  The linker merges the views into
+// processors, and the processors into packages, by the rules of
+// docs/format-v4.md, Linking, and no others:
 //
 //   Strong -- an equal UUID, LUID, PCI bus address or registry ID merges.
 //   Host   -- a device that executes on the CPU is the host CPU.
@@ -27,22 +25,16 @@
 //   Sole   -- a device the strong rules leave alone joins the only candidate
 //             of its kind and vendor: never one of several.
 //
-// The GPUs the OS itself lists (include/common/host_gpus.h) take part as
-// views of no backend, by the same rules: one that a device joins is further
-// evidence of what it is, and one that none does is a processor nothing
-// measured.
-//
-// Nothing else merges.  A device nothing links is a processor of its own,
-// but for a GPU's that could be one of those already there: which is not
-// known, so it is on none, with an empty `processor` and `link`.
+// The GPUs the OS lists (include/common/host_gpus.h) take part as views of no
+// backend.  A device nothing links is a processor of its own, except a GPU's
+// that could be one of those already there: it is on none, with an empty
+// `processor` and `link`.
 //
 // The identifiers themselves never leave the process: a GPU's UUID is in
-// effect a serial number.  The logger turns them into tokens when the device
-// is opened (evidenceFrom()), HMACs under the run's evidence key, so the
-// document, its checkpoint and its log hold only tokens -- two devices in a
-// file can be seen to share an identifier, and nothing correlates across
-// files.  The linker reads only the tokens, so a resumed run's devices link the
-// way a whole run's do.
+// effect a serial number.  The logger turns them into tokens as the device is
+// opened (evidenceFrom()), HMACs under the run's evidence key.  Document,
+// checkpoint, log and linker see only those, so nothing correlates across
+// files, and a resumed run's devices link the way a whole run's do.
 
 namespace xpupeak {
 

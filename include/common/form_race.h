@@ -2,26 +2,23 @@
 #define XPUPEAK_FORM_RACE_H
 
 // A race between two spellings of the same work: the same arithmetic built
-// two ways, one of which a runtime runs faster on a given unit -- by an
-// amount, and in a direction, that no rule written down would carry to the
-// next chip.  A test times both, point by point, and reports the faster,
-// saying which.  Core ML races the two orders a weight can be stored in
-// (src/coreml/coreml_bench.h), and the Vulkan, OpenCL and oneAPI compute
-// peaks the two sub-group widths their affine chain can be built at, across
-// the vector widths (src/vulkan/compute_kernel.cpp, src/opencl/compute_test.cpp,
-// src/oneapi/compute_float.cpp), and WebGPU's the two spellings of their
-// multiply-add, fma() and a*b + c (src/webgpu/compute_kernel.cpp); LiteRT's
-// int8 layers, with two choices to make, race as a MultiFormRace (below).
+// two ways, one of which a runtime runs faster on a given unit, by an amount
+// and in a direction no rule would carry to the next chip.  A test times both,
+// point by point, and reports the faster, saying which.  Core ML races the
+// orders a weight can be stored in; the GPU backends' races are in
+// include/common/kernel-rules.md.  LiteRT's int8 layers, with two choices to
+// make, race as a MultiFormRace (below).
 //
-// Each point a race stays open costs a second build and a second
-// measurement, so a race closes as soon as its readings allow: once one form
-// trails by half again (kFormRaceBehind) -- a slow path, which a larger size
-// does not rescue -- or once the two read within kFormRaceTie of each other,
-// where the spelling makes no difference.  Then the first form carries on,
-// unless the second built several times faster (kFormRaceBuildGap): a tie
-// names the same form from one run to the next instead of whichever noise
-// favoured.  Only a race with a margin between the two is run again at the
-// next size.
+// Each point a race stays open costs a second build and a second measurement,
+// so it closes as soon as its readings allow:
+//
+//   * one form trails by half again (kFormRaceBehind): a slow path, which a
+//     larger size does not rescue;
+//   * the two read within kFormRaceTie of each other.  The first form carries
+//     on, unless the second built in half the time or less
+//     (kFormRaceBuildGap), so a tie names the same form from run to run.
+//
+// Only a race with a margin between those is run again at the next size.
 
 #include <cstddef>
 #include <vector>
@@ -72,12 +69,10 @@ public:
   }
 
   // Close only on a clear loser: drop a form that trails the other by
-  // kFormRaceBehind and leave a tie open.  For a race whose margin moves from
-  // one point to the next, where a tie at one says nothing about the next --
-  // the compute peaks' sub-group widths, which a register allocator lays out
-  // afresh at every vector width.  On an Arc A380 the mixed-precision affine
-  // chain's two forms tied at width 4, and the one a tie kept there read
-  // 16-28% under the other at widths 8 and 16.
+  // kFormRaceBehind and leave a tie open.  For the compute peaks' sub-group
+  // widths, where a tie at one vector width says nothing about the next: on an
+  // Arc A380 the mixed-precision affine chain's forms tied at width 4, and the
+  // one a tie kept there read up to 28% under the other at the wider ones.
   void dropTrailing(const double rate[2])
   {
     if (!open_[0] || !open_[1] || rate[0] <= 0.0 || rate[1] <= 0.0)

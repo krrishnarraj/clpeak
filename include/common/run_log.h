@@ -16,40 +16,34 @@ class logger;
 
 // ── The run's diagnostic stream ────────────────────────────────────────────
 //
-// One RunLog per run, owned by the run both hosts drive (runBenchmarks(),
-// run_host.h) and alive for the whole of it.  It is the process's LogSink while it lives:
-// every xpupeak::logMessage() -- a XPUPEAK_VLOG line in a backend, a logger's
-// note(), a warning relayed from ONNX Runtime's logger, a line captured off
-// a muted console -- lands here, and from here on the document's `log`.
+// One RunLog per run, owned by runBenchmarks() (run_host.h), and the
+// process's LogSink while it lives.  Every xpupeak::logMessage() -- a
+// XPUPEAK_VLOG line, a logger's note(), a warning relayed from ONNX Runtime's
+// logger, a line captured off a muted console -- lands here, and goes on to
+// the document's `log`.
 //
-// The per-backend loggers come and go underneath it.  The one that is open
-// (attach()) supplies the scope an entry fired in -- backend, device, test --
-// and renders it on its channel (the CLI's text, the GUI's event stream);
-// with none open, the entry is recorded scope-less and rendered by the host's
-// fallback, so a message between two backends is neither lost nor misfiled.
-//
-// Two things make the stream worth more than a terminal's:
+// The logger that is open (attach()) gives an entry its scope -- backend,
+// device, test -- and renders it on its channel.  With none open, between two
+// backends, the entry is recorded without a scope and the host's fallback
+// renders it.
 //
 //   The sidecar.  With -o, every entry is also appended to `<output>.log`
-//   (`.json` swapped for `.log`) and flushed before the call returns, one
-//   JSON object per line under a header line naming the run.  The document
-//   is written when the run ends; a native crash inside a driver -- the case
-//   --verbose exists for -- means it never is, and the sidecar is then the
-//   only record.  It is removed once the document has been saved.
+//   (`.json` swapped for `.log`), one JSON object per line under a header
+//   line naming the run, and flushed before the call returns.  It is the only
+//   record of a run a native crash ends, and is removed once the document has
+//   been saved.
 //
-//   The caps.  A runtime that logs per node per session can produce more
-//   text than a phone wants to share.  Only Debug is capped: Info is where
-//   the run is and what it read, and with warnings and errors it always gets
-//   through.  The document keeps kMaxDocumentDebugBytes of Debug text and
-//   finish() counts what it left out; the sidecar, which is on disk, gone
-//   once the document is saved, and read for the run's last minutes, keeps
-//   kMaxSidecarDebugBytes.  Each says so in a warning the moment it starts
-//   dropping, so a run that dies past its cap says it was cut.
+//   The caps.  A runtime that logs per node per session can write more than a
+//   phone wants to share.  Only Debug is capped: Info, warnings and errors
+//   always get through.  The document keeps kMaxDocumentDebugBytes of Debug
+//   text, and finish() counts what it left out; the sidecar, which is read
+//   for a run's last minutes, keeps kMaxSidecarDebugBytes.  Each says so in a
+//   warning the moment it starts dropping.
 //
-// Callbacks from vendor runtimes fire on their own threads, so record() is
-// serialised.  Scope is read from the open logger without locking it: the
-// callbacks that arrive off-thread do so while the calling thread is inside
-// the library call that triggered them, with its scope standing still.
+// record() is serialised, since a vendor runtime's callbacks fire on its own
+// threads.  Scope is read from the open logger without a lock: such a callback
+// arrives while the calling thread is inside the library call that triggered
+// it, with its scope standing still.
 class RunLog : public xpupeak::LogSink
 {
 public:

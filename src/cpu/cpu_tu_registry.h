@@ -8,18 +8,13 @@
 // tags it actually built (a flag may be unavailable on a given compiler/target).
 //
 // This list drives the forward declarations of every table accessor in
-// cpu_dispatch.cpp.  The declarations are emitted unconditionally -- declaring a
-// symbol that is never defined is harmless; only *calling* one requires the TU,
-// and every call site is guarded by #if XPUPEAK_TU_<tag> (kernels()) or reached
-// through TU(<tag>), which yields an empty table for an unbuilt TU (kernelMenu()).
+// cpu_dispatch.cpp.  They are unconditional, since only *calling* one requires
+// the TU: every call site is guarded by #if XPUPEAK_TU_<tag> (kernels()) or
+// reached through TU(<tag>), which yields an empty table for an unbuilt TU
+// (kernelMenu()).
 //
-// Adding a new TU is therefore three edits:
-//   1. add XPUPEAK_TU(<tag>) below,
-//   2. add a xpupeak_add_isa_tu(<tag> FLAGS <flags>) line in cmake/isa_tus.cmake,
-//   3. wire the merge (kernels(), bandwidth; under #if XPUPEAK_TU_<tag>) + push
-//      (kernelMenu(), one row per supported ISA; through TU(<tag>), never under
-//      #if, so its predicate runs in every build) in cpu_dispatch.cpp.
-// The order below is baseline -> widest, matching the merge/menu ordering.
+// Adding a TU: src/cpu/AGENTS.md.  The order below is baseline -> widest,
+// matching the merge/menu ordering.
 // ===========================================================================
 
 #define XPUPEAK_TU_REGISTRY(XPUPEAK_TU)                                      \

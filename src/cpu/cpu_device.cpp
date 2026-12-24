@@ -243,12 +243,11 @@ void detectCpuInfo(cpu_device_info_t &info)
   if (!info.l2CacheBytes)
     info.l2CacheBytes = sysctlU64("hw.l2cachesize");
   // Every instance, per perf level: an L1d per core and an L2 per cluster.
-  // The L2 has to be counted over the clusters inside each level as well:
   // hw.perflevel0.l2cachesize is ONE cluster, so an M1 Pro (2 P-clusters of
-  // 12 MB + 1 E-cluster of 4 MB = 28 MB) reports 12 from that sysctl alone.
-  // The aggregate is what sizes the STREAM arrays in bandwidth.cpp, and
-  // understating it by 2.3x is how a "DRAM" row ends up partly cached.  The
-  // L1d differs by level too: an M1 Pro's E-cores have half a P-core's.
+  // 12 MB + 1 E-cluster of 4 MB = 28 MB) reports 12 from that sysctl alone:
+  // the L2 is counted over the clusters inside each level as well.  The
+  // aggregate sizes the STREAM arrays in bandwidth.cpp, and understating it
+  // leaves a "DRAM" row partly cached.
   {
     const uint64_t nLevels = sysctlU64("hw.nperflevels");
     for (uint64_t lvl = 0; lvl < nLevels; lvl++)
@@ -341,17 +340,12 @@ void detectCpuInfo(cpu_device_info_t &info)
   }
 #endif
 
-  // No fallback sizes.  A 32 KB / 512 KB guess once stood in for an L1d / L2
-  // the OS gave no size for -- an Android kernel whose device tree has none
-  // lists its caches without one -- and the cache rows then measured a working
-  // set sized for a cache that was not the phone's.  The same went for an
-  // invented 8 MB L3: plenty of CPUs genuinely have none (every Apple Silicon
-  // part, Snapdragon X, most phone SoCs), and the made-up one printed an "L3"
-  // that does not exist, reported an L3 *faster* than the L2 next to it, and
-  // undersized the STREAM arrays.  A size stays 0 when unknown -- with
-  // l1dUnsized / l2Unsized / l3Unsized when the level is listed without one --
-  // until probeCacheSizes() measures it, and the rows that would need one it
-  // could not measure skip (cacheSizeGap).
+  // No fallback sizes.  A guessed L1d or L2 makes the cache rows measure a
+  // working set sized for another cache, and plenty of CPUs have no L3 at all
+  // (every Apple Silicon part, Snapdragon X, most phone SoCs).  A size stays 0
+  // when unknown -- with l1dUnsized / l2Unsized / l3Unsized when the level is
+  // listed without one -- until probeCacheSizes() measures it, and the rows
+  // that need one it could not measure skip (cacheSizeGap).
   cacheTotals(info);
 }
 

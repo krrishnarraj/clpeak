@@ -328,23 +328,19 @@ CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm_add_epi16(a, b)
 //
 // These must NOT inherit fast-math: x86 clang under -ffast-math rewrites the
 // fp32 _mm*_div_ps / _mm*_sqrt_ps HEADER inlines into rcpps/rsqrtps + a
-// Newton step (verified -- the fast flags attach where the operation is
-// LEXICALLY written, i.e. inside immintrin.h, so a pragma around the caller
-// alone does not help).  Fix: write the operations here, inside a
-// float_control(precise) region -- plain vector-extension `a / b` and
-// __builtin_elementwise_sqrt lower to real divps/sqrtps for every f32v/f64v
-// (x86 vectors, NEON vectors, scalars).  GCC and MSVC keep the intrinsics:
-// GCC only substitutes estimates under -mrecip (never passed) and MSVC
-// lowers intrinsics literally.  objdump-verify on new compiler majors.
+// Newton step.  The fast flags attach where the operation is LEXICALLY
+// written, i.e. inside immintrin.h, so a pragma around the caller alone does
+// not help.  So the operations are written here, inside a
+// float_control(precise) region: plain vector-extension `a / b` and
+// __builtin_elementwise_sqrt lower to real divps/sqrtps for every f32v/f64v.
+// GCC and MSVC keep the intrinsics: GCC only substitutes estimates under
+// -mrecip (never passed) and MSVC lowers intrinsics literally.
+// objdump-verify on new compiler majors.
 //
-// `#pragma float_control` is only implemented by clang for X86 and AArch64
-// targets; on 32-bit ARM (armeabi-v7a, the scalar-fallback `else` branch
-// below) it is silently ignored with a `-Wignored-pragmas` warning.  The
-// scalar `a / b` / sqrtf() this file falls back to on armv7 has no known
-// fast-math substitution risk (no rcpps/frecpe-class estimate instruction
-// exists for plain VFP scalar ops, unlike x86 SSE/AVX or AArch64 NEON), so
-// this is a documented gap, not an unguarded bug -- XPUPEAK_HAS_FLOAT_CONTROL
-// gates the pragma to the targets where it both applies and is needed.
+// clang implements `#pragma float_control` for X86 and AArch64 only, and
+// ignores it elsewhere with a `-Wignored-pragmas` warning, so
+// XPUPEAK_HAS_FLOAT_CONTROL gates it.  32-bit ARM's scalar `a / b` / sqrtf()
+// needs none: plain VFP has no estimate instruction to substitute.
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || \
     defined(__aarch64__) || defined(_M_ARM64)
 #define XPUPEAK_HAS_FLOAT_CONTROL 1

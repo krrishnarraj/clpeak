@@ -251,12 +251,10 @@ endif()
 # never null: SSE2 on x86-64, NEON on aarch64, scalar elsewhere (an unknown arch
 # gets nothing more).
 #
-# On Apple it is pinned, because AppleClang's own default can be newer than the
-# oldest chip the binary runs on, and what it bakes into this ungated floor is a
-# SIGILL there:
-#   - macOS: the default is the *host* CPU (e.g. M4 bf16/i8mm).  The pin is the
-#     oldest Apple Silicon (apple-m1: NEON+fp16+dotprod+fp16fml, common to every
-#     Apple Silicon Mac).
+# On Apple it is pinned: AppleClang's own default can be newer than the oldest
+# chip the binary runs on, and what it bakes into this floor is a SIGILL there.
+#   - macOS: the default is the *host* CPU (e.g. M4 bf16/i8mm).  The pin is
+#     apple-m1: NEON+fp16+dotprod+fp16fml, common to every Apple Silicon Mac.
 #   - iOS: the default is an M1 in the simulator, and on a device it rises with
 #     the deployment target.  The pin is plain Armv8.0: the app installs on
 #     iPhones and iPads from before fp16 (A9, A10) and before dotprod and

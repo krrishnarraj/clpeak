@@ -1,25 +1,19 @@
 # cmake/version.cmake
 # Derives XPUPEAK_VERSION_STR from git-describe and generates version.h from it.
-# Reports "unknown" when git-describe can't run (tarball build, no .git, no git
-# binary): a hardcoded number there is worse than no number, because it silently
-# stamps every such build with a version it isn't.
-#
-# A builder that knows the version for certain can pass it in instead, with
-# -DXPUPEAK_VERSION_OVERRIDE=<version>.  This is the distribution-packaging case:
-# the source is the release tarball of exactly that tag, so the number is a fact
-# the builder holds and git does not.  Nothing in the repository supplies a
-# value, so a build that does not set it still reports "unknown".
+# Where git-describe can't run (tarball build, no .git, no git binary) it
+# reports "unknown": a hardcoded number would stamp such a build with a version
+# it isn't.  A builder that knows the version, as a distribution packaging a
+# release tarball does, passes -DXPUPEAK_VERSION_OVERRIDE=<version>.  Nothing in
+# the repository sets it.
 #
 # Derived once, at configure time, never during the build: the GUI build rewrites
 # tracked files (Flutter owns pubspec.lock, analysis_options.yaml and the
 # generated plugin registrants), which anything re-deriving later reads as
-# "-dirty".  Re-run `cmake -B build` after committing to refresh the string (the
-# configure summary prints it).
+# "-dirty".  Re-run `cmake -B build` after committing to refresh the string.
 #
-# Callers may set XPUPEAK_GIT_ROOT before including this file to override the
-# git working directory; it otherwise resolves to the repo root relative to
-# this file, which is correct for the mobile superprojects too (their
-# CMAKE_SOURCE_DIR points deep into the NDK/Xcode project tree).
+# Callers may set XPUPEAK_GIT_ROOT before including this file.  It otherwise
+# resolves to the repo root relative to this file, which is right for the mobile
+# superprojects too, whose CMAKE_SOURCE_DIR is deep in the NDK/Xcode tree.
 
 set(_XPUPEAK_VERSION_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(XPUPEAK_VERSION_UNKNOWN "unknown")

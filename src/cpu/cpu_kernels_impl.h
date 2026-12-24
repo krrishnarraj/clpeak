@@ -4,24 +4,15 @@
 // ===========================================================================
 // Per-TU kernel aggregation.  This header is compiled once per feature TU
 // (cpu_kernels_tu.cpp, built N times with different -m/-arch flags); it pulls in
-// the kernel bodies -- grouped into cohesive headers under kernels/ -- and emits
-// this TU's CpuKernelTable from whatever kernels its build flags enabled.
-//
-//   kernels/base_compute.h    fp32 / fp64 / int32 / int16 / int8 chains + streaming read
-//                             (all TUs)
-//   kernels/lowp_compute.h    fp16 / bf16-dot / mixed-precision / int8-dot / int16-dot
-//                             / fp8-dot (NEON) / bf16-FMA
-//   kernels/matrix_compute.h  AMX (int8/bf16/fp16/fp8) + NEON SMMLA/BFMMLA
-//   kernels/sve_compute.h     ARM SVE compute + SVE bf16/i8mm matrix + SVE fp8 dot
-//   kernels/sme_compute.h     ARM SME ZA outer products + streaming-SVE vectors
+// the kernel bodies under kernels/ and emits this TU's CpuKernelTable from
+// whatever kernels its build flags enabled.
 //
 // cpu_simd.h selects the base SIMD path from the TU's flags, and each advanced
 // kernel is #if-gated on the compile-feature macros those flags define, so a
 // given TU compiles in only the kernels it can run.  Everything lives in an
 // anonymous namespace so each TU gets its own internal copy (no ODR clash, no
-// cross-TU inlining).  To add a new TU: give it a kernel body in the matching
-// kernels/ header (a new #if block + CPU_HAS_<X>/CPU_MAT_<X> define) and a table
-// slot below; then register the TU in cmake/isa_tus.cmake + cpu_dispatch.cpp.
+// cross-TU inlining).  Which header holds what, and how to add a TU:
+// src/cpu/AGENTS.md.
 // ===========================================================================
 
 #include "cpu_kernels.h"

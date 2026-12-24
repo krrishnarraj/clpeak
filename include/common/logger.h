@@ -15,15 +15,15 @@ namespace xpupeak { class MlBuildHistory; }     // ml/ml_build.h
 
 // ── Structured log-event stream ────────────────────────────────────────────
 //
-// Every observable moment of a benchmark run is one LogEvent.  The logger
-// base class owns result accumulation and scope bookkeeping; derived output
-// channels implement a single hook — onEvent() — and render or forward the
-// stream:
+// Every observable moment of a benchmark run is one LogEvent.  The base class
+// accumulates the results as a RunDocument (run_document.h) and keeps the
+// scopes; an output channel implements one hook, onEvent():
 //
 //   LoggerText (src/common/logger_text.cpp)  → indented CLI text
 //   LoggerFfi  (src/ffi/logger_ffi.cpp)      → JSON over a C callback (GUI)
 //
-// Backends never see LogEvent; they feed data through RAII context handles:
+// Backends never see LogEvent.  They feed data through RAII handles, which
+// close themselves:
 //
 //   auto backend = log->beginBackend("OpenCL");
 //   auto device  = backend.beginDevice(openclDescribe(...));   // a DeviceDescription
@@ -33,28 +33,18 @@ namespace xpupeak { class MlBuildHistory; }     // ml/ml_build.h
 //   test.emit("x2", 411.1e9f, note, {{Dim::Width, 2}});
 //
 // A test's id, title and category are its family's -- the Benchmark whose
-// admission is open (Peak::admit) -- and never authored: the id above is
+// admission is open -- and never authored: the id above is
 // `global-memory-bandwidth`, the title "Global memory bandwidth".
 //
-// Handles auto-close on destruction.  The logger builds a RunDocument
-// (run_document.h) as it goes — backends never format text for structured
-// data, and no consumer has to regroup a flat table back into tests.
-//
 // Diagnostics take the same road.  A backend's note() and every XPUPEAK_LOG /
-// XPUPEAK_VLOG line in the process reaches the open logger (through the run's
-// RunLog, run_log.h), which stamps it with the scope it fired in -- backend,
-// device, test -- records it on the run's `log`, and dispatches it as a Log
-// event for the channel to render.  So the file a user exports holds the
-// terminal transcript, scoped, and the GUI sees the same lines the CLI
-// prints.
+// XPUPEAK_VLOG line reach the open logger through the run's RunLog
+// (run_log.h).  It stamps each with its backend, device and test, records it
+// on the run's `log`, and dispatches it as a Log event.
 //
-// Every run also records its structure on the run's `log` as `info`
-// entries -- a line as each backend, device and test starts -- so a sidecar
-// left behind by a crash ends where the run died.  With --verbose and -o the
-// metric rows join them, a canonical transcript, so a saved file reads as the
-// run looked live with diagnostics interleaved.  Device properties stay out
-// -- they already live on `devices[]` -- and diagnostics are not mirrored
-// here because they were recorded before they were rendered.
+// The run's structure is on the `log` too, an `info` line as each backend,
+// device and test starts, so a crash's sidecar ends where the run died.  With
+// --verbose and -o the readings join them.  Device properties stay out: they
+// are on `devices[]`.
 
 // Same shape the document persists (run_document.h), so device metadata
 // reaches the file without a conversion step.

@@ -161,11 +161,10 @@ MetricResult &logger::record(MetricResult m)
 // A boundary between readings: a device too hot to measure cools first, and
 // a paused run, or one whose app is off screen, waits.  Before either waits,
 // the run's checkpoint takes what this backend has measured, the test it
-// waits in included: a phone may end an app it holds off screen, and a test
+// waits in included.  A phone may end an app it holds off screen, and a test
 // otherwise reaches the checkpoint only once its Benchmark is over
-// (Peak::admit).  A Galaxy S24 Ultra was held right after the last reading of
-// its QNN matmul test, ended 95 minutes later, and the test -- 38.3 TOPS, the
-// best that NPU read -- was measured again in a later part, warm, at 30.3.
+// (Peak::admit): its readings would be lost, and measured again on a warm
+// device.
 void logger::boundary()
 {
     auto save = [this] {

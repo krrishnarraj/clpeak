@@ -11,20 +11,14 @@
 #   app/ios/xpupeak_native/embed-simulator/*.dylib       accelerator, and
 #                                                       wgpu-native, per slice)
 #
-# Vulkan is env-gated exactly like the retired native iOS app: it is enabled
-# when the LunarG iOS SDK is discoverable via $VULKAN_SDK or
-# ~/VulkanSDK/1.4.350.0/iOS; otherwise the framework ships Metal + CPU only.
+# ONNX Runtime (the static xcframework in Microsoft's NuGet package) is fetched
+# and linked into the framework.  LiteRT (Google's iOS dylibs) and WebGPU's
+# runtime (wgpu-native's iOS release builds) are fetched and embedded beside it,
+# to be dlopen'd like on every other platform; XPUPEAK_IOS_LITERT_DIR points at
+# a local directory holding ios_arm64/ and ios_sim_arm64/ instead.
 #
-# ONNX Runtime is fetched (the static xcframework in Microsoft's NuGet
-# package) and linked into the framework; --no-onnx leaves it out.
-#
-# LiteRT is fetched (Google's iOS dylibs for the release the vendored headers
-# came from) and embedded beside the framework, to be dlopen'd like on every
-# other platform; --no-litert leaves the backend out, and XPUPEAK_IOS_LITERT_DIR
-# points at a local directory holding ios_arm64/ and ios_sim_arm64/ instead.
-#
-# WebGPU's runtime is fetched (wgpu-native's iOS release builds) and embedded
-# the same way; --no-webgpu leaves the backend out.
+# Vulkan is built only where the LunarG iOS SDK is found, via $VULKAN_SDK or
+# ~/VulkanSDK/1.4.350.0/iOS.  Each --no-* leaves its backend out.
 #
 # Usage: tools/build_ios_native.sh [--no-vulkan] [--no-onnx] [--no-litert] [--no-webgpu]
 set -euo pipefail
@@ -82,19 +76,17 @@ fi
 EXTRA_ARGS+=(-DXPUPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK="$ORT_XCFRAMEWORK")
 
 # ---- LiteRT (dynamic, Google's iOS binaries) --------------------------------
-# Unlike ONNX Runtime, LiteRT ships iOS as plain dylibs built to live in an
-# app's Frameworks directory (install name @rpath/libLiteRt.dylib, rpath
+# LiteRT ships iOS as plain dylibs built to live in an app's Frameworks
+# directory (install name @rpath/libLiteRt.dylib, rpath
 # @executable_path/Frameworks), and iOS will dlopen a library that is inside
-# the signed bundle -- so the backend keeps the load-on-demand design it has
-# everywhere else, and only the packaging is new.  The binaries are not on
-# CocoaPods (the LiteRTC pod is the old Interpreter API); Google publishes
-# them per version in its litert bucket, the runtime and the Metal
-# accelerator for the device and the simulator, 8-13 MB each.  The GitHub
-# release's CLiteRT.xcframework (since 2.3.0, for its Swift package) is not
-# the same runtime: it is built without the profiler (LiteRtStartProfiler
-# and its kin), which names the kernel behind every GPU row.  The ABI is
-# checked at load, and a mismatch is a backend that reports itself absent.
-# Cached under build-ios/.
+# the signed bundle, so the backend loads it on demand as everywhere else.
+# Google publishes them per version in its litert bucket, the runtime and the
+# Metal accelerator for the device and the simulator; they are not on
+# CocoaPods (the LiteRTC pod is the old Interpreter API).  The GitHub release's
+# CLiteRT.xcframework is not the same runtime: it is built without the profiler
+# (LiteRtStartProfiler and its kin), which names the kernel behind every GPU
+# row.  The ABI is checked at load, and a mismatch is a backend that reports
+# itself absent.  Cached under build-ios/.
 LITERT_VERSION="$(pin litert)"
 LITERT_DIR="$BUILD/litert/$LITERT_VERSION"
 LITERT_BUCKET="https://storage.googleapis.com/litert/binaries/$LITERT_VERSION"

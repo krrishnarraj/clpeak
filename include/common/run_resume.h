@@ -12,29 +12,26 @@ class RunCheckpoint;
 
 // ── Continuing an interrupted run ──────────────────────────────────────────
 //
-// `--resume <output>` continues the run whose -o file <output> was, after the
-// process it ran in ended part-way or it was cancelled; the checkpoint's own
-// path names the run as well.  Its checkpoint (`<output>.partial.json`,
-// run_checkpoint.h) holds what it finished and the options it started with;
-// its sidecar (`<output>.log`, run_log.h) what it logged -- or, for a run that
-// was cancelled, the document it saved, whose sidecar went once it was
-// written.  The run goes on
-// with those options and skips the backends, devices and Benchmarks the part
-// before finished.  The Benchmark it was in when it died runs again from its
-// start -- or with --skip-crashed, for a process that crashed rather than
-// being ended, is recorded as where it died and not run, since a crash is
-// likely to repeat.  The parts end in one document under the same name, with
-// a `resumed` record per part after the first (docs/format-v4.md), and one
-// log: the sidecar is continued, and the document's log starts with the part
-// before's.
+// `--resume <output>` continues the run whose -o file <output> was, after its
+// process ended part-way or it was cancelled; the checkpoint's own path names
+// the run as well.  The checkpoint (`<output>.partial.json`, run_checkpoint.h)
+// holds what it finished and the options it started with.  What it logged is
+// in its sidecar (`<output>.log`, run_log.h), or in the document a cancelled
+// run saved.
 //
-// Only the build that started a run continues it, on the OS it started on
-// (the same release, build, kernel and distribution, all of `system.os`):
-// another build can run other tests in another order, and the parts would
-// not be one run; another OS build can bring other drivers, and the file
-// names one.  The run both hosts drive (runBenchmarks(), run_host.h) goes
-// through these three calls in this order, and takes this part's `resumed`
-// record from the checkpoint once it is over (RunCheckpoint::partRecord).
+// The run goes on with those options and skips the backends, devices and
+// Benchmarks already finished.  The Benchmark it died in runs again from its
+// start; with --skip-crashed, after a crash, it is recorded as where the run
+// died and not run, since a crash is likely to repeat.  The parts end in one
+// document under the same name, with a `resumed` record per part after the
+// first (docs/format-v4.md), and one log.
+//
+// Only the build that started a run continues it, and only on the same OS
+// (release, build, kernel and distribution: all of `system.os`).  Another
+// build can run other tests, and another OS can bring other drivers, where
+// the file names one.  runBenchmarks() (run_host.h) goes through these three
+// calls in this order, and takes this part's `resumed` record from the
+// checkpoint once it is over (RunCheckpoint::partRecord).
 
 struct ResumePlan {
     std::string outputFile;           // the run's -o file, which this part writes

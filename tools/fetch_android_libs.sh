@@ -1,78 +1,47 @@
 #!/bin/sh
-# fetch_android_libs.sh — stage the libraries the Android app packages
-# beyond the two runtimes Gradle fetches itself (the onnxruntime-android and
-# LiteRT AARs): the NPU libraries, and the WebGPU runtime.
+# fetch_android_libs.sh — stage the libraries the Android app packages beyond
+# the two runtimes Gradle fetches itself (the onnxruntime-android and LiteRT
+# AARs): the WebGPU runtime, and every vendor's NPU libraries.
 #
 #   tools/fetch_android_libs.sh
 #
-# Every version is the one third_party/runtimes.properties pins.
+# Every version is the one third_party/runtimes.properties pins.  Each run
+# replaces whatever was staged before, in directories git ignores, and the
+# build packages what it finds there; with nothing staged, as in the CI APK,
+# the app has neither.  What the app does with them, and how Play delivers the
+# NPU modules: app/android/AGENTS.md.
 #
-# Each run stages both sets, replacing whatever was staged before, into
-# directories git ignores; the build packages whatever it finds staged, and
-# nothing staged -- the CI APK's case -- is an app with neither.
+# WebGPU: wgpu-native's release build of libwgpu_native.so, for both ABIs the
+# app builds, into app/android/webgpu/jniLibs/<abi>/.
 #
-# WebGPU: the backend dlopens a webgpu.h implementation by its bare soname,
-# as on desktop, and Android has none of its own.  The script stages
-# wgpu-native's release build of libwgpu_native.so for both ABIs the app
-# builds into app/android/webgpu/jniLibs/<abi>/, which the base APK packages
-# (build.gradle.kts): every phone's GPU runs it.
+# NPU: into app/android/npu/<module>/jniLibs/arm64-v8a/.
+#  - LiteRT's shims, a "dispatch" library (libLiteRtDispatch_<Vendor>.so) and a
+#    compiler plugin (libLiteRtCompilerPlugin_<Vendor>.so) per vendor, from
+#    com.google.ai.edge.litert:litert-npu-runtime-<vendor> on Google's Maven
+#    repository.  Samsung's are published nowhere.
+#  - com.qualcomm.qti:qnn-runtime from Maven Central: libQnnHtp, libQnnSystem,
+#    libQnnHtpPrepare and every Hexagon generation's Skel/Stub.  Both backends
+#    load it, and the app must bundle it; MediaTek's and Google Tensor's
+#    runtimes are system libraries on the device.
+#  - com.qualcomm.qti:onnxruntime-android-qnn from Maven Central: ONNX
+#    Runtime's plugin, libonnxruntime_providers_qnn.so, validated against that
+#    QNN build.
 #
-# NPU: two backends reach an Android NPU -- LiteRT through vendor shims,
-# ONNX Runtime through Qualcomm's plugin execution provider -- and neither's
-# vendor libraries come with the runtimes the Gradle build packages.  This
-# script stages every vendor's into the NPU runtime modules,
-# app/android/npu/<module>/jniLibs/arm64-v8a/, and the build packages each
-# module it finds staged as a Play feature module that installs with the
-# app only on the chipsets of its device groups
-# (app/android/app/device_targeting_configuration.xml).
+# The Maven runtime has no libQnnIr.so or libQnnSaver.so.  LiteRT opens them
+# only for its IR backend and saver_output_dir, which XpuPeak does not set; a
+# compiler plugin linked against them (2.2.0's was) would not load on Android.
 #
-# LiteRT reaches an NPU through a vendor "dispatch" library
-# (libLiteRtDispatch_<Vendor>.so) and, for on-device compilation, a compiler
-# plugin (libLiteRtCompilerPlugin_<Vendor>.so).  Google publishes the pair
-# for each vendor as one AAR on its Maven repository,
-# com.google.ai.edge.litert:litert-npu-runtime-<vendor> (since 2.3.0; 2.2.0
-# had them in a zip on the GitHub release): Qualcomm, Google Tensor and
-# MediaTek, each into its own module.  Samsung's are built from LiteRT's
-# source against Samsung's SDK and published nowhere.
+# A universal APK carries every vendor's shims, and LiteRT loads the first
+# libLiteRtDispatch_* it lists, so at launch the LiteRT backend links this
+# SoC's into a directory of their own (litertStageNpuVendor,
+# src/litert/litert_peak.cpp).
 #
-# Every vendor's, for the one bundle that serves a Pixel and a Snapdragon
-# alike: Play gives each phone its own vendor's modules, and a universal
-# APK built from the bundle carries them all.  For that APK: LiteRT loads the first libLiteRtDispatch_* it lists in
-# its dispatch directory and warns about the rest (litert_dispatch.cc), so
-# the app does not hand it the lib dir then: at launch the LiteRT backend
-# picks the vendor of this SoC (ro.soc.manufacturer) and links that
-# vendor's shims into a directory of their own under the app's support
-# directory (litertStageNpuVendor in src/litert/litert_peak.cpp).  Staging
-# anything switches the app to extracting its native libraries at install
-# (build.gradle.kts), since both LiteRT and the backend find shims by
-# listing a directory, which an APK's internal lib/ path is not.
-#
-# The vendor runtime the shims drive is not in those AARs.  MediaTek's and
-# Google Tensor's live on the device as system libraries.  Qualcomm's -- the
-# QNN libraries of its QAIRT SDK -- must be bundled by the app, and serves
-# both backends, so the script stages two things beside its shims, of one
-# QNN build:
-#  - com.qualcomm.qti:qnn-runtime from Maven Central: libQnnHtp,
-#    libQnnSystem, libQnnHtpPrepare and every Hexagon generation's
-#    Skel/Stub, 67 MB compressed;
-#  - com.qualcomm.qti:onnxruntime-android-qnn from Maven Central: one
-#    libonnxruntime_providers_qnn.so, which the app registers on the
-#    onnxruntime-android it packages (SettingsService.effectiveOnnxEpLibraries).
-# LiteRT opens the QNN libraries at run time, and only those of the backend
-# it is asked for: libQnnIr.so for its IR backend and libQnnSaver.so for
-# saver_output_dir, neither of which XpuPeak sets, so the Maven package's
-# lack of both costs nothing.  (2.2.0's Android compiler plugin was linked
-# against them, and Android's linker refuses a library one of whose
-# DT_NEEDED entries it cannot find; 2.3.0's and 2.4.1's link no QNN library.)
-# Each Hexagon generation's Skel/Stub pair goes into that generation's
-# module (qualcomm_runtime_vNN) and the rest into qualcomm_runtime, which
-# every Snapdragon on the whitelist gets.
-# A generation the runtime brings with no module for it is left out, with a
-# note: a module installs only on the chipsets of its device group, and a
-# generation gets a group once LiteRT names a chipset of it (app/android/AGENTS.md,
-# NPU delivery) -- until then no phone could be given it.  The build refuses a Qualcomm set with any
-# of the QNN libraries missing: it would install, run and list no Hexagon
-# NPU.
+# Each Hexagon generation's Skel/Stub pair goes into that generation's module
+# (qualcomm_runtime_vNN) and the rest into qualcomm_runtime.  A generation with
+# no module is left out, with a note: it gets one once LiteRT names a chipset
+# of it (app/android/AGENTS.md, NPU delivery).  The build refuses a Qualcomm
+# set with any of the QNN libraries missing: it would install, run and list no
+# Hexagon NPU.
 #
 # Uses curl and unzip from the base system.
 set -eu

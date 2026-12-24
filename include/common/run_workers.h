@@ -13,41 +13,36 @@
 
 // ── One process per backend ────────────────────────────────────────────────
 //
-// Two vendor runtimes in one process can break each other: Debian's ROCm
+// On desktop each backend finds its devices, and runs, in a worker process of
+// its own.  Two vendor runtimes in one process can abort it: Debian's ROCm
 // comgr and Mesa Rusticl's libclang-cpp both register clang's options in one
-// shared libLLVM, and whichever loads second aborts the process.  So on
-// desktop each backend finds its devices, and runs, in a process of its own,
-// a worker, and the process that drives them -- the supervisor,
-// enumerateBackends() and runBenchmarks() (run_host.h) -- calls into no
-// vendor runtime: it maps the libraries the binary links at load time, and
-// that is all.
+// shared libLLVM.  The supervisor, enumerateBackends() and runBenchmarks()
+// (run_host.h), calls into no vendor runtime.
 //
-// A worker is started by the launcher a host has set, and only when one is
-// set: the CLI sets itself unless --in-process; the desktop app's bridge
-// sets its worker host, `xpupeak-engine` (src/ffi/engine.cpp).  Android and
-// iOS never start one -- an app there is one process -- and their builds
-// hold none of this but the setter and the getters.
+// Workers are used only where a host has set a launcher.  The CLI sets itself
+// unless --in-process, the desktop app's bridge its `xpupeak-engine`
+// (src/ffi/engine.cpp).  Android and iOS never do, and build only the setter
+// and the getters.
 //
-// Its argv, after the launcher's own words:
+// A worker's argv, after the launcher's own words:
 //
 //   --worker list <backend flag> --channel <n> -- <the run's options>
 //   --worker run <backend flag> --program <name> [--mirror]
 //            [--devices-resolved <backend:index,...>] --channel <n> -- <the run's options>
 //
-// The run's options are parsed as the run parsed them.  A `list` worker
-// reads the runtimes' options (configureBackends()) and --verbose; a `run`
-// worker all of them, less what the supervisor keeps -- the output file and
-// the save, --resume, --list-devices, --summary -- and with what it settled:
-// `--program` the name messages give the program, `--mirror` the readings
-// on the log (--verbose with -o), `--devices-resolved` the devices
-// `--devices gpu0` stood for.  `--channel` names where the worker writes:
-// fd 3 on POSIX, an inherited pipe handle's value on Windows.  It writes
-// frames, each `<kind> <length>\n` and that many bytes, whole:
+// --program is the name messages give the program, --mirror puts the readings
+// on the log (--verbose with -o), --devices-resolved is what `--devices gpu0`
+// stood for, and --channel is where the worker writes: fd 3 on POSIX, an
+// inherited pipe handle's value on Windows.  Of the run's options a `list`
+// worker reads the runtimes' (configureBackends()) and --verbose, a `run`
+// worker all but what the supervisor keeps: the output file and the save,
+// --resume, --list-devices, --summary.
 //
-//   L  a diagnostic recorded in the worker (logEntryToJson): a `list`
-//      worker's is handed to the supervisor's sink as if recorded there; a
-//      `run` worker's, scoped by its logger and shown by it already, goes
-//      onto the run's log and sidecar (RunLog::relayed)
+// A worker writes frames, each `<kind> <length>\n` and that many bytes, whole:
+//
+//   L  a diagnostic (logEntryToJson).  A `list` worker's goes to the
+//      supervisor's sink; a `run` worker's, already scoped and shown by its
+//      logger, onto the run's log and sidecar (RunLog::relayed)
 //   I  the backend's inventory, raw identity included: never written to a
 //      file, and linked by the supervisor under its own key
 //   R  the backend's runtime status (BackendEntry::runtimeStatus), after the
@@ -60,25 +55,23 @@
 //   C  that step over, `{}`
 //   P  the backend's document so far and its progress, in checkpoint form
 //      (partialRunToJson), wherever its checkpoint would have written, and
-//      once more, whole, when the backend is done; the supervisor's
-//      checkpoint writes the run with it (RunCheckpoint::relayed)
+//      once more, whole, at the end; the supervisor's checkpoint takes it in
+//      (RunCheckpoint::relayed)
 //   D  done: {"status", "finished"} -- runAll()'s status, and whether it
 //      ran to its end rather than being cancelled
-//   E  an event of the host's own (sendWorkerEvent()), which the supervisor
-//      hands to its RunHost::relayEvent in order with the rest: the app's
-//      event JSON, its worker's logger being the app's event logger.  A CLI
-//      worker sends none -- its text goes straight to the stdout it shares
+//   E  an event of the host's own (sendWorkerEvent()), handed to the
+//      supervisor's RunHost::relayEvent in order with the rest: the app's
+//      event JSON.  A CLI worker sends none; it shares the CLI's stdout
 //
-// and reads its stdin: a `run` worker first its seed, `S <length>\n` and a
-// checkpoint document (partialRunToJson) -- the run's evidence key, so the
-// tokens of every worker's devices link as one run's; the backend's progress
-// and devices so far, which it skips and holds as a resumed run does; an
-// armed crash, `armed_crash`, which it records instead of running; and the
-// risky steps the workers before it died at, `armed_steps` ({"backend",
-// "device_index", "step", "ended"}), which it passes over -- then control
-// lines: `cancel`, `pause`, `resume`.  End of file is a cancel,
-// which is how a supervisor that dies takes its workers with it.  A worker
-// that ends without `D` crashed, or was ended; how it ended only names it.
+// A `run` worker's stdin starts with its seed, `S <length>\n` and a checkpoint
+// document (partialRunToJson): the run's evidence key, so every worker's
+// devices link as one run's; the backend's progress and devices so far, which
+// it skips and holds as a resumed run does; `armed_crash`, the Benchmark to
+// record as crashed instead of running; and `armed_steps` ({"backend",
+// "device_index", "step", "ended"}), the risky steps earlier workers died at,
+// to pass over.  Control lines follow: `cancel`, `pause`, `resume`.  End of
+// file is a cancel, so a supervisor that dies takes its workers with it.  A
+// worker that ends without `D` crashed, or was ended.
 
 namespace xpupeak {
 
@@ -135,24 +128,22 @@ BackendInventory listInWorker(Backend b, const std::vector<std::string> &args);
 // JSON object -- BackendEntry::runtimeStatus's fields -- or "" when none has.
 std::string workerRuntimeStatus(Backend b);
 
-// Backend `b` run by a `run` worker given `args` (the run's options, less the
-// program's name) and what `opts` settled, inside runBenchmarks(): its
-// diagnostics onto the run's RunLog, its writes into the run's checkpoint,
-// its events to `host`'s relayEvent, its document folded into `doc` as it
-// ends, the run's cancel and pause passed on while it runs.  A worker that
-// ends without `D` keeps what its
-// last `P` held, says on the log how it ended and where, and counts 1 in the
-// status.  If it died in a Benchmark (an `A` its progress does not show
-// finished), another is started with that crash armed: it records the
-// Benchmark as crashed in its place (Peak::admit) and goes on past it.  If
-// it died outside every Benchmark in a risky step (a `B` with no `C`) --
-// a probe as a device opens -- another is started with that step added to
-// the ones armed before: it passes over each (Peak::riskyStep), and the
-// backend records what the step would have told it as refused.  Either at
-// most a few times per backend all told, never once the run is cancelled,
-// and not when it dies where the one before died or at a step it was armed
-// to pass over.  Dying anywhere else -- bringing a runtime or a device up --
-// stops the backend.  Needs a launcher.
+// Runs backend `b` in a `run` worker given `args` (the run's options, less the
+// program's name) and what `opts` settled, inside runBenchmarks().  Its
+// diagnostics go onto the run's RunLog, its writes into the run's checkpoint,
+// its events to `host`'s relayEvent, and its document into `doc` as it ends;
+// the run's cancel and pause are passed on to it.  Needs a launcher.
+//
+// A worker that ends without `D` keeps what its last `P` held, is named on the
+// log with how and where it ended, and counts 1 in the status.  If it died in
+// a Benchmark (an `A` its progress does not show finished), another is started
+// that records the Benchmark as crashed (Peak::admit) and goes on past it.  If
+// in a risky step outside every Benchmark (a `B` with no `C`), another passes
+// over that step and the ones armed before (Peak::riskyStep), and records what
+// they would have told it as refused.  Either a few times per backend at most,
+// never once the run is cancelled, nor for a worker that dies where the one
+// before did or at a step it was armed to pass over.  Dying anywhere else,
+// bringing a runtime or a device up, stops the backend.
 int runInWorker(const RunHost &host, Backend b, const std::vector<std::string> &args,
                 const CliOptions &opts, RunDocument &doc);
 

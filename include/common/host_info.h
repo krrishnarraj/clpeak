@@ -6,22 +6,18 @@
 
 // ── The machine the run happened on ────────────────────────────────────────
 //
-// Recorded once per run into the result document, so a file is comparable to
-// another file without the reader having to be told where it came from.  A
-// GPU number means something different on a laptop that thermally throttles
-// than on a workstation, and "which OS build" is the first question asked
-// about a driver-shaped anomaly.
+// Recorded once per run into the result document, so that a file can be
+// compared with another without being told where it came from.
 //
 // Deliberately NOT here: hostname, username, machine serial, MAC address,
 // DMI product_uuid, IORegistry product-id, and any name the user gave the
 // device (Android's device_name, iOS's UIDevice.name, a simulator's device
-// name).  Result files get uploaded and shared -- nothing in one should
-// identify the unit or the person who ran it.  Every field below is a
-// property of the hardware model or the OS build, not of its owner, and the
-// probes never read the ones that are not (they are absent from the code,
-// not filtered out of its output).  Windows hands over the firmware's SMBIOS
-// table whole, serial numbers and all: one byte of it is read, the chassis
-// type, and none of its strings.
+// name).  Result files get shared, and nothing in one may identify the unit
+// or the person who ran it: every field is a property of the hardware model
+// or the OS build.  The probes never read the others; they are absent from
+// the code, not filtered out of its output.  Windows hands over the firmware's
+// SMBIOS table whole, serial numbers and all: one byte of it is read, the
+// chassis type, and none of its strings.
 //
 // Fields the platform cannot answer are left empty / zero; the writer omits
 // them rather than emitting a placeholder.

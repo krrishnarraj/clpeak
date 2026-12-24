@@ -13,12 +13,11 @@
 using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // Cache-line-aligned float buffer.  std::vector / malloc only promise 16-byte
-// alignment on x86-64, and glibc serves large allocations from mmap as
-// page + 16 (the chunk header) -- the worst possible case: with a 16-mod-64
-// start, HALF of all 32-byte AVX2 loads straddle a 64-byte cache line, and on
-// Zen 2 a line-split load costs two accesses.  That alone caps an L1 read row
-// near ~60% of the load-port bound.  64-byte alignment removes the splits for
-// every vector width we issue (16/32/64 B).
+// alignment on x86-64, and glibc serves large allocations from mmap as page +
+// 16, where HALF of all 32-byte AVX2 loads straddle a 64-byte cache line.  On
+// Zen 2 a line-split load costs two accesses, which caps an L1 read row near
+// 60% of the load-port bound.  64-byte alignment removes the splits for every
+// vector width we issue (16/32/64 B).
 struct AlignedFloats
 {
   float *p = nullptr;
@@ -88,19 +87,13 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   // Notes ride the table so a level's name and explanation stay adjacent.
   // `bytes` is the ST working set: half of ONE instance of the level, which is
   // all a single core can reach.  `totalBytes` is what the MT row splits across
-  // threads -- the AGGREGATE of the level, which on a multi-instance cache is
-  // not the same number.  Dividing the per-instance size by every thread in the
-  // machine shrinks the slice by the instance count twice over: on a 16C/32T
-  // Threadripper (4 CCX x 16 MB L3) it left 256 KB per thread, inside the
-  // 512 KB per-core L2, and "L3 MT" came back at 1758 GB/s against "L2 MT" at
-  // 1744 -- two different levels reporting the same bandwidth, which is the
-  // tell.
-  // `mtFloor` is twice one instance of the level BELOW, and it is what keeps a
-  // split slice from falling out of the level it names: divide too far and the
-  // row quietly re-measures the faster cache underneath.  It also covers the
-  // case where the aggregate could not be detected and fell back to the
-  // per-instance size, which would otherwise divide a single instance by every
-  // thread in the machine.
+  // threads: the AGGREGATE of the level.  Dividing one instance by every
+  // thread would leave a slice that fits the level below, and the row would
+  // measure that one: on a Threadripper with 4 x 16 MB of L3 the "L3 MT" row
+  // then reads what "L2 MT" does.
+  // `mtFloor` is twice one instance of the level BELOW, which keeps a split
+  // slice from falling out of the level it names, also where the aggregate
+  // could not be detected and fell back to the per-instance size.
   struct Level
   {
     int level;
@@ -289,11 +282,10 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     }
 
     // A QUARTER of the L1, not half like the read row, and of each worker's own
-    // core: stores do not tolerate the overflow reads do (those scale ~7.7x
-    // either way), and a quarter stays resident with an SMT sibling writing
-    // its own quarter beside it.  Where threads are not pinned the quarter is
-    // the ST core's -- on Apple the P-core's, whose quarter (32 KB on M1 Pro)
-    // still fits the E-core's 64 KB L1 that half of it would fill.
+    // core: stores do not tolerate the overflow reads do, and a quarter stays
+    // resident with an SMT sibling writing its own quarter beside it.  Where
+    // threads are not pinned the quarter is the ST core's: on Apple the
+    // P-core's, 32 KB on an M1 Pro, which still fits the E-core's 64 KB L1.
     auto quarterFloats = [allocFloats](uint64_t l1d) {
       return std::min((size_t)(std::max<uint64_t>(l1d / 4, 4096) / sizeof(float)), allocFloats);
     };
@@ -354,21 +346,16 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 }
 
 // Number of floats per STREAM array.  Must exceed *every cache the stream can
-// land in*, summed — not the L3 alone.  Two ways that goes wrong if you size
-// off L3 by name: on multi-CCX/CCD AMD the per-instance L3 is only a slice, and
-// on a chip whose last level IS the L2 (Apple Silicon, Snapdragon X, most ARM
-// parts) there is no L3 to size off at all.  A Snapdragon X Elite has 36 MB of
-// aggregate L2 and reports no L3, so an L3-only rule leaves the array at the
-// 64 MB floor — under 2x the cache — and its "DRAM" read row came back at
-// 149 GB/s on memory whose theoretical peak is 135.  Under-sizing never fails
-// loudly: it just serves part of the read out of cache and reports a number
-// above what the DIMMs can physically do.  4x total cache is the classic STREAM
-// margin; the cap keeps us from hogging memory.  Even split across threads.
+// land in*, summed, not the L3 alone: on multi-CCX/CCD AMD the per-instance L3
+// is only a slice, and where the last level IS the L2 (Apple Silicon,
+// Snapdragon X, most ARM parts) there is no L3 to size off.  Under-sizing never
+// fails loudly: part of the read is served out of cache, and a Snapdragon X
+// Elite sized off its missing L3 read 149 GB/s from memory that peaks at 135.
+// 4x total cache is the classic STREAM margin; the cap keeps us from hogging
+// memory.  Even split across threads.
 //
 // A level the OS lists without a size makes the sum a floor, not a size, so
-// then the arrays take the cap.  A Galaxy S24 gives no size for any level, so
-// its ~8 MB of L2s and 12 MB L3 sum to nothing, and at the 64 MB floor its
-// "DRAM" row read 71.7 GB/s off an LPDDR5X-8533 bus that carries 68.
+// then the arrays take the cap.
 static bool cacheSizesMissing(const cpu_device_info_t &info)
 {
   return cacheSizeGap(info, 1) || info.l2Unsized || info.l3Unsized;

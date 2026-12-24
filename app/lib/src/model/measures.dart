@@ -1,17 +1,16 @@
-/// The measure engine (docs/format-v4.md, `dims`): what makes two readings
-/// comparable, and each processor's best of every measure, over all its
-/// backends and per backend, with the reading it came from.
-///
-/// Peaks are derived, never stored: a document holds readings, and this is
-/// the one algorithm that turns them into views, so a newer rule applies to
-/// an older file for free.  docs/format-v4.md fixes it, and an engine in the
-/// CLI must agree with this one on every key and every best:
+/// The measure engine (docs/format-v4.md, Comparing runs): what makes two
+/// readings comparable, and each processor's best of every measure, over all
+/// its backends and per backend, with the reading it came from:
 ///
 ///   for each ok reading r on a device linked to processor P:
 ///       k = measureKey(r)                  # family | quantity | identity dims
 ///       best[P][k]            = better(best[P][k], r)       # by direction
 ///       best[P][k][r.backend] = better(best[P][k][r.backend], r)
 ///   headline h = better of best[P][k] over the keys h selects
+///
+/// Peaks are derived, never stored: a document holds readings.  The command
+/// line runs the same algorithm in C++ (include/common/measures.h), and the
+/// two answer alike: every key, best, tie and headline.
 ///
 /// Pure Dart over a [RunDocument]: it works on imported files and without
 /// the native library, as history does.

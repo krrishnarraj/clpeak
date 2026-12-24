@@ -12,19 +12,18 @@
 
 // ── Two runs side by side ──────────────────────────────────────────────────
 //
-// What --compare says (docs/format-v4.md, Two runs side by side and
-// Revisions), as data: the two runs' processors paired by kind and then by
-// model, and in each pair its headlines and the measure keys both have, each
-// side's best with the backend that reached it, the ratio turned by
-// direction, and "method changed" where the two values are one backend's test
-// at two revisions; where the pair is one model, the devices both runs saw on
-// it reading by reading -- described alike, or the only one left of its
-// backend and path on each side -- never by index or place.
+// What --compare says, as data, by docs/format-v4.md (Two runs side by side,
+// Revisions).  Processors pair by kind and then by model.  Each pair has its
+// headlines and the measure keys both sides have: each side's best with the
+// backend that reached it, the ratio turned by direction, and "method changed"
+// where the two are one backend's test at two revisions.  Where the pair is
+// one model, the devices both runs saw on it are compared reading by reading,
+// matched by being described alike or the only one left of their backend and
+// path on each side, never by index or place.
 //
-// The app's compare (app/lib/src/model/compare.dart) is the other half of a
-// pair: the same pairs, the same verdicts, the same order.  Both stand on
-// the measure engine (include/common/measures.h).  A = the run being made,
-// or the one opened first; B = the baseline.
+// The app's compare (app/lib/src/model/compare.dart) gives the same pairs,
+// verdicts and order.  Both stand on the measure engine (measures.h).
+// A = the run being made, or the one opened first; B = the baseline.
 //
 // Everything holds pointers into the two documents, which must outlive it,
 // and into the CompareRuns, which are built in place and never moved.

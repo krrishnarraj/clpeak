@@ -3,22 +3,18 @@
 
 // The library a runtime a person can choose is loaded from: ONNX Runtime,
 // LiteRT and WebGPU, chosen by --onnx-lib, --litert-lib and --webgpu-lib or
-// the app's settings (the FFI setters).  Each of those backends keeps one,
-// under its own mutex, beside what is its own: the default search, the
-// symbol table, the version probe and its other state.
+// the app's settings (the FFI setters).  Each of those backends keeps one.
 //
-// The first library that loads is the one for the process.  Until one has,
-// a choice takes effect at the next load, however many attempts that takes:
-// a library that fails to load sets nothing up, and a failed attempt is not
-// repeated until the choice changes.  From then on a choice is kept and
-// pending() reports it, and it loads the next time the process starts: one
-// process never holds a second runtime (src/onnx/AGENTS.md, "One runtime
-// setup per process").
+// The first library that loads is the one for the process: one process never
+// holds a second runtime (src/onnx/AGENTS.md, "One runtime setup per
+// process").  Until one has, a choice takes effect at the next load, and a
+// failed attempt is not repeated until the choice changes.  From then on a
+// choice is kept, pending() reports it, and it loads the next time the process
+// starts.
 //
-// A chosen library is the one to measure, and nothing else will do: it is
-// opened by its absolute path (absoluteModulePath(), common/dynlib.h) and the
-// default search is not tried in its place.  Falling back would report one
-// runtime's numbers under the name of another.
+// A chosen library is opened by its absolute path (absoluteModulePath(),
+// common/dynlib.h), and the default search is never tried in its place:
+// falling back would report one runtime's numbers under the name of another.
 //
 // Not synchronised: the backend's mutex guards every call, as it guards the
 // rest of the backend's loader state.
