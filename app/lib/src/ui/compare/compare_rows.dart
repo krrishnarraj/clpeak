@@ -299,10 +299,18 @@ class _MeasureRow extends StatelessWidget {
     required this.open,
     required this.onToggle,
     required this.wide,
+    this.peaks,
+    this.gaps = true,
   });
 
   final String label;
   final String words;
+
+  /// The headline each value is, starred ([_Star]); empty where it is none.
+  final List<String>? peaks;
+
+  /// Values one under the other say where there is none, too.
+  final bool gaps;
   final List<CompareValue?> values;
   final Standing standing;
   final List<String> captions;
@@ -338,12 +346,16 @@ class _MeasureRow extends StatelessWidget {
       column: _valueColumn(values.length),
       cells: [
         for (final (i, v) in values.indexed)
-          _ValueCell(
-              value: v,
-              run: i,
-              marks: marks,
-              caption: v == null ? '' : captions[i],
-              size: size),
+          if (v == null && !gaps && !wide && values.length > 2)
+            null
+          else
+            _ValueCell(
+                value: v,
+                run: i,
+                marks: marks,
+                caption: v == null ? '' : captions[i],
+                peak: peaks?[i] ?? '',
+                size: size),
       ],
     );
     final chevron = Transform.rotate(

@@ -8,6 +8,7 @@
 // Pure Dart: the documents are read with dart:convert, as history reads them.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xpupeak/src/model/compare.dart';
@@ -854,7 +855,7 @@ void main() {
     BackendView view(BackendCompare c, String backend) =>
         c.views.firstWhere((v) => v.backend == backend);
     ManyKey row(BackendCompare c, String key) =>
-        c.keys.shared.firstWhere((r) => r.key.id == key);
+        c.keys.firstWhere((r) => r.key.id == key);
     List<String> picked(BackendCompare c) =>
         [for (final v in c.picked) v.backend];
 
@@ -875,10 +876,33 @@ void main() {
           ['CUDA', 'Vulkan', 'OpenCL', null]);
       expect(sp.standing.winner, 0);
 
-      // A key one backend alone measured is its own, not set side by side.
-      const nvfp4 = 'matrix-compute|flops|dtype=nvfp4|sparsity=2:4';
-      expect(c.keys.shared.where((r) => r.key.id == nvfp4), isEmpty);
-      expect(c.keys.only[0].map((r) => r.key.id), contains(nvfp4));
+      // A key one backend alone measured has its row too, and no winner --
+      // CUDA's float headline is one.
+      final nvfp4 = row(c, 'matrix-compute|flops|dtype=nvfp4|sparsity=2:4');
+      expect([for (var i = 0; i < 4; i++) nvfp4.value(i)?.value],
+          [6.33e14, null, null, null]);
+      expect(nvfp4.standing.winner, isNull);
+      expect([for (final h in c.headlinesAt(nvfp4, 0)) h.id], ['peak-float']);
+      expect(c.headlinesAt(nvfp4, 1), isEmpty);
+    });
+
+    test('each headline is at one place of the table, its best value', () {
+      for (final run in [_run(_laptop), _run(_desktop)]) {
+        for (final g in BackendCompare.comparable(run)) {
+          final c = BackendCompare.of(run, g, catalog: _catalog);
+          for (final h in c.headlines) {
+            final at = [
+              for (final r in c.keys)
+                for (var i = 0; i < c.picked.length; i++)
+                  if (c.headlinesAt(r, i).contains(h.headline)) r.value(i)!,
+            ];
+            // One, tied or not, and no value of the headline is above it.
+            expect(at, hasLength(1));
+            expect(at.single.value,
+                [for (final v in h.values) ?v?.value].reduce(math.max));
+          }
+        }
+      }
     });
 
     test('picking: four at most, the last pick last', () {
@@ -906,7 +930,7 @@ void main() {
       }
       expect(c.picked, isEmpty);
       expect(c.headlines, isEmpty);
-      expect(c.keys.shared, isEmpty);
+      expect(c.keys, isEmpty);
     });
 
     test('over every view, each value is the measure engine\'s', () {

@@ -252,66 +252,58 @@ class _BackendCompareScreenState extends State<BackendCompareScreen> {
             top: 12));
     }
 
-    final shared = c.keys.shared;
+    final shared = c.keys.where((r) => r.standing.count > 1).length;
     items.add(_Item(
         (ctx) => CSectionHeader(
-              title: _n == 2 ? 'Measured by both' : 'Measured by two or more',
-              note: '${plural(shared.length, 'measure')} · each backend\'s '
+              title: 'Measures',
+              note: '${plural(c.keys.length, 'measure')}, $shared by '
+                  '${_n == 2 ? 'both' : 'two or more'} · each backend\'s '
                   'best',
             ),
         top: wide ? 34 : 26));
-    // The scope holds the picks, so a fold never opens as another's.
     final scope =
         'B:${c.processor.id}:${c.picked.map((v) => v.device.key).join(',')}';
-    if (shared.isEmpty) {
+    // Three or more on a narrow row stand one under the other, each with
+    // its own name.
+    final named = !rowsWide && _n > 2;
+    if (!named) {
       items.add(_Item(
-          (ctx) => const CEmptyBox(
-              text: 'No two of these backends measured the same thing.'),
+          (ctx) => _ColumnHead(
+                label: '', // the section's title says it
+                labels: names,
+                wide: rowsWide,
+                chevron: true,
+                column: _valueColumn(_n),
+              ),
           top: 16));
-    } else {
-      // Three or more on a narrow row stand one under the other, each with
-      // its own name.
-      final named = !rowsWide && _n > 2;
-      if (!named) {
-        items.add(_Item(
-            (ctx) => _ColumnHead(
-                  label: 'MEASURE',
-                  labels: names,
-                  wide: rowsWide,
-                  chevron: true,
-                  column: _valueColumn(_n),
-                ),
-            top: 16));
-      }
-      for (final g in keysByCategory(shared)) {
-        items.addAll(_category<ManyKey>(
-          g,
-          'measure',
-          (r) => _MeasureRow(
-            label: familyTitle(r.key.family),
-            words: r.label.join(' · '),
-            values: [for (var i = 0; i < _n; i++) r.value(i)],
-            standing: r.standing,
-            captions: [for (final name in names) named ? name : ''],
-            open: _open.contains(r.key.id),
-            onToggle: () => setState(() {
-              if (!_open.remove(r.key.id)) _open.add(r.key.id);
-            }),
-            wide: rowsWide,
-          ),
-          (r) => '$scope:${r.key.id}',
-        ));
-      }
     }
-    final only = c.keys.only;
-    items.addAll(_folds(
-      _n,
-      scope: scope,
-      label: (i) => 'Only through ${names[i]}',
-      count: (i) => '${only[i].length}',
-      has: (i) => only[i].isNotEmpty,
-      rows: (i) => [for (final r in only[i]) _onlyMeasure(r, rowsWide, '')],
-    ));
+    for (final g in keysByCategory(c.keys)) {
+      items.addAll(_category<ManyKey>(
+        g,
+        'measure',
+        (r) => _MeasureRow(
+          label: familyTitle(r.key.family),
+          words: r.label.join(' · '),
+          peaks: [
+            for (var i = 0; i < _n; i++)
+              c
+                  .headlinesAt(r, i)
+                  .map((h) => '${headlineLabel(h)} headline')
+                  .join(', '),
+          ],
+          values: [for (var i = 0; i < _n; i++) r.value(i)],
+          standing: r.standing,
+          captions: [for (final name in names) named ? name : ''],
+          gaps: false,
+          open: _open.contains(r.key.id),
+          onToggle: () => setState(() {
+            if (!_open.remove(r.key.id)) _open.add(r.key.id);
+          }),
+          wide: rowsWide,
+        ),
+        (r) => '$scope:${r.key.id}',
+      ));
+    }
     return items;
   }
 }

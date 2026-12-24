@@ -1089,7 +1089,7 @@ class BackendCompare {
       headlines.add(ManyHeadline._(h, values, [for (final v in values) [?v]]));
     }
     return BackendCompare._(
-        run, processor, catalog, views, picked, headlines, _splitKeys(n, rows));
+        run, processor, catalog, views, picked, headlines, _keyRows(rows.values));
   }
 
   /// The processors of [run] with something to set side by side: two views
@@ -1126,9 +1126,29 @@ class BackendCompare {
   /// The catalog's headlines a picked view has, in the catalog's order.
   final List<ManyHeadline> headlines;
 
-  /// The keys two or more picked views measured, and those of one alone, per
-  /// view, each by category, then [measureKeyOrder].
-  final ({List<ManyKey> shared, List<List<MeasureRow>> only}) keys;
+  /// Every key a picked view measured, by category, then [measureKeyOrder]:
+  /// one view's alone among the rest, since its peak can be one of them.
+  final List<ManyKey> keys;
+
+  /// The headlines whose best value, over the picked views, is [view]'s in
+  /// [row].  Each headline is at one place of the table: the best by the
+  /// measure engine's order ([isBetter]), so also where [Standing] calls the
+  /// best two the same.
+  List<Headline> headlinesAt(ManyKey row, int view) => [
+        for (final h in headlines)
+          if (_bestOf(h.values) == view && h.values[view]!.key == row.key)
+            h.headline,
+      ];
+
+  /// The place of the best of [values], the first of equals.
+  static int _bestOf(List<CompareValue?> values) {
+    var at = -1;
+    for (final (i, v) in values.indexed) {
+      if (v == null) continue;
+      if (at < 0 || isBetter(v.measured!, values[at]!.measured!)) at = i;
+    }
+    return at;
+  }
 
   /// How many of [view]'s keys another picked view measured too.
   int sharedWithPicked(BackendView view) => [

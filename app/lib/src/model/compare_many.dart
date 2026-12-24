@@ -103,6 +103,19 @@ class ManyKey {
       ]);
 }
 
+/// [rows], each key's row in every column (null where a column has none), by
+/// category, then [measureKeyOrder].
+List<ManyKey> _keyRows(Iterable<List<MeasureRow?>> rows) {
+  final out = <ManyKey>[];
+  for (final slot in rows) {
+    final present = [for (final r in slot) ?r];
+    final key = present.first.key;
+    out.add(ManyKey._(
+        key, slot, _categoryOf(key, [for (final r in present) r.best])));
+  }
+  return out..sort((x, y) => _rowOrder(x.category, x.key, y.category, y.key));
+}
+
 /// [rows], already in category order, grouped by category.
 List<CategoryRows<ManyKey>> keysByCategory(List<ManyKey> rows) =>
     _grouped(rows, (r) => r.category);
@@ -147,7 +160,7 @@ List<CategoryRows<ManyKey>> keysByCategory(List<ManyKey> rows) =>
 /// column, each by category, then [measureKeyOrder].
 ({List<ManyKey> shared, List<List<MeasureRow>> only}) _splitKeys(
     int n, Map<String, List<MeasureRow?>> rows) {
-  final shared = <ManyKey>[];
+  final shared = <List<MeasureRow?>>[];
   final only = [for (var i = 0; i < n; i++) <MeasureRow>[]];
   for (final slot in rows.values) {
     final present = [for (final r in slot) ?r];
@@ -155,15 +168,12 @@ List<CategoryRows<ManyKey>> keysByCategory(List<ManyKey> rows) =>
       only[slot.indexOf(present.single)].add(present.single);
       continue;
     }
-    final key = present.first.key;
-    shared.add(ManyKey._(
-        key, slot, _categoryOf(key, [for (final r in present) r.best])));
+    shared.add(slot);
   }
-  shared.sort((x, y) => _rowOrder(x.category, x.key, y.category, y.key));
   for (final list in only) {
     list.sort((x, y) => _rowOrder(x.category, x.key, y.category, y.key));
   }
-  return (shared: shared, only: only);
+  return (shared: _keyRows(shared), only: only);
 }
 
 /// A headline on [n] runs' processors: each run's value (null where it has

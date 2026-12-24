@@ -68,6 +68,26 @@ class _Lead extends StatelessWidget {
   }
 }
 
+/// Marks a number as one of the headlines above; [what] says which, under
+/// the pointer and to a screen reader.
+class _Star extends StatelessWidget {
+  const _Star(this.what);
+
+  final String what;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: what,
+        excludeFromSemantics: true,
+        child: CGlyph(CGlyphs.star,
+            key: const ValueKey('compare-peak'),
+            size: 14,
+            color: CP.of(context).ink,
+            fill: true,
+            semanticLabel: what),
+      );
+}
+
 /// A number, and beside it its lead where it has one, wrapping under it in
 /// a narrow column.
 Widget _withLead(Widget number, String? lead, int run, {bool small = false}) =>
@@ -82,12 +102,12 @@ Widget _withLead(Widget number, String? lead, int run, {bool small = false}) =>
 
 /// Each run's cell of a row: in value columns of [column] on a wide row; on
 /// a narrow one, two side by side, or more one under the other, each behind
-/// its run's badge.
+/// its run's badge, a null one left out.
 class _Cells extends StatelessWidget {
   const _Cells(
       {required this.cells, required this.wide, required this.column});
 
-  final List<Widget> cells;
+  final List<Widget?> cells;
   final bool wide;
   final double column;
 
@@ -110,18 +130,18 @@ class _Cells extends StatelessWidget {
         children: [
           for (final (i, c) in cells.indexed) ...[
             if (i > 0) const SizedBox(width: 10),
-            Expanded(child: c),
+            Expanded(child: c ?? const SizedBox()),
           ],
         ],
       );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 4,
       children: [
         for (final (i, c) in cells.indexed)
-          Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 4),
-            child: Row(
+          if (c != null)
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
@@ -132,7 +152,6 @@ class _Cells extends StatelessWidget {
                 Expanded(child: c),
               ],
             ),
-          ),
       ],
     );
   }
@@ -182,6 +201,7 @@ class _ValueCell extends StatelessWidget {
     required this.run,
     required this.marks,
     this.caption = '',
+    this.peak = '',
     this.size = 17,
   });
 
@@ -189,6 +209,9 @@ class _ValueCell extends StatelessWidget {
   final int run;
   final _Marks marks;
   final String caption;
+
+  /// The headline the value is, for its star; empty where it is none.
+  final String peak;
   final double size;
 
   @override
@@ -201,20 +224,31 @@ class _ValueCell extends StatelessWidget {
     }
     final text = valueText(v);
     final on = marks.on(run);
+    final number = CValue(
+      value: text.value,
+      unit: text.unit,
+      size: size,
+      weight: marks.weight(run),
+      unitColor: t.ink,
+      highlight: on ? t.run(runLetter(run)).tint : null,
+      padded: true,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         _withLead(
-          CValue(
-            value: text.value,
-            unit: text.unit,
-            size: size,
-            weight: marks.weight(run),
-            unitColor: t.ink,
-            highlight: on ? t.run(runLetter(run)).tint : null,
-            padded: true,
-          ),
+          peak.isEmpty
+              ? number
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: number),
+                    // Into the room the number keeps for its highlight.
+                    Transform.translate(
+                        offset: const Offset(-7, 0), child: _Star(peak)),
+                  ],
+                ),
           marks.leadOn(run),
           run,
           small: size < 17,

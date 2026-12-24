@@ -57,6 +57,10 @@ abstract final class CGlyphs {
   static const more = 'M6 13.5a1.5 1.5 0 1 0 0-3a1.5 1.5 0 0 0 0 3z'
       'M12 13.5a1.5 1.5 0 1 0 0-3a1.5 1.5 0 0 0 0 3z'
       'M18 13.5a1.5 1.5 0 1 0 0-3a1.5 1.5 0 0 0 0 3z';
+
+  /// A number that is a headline (drawn filled).
+  static const star = 'M12.0 2.1L14.7 8.9L22.0 9.4'
+      'L16.4 14.0L18.2 21.1L12.0 17.2L5.8 21.1L7.6 14.0L2.0 9.4L9.3 8.9Z';
 }
 
 /// A line icon drawn from SVG path data ([CGlyphs]), in the text colour.

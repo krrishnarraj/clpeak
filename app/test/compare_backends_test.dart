@@ -19,6 +19,8 @@ import 'package:xpupeak/src/ui/compare/compare_screen.dart';
 import 'package:xpupeak/src/ui/compare/compare_words.dart';
 import 'package:xpupeak/src/ui/results/results_screen.dart';
 
+import 'finders.dart';
+
 Map<String, dynamic> _json(String name) =>
     jsonDecode(File('test/fixtures/$name.xpupeak.json').readAsStringSync())
         as Map<String, dynamic>;
@@ -98,7 +100,14 @@ void main() {
       expect(_pick(b), findsOneWidget);
     }
     expect(_pick('CPU'), findsNothing);
-    expect(find.text('Measured by two or more'), findsOneWidget);
+    expect(find.text('Measures'), findsOneWidget);
+    expect(find.text('MEASURE'), findsNothing);
+    // One star a headline, on its best value: CUDA's, though CUDA alone has
+    // that measure.
+    for (final h in ['Floating point', 'Integer', 'Memory bandwidth']) {
+      expect(byTooltip('$h headline'), findsOneWidget);
+    }
+    expect(find.textContaining('Only through'), findsNothing);
     expect(find.byKey(const ValueKey('compare-lead')), findsWidgets);
     // The fifth says what it shares with the four picked.
     expect(find.descendant(of: _pick('ONNX Runtime'),
@@ -117,8 +126,7 @@ void main() {
     await tester.pump();
     await tester.tap(_pick('LiteRT'));
     await tester.pump();
-    expect(find.text('Measured by both'), findsOneWidget);
-    expect(find.text('Only through CUDA'), findsOneWidget);
+    expect(find.textContaining(' by both · '), findsOneWidget);
     await tester.tap(_pick('Vulkan'));
     await tester.pump();
     expect(find.text('Pick two or more backends.'), findsOneWidget);
