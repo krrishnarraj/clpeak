@@ -42,21 +42,20 @@ static inline uint64_t xgetbv0()
 }
 
 // x86 binary translated on an ARM64 host (Windows Prism, Apple Rosetta 2,
-// Linux qemu-user/binfmt).  Guest CPUID describes the translator's virtual CPU
-// ("Virtual CPU", AuthenticAMD under Prism): every x86 row is then a reading
-// of translated code on an ARM core, not of the x86 part CPUID claims (the
-// document's `system.translated`, from its own probe).  This file only builds it for x86,
-// so an ARM64 host is by itself proof of translation.
+// Linux qemu-user/binfmt).  Guest CPUID describes the translator's virtual CPU,
+// so every x86 row is then a reading of translated code on an ARM core (the
+// document's `system.translated`, from its own probe).  Built for x86 only, so
+// an ARM64 host is by itself proof of translation.
 //
-//   - Windows Prism: x64 emulation is NOT WOW64 -- IsWow64Process2 reports the
-//     process machine as IMAGE_FILE_MACHINE_UNKNOWN for an x64 process (only
-//     32-bit x86 is a WOW64 guest), so only the native machine is tested.
-//     GetMachineTypeAttributes(ARM64) is the fallback: ARM64 user-mode code
-//     runs only on an ARM64 host.  (GetNativeSystemInfo lies: it says AMD64.)
+//   - Windows Prism: only the native machine is tested.  x64 emulation is NOT
+//     WOW64, so IsWow64Process2 gives an x64 process's machine as
+//     IMAGE_FILE_MACHINE_UNKNOWN, and GetNativeSystemInfo lies: it says AMD64.
+//     The fallback is GetMachineTypeAttributes(ARM64), since ARM64 user-mode
+//     code runs only on an ARM64 host.
 //   - Apple Rosetta 2: sysctl.proc_translated is set.
-//   - Linux qemu-user/binfmt: uname() reports the GUEST arch there, so read
-//     /proc/cpuinfo instead: an ARM kernel's has "CPU implementer" lines, an
-//     x86 kernel's never does.  Unverified under qemu-user.
+//   - Linux qemu-user/binfmt: uname() reports the GUEST arch, so read
+//     /proc/cpuinfo: an ARM kernel's has "CPU implementer" lines, an x86
+//     kernel's never does.  Unverified under qemu-user.
 // Not caught: system-VM emulation (the whole guest kernel is x86) and any
 // translator that synthesises an x86 /proc/cpuinfo.
 static bool isX86EmulatedOnArm()

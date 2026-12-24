@@ -1,18 +1,14 @@
 // The desktop app's workers: finding the worker host, `xpupeak-engine`, and
 // xpupeak_engine_main, the entry it calls in each worker (xpupeak_ffi.h).
 //
-// The app calls this library in its own process, which then only
-// supervises: every backend's device scan and every backend's run happen in
-// a worker of their own (include/common/run_workers.h).  Two reasons, each
-// enough.  The app's process holds a GUI toolkit, a GL driver and whatever
-// those load, and a vendor runtime loaded beside them can break on it: on a
-// Radeon 890M with a user-local ROCm, HIP's first stream compiles its blit
-// kernels with LLVM, and inside the GUI that compile failed LLVM's own
-// verifier ("Attribute list does not match Module context!") while the CLI
-// was fine -- Mesa's radeonsi, drawing the app's window, had already loaded
-// the system LLVM.  And two runtimes can break each other the same way
-// (Debian's ROCm comgr and Mesa Rusticl share one libLLVM), so each backend
-// is alone with its own, and a native crash costs that backend, not the app.
+// The app's process only supervises, and every backend's scan and run happen
+// in a worker of their own (include/common/run_workers.h, which has how two
+// runtimes break each other).  The app's process is a danger of its own: it
+// holds a GUI toolkit and a GL driver, and a vendor runtime loaded beside them
+// can break on what they loaded.  On a Radeon 890M, HIP's first stream compiles
+// its blit kernels with LLVM, and Mesa's radeonsi, drawing the app's window,
+// had already loaded the system's: the compile failed LLVM's own verifier
+// ("Attribute list does not match Module context!").
 
 #include "xpupeak_ffi.h"
 #include "launch.h"

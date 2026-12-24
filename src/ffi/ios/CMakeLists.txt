@@ -8,7 +8,6 @@ project(xpupeak_ffi_ios LANGUAGES C CXX OBJCXX)
 #
 #   device:    Metal + WebGPU + CPU + Core ML + ONNX Runtime + LiteRT, and
 #              Vulkan-over-MoltenVK when the LunarG iOS SDK is discoverable
-#              (env-gated exactly like the retired ios/ app)
 #   simulator: the same minus Vulkan (the loader framework is device-only)
 #
 # Configure with -DCMAKE_SYSTEM_NAME=iOS, -DCMAKE_OSX_ARCHITECTURES=arm64 and

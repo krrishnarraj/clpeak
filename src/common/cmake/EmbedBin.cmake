@@ -1,9 +1,8 @@
-# EmbedBin.cmake  --  run as `cmake -P` at build time.
+# EmbedBin.cmake  --  run as `cmake -P` at build time, since a preceding custom
+# command produces the binary.
 #
 # Reads a precompiled device binary (CUDA fatbin / HIP code object) and emits a
 # C++ translation unit defining one `<NAMESPACE>::Blob` with the bytes inlined.
-# Runs at build time (not configure time) because the binary is produced by a
-# preceding custom command.
 #
 # Required -D args:
 #   INPUT      path to the binary, or the literal NONE to emit an empty stub
