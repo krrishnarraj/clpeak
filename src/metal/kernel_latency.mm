@@ -1,4 +1,3 @@
-#ifdef ENABLE_METAL
 #include "mtl_internal.h"
 
 using xpupeak::Dim; namespace dim = xpupeak::dim;
@@ -103,6 +102,3 @@ int MetalPeak::runKernelLatency(MetalDevice &dev, benchmark_config_t &cfg)
 
     return 0;
 }
-
-
-#endif // ENABLE_METAL

@@ -40,7 +40,6 @@ target_link_libraries(peak_coreml PUBLIC
 target_include_directories(peak_coreml PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_compile_definitions(peak_coreml PRIVATE ENABLE_COREML)
 target_compile_definitions(peak_common PRIVATE ENABLE_COREML)
 
 # ARC for the Objective-C++ files, as in src/metal.

@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 #include "litert_model.h"
 #include "litert_runtime.h"
 
@@ -1552,5 +1550,3 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
   r.m.setOutputs(0, {out});
   return r.m.build(describe(p, decode ? "block decode" : "block prefill"));
 }
-
-#endif // ENABLE_LITERT

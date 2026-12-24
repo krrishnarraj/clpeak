@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cache_probe.h"
 
 #include "cpu_peak.h"
@@ -848,5 +846,3 @@ void probeCacheSizes(cpu_device_info_t &info, CpuThreadPool &pool)
   XPUPEAK_LOG(Info, "[cpu] the OS gives no size for some caches; measured where a dependent-load "
               "walk slows down: %s", said.c_str());
 }
-
-#endif // ENABLE_CPU

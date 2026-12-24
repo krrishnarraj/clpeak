@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // gemm: matrix-multiply peak through Core ML, on whichever of the
 // Neural Engine, the GPU and the CPU this device row names.
 //
@@ -578,5 +576,3 @@ int CoreMLPeak::runGemm(const coreml_device_info_t &dev, benchmark_config_t &cfg
   test.end();
   return 0;
 }
-
-#endif // ENABLE_COREML

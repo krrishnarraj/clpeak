@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
@@ -51,5 +49,3 @@ int RocmPeak::runRocwmma(RocmDevice &dev, benchmark_config_t &cfg)
 #endif
   return 0;
 }
-
-#endif // ENABLE_ROCM

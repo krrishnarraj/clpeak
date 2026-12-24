@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <cstdio>
 #include <cstring>
@@ -225,5 +223,3 @@ RocmKernel RocmDevice::getKernel(const rocm_kernels::Blob &blob,
   k.status = ResultStatus::Ok;
   return k;
 }
-
-#endif // ENABLE_ROCM

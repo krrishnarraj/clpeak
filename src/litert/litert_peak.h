@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_LITERT_PEAK_H
 #define XPUPEAK_LITERT_PEAK_H
 
-#ifdef ENABLE_LITERT
-
 #include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
@@ -219,5 +217,4 @@ struct LitertRuntimeStatus
 };
 LitertRuntimeStatus litertRuntimeStatus();
 
-#endif // ENABLE_LITERT
 #endif // XPUPEAK_LITERT_PEAK_H

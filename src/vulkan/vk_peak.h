@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_VK_PEAK_H
 #define XPUPEAK_VK_PEAK_H
 
-#ifdef ENABLE_VULKAN
-
 #include <vulkan/vulkan.h>
 #include <string>
 #include <vector>
@@ -558,5 +556,4 @@ private:
   logger::DeviceScope *currentDeviceScope = nullptr;
 };
 
-#endif // ENABLE_VULKAN
 #endif // XPUPEAK_VK_PEAK_H

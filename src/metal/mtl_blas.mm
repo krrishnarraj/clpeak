@@ -1,5 +1,3 @@
-#ifdef ENABLE_METAL
-
 // MPS-based GEMM peak benchmark.
 //
 // Goal: get close to vendor-advertised TFLOPS using Apple's high-level MPS
@@ -727,5 +725,3 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
     }
     return 0;
 }
-
-#endif // ENABLE_METAL

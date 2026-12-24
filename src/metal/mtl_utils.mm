@@ -1,5 +1,3 @@
-#ifdef ENABLE_METAL
-
 #include "mtl_internal.h"
 
 // Get an MTLLibrary for the given source text, compiling on first miss.
@@ -65,5 +63,3 @@ id<MTLComputePipelineState> mtlGetPipeline(MetalDevice &dev, const char *src,
     dev.impl->pipelineCache[cacheKey] = pso;
     return pso;
 }
-
-#endif // ENABLE_METAL

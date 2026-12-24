@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
@@ -103,5 +101,3 @@ int OneapiPeak::runTransferBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   sycl::free(dBuf,    dev.stream);
   return 0;
 }
-
-#endif // ENABLE_ONEAPI

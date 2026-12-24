@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // convolution: 2-D convolution peak through LiteRT.
 //
 // Mobile accelerators were built for convolution before they were asked to
@@ -542,5 +540,3 @@ int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev
   test.end();
   return 0;
 }
-
-#endif // ENABLE_LITERT

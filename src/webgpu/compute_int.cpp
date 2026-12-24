@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "wgsl_shaders.h"
 #include "webgpu_peak.h"
 #include <common/common.h>
@@ -80,5 +78,3 @@ int WebgpuPeak::runComputeInt8DP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.skipMsg = "packed_4x8_integer_dot_product WGSL feature not supported! Skipped";
   return runComputeKernel(dev, cfg, d);
 }
-
-#endif // ENABLE_WEBGPU

@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // gemm: MatMul peak through an ONNX Runtime execution provider.
 //
 // Both operands are model constants and the result is reduced to a single
@@ -1172,5 +1170,3 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   test.end();
   return 0;
 }
-
-#endif // ENABLE_ONNX

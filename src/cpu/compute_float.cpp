@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include "cpu_kernels.h"
@@ -137,5 +135,3 @@ int CpuPeak::runComputeFP8DP(benchmark_config_t &cfg)
 #endif
   return 0;
 }
-
-#endif // ENABLE_CPU

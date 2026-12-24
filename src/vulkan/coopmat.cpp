@@ -1,5 +1,3 @@
-#ifdef ENABLE_VULKAN
-
 #include "vk_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
@@ -709,5 +707,3 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
 #endif
   return 0;
 }
-
-#endif // ENABLE_VULKAN

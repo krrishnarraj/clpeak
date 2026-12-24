@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // transfer-bandwidth through ONNX Runtime: what it costs to get data to the
 // accelerator and back.
 //
@@ -378,5 +376,3 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
   test.end();
   return 0;
 }
-
-#endif // ENABLE_ONNX

@@ -1,5 +1,3 @@
-#ifdef ENABLE_VULKAN
-
 #include "vk_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
@@ -346,5 +344,3 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
 
   return 0;
 }
-
-#endif // ENABLE_VULKAN

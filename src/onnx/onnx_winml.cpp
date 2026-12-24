@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_winml.h"
 #include "onnx_plugin.h"
 #include "onnx_runtime.h"
@@ -385,5 +383,3 @@ const OnnxWinmlResolution &onnxWinmlResolve(const OrtRuntime *rt,
 #endif
   return g_res;
 }
-
-#endif // ENABLE_ONNX

@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_COREML_PEAK_H
 #define XPUPEAK_COREML_PEAK_H
 
-#ifdef ENABLE_COREML
-
 #include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
@@ -152,5 +150,4 @@ int coremlSpecVersion();
 // The OS's major version (26, 27, ...), for fences on an OS release's faults.
 int coremlOsMajorVersion();
 
-#endif // ENABLE_COREML
 #endif // XPUPEAK_COREML_PEAK_H

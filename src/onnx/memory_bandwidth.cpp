@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // global-memory-bandwidth through ONNX Runtime: the rate this provider
 // reads a resident weight out of main memory.
 //
@@ -210,5 +208,3 @@ int OnnxPeak::runMemoryBandwidth(const OrtRuntime &rt, const onnx_ep_info_t &ep,
       ep.providerKey.c_str());
   return 0;
 }
-
-#endif // ENABLE_ONNX

@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CUDA_PEAK_H
 #define XPUPEAK_CUDA_PEAK_H
 
-#ifdef ENABLE_CUDA
-
 #include <cuda.h>
 #include <functional>
 #include <string>
@@ -325,5 +323,4 @@ namespace cuda_kernels {
   extern const Blob image_bandwidth;
 }
 
-#endif // ENABLE_CUDA
 #endif // XPUPEAK_CUDA_PEAK_H

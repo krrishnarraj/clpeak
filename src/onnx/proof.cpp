@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // What a provider's answer shows of the arithmetic it ran: the probes of
 // include/common/arith_proof.h in the rate rows' own graphs, each built and
 // run once and memoised beside the answer checks (numeric_error.cpp).
@@ -469,5 +467,3 @@ std::string onnxWidenedReason(const onnx_ep_info_t &ep, int dtype, const std::st
                                  : ranIn == "double"                         ? "fp64"
                                                                              : ranIn);
 }
-
-#endif // ENABLE_ONNX

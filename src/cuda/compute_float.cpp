@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 #include "cuda_peak.h"
 #include <common/common.h>
 
@@ -125,5 +123,3 @@ int CudaPeak::runComputeBF16(CudaDevice &dev, benchmark_config_t &cfg)
   d.skipMsg = "bf16 requires sm_80 or newer (Ampere+)! Skipped";
   return runComputeKernel(dev, cfg, d);
 }
-
-#endif // ENABLE_CUDA

@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ONNX_PROBE_H
 #define XPUPEAK_ONNX_PROBE_H
 
-#ifdef ENABLE_ONNX
-
 #include "onnx_model.h"
 
 #include <common/peak.h>
@@ -165,5 +163,4 @@ void onnxNoteGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 bool onnxGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 void onnxClearGemmFolded(const onnx_ep_info_t &ep);
 
-#endif // ENABLE_ONNX
 #endif // XPUPEAK_ONNX_PROBE_H

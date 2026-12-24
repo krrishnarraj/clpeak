@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_KERN_SVE_COMPUTE_H
 #define XPUPEAK_CPU_KERN_SVE_COMPUTE_H
 
-#ifdef ENABLE_CPU
-
 // ===========================================================================
 // ARM SVE (vector-length-agnostic) compute + matrix kernels.  SVE registers are
 // "sizeless": svfloat32_t etc. can't be array/struct members, so the NACC
@@ -445,5 +443,4 @@ static double runSveFp8DpChain(uint64_t outer)
 
 #endif // __ARM_FEATURE_SVE && !XPUPEAK_CORE_ONLY
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_KERN_SVE_COMPUTE_H

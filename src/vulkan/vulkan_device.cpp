@@ -1,5 +1,3 @@
-#ifdef ENABLE_VULKAN
-
 #include "vk_peak.h"
 #include <cstdio>
 #include <cstring>
@@ -832,5 +830,3 @@ uint32_t VulkanDevice::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags
   }
   return UINT32_MAX;
 }
-
-#endif // ENABLE_VULKAN

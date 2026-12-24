@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_model.h"
 
 #include <common/ml/protobuf_writer.h>
@@ -1652,5 +1650,3 @@ float fp4E2M1ToFloat(uint8_t code)
   const float mag = kFp4Magnitudes[code & 0x7u];
   return (code & 0x8u) ? -mag : mag;
 }
-
-#endif // ENABLE_ONNX

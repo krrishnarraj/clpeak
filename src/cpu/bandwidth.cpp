@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include <common/run_document.h>
@@ -526,5 +524,3 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
   (void)keep;
   return 0;
 }
-
-#endif // ENABLE_CPU

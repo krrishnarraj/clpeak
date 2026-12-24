@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 #include "litert_runtime.h"
 
 #include <common/common.h>
@@ -195,5 +193,3 @@ std::string litertStatusText(const LitertRuntime &rt, LiteRtStatus st)
     return s;
   return "LiteRT status " + std::to_string((int)st);
 }
-
-#endif // ENABLE_LITERT

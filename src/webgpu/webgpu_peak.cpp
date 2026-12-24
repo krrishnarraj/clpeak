@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
 #include "webgpu_peak.h"
 #include <common/common.h>
@@ -504,5 +502,3 @@ BackendEntry webgpuBackend()
 {
   return backendEntry<WebgpuPeak>();
 }
-
-#endif // ENABLE_WEBGPU

@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_kernels.h"
 #include "cpu_tu_registry.h"
 
@@ -554,5 +552,3 @@ const CpuKernelMenu &kernelMenu()
 }
 
 } // namespace xpupeak_cpu
-
-#endif // ENABLE_CPU

@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <common/common.h>
 #include <common/hardware_link.h>
@@ -311,5 +309,3 @@ BackendEntry rocmBackend()
 {
   return backendEntry<RocmPeak>();
 }
-
-#endif // ENABLE_ROCM

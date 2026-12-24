@@ -1,5 +1,3 @@
-#ifdef ENABLE_VULKAN
-
 #include "vk_peak.h"
 #include <common/common.h>
 
@@ -87,5 +85,3 @@ int vkPeak::runComputeInt8DP(VulkanDevice &dev, benchmark_config_t &cfg)
   return runComputeKernel(dev, cfg, d);
 }
 #endif
-
-#endif // ENABLE_VULKAN

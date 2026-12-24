@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ONNX_GEMM_SETUP_H
 #define XPUPEAK_ONNX_GEMM_SETUP_H
 
-#ifdef ENABLE_ONNX
-
 // Everything the MatMul ladder (gemm.cpp) and the per-provider shape probe
 // (onnx_probe.cpp) share: the variant table, the operand generator, and how
 // a resident-operand session is built, bound and driven.  One definition,
@@ -255,5 +253,4 @@ double batchRuns(const OrtRuntime &rt, const onnx_ep_info_t &ep, GemmSetup &g, d
 
 } // namespace onnxgemm
 
-#endif // ENABLE_ONNX
 #endif // XPUPEAK_ONNX_GEMM_SETUP_H

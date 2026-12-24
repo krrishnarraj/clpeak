@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // What a compute unit's answer shows of the arithmetic it ran: the probes of
 // include/common/arith_proof.h on the rate rows' own operators, each built
 // and run once and memoised beside the answer checks (numeric_error.cpp).
@@ -327,5 +325,3 @@ const xpupeak::TotalProof &CoreMLPeak::convRunningTotal(const coreml_device_info
                     : measureConvTotal(dev, kernel, stride, kDepth3x3);
   return at.first->second;
 }
-
-#endif // ENABLE_COREML

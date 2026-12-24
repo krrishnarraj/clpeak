@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_MTL_PEAK_H
 #define XPUPEAK_MTL_PEAK_H
 
-#ifdef ENABLE_METAL
-
 #include <string>
 #include <vector>
 #include <memory>
@@ -191,5 +189,4 @@ namespace mtl_kernels {
 
 }
 
-#endif // ENABLE_METAL
 #endif // XPUPEAK_MTL_PEAK_H

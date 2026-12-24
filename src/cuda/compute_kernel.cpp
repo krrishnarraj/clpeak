@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 #include "cuda_peak.h"
 #include <common/reading_id.h>
 #include <memory>
@@ -129,5 +127,3 @@ int CudaPeak::runComputeKernel(CudaDevice &dev, benchmark_config_t &cfg,
   cuMemFree(outputBuf);
   return 0;
 }
-
-#endif // ENABLE_CUDA

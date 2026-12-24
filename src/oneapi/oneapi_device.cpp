@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <algorithm>
 #include <cstdio>
@@ -128,5 +126,3 @@ void OneapiDevice::cleanup()
 {
   // sycl::queue / sycl::device clean up via RAII; nothing else to release.
 }
-
-#endif // ENABLE_ONEAPI

@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ROCM_PEAK_H
 #define XPUPEAK_ROCM_PEAK_H
 
-#ifdef ENABLE_ROCM
-
 #include <hip/hip_runtime.h>
 #include <common/common.h>
 #include <common/inventory.h>
@@ -325,5 +323,4 @@ namespace rocm_kernels {
   extern const Blob kernel_latency;
 }
 
-#endif // ENABLE_ROCM
 #endif // XPUPEAK_ROCM_PEAK_H

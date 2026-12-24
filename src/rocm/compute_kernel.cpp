@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <common/reading_id.h>
 #include <string>
@@ -102,5 +100,3 @@ int RocmPeak::runComputeKernel(RocmDevice &dev, benchmark_config_t &cfg,
   (void)hipFree(outputBuf);
   return 0;
 }
-
-#endif // ENABLE_ROCM

@@ -47,7 +47,7 @@ file holds what a change here must respect, and how a backend is added.
    - `src/<backend>/cmake/configure.cmake`: its `XPUPEAK_ENABLE_*` option, its
      SDK search and `xpupeak_<backend>_summary()`.
    - `src/<backend>/CMakeLists.txt`: the `peak_<backend>` static library, and
-     `ENABLE_*` on `peak_common` too, which the backend table reads.
+     `ENABLE_<BACKEND>` on `peak_common`, which the backend table reads.
    - `src/ffi/android/CMakeLists.txt`, `src/ffi/ios/CMakeLists.txt`: the
      directory, where a phone runs it.
 5. **A runtime with options** sets them in a `static configure(const

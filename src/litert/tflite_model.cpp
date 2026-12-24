@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 #include "tflite_model.h"
 
 #include <chrono>
@@ -705,5 +703,3 @@ TfliteBytes TfliteModel::build(const std::string &description) const
 }
 
 } // namespace xpupeak_tflite
-
-#endif // ENABLE_LITERT

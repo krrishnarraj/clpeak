@@ -27,7 +27,6 @@ target_include_directories(peak_litert PUBLIC
 target_include_directories(peak_litert SYSTEM PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../../third_party/litert
 )
-target_compile_definitions(peak_litert PRIVATE ENABLE_LITERT)
 target_compile_definitions(peak_common PRIVATE ENABLE_LITERT)
 
 # The models are generated on the host (litert_model.cpp's fills) and the

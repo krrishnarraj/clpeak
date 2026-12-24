@@ -1,5 +1,3 @@
-#ifdef ENABLE_VULKAN
-
 #include "vk_peak.h"
 #include <common/options.h>
 #include <common/inventory.h>
@@ -839,5 +837,3 @@ BackendEntry vulkanBackend()
 {
   return backendEntry<vkPeak>();
 }
-
-#endif // ENABLE_VULKAN

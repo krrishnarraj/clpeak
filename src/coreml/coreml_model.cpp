@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 #include "coreml_model.h"
 
 #include <common/ml/protobuf_writer.h>
@@ -1404,5 +1402,3 @@ CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh)
   }
   return p;
 }
-
-#endif // ENABLE_COREML

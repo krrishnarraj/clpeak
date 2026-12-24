@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 #include "cuda_peak.h"
 #include <common/options.h>
 #include <common/inventory.h>
@@ -334,5 +332,3 @@ BackendEntry cudaBackend()
 {
   return backendEntry<CudaPeak>();
 }
-
-#endif // ENABLE_CUDA

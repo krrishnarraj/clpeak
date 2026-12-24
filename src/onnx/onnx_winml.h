@@ -20,8 +20,6 @@
 // Windows ML SDK.  Off Windows the resolution simply reports that the
 // catalog is a Windows feature.
 
-#ifdef ENABLE_ONNX
-
 #include <string>
 #include <vector>
 
@@ -61,5 +59,4 @@ const OnnxWinmlResolution &onnxWinmlResolve(const OrtRuntime *rt,
 // thing that installs a provider.
 const OnnxWinmlResolution *onnxWinmlResolved(const OrtRuntime *rt);
 
-#endif // ENABLE_ONNX
 #endif // XPUPEAK_ONNX_WINML_H

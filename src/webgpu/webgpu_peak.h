@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_WEBGPU_PEAK_H
 #define XPUPEAK_WEBGPU_PEAK_H
 
-#ifdef ENABLE_WEBGPU
-
 #include <atomic>
 #include <common/common.h>
 #include <common/inventory.h>
@@ -253,5 +251,4 @@ struct WebgpuRuntimeStatus
 };
 WebgpuRuntimeStatus webgpuRuntimeStatus();
 
-#endif // ENABLE_WEBGPU
 #endif // XPUPEAK_WEBGPU_PEAK_H

@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
@@ -880,5 +878,3 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
   return 0;
 #endif
 }
-
-#endif // ENABLE_ONEAPI

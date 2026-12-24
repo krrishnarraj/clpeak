@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 // One feature TU.  CMake compiles this file once per ISA variant (different
 // -m/-arch flags + a unique XPUPEAK_ISA_TAG), producing a uniquely-named
 // table accessor that cpu_dispatch.cpp wires up at runtime.  The per-TU table
@@ -19,5 +17,3 @@ extern "C" const xpupeak_cpu::CpuKernelTable *XPUPEAK_CAT(xpupeak_table_, XPUPEA
 {
   return xpupeak_cpu::tuTable();
 }
-
-#endif // ENABLE_CPU

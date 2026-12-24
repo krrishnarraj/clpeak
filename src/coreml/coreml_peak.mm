@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 #include "coreml_peak.h"
 #include "coreml_internal.h"
 #include "coreml_session.h"
@@ -260,5 +258,3 @@ BackendEntry coremlBackend()
 {
   return backendEntry<CoreMLPeak>();
 }
-
-#endif // ENABLE_COREML

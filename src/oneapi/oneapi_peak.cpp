@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/dynlib.h>
@@ -386,5 +384,3 @@ BackendEntry oneapiBackend()
 {
   return backendEntry<OneapiPeak>();
 }
-
-#endif // ENABLE_ONEAPI

@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // convolution: 2-D convolution peak through an ONNX Runtime execution provider.
 //
 // Worth measuring separately from the matmul rows because neural accelerators
@@ -478,5 +476,3 @@ int OnnxPeak::runConv(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   test.end();
   return 0;
 }
-
-#endif // ENABLE_ONNX

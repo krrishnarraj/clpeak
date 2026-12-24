@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // kernel-launch-latency through LiteRT: what it costs to hand this
 // accelerator one piece of work and wait for its answer.  What is measured,
 // and why two workloads race for it, is include/common/ml/ml_launch.h.
@@ -109,5 +107,3 @@ int LitertPeak::runDispatchLatency(const LitertRuntime &rt, const litert_device_
                        dev.displayName.c_str());
   return 0;
 }
-
-#endif // ENABLE_LITERT

@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // numeric-error: what each format's speed row costs in accuracy, on
 // this accelerator.
 //
@@ -698,5 +696,3 @@ int LitertPeak::runNumericError(const LitertRuntime &rt, const litert_device_inf
   test.end();
   return 0;
 }
-
-#endif // ENABLE_LITERT

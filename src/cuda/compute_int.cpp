@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 #include "cuda_peak.h"
 #include <common/common.h>
 
@@ -63,5 +61,3 @@ int CudaPeak::runComputeInt8DP(CudaDevice &dev, benchmark_config_t &cfg)
   d.skipMsg = "__dp4a requires sm_61 or newer (Pascal+)! Skipped";
   return runComputeKernel(dev, cfg, d);
 }
-
-#endif // ENABLE_CUDA

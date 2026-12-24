@@ -1,4 +1,3 @@
-#ifdef ENABLE_METAL
 #include "mtl_internal.h"
 #include <memory>
 
@@ -174,5 +173,3 @@ int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
         return (float)((uint64_t)SAMPLES_PER_WI * numGroups * 256) / us * 1e6f;
     });
 }
-
-#endif // ENABLE_METAL

@@ -32,7 +32,6 @@ target_include_directories(peak_onnx PUBLIC
 target_include_directories(peak_onnx SYSTEM PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../../third_party/onnxruntime
 )
-target_compile_definitions(peak_onnx PRIVATE ENABLE_ONNX)
 target_compile_definitions(peak_common PRIVATE ENABLE_ONNX)
 
 # XPUPEAK_ONNX_STATIC: the runtime is linked into this binary rather than

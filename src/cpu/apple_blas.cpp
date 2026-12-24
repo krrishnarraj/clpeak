@@ -1,5 +1,3 @@
-#if defined(ENABLE_CPU) && defined(__APPLE__)
-
 // Apple Accelerate-framework GEMM tests: the sanctioned route to the matrix
 // coprocessor Apple does not expose as an ISA (AMX on M1-M3, SME units on
 // M4+; AVX on Intel Macs).  The per-ISA microbench rows in cpu_matrix.cpp
@@ -786,5 +784,3 @@ int CpuPeak::runAppleBlas(benchmark_config_t &cfg)
 
   return 0;
 }
-
-#endif // ENABLE_CPU && __APPLE__

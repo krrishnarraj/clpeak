@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include <common/options.h>
@@ -485,5 +483,3 @@ BackendEntry cpuBackend()
 {
   return backendEntry<CpuPeak>();
 }
-
-#endif // ENABLE_CPU

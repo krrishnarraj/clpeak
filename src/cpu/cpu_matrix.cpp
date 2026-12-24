@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include "cpu_kernels.h"
@@ -104,5 +102,3 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
   emitFamily(*this, base, rows, {Dim::Dtype, Dim::Acc}, cfg);
   return 0;
 }
-
-#endif // ENABLE_CPU

@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // global-memory-bandwidth through LiteRT: the rate this accelerator reads a
 // resident weight out of main memory.
 //
@@ -132,5 +130,3 @@ int LitertPeak::runMemoryBandwidth(const LitertRuntime &rt, const litert_device_
       dev.displayName.c_str());
   return 0;
 }
-
-#endif // ENABLE_LITERT

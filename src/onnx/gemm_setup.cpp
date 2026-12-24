@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "gemm_setup.h"
 
 #include "onnx_peak.h"
@@ -693,5 +691,3 @@ double batchRuns(const OrtRuntime &rt, const onnx_ep_info_t &ep, GemmSetup &g, d
 }
 
 } // namespace onnxgemm
-
-#endif // ENABLE_ONNX

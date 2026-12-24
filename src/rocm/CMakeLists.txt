@@ -53,8 +53,6 @@ if(TARGET hip::host)
   endif()
 endif()
 
-target_compile_definitions(peak_rocm PRIVATE ENABLE_ROCM)
-
 # Probe whether the installed hipBLASLt exposes the block-scaled FP4 GEMM API
 # (gfx950 / MI350, recent ROCm).  Feature-test by compilation so the build stays
 # green on ROCm versions without it and auto-enables the mxfp4 path where present.

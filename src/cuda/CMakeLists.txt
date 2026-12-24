@@ -29,6 +29,7 @@ target_include_directories(peak_cuda SYSTEM PRIVATE
     ${CUDAToolkit_INCLUDE_DIRS}
 )
 
+# What src/cuda_rocm/gpu_api.h tells CUDA from HIP by.
 target_compile_definitions(peak_cuda PRIVATE ENABLE_CUDA)
 target_compile_definitions(peak_common PRIVATE ENABLE_CUDA)
 

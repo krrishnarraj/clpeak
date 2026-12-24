@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // numeric-error: how much accuracy each datatype actually costs on this
 // execution provider, measured as relative RMS error against an fp32
 // reference computed on the CPU EP from the very same values.
@@ -887,5 +885,3 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   test.end();
   return 0;
 }
-
-#endif // ENABLE_ONNX

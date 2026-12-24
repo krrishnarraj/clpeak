@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ONEAPI_PEAK_H
 #define XPUPEAK_ONEAPI_PEAK_H
 
-#ifdef ENABLE_ONEAPI
-
 #include <sycl/sycl.hpp>
 #include <common/common.h>
 #include <common/inventory.h>
@@ -149,5 +147,4 @@ private:
   bool initRuntime();
 };
 
-#endif // ENABLE_ONEAPI
 #endif // XPUPEAK_ONEAPI_PEAK_H

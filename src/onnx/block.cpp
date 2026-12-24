@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // transformer-block: one fixed transformer decoder block, run in the two regimes
 // that bound all LLM inference, at each precision a language model actually
 // ships in.  This is the rung above a raw GEMM peak and below tokens/second:
@@ -1303,5 +1301,3 @@ int OnnxPeak::runBlock(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   test.end();
   return 0;
 }
-
-#endif // ENABLE_ONNX

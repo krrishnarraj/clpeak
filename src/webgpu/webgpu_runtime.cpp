@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
 #include "webgpu_peak.h"
 #include <common/common.h>
@@ -196,5 +194,3 @@ bool wgpuWaitOne(const WebgpuRuntime &rt, WGPUInstance inst, bool timedWaitAny,
   }
   return true;
 }
-
-#endif // ENABLE_WEBGPU

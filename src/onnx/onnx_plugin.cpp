@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_plugin.h"
 #include "onnx_session.h"
 #include "onnx_winml.h"
@@ -795,5 +793,3 @@ std::string onnxAppendPluginDevice(
                                 so, env, devs, 1, keys.data(), vals.data(),
                                 keys.size()));
 }
-
-#endif // ENABLE_ONNX

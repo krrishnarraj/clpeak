@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // transfer-bandwidth through Core ML: what it costs to get a tensor to this
 // compute unit and a result back.
 //
@@ -298,5 +296,3 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   test.end();
   return 0;
 }
-
-#endif // ENABLE_COREML

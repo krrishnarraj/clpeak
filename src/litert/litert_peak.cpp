@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 #include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
@@ -977,5 +975,3 @@ BackendEntry litertBackend()
 {
   return backendEntry<LitertPeak>();
 }
-
-#endif // ENABLE_LITERT

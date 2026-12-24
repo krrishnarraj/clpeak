@@ -22,8 +22,7 @@ target_link_libraries(peak_oneapi PUBLIC peak_common)
 target_include_directories(peak_oneapi PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_compile_definitions(peak_oneapi PRIVATE ENABLE_ONEAPI)
-target_compile_definitions(peak_common  PRIVATE ENABLE_ONEAPI)
+target_compile_definitions(peak_common PRIVATE ENABLE_ONEAPI)
 
 # IntelSYCL package exposes add_sycl_to_target() which attaches the -fsycl
 # compile/link flags, the SYCL headers, and the device-side compilation step

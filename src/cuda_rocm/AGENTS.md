@@ -8,7 +8,7 @@ and into `peak_rocm`, and the kernel headers are included by the `.cu` and
 
 | File | Purpose |
 |------|---------|
-| `gpu_api.h` | Picks the backend by its `ENABLE_*` macro, and names its calls `gpu::` |
+| `gpu_api.h` | Picks CUDA where `ENABLE_CUDA` is defined, else HIP, and names its calls `gpu::` |
 | `stream_timing.cpp` | `runKernel()` over `timeOnStream()`, which gives -1 where the driver refused a call, for the caller to write as an Error row |
 | `global_bandwidth.cpp`, `local_bandwidth.cpp`, `image_bandwidth.cpp`, `transfer_bandwidth.cpp`, `kernel_latency.cpp` | One test each |
 | `kernels/gpu.h` | What the two kernel languages spell differently |

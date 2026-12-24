@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ONNX_THREADS_H
 #define XPUPEAK_ONNX_THREADS_H
 
-#ifdef ENABLE_ONNX
-
 #include <vector>
 
 struct OrtRuntime;
@@ -63,7 +61,5 @@ private:
   // not pinned.
   std::vector<int> restore;
 };
-
-#endif // ENABLE_ONNX
 
 #endif // XPUPEAK_ONNX_THREADS_H
