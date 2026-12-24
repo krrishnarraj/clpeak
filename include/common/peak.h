@@ -66,22 +66,20 @@ public:
     //
     //   if (auto run = admit(Benchmark::ComputeSP)) runComputeSP(dev, cfg);
     //
-    // True when isAllowed() is.  When the guard goes out of scope -- the
-    // runner has returned -- the Benchmark is finished on the open device:
-    // the run's checkpoint records it, and a run resumed from that
-    // checkpoint skips it (include/common/run_checkpoint.h).  A cancel or an
+    // True when isAllowed() is.  As the guard goes out of scope the Benchmark
+    // is finished on the open device: the run's checkpoint records it, and a
+    // resumed run skips it (include/common/run_checkpoint.h).  A cancel or an
     // exception that cuts it short leaves it unfinished.
     //
-    // While it lives, the backend's logger knows the Benchmark is open
-    // (logger::openBenchmark): every test the runner opens is that family's
-    // -- the document's `benchmark`, and the test's id, title and category
-    // -- with no call site saying so.  A test opened under none is a bug a
-    // debug build stops at.
+    // While it lives every test the runner opens is that family's
+    // (logger::openBenchmark): the document's `benchmark`, and the test's id,
+    // title and category.  A test opened under none is a bug a debug build
+    // stops at.
     //
-    // isAllowed() stays the question a backend asks without starting
-    // anything -- which kernels to build, whether a shared probe is needed.
-    // A Benchmark measured by several runners takes one guard around all of
-    // them: one per runner would mark it finished after the first.
+    // isAllowed() asks without starting anything: which kernels to build,
+    // whether a shared probe is needed.  A Benchmark measured by several
+    // runners takes one guard around all of them: one per runner would mark
+    // it finished after the first.
     class Admission {
     public:
         Admission(Peak *peak, Benchmark b, bool admitted);
@@ -112,25 +110,23 @@ public:
 
     // ---- A step that may end the process -------------------------------
     //
-    // Work outside every Benchmark that a runtime may answer by ending the
-    // process rather than declining -- a probe compiled as a device opens --
-    // taken under a guard:
+    // Guards work outside every Benchmark that a runtime may answer by ending
+    // the process rather than declining, such as a probe compiled as a device
+    // opens:
     //
     //   if (auto step = riskyStep("probing fp8_e4m3", "that data type recorded as unsupported"))
     //     build();
     //   else
     //     refuse("... (" + step.ended() + ")");
     //
-    // In a worker (include/common/run_workers.h) the supervisor is told
-    // where the worker is while the guard lives, `step` naming it on the
-    // open device and `skipped` what passing over it means, both in the
-    // supervisor's message should the worker die there.  The worker it then
-    // starts is armed with the step, and its guard there is false, with
-    // ended() how the worker before it ended ("exit code 1"): the backend
-    // records what that step would have told it as refused, and goes on.
-    // `step` must name the same work in every process of the run.  In one
-    // process -- --in-process, Android, iOS -- it is always true and does
-    // nothing.
+    // `step` names the work, the same in every process of the run, and
+    // `skipped` what passing over it means.  Both are in the supervisor's
+    // message if the worker (include/common/run_workers.h) dies while the
+    // guard lives.  The next worker is armed with the step: its guard there is
+    // false, with ended() how the worker before it ended ("exit code 1"), and
+    // the backend records what the step would have told it as refused.  In one
+    // process -- --in-process, Android, iOS -- the guard is always true and
+    // does nothing.
     class RiskyStep {
     public:
         RiskyStep() = default;

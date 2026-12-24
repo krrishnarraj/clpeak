@@ -4,8 +4,7 @@
 // The GEMM tests of the GPU vendors' libraries: the size they run at, and the
 // check of each row's answer.
 //
-// The library picks the kernel, so a row's data type is a claim, read from the
-// product of operands that other arithmetic gets wrong (arith_proof.h).
+// The library picks the kernel, so a row's data type is a claim (arith_proof.h).
 // GemmProbe picks the probe the type calls for, and turns its verdict into
 // what the row may say.  The backend runs the library's own call once, on the
 // probe's operands, at the size and in the layout it times:

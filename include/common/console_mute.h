@@ -8,22 +8,18 @@
 
 // Silence stdout+stderr at the file-descriptor level for a scope.
 //
-// Vendor runtimes print diagnostics straight to the console, below any log
-// level or callback XpuPeak can set: hipBLASLt's Tensile/rocRoller internals
-// walk instruction tables out loud, and loading an ONNX Runtime execution
-// provider can emit hundreds of "Schema error: ... already registered" lines
-// from the bundled ONNX library.  None of it is actionable -- the returned
-// status already says whether the call worked -- and all of it wrecks a
-// results table.
+// Vendor runtimes print straight to the console, below any log level or
+// callback XpuPeak can set: hipBLASLt walks instruction tables out loud, and
+// loading an ONNX Runtime execution provider can emit hundreds of "Schema
+// error: ... already registered" lines.  None of it is actionable, since the
+// returned status says whether the call worked, and all of it wrecks a results
+// table.
 //
-// Under --verbose the scope captures instead of discarding: both fds go to
-// a pipe, and what the library printed is recorded on the run's log as
-// `source: "console"` debug entries (the first kMaxLines of a scope; a
-// count stands in for the rest) -- which is how those lines reach a file
-// exported from a phone, where there is no console to read.  The CLI still
-// sees them: the entries render to the real stderr, past the capture.
-// Suppression that cannot be switched off would hide the one message that
-// mattered.
+// Under --verbose the scope captures instead: both fds go to a pipe, and what
+// the library printed is recorded on the run's log as `source: "console"`
+// debug entries, the first kMaxLines of a scope and a count for the rest.  So
+// it reaches a file exported from a phone, which has no console.  The CLI
+// still shows them: the entries render to the real stderr, past the capture.
 
 namespace xpupeak {
 

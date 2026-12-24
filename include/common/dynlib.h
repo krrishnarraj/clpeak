@@ -1,26 +1,21 @@
 #ifndef XPUPEAK_DYNLIB_H
 #define XPUPEAK_DYNLIB_H
 
-// Tiny cross-platform dynamic-library loader.  Used to make optional vendor
-// libraries (cuBLASLt / hipBLASLt / rocBLAS, ONNX Runtime, LiteRT, WebGPU) load-on-
-// demand: the benchmark resolves their symbols at run time and skips
-// gracefully when the library is absent, so the shipped binary runs with only
-// the GPU driver present.  The runtimes a person can choose keep that choice
-// in a RuntimeLibrary (common/runtime_library.h), built on this.
+// Tiny cross-platform dynamic-library loader, so that optional vendor
+// libraries (cuBLASLt / hipBLASLt / rocBLAS, ONNX Runtime, LiteRT, WebGPU)
+// load on demand: their symbols are resolved at run time, and a test skips
+// where the library is absent.  The runtimes a person can choose keep that
+// choice in a RuntimeLibrary (common/runtime_library.h), built on this.
 //
-// There is deliberately no dynClose().  A library that loaded has run its
-// static constructors, and nothing portable says whether they can be undone.
-// The runtimes here keep worker threads and accelerator contexts alive past
-// their last object, and the ai-edge-litert 2.2.0 wheel's libLiteRt.so
-// registers its hundred-odd static destructors through __cxa_atexit but was
-// linked without the finalizer (.fini_array / __cxa_finalize) that runs and
-// retires them on unload -- so dlclose left that many pointers into unmapped
-// memory in glibc's exit list, and the process died at exit() inside
-// whatever library had since been mapped over the hole (libonnxruntime.so,
-// in the run that found this).  Every handle therefore stays open for the
-// life of the process, including one that turned out not to be the library
-// it was opened as: a few megabytes of address space is the price of a clean
-// exit.
+// There is deliberately no dynClose().  Every handle stays open for the life
+// of the process, one that turned out not to be the library it was opened as
+// included.  The runtimes here keep worker threads and accelerator contexts
+// alive past their last object, and nothing portable says whether a library's
+// static constructors can be undone: the ai-edge-litert 2.2.0 wheel's
+// libLiteRt.so registers static destructors but was linked without the
+// finalizer (.fini_array / __cxa_finalize) that retires them, so a dlclose
+// leaves glibc's exit list pointing into unmapped memory and the process dies
+// at exit().
 
 #include <initializer_list>
 #include <string>

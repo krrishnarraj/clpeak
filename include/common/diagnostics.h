@@ -11,17 +11,15 @@
 //   Info     a fact worth keeping in every dump, not worth printing
 //   Debug    the trace a maintainer reads when a number looks wrong
 //
-// Info and above are always recorded on the run document's `log` (see
-// run_log.h); Debug only when --verbose is on.  The CLI prints its own
-// warnings inline with the results, and everything else to stderr under
-// --verbose; the GUI gets every entry as an event and keeps it in the file
-// a user exports.  A process-global route, like the verbose flag, because
-// the emitting sites include free functions and error macros in the
-// *_device.cpp files that have no access to the Peak object or the logger.
+// Info and above are always on the run document's `log` (run_log.h), Debug
+// only with --verbose.  The CLI prints its warnings inline with the results,
+// and everything else to stderr under --verbose; the GUI gets every entry as
+// an event.  The route is process-global because free functions and error
+// macros use it, which have neither the Peak object nor the logger.
 //
-// `source` names the library a message came from when XpuPeak merely relayed
-// it: "onnxruntime", "vulkan", "opencl", "webgpu", or "console" for output
-// captured off stdout/stderr.  Empty for XpuPeak's own messages.
+// `source` names the library a relayed message came from: "onnxruntime",
+// "vulkan", "opencl", "webgpu", or "console" for output captured off
+// stdout/stderr.  Empty for XpuPeak's own.
 // ---------------------------------------------------------------------------
 
 #include <string>

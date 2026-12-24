@@ -36,17 +36,15 @@ namespace xpupeak
 //   int16 activations against int8 weights     int16x8
 //
 // -- built from `dtype`, `weights` and `quant`, so a block reading on
-// one of them divides by a gemm reading on another.  A weight type is named
-// by its kind and width alone (fp8_e4m3 weights would be `fp8_weight`): the
-// encoding is the dim's to say, and so is how the weights are scaled:
-// `quant` is a variant dim, and sixteen levels found through a table are
-// four bits a weight as blocked int4's are, so Core ML's lookup-table
-// weights are `int4_weight` too, their `quant: lut` the form that won.
-// Only `qdq`, which narrows the arithmetic as well, changes the word.
-// Weights as wide as the data type are not narrow weights but another
-// encoding of the same width -- a GPU GEMM's fp8 E5M2 against E4M3, a
-// matrix tile's bf16 against fp16 -- and take the data type's word, the
-// weights again the dim's to say.  Empty for a reading with no data type.
+// one of them divides by a gemm reading on another.
+//
+// A weight type is named by its kind and width alone (fp8_e4m3 weights would
+// be `fp8_weight`); the encoding and the scaling are the dims' to say.  So
+// Core ML's 16-level lookup-table weights are `int4_weight` too, their
+// `quant: lut` the form that won.  Only `qdq`, which narrows the arithmetic
+// as well, changes the word.  Weights as wide as the data type (fp8 E5M2
+// against E4M3, bf16 against fp16) are another encoding, not narrow weights,
+// and take the data type's word.  Empty for a reading with no data type.
 inline std::string formatWord(const Dims &d)
 {
     auto text = [&](Dim key) {
@@ -81,11 +79,8 @@ inline std::string formatWord(const Dims &d)
 }
 
 // The id of a reading whose dims are `d`: each key of `named` that `d`
-// carries, joined by one space in one order whatever the call site's --
-// format, precision, accumulator, sparsity, operation, where the data was, phase and
-// context, pattern and contention, width, chains and in flight, form, tile
-// and problem size, scope (kOrder).  `Dim::Dtype` stands for the format
-// (formatWord).  How each key is written:
+// carries, joined by one space in kOrder's order, whatever the call site's.
+// `Dim::Dtype` stands for the format (formatWord).  How each key is written:
 //
 //   acc                    acc_<type>, and nothing at the default of the
 //                          reading's `family` (a Benchmark's flag; with

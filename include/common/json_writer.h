@@ -18,24 +18,21 @@ std::string jsonEscape(const std::string &s);
 //
 // Indent-tracking writer shared by the result document
 // (run_document_writer.cpp), the device inventory (inventory.cpp) and the
-// run-log sidecar (run_log.cpp), so one shape has one serializer.  Nothing is
-// built in memory: the caller walks its own structures and the writer
-// punctuates.
+// run-log sidecar (run_log.cpp).  Nothing is built in memory: the caller walks
+// its own structures and the writer punctuates.
 //
 // Three layouts, all valid JSON:
 //
-//   Pretty   -- one key per line, two-space indent.  The document is read,
-//               diffed and pasted into bug reports, so it is laid out for
-//               people.
-//   Inline   -- one line, ", " and ": " separators.  A record that reads as
-//               one line of a transcript (a log entry) starts one with
-//               beginObjectInline(); everything up to its endObject() stays
-//               on that line.
+//   Pretty   -- one key per line, two-space indent: the document, which people
+//               read and diff.
+//   Inline   -- one line, ", " and ": " separators: a log entry.
+//               beginObjectInline() starts one, and everything up to its
+//               endObject() stays on that line.
 //   Compact  -- no whitespace at all: interchange payloads (the GUI catalog).
 //
 // Every number goes through the classic locale.  The GUI hosts this code
-// inside toolkits that call setlocale(LC_ALL, "") -- GTK's gtk_init does --
-// and a comma decimal separator produces a file that is not JSON at all.
+// inside toolkits that call setlocale(LC_ALL, "") (GTK's gtk_init does), and
+// a comma decimal separator produces a file that is not JSON at all.
 class JsonWriter
 {
 public:

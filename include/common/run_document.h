@@ -19,22 +19,16 @@
 
 // ── The result document ────────────────────────────────────────────────────
 //
-// One run, as a tree: run -> devices -> tests -> metrics.  This is the shape
-// the CLI prints, the shape the GUI renders, and the shape the file on disk
-// holds, so nothing has to regroup a flat table into a hierarchy and guess at
-// what belonged together.  Beside the tree, the hardware it ran on: the
-// system, its packages and processors, which each device names
-// (`processor`) -- one processor seen through several backends is one key.
+// One run, as a tree: run -> devices -> tests -> metrics, the shape the CLI
+// prints, the GUI renders and the file holds.  Beside it is the hardware it
+// ran on: the system, its packages and processors.  Each device names its
+// `processor`, so one processor seen through several backends is one key.
 //
-// The single serialization is JSON (`saveRunJson` / `loadRunJson`): it nests
-// as the tree does, and carries device metadata and documentation beside the
-// numbers.
-//
-// Schema and vocabulary are documented in docs/format-v4.md, with the rules
-// that let the format change without breaking a file already shared
-// (Compatibility): a minor only adds, a reader ignores what it does not
-// know, and the model keeps vocabulary values as strings so a newer file's
-// values survive a read.
+// The single serialization is JSON (`saveRunJson` / `loadRunJson`).  Schema
+// and vocabulary are docs/format-v4.md's, with the rules that let the format
+// change without breaking a file already shared (Compatibility): a minor only
+// adds, a reader ignores what it does not know, and the model keeps vocabulary
+// values as strings so a newer file's values survive a read.
 
 // Dump-file schema version.  Loaders reject any other version outright.
 // v4 is the format under the program's own names (schemas `xpupeak/...`,
@@ -66,28 +60,22 @@ enum class ResultStatus {
 //
 //   Homogeneous   -- interchangeable variants of one measurement: vector
 //                    widths x1 / x2 / x4, an int8 dot product's chain
-//                    counts, or a test with a single reading.  The best of
-//                    them is the test's answer, so a presenter may collapse
-//                    the test to that one number.
-//
+//                    counts, or a single reading.  The best of them is the
+//                    test's answer, so a presenter may collapse the test to
+//                    that one number.
 //   Heterogeneous -- each reading is its own measurement: a GEMM's data
 //                    types, memory-latency's L1/L2/L3/DRAM, transfer's h2d
-//                    vs d2h, smt-scaling's one thread per core vs every
-//                    thread.  There is no single answer, and picking the
+//                    and d2h.  There is no single answer, and picking the
 //                    largest reading invents one.
 //
-// This cannot be derived from anything else.  `single-precision-compute` and
-// `gemm` both hold several readings in flops, and the first is homogeneous and
-// the second is not.  The same family even differs by backend -- a GPU's
-// global-memory-bandwidth is a vector-width sweep, the CPU's is
-// read/copy/triad.  So it is authored at the beginTest() call site, next to
-// the description (include/common/AGENTS.md).
+// It cannot be derived: `single-precision-compute` and `gemm` both hold
+// several readings in flops, and one family differs by backend (a GPU's
+// global-memory-bandwidth sweeps vector widths, the CPU's is read/copy/triad).
+// So the beginTest() call site says it (include/common/AGENTS.md).
 //
-// Heterogeneous is the default: it never invents a headline number, so a test
-// that does not say its shape is verbose, never wrong.  It is also
-// deliberately the zero value, so a C-style descriptor a backend clears with
-// `= {}` and forgets to classify lands on the conservative answer rather than
-// on a headline nobody chose.
+// Heterogeneous is the default and the zero value on purpose: a test that
+// forgets its shape, or a descriptor cleared with `= {}`, is verbose and
+// never shows a headline nobody chose.
 enum class TestShape {
     Heterogeneous,
     Homogeneous

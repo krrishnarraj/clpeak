@@ -5,10 +5,10 @@
 //
 // Where a runtime or a vendor library picks the kernel, a row's data type is
 // a claim: an int8 graph can be dequantized and multiplied as floats, and the
-// timing looks the same.  The probes here are matmuls whose operands are built
-// so that the named arithmetic and any other give different answers.  A
-// backend runs a row's form once with a probe's operands and hands the product
-// back; the probe says Proven, Refuted or Unknown.
+// timing looks the same.  The probes here are matmuls whose operands give a
+// different answer under any other arithmetic.  A backend runs a row's form
+// once with a probe's operands and hands the product back; the probe says
+// Proven, Refuted or Unknown.
 //
 //   CancelProbe        quantized matmuls with a scale (the ML runtimes' int8,
 //                      int16x8, fp8, fp4, nvfp4 and weight-only graphs):
@@ -24,14 +24,14 @@
 //                      an fp32 total can hold
 //
 // An answer proves what was computed, never which circuit computed it, so
-// nothing here says "instruction" or "unit".  It also cannot tell whether
-// fp16, bf16, fp8 or mxfp4 operands were multiplied at their own width or
-// widened first when the total is fp32: the two agree to the bit.  Text about
-// such a row claims the operands and the total only (totalClause).
+// nothing here says "instruction" or "unit".  Nor can it tell whether fp16,
+// bf16, fp8 or mxfp4 operands were widened before the multiply when the total
+// is fp32: the two agree to the bit.  Text about such a row claims the
+// operands and the total only (totalClause).
 //
-// A verdict has no threshold: one wrong output refutes.  Each probe checks
-// that it can tell the arithmetics apart at the sizes and scales it was asked
-// for, and where it cannot, invalid() says why and judge() returns Unknown.
+// A verdict has no threshold: one wrong output refutes.  A probe that cannot
+// tell the arithmetics apart at the sizes and scales it was asked for says why
+// in invalid(), and judge() returns Unknown.
 //
 // Operands are functions of their indices: a(row, k) and b(col, k) give one
 // element, writeA() and writeB() fill a buffer in any element type and layout,
@@ -535,7 +535,7 @@ struct CancelSpec
 // Every true sum is -1, 0 or +1 in units of the two smallest codes: x holds
 // 3m, then -m, where w holds n, then 3n, so each pair of products is 3mn - 3mn
 // through different codes, whose rounding errors as scaled values differ.  The
-// rest is there to pass kernels that are real integer kernels:
+// rest is there so that a real integer kernel passes:
 //
 //   * x sums to zero along every row and w down every column, so a correction
 //     for a zero point vanishes, however coarsely it is computed;
@@ -547,8 +547,8 @@ struct CancelSpec
 //   * one scale serves all channels, since per-channel ones are rescaled in
 //     fp16 by kernels that are otherwise exact.
 //
-// The signs run so that the total climbs to a quarter of all products before
-// it comes back, which is where an fp32 total rounds.
+// The total climbs to a quarter of all products before it comes back, which is
+// where an fp32 total rounds.
 class CancelProbe
 {
 public:
@@ -865,20 +865,19 @@ struct AbsorbSpec
 // evenly over K.  Each output is +total, +tiny, -total: exactly the tiny term,
 // or 0 where a 16-bit total absorbed it.
 //
-// Integer weights have no range to put a tiny term in, so there the range is
-// the activations': a, then a tiny value, then -a, against weights of one code
-// or 0.  A recipe that scales each column, block or table of weights by its
-// largest magnitude has to come to this probe's scale of 1, so that magnitude
-// is the type's largest code: int4's one code is its largest, and int8's, 64,
-// leaves 127 to a position where every activation is 0 (range()), since 64
-// products of 127 are no exact fp16 sum.  A kernel that quantizes the
-// activations rounds the tiny value to 0 in every column, the control's too,
-// and reads Unknown: its total is an integer one, which is CancelProbe's to
-// show.
+// Integer weights have no range for a tiny term, so there it is the
+// activations': a, then a tiny value, then -a, against weights of one code or
+// 0.  The largest magnitude in w must be the type's largest code, or a recipe
+// that scales weights by their largest would not come to this probe's scale of
+// 1.  int4's one code is that already; int8's is 64, since 64 products of 127
+// are no exact fp16 sum, and 127 stands where every activation is 0 (range()).
+// A kernel that quantizes the activations rounds the tiny value to 0 in every
+// column, the control's too, and reads Unknown: its total is an integer one,
+// which is CancelProbe's to show.
 //
-// One column, control(), has no large value at its ends, so no total of any
-// width loses its tiny term.  A product of zeros, or one never written, is
-// wrong there, and without it would read as a 16-bit total's.
+// control() is one column with no large value at its ends, so no total of any
+// width loses its tiny term.  It tells a product of zeros, or one never
+// written, from a 16-bit total's.
 class AbsorbProbe
 {
 public:

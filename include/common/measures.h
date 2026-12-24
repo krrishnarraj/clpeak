@@ -21,18 +21,15 @@
 //       best[P][k][r.backend] = better(best[P][k][r.backend], r)
 //   headline h = better of best[P][k] over the keys h selects
 //
-// Peaks are derived, never stored: a document holds readings, and this is
-// the one algorithm that turns them into views.  The app runs the same
-// algorithm in Dart (app/lib/src/model/measures.dart and headlines.dart),
-// and the two answer alike -- every key, every best, every tie, every
-// headline -- over a document as a file holds it.
+// Peaks are derived, never stored: a document holds readings.  The app runs
+// the same algorithm in Dart (app/lib/src/model/measures.dart and
+// headlines.dart), and the two answer alike: every key, best, tie and
+// headline.
 //
-// **Key a document as a file holds it.**  A result on disk is canonical: no
+// **Key a document as a file holds it.**  On disk a result is canonical: no
 // dim at its default, `dim_keys` declaring each key's class, every value
-// rounded as the writer writes it.  A run in memory is not -- its dims are as
-// the backends authored them and its values are the floats they measured --
-// so a host that summarises its own run keys the document as it reads back
-// (asSaved()), which is the file the app would open.
+// rounded as the writer writes it.  In memory it is not, so a host that
+// summarises its own run keys the document as it reads back (asSaved()).
 //
 // Everything here holds pointers into the document it was built from, which
 // must outlive it.

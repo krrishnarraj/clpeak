@@ -133,6 +133,9 @@ They are a map, not a knowledge base.
 - **Nothing the code says.**  Why a kernel is shaped so, what a compiler does
   to it and what was measured go in a comment beside that code.  An
   `AGENTS.md` states the rules that span files.
+- **A comment gives the rule first, then why**, with at most one figure and the
+  machine it was read on.  The other measurements, and how the code came to be
+  so, are in git's history.
 - **Only what holds now.**  No history, no figures from tuning, no corrections
   of earlier notes.
 

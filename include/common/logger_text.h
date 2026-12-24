@@ -7,21 +7,17 @@
 
 // ── Text logger ────────────────────────────────────────────────────────────
 //
-// Renders the LogEvent stream as indented, column-aligned text with optional
-// baseline-comparison deltas, and — under --describe — the plain-language
-// documentation authored with each test and reading, word-wrapped and aligned
-// beneath what it explains.  Output is written to an injectable std::ostream
-// (defaults to std::cout), so the same formatting drives the desktop CLI and
-// any future text channel (file export, …).
+// Renders the LogEvent stream as indented, column-aligned text on a
+// std::ostream (std::cout by default), with optional baseline-comparison
+// deltas and, under --describe, the documentation authored with each test and
+// reading, word-wrapped beneath what it explains.
 //
-// Unavailable readings stay inline here, as `[unsupported] reason` in the
-// table where they were measured: a terminal is read top to bottom, and the
-// gap is most informative next to the readings that surround it.  The GUI
-// collects them into a section of their own instead, where a scrollable page
-// makes that the better read.
+// Unavailable readings stay inline, as `[unsupported] reason` in the table
+// where they were measured, since a terminal is read top to bottom.  The GUI
+// collects them into a section of their own.
 //
-// The results tree itself is accumulated by the base class in `doc` — see
-// run_document.h — for the host to save.
+// The base class accumulates the results tree in `doc` (run_document.h), for
+// the host to save.
 
 class LoggerText : public logger
 {
@@ -99,19 +95,15 @@ private:
 
     // ── Continuing a reopened test ───────────────────────────────────────
     //
-    // A backend may close a test and immediately reopen it to add more
-    // readings — Vulkan measures each cooperative-matrix data type in its own
-    // #ifdef block, all of them into one test.  Printing the header again for
-    // each would turn one test into seven look-alike stanzas, so a reopen of
-    // the test that just closed continues the block.
+    // A backend may close a test and at once reopen it to add readings, as
+    // Vulkan does for each cooperative-matrix data type.  A reopen of the test
+    // that just closed continues its block, with no second header.  One in
+    // another unit continues it too, since every row carries its own.
     //
-    // Every row carries its own unit, so a reopen in a DIFFERENT unit (a GEMM
-    // test's floating-point phase then its integer one) continues the same
-    // stanza too: one aligned table, each row labelled with what it was
-    // measured in.  `stanzaHasHeader` guards the one reopen that must not
-    // continue — a stanza whose deferred header was dropped because none of
-    // its readings were visible (non-verbose, all skipped) re-heads on
-    // reopen, or its rows would sit orphaned under the previous test's.
+    // `stanzaHasHeader` guards the one reopen that must not continue: a stanza
+    // whose deferred header was dropped because none of its readings were
+    // visible (non-verbose, all skipped).  It re-heads, or its rows would sit
+    // under the previous test's.
     //
     // Each metric flushes immediately; `mergedPad` tracks the widest label
     // seen so far in the stanza so the column widens incrementally.
