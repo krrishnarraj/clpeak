@@ -3,8 +3,8 @@
 // iters * 128 FMAs * 2 ops = 4096 ops/thread = COMPUTE_FP_WORK_PER_WI.
 //
 // Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
-// This kernel is where that shape was measured -- the ping-pong form it
-// replaced ran the 8-wide variant at half rate on Apple GPUs.
+// This kernel is where that shape was measured -- a ping-pong chain runs the
+// 8-wide variant at half rate on Apple GPUs.
 
 #include <metal_stdlib>
 using namespace metal;

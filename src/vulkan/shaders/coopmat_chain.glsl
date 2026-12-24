@@ -48,7 +48,7 @@
 //    fp32 peak is 2.2.  With every element its own expression it runs all
 //    1024 and reads 0.13.  Filling every element costs a GPU, though: in
 //    work-groups of 8 trips it took 11% off an RTX 5060's int8 row and 2%
-//    off fp8.  So the tiles are built from one scalar as before, and
+//    off fp8.  So the tiles are built from one scalar, and
 //    refilled element by element only if the push constant's `spread` is
 //    set, which the host never does.  No compiler can rule that out, so none
 //    can treat a tile as one value -- and losing that, not the branch, is

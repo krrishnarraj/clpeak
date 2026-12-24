@@ -272,12 +272,12 @@ void logger::dispatchEvent(const LogEvent &e)
 void logger::mirrorEvent(const LogEvent &e)
 {
     // Where the run is -- each backend, device and test as it starts -- goes
-    // on the log of every run.  It is what a sidecar left behind by a crash
-    // is read for, and a run without --verbose used to leave one that ended
-    // at the last warning, minutes before the device that took it down.  The
-    // readings join it on the sidecar of every run, since a run that dies
-    // leaves no device tree to hold them, and on the document's log under
-    // --verbose (mirrorToRunLog), which then reads as the terminal did.
+    // on the log of every run, --verbose or not.  It is what a sidecar left
+    // behind by a crash is read for: one that ended at the last warning could
+    // stop minutes before the device that took the run down.  The readings
+    // join it on the sidecar of every run, since a run that dies leaves no
+    // device tree to hold them, and on the document's log under --verbose
+    // (mirrorToRunLog), which then reads as the terminal did.
     const bool transcript = mirrorToRunLog;
     switch (e.kind)
     {

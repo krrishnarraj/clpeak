@@ -12,9 +12,8 @@
 // first argument is a pure DESTINATION, not accumulated into.  Never fold
 // chains by writing into an accumulator that is still being counted: the
 // overwritten chain becomes dead code, the compiler deletes it, and the
-// reported TFLOPS inflate by the chain count (this kernel used to report
-// 4x its real throughput that way).  Chains are reduced by storing each
-// tile and summing per lane instead.
+// reported TFLOPS inflate by the chain count.  Chains are reduced by storing
+// each tile and summing per lane instead.
 //
 // Per simdgroup ops = 256 outer * 16 chains * 8*8*8*2 = 4,194,304;
 // per thread = 131,072 (= MTL_SIMDGROUP_WORK_PER_WI in mtl_internal.h).

@@ -8,8 +8,8 @@
 //
 //     x = x*x + c                       (c a per-thread loop invariant)
 //
-// which the compute_* kernels have always used, and the affine recurrence over
-// N independent accumulators
+// which the compute_* kernels use, and the affine recurrence over N
+// independent accumulators
 //
 //     x_k = a*x_k + b                   (a, b per-thread loop invariants)
 //
@@ -32,8 +32,8 @@
 // stay bitwise identical forever, and a compiler that scalarises vectors then
 // CSEs one of them away, inflating the reading by chains/(chains-1).  A vector
 // seed already spans (A, A+1, ... A+W-1) across its own components, so at
-// width 2 the old +1 spacing gave x0 = (A, A+1) and x1 = (A+1, A+2) -- one
-// duplicated scalar chain out of four.  NVIDIA ran 3 of them and Vulkan's
+// width 2 a spacing of 1 gives x0 = (A, A+1) and x1 = (A+1, A+2) -- one
+// duplicated scalar chain out of four.  NVIDIA runs 3 of them, and Vulkan's
 // double2 read 423 GFLOPS on a 5060 whose FP64 units top out near 335.
 
 #define CH_MAD(d, m1, m2, ad)  d = fma(m1, m2, ad);

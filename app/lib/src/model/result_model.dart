@@ -190,8 +190,7 @@ String _prefixFor(int exp) =>
 /// Auto-scaled display value, e.g. 4.476e12 FLOPS → "4.48 TFLOPS", 1.5e-7 s →
 /// "150 ns".  The same ladder as `formatScaledValue()` in
 /// `src/common/units.cpp`, which is what the CLI's value column prints —
-/// one algorithm, two presenters — and replaces the hard-coded per-unit
-/// switch this used to be.
+/// one algorithm, two presenters.
 ({String value, String unit}) formatValue(double value, Units units) {
   String fmt(double v) => v.abs() >= 100
       ? v.toStringAsFixed(0)

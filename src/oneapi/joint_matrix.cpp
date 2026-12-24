@@ -65,9 +65,8 @@ namespace syclex = sycl::ext::oneapi::experimental::matrix;
 constexpr uint32_t JM_ITERS = 256;
 
 // Output budget for the test, clamped by device memory at the call site.
-// Sized so the 8x8 tile keeps exactly the block count this benchmark has
-// always used, which puts the single store at the end of the chain at ~1% of
-// a launch.
+// Sized so that, on the 8x8 tile, the single store at the end of the chain is
+// ~1% of a launch.
 constexpr uint64_t JM_OUT_BYTES = 512ull << 20;
 
 // Per-instantiation kernel-name tag: SYCL needs a distinct type per
@@ -803,8 +802,8 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
       return us;
     };
 
-    // The chain on filled tiles first: it is the form this test has always
-    // run, so it is what every other form faces the fold guard against.
+    // The chain on filled tiles first: it is what every other form faces the
+    // fold guard against.
     double ops = 0.0;
     const float us = timeTile(0, false, ops);
     if (us == JM_NOT_COMPILED)

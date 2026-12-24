@@ -29,9 +29,9 @@ const char *categoryString(Category c)
     case Category::Bandwidth:  return "bandwidth";
     case Category::Latency:    return "latency";
     case Category::Ai:         return "ai";
-    // Spelled out rather than left empty: the GUI's own sentinel has always
-    // been "unknown", and an empty tag meant the two vocabularies disagreed
-    // on the one value that most needed to round-trip.
+    // Spelled out rather than left empty: the GUI's own sentinel is
+    // "unknown", and with an empty tag the two vocabularies would disagree on
+    // the one value that most needs to round-trip.
     case Category::Unknown:    return "unknown";
     }
     return "unknown";

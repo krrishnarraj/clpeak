@@ -20,9 +20,9 @@ MSTRINGIFY(
 // The extent and the block are powers of two, passed as log2, so every
 // coordinate is a shift and a mask.  A divide or modulo by a run-time value is
 // a long emulated sequence on GPUs without an integer divider -- Intel's among
-// them -- and this kernel used to spend three on every fetch.  The row-major
-// sweep is not spelled as a W x 1 block: with the shifts unknown until run
-// time, the block arithmetic left over cost Intel's CPU runtime 3.5% there.
+// them -- and every fetch would need several.  The row-major sweep is not
+// spelled as a W x 1 block: with the shifts unknown until run time, the block
+// arithmetic left over cost Intel's CPU runtime 3.5% there.
 // No wrap on the pixel index either: the host sizes the dispatch so that
 // global size * 16 <= W * H.
 __kernel void image_bandwidth_v1(__read_only image2d_t img, __global float* output, int walk,

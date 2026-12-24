@@ -11,8 +11,8 @@
 // core are software-emulated, roughly 2x the cost of the fp16 cast in
 // compute_mp.  Hence MAD_128 rather than MAD_16 -- amortising two casts
 // over 128 chain instructions (~0.03 casts/FMA) is what closes the gap
-// to the FP32 ceiling; an earlier version that cast inside the FMA macro
-// ran at ~1.9 TFLOPS on an RTX 5060.  Expected ceiling: FP32 peak.
+// to the FP32 ceiling; with the cast inside the FMA macro an RTX 5060
+// runs at ~1.9 TFLOPS.  Expected ceiling: FP32 peak.
 
 layout(local_size_x = 256) in;
 

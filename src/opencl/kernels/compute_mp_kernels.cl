@@ -10,18 +10,16 @@ MSTRINGIFY(
 // puts the fp16 type in the data path -- the same structure the CUDA, ROCm,
 // Metal, Vulkan and oneAPI mp kernels use.
 //
-// It used to narrow after every MAC.  That conversion is an uncounted
-// instruction -- it is not in the 4096-op budget -- and sitting in the
-// dependent chain once per counted FMA it issued two instructions per FMA and
-// capped the reading at half the fp32 rate.  An Arc A380 read mp at 2.78
-// TFLOPS against 4.89 for fp32 (57%), where an RTX 5060 sat at 88%.  The old
-// comment here claimed the downcast "does not distort the FMA measurement
-// meaningfully"; on Alchemist it halved it.
+// Never narrow after every MAC.  The conversion is an uncounted instruction --
+// it is not in the 4096-op budget -- and in the dependent chain once per
+// counted FMA it makes two instructions per FMA and caps the reading at half
+// the fp32 rate: that way an Arc A380 read mp at 2.78 TFLOPS against 4.89 for
+// fp32 (57%), where an RTX 5060 sat at 88%.
 //
-// Not to be confused with the even earlier version that carried the fp16
-// value itself through the loop and collapsed at vector widths (0.12x the
-// squaring rate on Intel's CPU runtime from width 4 up).  Nothing in this loop
-// is half; these are fp32 values periodically rounded to fp16 and back.
+// Nor may the loop carry the fp16 value itself, which collapses at vector
+// widths (0.12x the squaring rate on Intel's CPU runtime from width 4 up).
+// Nothing in this loop is half; these are fp32 values periodically rounded to
+// fp16 and back.
 //
 // On Intel GPUs even that rounding never reaches the hardware.  IGC folds a
 // float->half->float round-trip away -- compiled for an Arc A380 (ocloc
@@ -35,13 +33,11 @@ MSTRINGIFY(
 // The seed carries a get_local_id term.  It is not decoration: without it
 // every operand in this family is uniform across work-items, and a runtime
 // that vectorises across work-items can compute the whole chain once and
-// broadcast it.  Intel's CPU runtime does exactly that.  Adding the term
-// dropped the reported figures by 7.96-8.02x at vector widths 2 through 16 --
-// precisely the AVX2 fp32 lane count -- so every mp number this family
-// produced on such a runtime had been eight times too high.  Scalar width 1
-// was only inflated 1.37x, so the broadcast needed the vector types.  Every
-// other backend's mp kernel already seeded from the thread or lane id, which
-// is why this only ever affected OpenCL.
+// broadcast it.  Intel's CPU runtime does exactly that: without the term it
+// reads 7.96-8.02x too high at vector widths 2 through 16 -- precisely the
+// AVX2 fp32 lane count -- and 1.37x at scalar width 1, so the broadcast needs
+// the vector types.  Every backend's mp kernel seeds from the thread or lane
+// id for this.
 
 \n#if defined(cl_khr_fp16)
 \n  #pragma OPENCL EXTENSION cl_khr_fp16 : enable

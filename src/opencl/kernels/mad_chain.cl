@@ -7,13 +7,12 @@ MSTRINGIFY(
 //
 //     x = x*x + c                       (c a per-lane loop invariant)
 //
-// which the compute_*_v* kernels have always used, and a second shape with
-// three distinct source registers, which the compute_*_alt_v* kernels add --
-// the float families' once more pinned to sub-group 16 where the device
-// offers it (AF*, below).  runComputeTest times them all and reports the
-// fastest.  Every macro here spells 16 chain instructions per _16, so the
-// per-work-item op budget matches the kernel it is raced against and the
-// readings are comparable.
+// which the compute_*_v* kernels use, and a second shape with three distinct
+// source registers, which the compute_*_alt_v* kernels add -- the float
+// families' once more pinned to sub-group 16 where the device offers it (AF*,
+// below).  runComputeTest times them all and reports the fastest.  Every macro
+// here spells 16 chain instructions per _16, so the per-work-item op budget
+// matches the kernel it is raced against and the readings are comparable.
 //
 // Why two shapes.  No single recurrence reaches peak on every vendor:
 //
@@ -70,25 +69,25 @@ MSTRINGIFY(
 // (MP*_NARROW), which is the shape the CUDA, ROCm, Metal, Vulkan and oneAPI mp
 // kernels all use.
 //
-// It used to narrow once per MAC, inside the chain:
+// It never narrows once per MAC, inside the chain:
 //
-//   old   a = wide(m) * wide(x) + a;  x = narrow(a);   every step
+//   a = wide(m) * wide(x) + a;  x = narrow(a);   every step
 //
-// which put an uncounted conversion in the dependent chain for every counted
+// which puts an uncounted conversion in the dependent chain for every counted
 // FMA -- two instructions issued per FMA, so at best half the fp32 rate.  An
-// Arc A380 read 2.78 TFLOPS against 4.89 for fp32.  Note this is not a return
-// to the version that carried the fp16 value through the loop and collapsed
-// at vector widths (0.12x the squaring rate on Intel's CPU runtime from width
-// 4 up): there are no half operands inside the loop at all now, only fp32
-// values that are periodically rounded to fp16 and back.
+// Arc A380 read 2.78 TFLOPS that way against 4.89 for fp32.  Nor does the loop
+// carry the fp16 value itself, which collapses at vector widths (0.12x the
+// squaring rate on Intel's CPU runtime from width 4 up): it has no half
+// operands at all, only fp32 values that are periodically rounded to fp16 and
+// back.
 //
-// Because nothing in the loop is half any more, the old requirement that the
-// invariant multiplier stay uniform across work-items is gone -- a is an fp32
-// value and is seeded from the lane id, as the oneAPI mp alt kernel does.  The
-// per-work-item variation the family needs (see compute_mp_kernels.cl) comes
-// from it either way.  Folding is held off by the same thing that holds it off
-// for AF*: the fold needs FP reassociation, which nothing in the toolchain set
-// does by default, with MAX_ALT_CHAIN_RATIO as the backstop.
+// Because nothing in the loop is half, the invariant multiplier need not be
+// uniform across work-items -- a is an fp32 value and is seeded from the lane
+// id, as the oneAPI mp alt kernel does.  The per-work-item variation the family
+// needs (see compute_mp_kernels.cl) comes from it either way.  Folding is held
+// off by the same thing that holds it off for AF*: the fold needs FP
+// reassociation, which nothing in the toolchain set does by default, with
+// MAX_ALT_CHAIN_RATIO as the backstop.
 //
 // runComputeTest also refuses an alt reading more than MAX_ALT_CHAIN_RATIO
 // times the squaring one, as a backstop against a fold nobody predicted.
@@ -98,8 +97,8 @@ MSTRINGIFY(
 // stay bitwise identical forever, and a compiler that scalarises vectors then
 // CSEs one of them away, inflating the reading by chains/(chains-1).  A vector
 // seed already spans (A, A+1, ... A+W-1) across its own components, so at
-// width 2 the old +1 spacing gave x0 = (A, A+1) and x1 = (A+1, A+2) -- one
-// duplicated scalar chain out of four.  NVIDIA ran 3 of them and Vulkan's
+// width 2 a spacing of 1 gives x0 = (A, A+1) and x1 = (A+1, A+2) -- one
+// duplicated scalar chain out of four.  NVIDIA runs 3 of them, and Vulkan's
 // double2 read 423 GFLOPS on a 5060 whose FP64 units top out near 335.  Only
 // AF* and MP* need this: RT*/M24_* seed the same way but rewrite x_k from the
 // *other* accumulator, so equal starting values diverge on the first
@@ -180,15 +179,15 @@ MSTRINGIFY(
 \n// Mixed-precision (mp) chains.  The accumulator is FT throughout and the
 \n// narrow round-trip happens once per AF*_128 trip, not once per MAC: the
 \n// conversion is an uncounted instruction sitting in the dependent chain, so
-\n// at one per MAC it issued two instructions per counted FMA and halved the
-\n// reading.  An Arc A380 read mp at 2.78 TFLOPS against 4.89 for fp32 (57%)
-\n// before this; the other five backends had always amortised it.  Matches the
-\n// depth compute_bf16_v*.comp and the oneAPI bf16 kernel already used.
+\n// at one per MAC it issues two instructions per counted FMA and halves the
+\n// reading: an Arc A380 read mp at 2.78 TFLOPS that way, against 4.89 for fp32
+\n// (57%).  The mp kernels of the other backends amortise the conversion the
+\n// same way, and compute_bf16_v*.comp and the oneAPI bf16 kernel do so at the
+\n// same depth.
 \n//
-\n// These reuse the AF* float chains -- there are no half operands left inside
-\n// the loop, so the "keep the multiplier uniform" rule the old MP_STEP form
-\n// needed no longer applies; a is a float and may vary per work-item, exactly
-\n// as the oneAPI mp alt kernel seeds it.
+\n// These reuse the AF* float chains -- there are no half operands inside the
+\n// loop, so the multiplier need not be uniform across work-items; a is a float
+\n// and may vary per work-item, exactly as the oneAPI mp alt kernel seeds it.
 \n#define MP_NARROW(HT, FT, x)   x = convert_##FT(convert_##HT(x));
 \n
 \n#define MP4_NARROW(HT, FT)     MP_NARROW(HT,FT,x0) MP_NARROW(HT,FT,x1) MP_NARROW(HT,FT,x2) MP_NARROW(HT,FT,x3)

@@ -45,10 +45,9 @@ static std::string fmtBytes(uint64_t b)
 }
 
 // A cache level for the header: the total, then each instance size with its
-// count, largest first -- "1.1 MB (128 KB x 8 + 64 KB x 2)".  "x N" of one
-// size would misdescribe every chip whose cores differ, as the M1 Pro's L1d
-// line once did with "128 KB x 10".  `total` stands alone where the OS listed
-// no instances.
+// count, largest first -- "1.1 MB (128 KB x 8 + 64 KB x 2)", an M1 Pro's L1d.
+// "x N" of one size would misdescribe every chip whose cores differ.  `total`
+// stands alone where the OS listed no instances.
 static std::string fmtCacheLevel(const std::vector<uint64_t> &sizes, uint64_t total)
 {
   if (sizes.empty())
@@ -231,7 +230,7 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
 
   // The timed batch.  Unforced, the clock stops the moment the counter runs
   // dry: after that point some cores have nothing left to do, and a thread the
-  // OS parked mid-slice can no longer stretch the window everyone else already
+  // OS parked mid-slice must not stretch the window everyone else already
   // finished in.  The work counted is what finished by then, plus the share of
   // each slice still running that fell inside the window -- prorated by time,
   // since leaving those slices out reads low by half a slice per thread, and a

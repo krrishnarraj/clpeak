@@ -8,10 +8,10 @@
 //
 // The accumulators are loop-carried in fp32 so glslang SSA-promotes
 // them to phis, and round-trip through fp16 once per outer iteration to
-// force the fp16 type into the data path.  An earlier version cast
-// inside the FMA macro, chaining a downcast and two expands into the
-// critical path of every FMA -- that capped an RTX 5060 at ~5.7 TFLOPS,
-// 27% of its FP32 rate.  The invariants are seeded through fp16 once.
+// force the fp16 type into the data path.  A cast inside the FMA macro
+// would chain a downcast and two expands into the critical path of every
+// FMA -- that caps an RTX 5060 at ~5.7 TFLOPS, 27% of its FP32 rate.
+// The invariants are seeded through fp16 once.
 
 layout(local_size_x = 256) in;
 
@@ -29,8 +29,8 @@ layout(push_constant) uniform PushConstants {
 //
 // The inner loop is MAD_128, not MAD_16, matching compute_bf16_v*: the fp16
 // round-trip below runs once per accumulator per round, and at MAD_16 that
-// was up to 25% uncounted instruction overhead across the width sweep.  See
-// compute_mp_v1.comp for the Alchemist measurement that forced it.
+// is up to 25% uncounted instruction overhead across the width sweep.  See
+// compute_mp_v1.comp for the Alchemist measurement behind it.
 #define MAD_CHAINS 1
 #include "mad_chain.glsl"
 

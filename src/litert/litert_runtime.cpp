@@ -82,11 +82,10 @@ static void loadRuntime()
   if (!lib)
     return;
 
-  // A file that lacks the required entry points stays mapped like any
-  // other handle.  This is the path that found the rule in common/dynlib.h:
-  // the ai-edge-litert 2.2.0 wheel's libLiteRt.so was refused here, dlclosed,
-  // and took the process down at exit through the static destructors it had
-  // registered and could not retire.
+  // A file that lacks the required entry points stays mapped like any other
+  // handle, by the rule in common/dynlib.h: refused here and dlclosed, the
+  // ai-edge-litert 2.2.0 wheel's libLiteRt.so takes the process down at exit
+  // through the static destructors it registered and cannot retire.
   LitertRuntime cur;
   const std::string &named = g_lib.active();
   if (!resolveApi(lib, cur.api, named.empty() ? "libLiteRt" : named.c_str()))

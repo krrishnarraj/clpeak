@@ -25,7 +25,7 @@
 // Uses the `mma.sp::ordered_metadata` qualifier (PTX ISA 8.5+).  Plain
 // `mma.sp` still assembles on sm_90+ but maps to a much slower path on
 // Hopper/Blackwell -- measured 35 TOPS on RTX 5060 (sm_120) with plain
-// mma.sp vs ~165 TOPS with ordered_metadata at the old k32 shape.  On
+// mma.sp vs ~165 TOPS with ordered_metadata, both at the k32 shape.  On
 // sm_80..sm_89 either qualifier gives the same throughput; pinning to
 // ordered_metadata keeps one kernel for the whole sm_80+ range.
 //

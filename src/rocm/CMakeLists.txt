@@ -89,11 +89,11 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedRocmKernels.cmake)
 
 # Every GPU the ROCm runtime can drive, member by member.  A GPU missing here
 # gets no code object, and every kernel below then fails to load on it -- the
-# Radeon 890M (gfx1150) did exactly that while only the discrete RDNA3 dies
-# were listed -- so each family names its APUs and the parts ROCm does not
-# officially support too.  XPUPEAK_ROCM_ALL is the build's coverage: every group
-# below is a subset of it, and rocm_device.cpp reads it back out of
-# compute_sp's bundle to tell "no code for this GPU" from "no such instruction".
+# Radeon 890M (gfx1150) does where only the discrete RDNA3 dies are listed --
+# so each family names its APUs and the parts ROCm does not officially support
+# too.  XPUPEAK_ROCM_ALL is the build's coverage: every group below is a subset
+# of it, and rocm_device.cpp reads it back out of compute_sp's bundle to tell
+# "no code for this GPU" from "no such instruction".
 set(XPUPEAK_ROCM_GCN5  "gfx900;gfx902;gfx904;gfx906;gfx909;gfx90c") # Vega; Raven..Renoir APUs
 set(XPUPEAK_ROCM_CDNA  "gfx908;gfx90a;gfx942;gfx950")                # MFMA-capable CDNA
 set(XPUPEAK_ROCM_RDNA1 "gfx1010;gfx1011;gfx1012;gfx1013")

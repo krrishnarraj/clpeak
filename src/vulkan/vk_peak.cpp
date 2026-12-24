@@ -454,7 +454,7 @@ float vkPeak::runKernel(VulkanDevice &dev, VkPipeline pipeline,
     // two passes over the same buffer or image in flight at once, walking it in
     // the same order, so the trailing pass reads from cache rather than memory
     // and the "every element is read exactly once" premise the byte count rests
-    // on no longer holds.  CUDA and OpenCL cannot hit this -- one stream and an
+    // on does not hold.  CUDA and OpenCL cannot hit this -- one stream and an
     // in-order queue both serialise -- which is a large part of why Vulkan is
     // the odd one out on image bandwidth.  Barrier between dispatches where the
     // caller asks for it; see the runKernel comment in vk_peak.h.

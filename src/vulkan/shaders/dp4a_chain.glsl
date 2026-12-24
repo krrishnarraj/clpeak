@@ -12,9 +12,9 @@
 //
 // Each dotPacked4x8AccSatEXT is 4 signed INT8 multiply-adds into a 32-bit
 // accumulator = 8 INT8 ops, on the uint32-packed operands that are the
-// hardware-native form on NVIDIA, AMD and Intel (dp4a / V_DOT4 / IDPAS); an
-// earlier i8vec4 version ran ~6x slower on NVIDIA from the pack/unpack around
-// it.  The int (not uint) operands are what make glslang pick the signed
+// hardware-native form on NVIDIA, AMD and Intel (dp4a / V_DOT4 / IDPAS);
+// i8vec4 operands run ~6x slower on NVIDIA from the pack/unpack around the
+// dot.  The int (not uint) operands are what make glslang pick the signed
 // overload and emit OpSDotAccSat + PackedVectorFormat4x8Bit.
 //
 // The chain shape.  Three constraints have to hold at once:

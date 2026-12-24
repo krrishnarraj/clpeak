@@ -198,12 +198,10 @@ Dims gemmDims(const char *label)
 // reduced-precision run actually saw, so the reference must use them and not
 // the fp32 originals they were rounded from.
 //
-// The switch is exhaustive and sits outside the loop.  It used to be inside
-// with the integer path as `default:`, which meant any float type it had not
-// been taught -- bfloat16 was the first -- was silently read as int8 and
-// scaled, producing an error figure for a tensor that had been reinterpreted
-// rather than widened.  An unknown type now returns empty and the caller says
-// so.
+// The switch is exhaustive and sits outside the loop.  An unknown type returns
+// empty and the caller says so: with the integer path as `default:`, a float
+// type the switch has not been taught would be silently read as int8 and
+// scaled, an error figure for a tensor reinterpreted rather than widened.
 std::vector<float> widen(const std::string &raw, int dtype, int64_t count,
                          float scale)
 {

@@ -676,8 +676,8 @@ class BenchmarkService extends ChangeNotifier {
             ?.metrics
             .add(metric);
       case TestSkippedEvent(:final header):
-        // One row per named reading, as the file records them -- a whole-test
-        // skip used to collapse to a single nameless placeholder.
+        // One row per named reading, as the file records them, never a single
+        // nameless placeholder for a whole-test skip.
         _document
             .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)

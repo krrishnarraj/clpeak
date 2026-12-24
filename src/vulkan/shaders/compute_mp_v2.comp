@@ -8,10 +8,10 @@
 //
 // The accumulators are loop-carried in fp32 so glslang SSA-promotes
 // them to phis, and round-trip through fp16 once per outer iteration to
-// force the fp16 type into the data path.  An earlier version cast
-// inside the FMA macro, chaining a downcast and two expands into the
-// critical path of every FMA -- that capped an RTX 5060 at ~5.7 TFLOPS,
-// 27% of its FP32 rate.  The invariants are seeded through fp16 once.
+// force the fp16 type into the data path.  A cast inside the FMA macro
+// would chain a downcast and two expands into the critical path of every
+// FMA -- that caps an RTX 5060 at ~5.7 TFLOPS, 27% of its FP32 rate.
+// The invariants are seeded through fp16 once.
 
 layout(local_size_x = 256) in;
 

@@ -7,9 +7,8 @@
 # A builder that knows the version for certain can pass it in instead, with
 # -DXPUPEAK_VERSION_OVERRIDE=<version>.  This is the distribution-packaging case:
 # the source is the release tarball of exactly that tag, so the number is a fact
-# the builder holds and git does not.  It is not the stale in-tree fallback this
-# file used to carry -- nothing in the repository supplies a value, so a build
-# that does not set it still reports "unknown".
+# the builder holds and git does not.  Nothing in the repository supplies a
+# value, so a build that does not set it still reports "unknown".
 #
 # Derived once, at configure time, never during the build: the GUI build rewrites
 # tracked files (Flutter owns pubspec.lock, analysis_options.yaml and the
