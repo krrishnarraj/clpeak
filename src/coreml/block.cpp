@@ -621,7 +621,7 @@ void BlockRows::measurePrefill(const Variant &v, VariantResult &vr)
     pt = refused;
   else if (std::string slow = tooSlow(flops, rate, runCapUs, "one pass", "this compute unit"); !slow.empty())
   {
-    pt.status = ResultStatus::Error;
+    pt.status = ResultStatus::Skipped;
     pt.error = slow;
   }
   else
@@ -652,7 +652,7 @@ void BlockRows::measureDecode(const Variant &v, VariantResult &vr)
   }
   else if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this compute unit"); !slow.empty())
   {
-    pt.status = ResultStatus::Error;
+    pt.status = ResultStatus::Skipped;
     pt.error = slow;
   }
   else

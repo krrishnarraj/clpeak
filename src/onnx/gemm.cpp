@@ -406,7 +406,7 @@ namespace
     // Before any rung that prediction is the scout's, and it is all the row
     // has to say.
     if (rungs == 0)
-      found.fail(noSizeReason(dim, sizeName(kScoutDim), sizeName(dim), us, past, "a run"), ResultStatus::Error);
+      found.fail(noSizeReason(dim, sizeName(kScoutDim), sizeName(dim), us, past, "a run"), ResultStatus::Skipped);
     return false;
   }
 

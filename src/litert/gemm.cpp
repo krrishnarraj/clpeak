@@ -430,7 +430,7 @@ bool GemmRow::quickEnough(Lane &ln, int64_t D)
   if (ln.rungs == 0)
     ln.fail(noSizeReason(D, "a " + std::to_string(kScoutDim) + "-wide chain", "a " + std::to_string(D) + "-wide one",
                          us, past, "a run"),
-            ResultStatus::Error);
+            ResultStatus::Skipped);
   return false;
 }
 

@@ -426,11 +426,10 @@ public:
   const MlBuildPlan &plan() const { return plan_; }
   bool overran() const { return overran_; }
 
-  // A refusal's or an overrun's skip, the same in every backend.  An
-  // overrun is no claim that the format is wrong, nor a refusal one that the
-  // run failed: both say the unit was not measured, as a runtime that
-  // declines a graph does.
-  ResultStatus status() const { return ResultStatus::Unsupported; }
+  // A refusal's or an overrun's skip, the same in every backend: the cap is
+  // XpuPeak's own, so neither says the runtime lacks the format or that a run
+  // failed.
+  ResultStatus status() const { return ResultStatus::Skipped; }
   std::string reason() const
   {
     using ml_build_detail::seconds;

@@ -415,7 +415,6 @@ namespace
 struct StreamProbe
 {
   int dtype = ONNX_DT_FLOAT16;
-  double bps = 0.0;
   bool fp32Narrowed = false;
 };
 
@@ -576,10 +575,8 @@ double Gemv::relErr() const
 // and read 48 GB/s raw where it actually streams 717.
 constexpr int64_t kStreamDepth = 2048;
 constexpr int64_t kFloorDim = 256; // 128 KB either way: cannot matter
-// Below this share the reading is dispatch, not bandwidth.  Reporting it
-// would put a meaningless ceiling over the block's decode rows -- too low
-// calls every one of them stored narrower, too high says nothing -- so the
-// probe says it has no answer instead, and the rows go unread against it.
+// Below this share the reading is dispatch, not bandwidth, and says nothing
+// about either width: the probe has no answer for it.
 constexpr double kMinNetShare = 0.25;
 // The same-shape pair runs in alternating batches and each keeps its best, so
 // a clock that drifts while they run lands on both rather than on one.
@@ -773,8 +770,7 @@ bool StreamSweep::alternate(Gemv &p32, Gemv &p16, double &us32, double &us16)
   return true;
 }
 
-// The width that streams fastest and its rate.  `width` holds how far off
-// fp32's answer was.
+// The width that streams fastest.  `width` holds how far off fp32's answer was.
 StreamProbe StreamSweep::verdict(xpupeak::Fp32Width width) const
 {
   StreamProbe best;
@@ -807,16 +803,8 @@ StreamProbe StreamSweep::verdict(xpupeak::Fp32Width width) const
                  ep.providerKey.c_str());
 
   // fp16 on a tie, and fp32 only where it is what it says it is.
-  if (fp16.bps > 0.0)
-  {
-    best.dtype = ONNX_DT_FLOAT16;
-    best.bps = fp16.bps;
-  }
-  if (fp32.bps > best.bps && !best.fp32Narrowed)
-  {
+  if (fp32.bps > fp16.bps && !best.fp32Narrowed)
     best.dtype = ONNX_DT_FLOAT;
-    best.bps = fp32.bps;
-  }
   return best;
 }
 
@@ -842,11 +830,6 @@ StreamProbe onnxStreamProbe(const OrtRuntime &rt, const onnx_ep_info_t &ep)
 int onnxStreamDtype(const OrtRuntime &rt, const onnx_ep_info_t &ep)
 {
   return onnxStreamProbe(rt, ep).dtype;
-}
-
-double onnxStreamBps(const OrtRuntime &rt, const onnx_ep_info_t &ep)
-{
-  return onnxStreamProbe(rt, ep).bps;
 }
 
 bool onnxFp32Narrowed(const OrtRuntime &rt, const onnx_ep_info_t &ep)
