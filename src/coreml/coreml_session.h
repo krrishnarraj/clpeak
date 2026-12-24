@@ -60,15 +60,13 @@ public:
   bool planKnown = false;
 
   // Did the work land on the device this session was created for -- every
-  // operation, or all but glue worth under xpupeak::kCoremlOffDeviceShare of the
-  // plan's cost estimate?  Always true for the CPU.  When false, `offDevice()`
-  // names the operations that moved, which is what the row reports instead
-  // of a number: Core ML keeps the CPU as a fallback in every configuration,
-  // and a matmul it moved off the Neural Engine would otherwise be measured
-  // on the CPU under the accelerator's name.  `offDeviceCapable()` is true
-  // when every moved operation *could* have run here and the planner simply
-  // chose not to send it -- what happens to small work.  `glue()` names the
-  // negligible operations that ran elsewhere on a session that passed.
+  // operation, or all but glue worth under xpupeak::kCoremlOffDeviceShare of
+  // the plan's cost estimate?  Always true for the CPU.  When false,
+  // `offDevice()` names the operations that moved, which is what the row
+  // reports instead of a number.  `offDeviceCapable()` is true when every moved
+  // operation *could* have run here and the planner simply chose not to send it
+  // -- what happens to small work.  `glue()` names the negligible operations
+  // that ran elsewhere on a session that passed.
   bool onDevice() const;
   std::string offDevice() const;
   bool offDeviceCapable() const;

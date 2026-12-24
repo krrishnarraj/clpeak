@@ -1,41 +1,32 @@
-// transformer-block: one fixed transformer decoder block through Core ML, run
-// in the two regimes that bound all LLM inference, at each precision a language
-// model ships in -- the rung above a raw matmul peak and below tokens per
-// second, on the compute unit this device row names.
-//
-//   prefill (a 512-token prompt at once)   compute-bound -> effective FLOPS
-//   decode  (1 token, 2048 of context)     memory-bound  -> effective B/s
-//
-// Geometry, points and reporting are the three ML backends'
-// (include/common/ml/ml_block.h), so a Core ML row divides by an ONNX one:
-// one prompt and one context, one row each per format.
+// transformer-block: one fixed transformer decoder block through Core ML, at
+// each precision a language model ships in, on the compute unit this device row
+// names.  What the block is, its two points and what a row counts are the three
+// ML backends' (include/common/ml/ml_block.h).
 //
 // A format can be written more than one way, and the row is the fastest
-// spelling, named in its dims.  Attention is Core ML's own fused op where
-// the OS has it (macOS 15 / iOS 18), which is what a converted model
-// carries, and the fp16 block also spells it out as matmul / softmax /
-// matmul over a pre-transposed key cache (`form`: sdpa or explicit); older
-// systems get only the explicit form.  4-bit weights are stored in blocks of
-// 32 with a scale each and as indices into a 16-entry table, the same
-// sixteen levels found two ways (`quant`: block or lut).  Every spelling is
-// timed with the projection weights stored both ways, [in, out] and [out,
-// in], and the faster stands for it, as in the gemm rows (CoremlLayoutRace):
-// the prompt and the cache race separately, since a unit can take the wide
-// multiply and the one-row one in opposite layouts.
+// spelling, named in its dims:
 //
-// A prompt's row is published for the arithmetic its projections' answer
-// shows (proof.cpp): int8_qdq only in a weight layout proven exact, fp16 and
-// the weight-only formats named for the type their products are added up in,
-// and fp16 and bf16 not at all on a CPU with no arithmetic in them.
-// A token's row counts the bytes the format stores and speaks of nothing else,
-// so it stays whatever multiplied them.
+// - Attention (`form`: sdpa or explicit) is Core ML's own fused op where the OS
+//   has it (macOS 15 / iOS 18), which is what a converted model carries.  The
+//   fp16 block also spells it out as matmul / softmax / matmul over a
+//   pre-transposed key cache, the only form of older systems.
+// - 4-bit weights (`quant`: block or lut) are stored in blocks of 32 with a
+//   scale each and as indices into a 16-entry table.
+// - The projection weights are stored both ways, [in, out] and [out, in], as in
+//   the gemm rows (CoremlLayoutRace).  The prompt and the cache race
+//   separately, since a unit can take the wide multiply and the one-row one in
+//   opposite layouts.
 //
-// The block is where the Neural Engine's real answer on compressed weights
-// lives.  A single matmul with resident activations can be decompressed at
-// load time and run as fp16; a layer's activations are live, and whether
-// the Neural Engine takes a 4-bit projection *there* is what a model would
-// meet.  The compute plan settles it per session, and a row it declines
-// reports so instead of measuring the CPU.
+// A prompt's row is published for the arithmetic its projections' answer shows
+// (proof.cpp): int8_qdq only in a weight layout proven exact, fp16 and the
+// weight-only formats named for the type their products are added up in, and
+// fp16 and bf16 not at all on a CPU with no arithmetic in them.  A token's row
+// counts the bytes the format stores and speaks of nothing else, so it stays
+// whatever multiplied them.
+//
+// Whether the Neural Engine takes a compressed projection is asked here: the
+// compute plan settles it per session, and a row it declines reports so instead
+// of measuring the CPU.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
@@ -144,8 +135,7 @@ struct SpellingState
   ResultStatus skipStatus = ResultStatus::Unsupported;
   // One weight-layout race per shape (CoremlLayoutRace): decode is an M=1
   // multiply where prefill is a wide one, and a unit can take the two in
-  // opposite layouts -- the M1 Pro's GPU prefills blockwise int4 faster
-  // stored [in, out] and decodes it faster stored [out, in].
+  // opposite layouts, as the M1 Pro's GPU does with blockwise int4.
   CoremlLayoutRace prefillRace, decodeRace;
   bool decodeRaceSet = false;
   // The layouts whose answer for the format is wrong, which neither race
@@ -373,16 +363,14 @@ SpellingState BlockRows::checkSpelling(const Variant &v, const Spelling &sp)
   return ss;
 }
 
-// Core ML's compiler crashes -- a segfault inside BNNS's graph compiler,
-// reached through Espresso's CPU-backend lowering pass -- on the block's
-// decode form on macOS 27.0 (26A428): on the CPU compute unit for every
-// weight format (int4_weight's kv2048 point compiled, a longer context's
-// did not), on the GPU unit for fp16 weights, whose M=1 projections the
-// planner hands to BNNS.  Prefill of the same block compiles everywhere,
-// the Neural Engine (which takes the whole graph, so BNNS never compiles
-// it) runs every form, and the same build ran clean on 26.6.  A crash in a
-// system library cannot be caught, so on that OS those rows are not asked
-// for; lift the fence when a release fixes it.
+// Core ML's compiler crashes on the block's decode form on macOS 27.0 (26A428):
+// a segfault inside BNNS's graph compiler, reached through Espresso's
+// CPU-backend lowering pass.  It does on the CPU compute unit for every weight
+// format, and on the GPU unit for fp16 weights, whose M=1 projections the
+// planner hands to BNNS.  Prefill compiles everywhere, the Neural Engine runs
+// every form, and 26.6 ran clean.  A crash in a system library cannot be
+// caught, so on that OS those rows are not asked for; lift the fence when a
+// release fixes it (NOTES.md).
 std::string BlockRows::decodeFence(const Variant &v) const
 {
   if (coremlOsMajorVersion() < 27 || dev.kind == CoremlDeviceKind::NeuralEngine)

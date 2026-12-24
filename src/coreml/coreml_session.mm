@@ -202,15 +202,13 @@ struct CoremlSession::Impl
 namespace
 {
 
-// A session's transient footprint on disk is several times the model:
-// the package, the compiler's copy of it (.mlmodelc), and Core ML's own
-// cache entry, which holds the weights twice more (see
-// include/common/coreml_cache.h) -- 4.5 GB was measured for a 768 MB
-// model.  A volume that runs out under the Metal compiler at load aborts
-// the process ("LLVM ERROR: IO failure on output stream: No space left
-// on device") with no way to catch it, so six times the model plus
-// headroom is checked against real free space and the rung reports
-// itself unsupported instead.
+// A session's transient footprint on disk is several times the model: the
+// package, the compiler's copy of it (.mlmodelc), and Core ML's own cache
+// entry, which holds the weights twice more (include/common/coreml_cache.h) --
+// 4.5 GB for a 768 MB model.  A volume that runs out under the Metal compiler
+// at load aborts the process ("LLVM ERROR: IO failure on output stream: No
+// space left on device") with no way to catch it, so six times the model plus
+// headroom is checked against real free space first.
 bool roomForModel(uint64_t modelBytes, std::string &error)
 {
   const uint64_t needBytes = 6 * modelBytes + (1ull << 30);
@@ -278,15 +276,14 @@ bool writePackage(const std::string &model, const std::string &weights, NSURL *_
   return true;
 }
 
-// Produces the .mlmodelc the runtime loads.  This is the generic
-// front-end; the per-device compilers (the Neural Engine's included) run
-// at load, which is why the load is timed separately.
+// Produces the .mlmodelc the runtime loads.  This is the generic front-end; the
+// per-device compilers (the Neural Engine's included) run at load, which is why
+// the load is timed separately.
 //
 // The synchronous form, deliberately.  Core ML's model parser raises an
-// NSException on some inputs it has no error path for -- an 8-bit float
-// weight in a blockwise decompression, on macOS 26.6 -- and the
-// asynchronous form runs on a dispatch worker where nothing can catch
-// it and the whole process dies.  On this thread it is an error string.
+// NSException on some inputs it has no error path for -- an 8-bit float weight
+// in a blockwise decompression, on macOS 26.6 -- and the asynchronous form runs
+// on a dispatch worker where nothing can catch it and the whole process dies.
 NSURL *compilePackage(NSURL *package, std::string &error)
 {
   NSURL *compiled = nil;
@@ -334,14 +331,11 @@ bool readPlacement(MLComputePlan *plan, CoremlDeviceKind kind, std::vector<Corem
     pl.weight = cost ? cost.weight : -1.0;
     placement.push_back(pl);
   }
-  // A plan whose every operation is costed at zero has said where
-  // the work goes and nothing about how much of it -- Core ML
-  // answers that for a model it keeps on the CPU end to end (a
-  // 64-token transformer block under the Neural Engine
-  // configuration read 26 operations, all CPU, all 0.000000).
-  // Weighed, such a plan would pass onDevice() with every operation
-  // off the device; so the weights are marked unknown, which counts
-  // each operation whole.
+  // A plan whose every operation is costed at zero has said where the work goes
+  // and nothing about how much of it, which Core ML answers for a model it
+  // keeps on the CPU end to end.  Weighed, such a plan would pass onDevice()
+  // with every operation off the device; so the weights are marked unknown,
+  // which counts each operation whole.
   bool anyCost = false;
   for (const auto &pl : placement)
     if (pl.weight > 0.0)

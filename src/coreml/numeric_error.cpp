@@ -1,30 +1,26 @@
-// numeric-error: what each weight format's speed row costs in
-// accuracy, on this compute unit.
+// numeric-error: what each weight format's speed row costs in accuracy, on this
+// compute unit, as relative RMS error.  int8 is fast because it discarded
+// precision, and the speed row cannot say how much.
 //
-// A rate without its accuracy is half a number: int8 is fast because it
-// discarded precision, and the speed row cannot say how much.  Each format
-// is therefore also measured as relative RMS error against a reference
-// built from *the same values the device saw* -- the stored codes widened,
-// not the fp32 originals they were rounded from -- multiplied in double
-// precision on the host.  The operand rounding is then identical on both
-// sides and cancels, and what each row reports is the arithmetic plus the
-// width the answer was kept in: the part that belongs to the compute unit.
+// The reference is built from *the same values the device saw* -- the stored
+// codes widened, not the fp32 originals they were rounded from -- multiplied in
+// double precision on the host.  The operand rounding then cancels, and what a
+// row reports is the arithmetic plus the width the answer was kept in: the part
+// that belongs to the compute unit.
 //
-// The fp16 row reads what its running total costs, and is named for the type
-// that total is kept in, as the rate rows are (`acc`, proof.cpp): on an M1
-// Pro the CPU's 16-bit one reads some sixteen times the error of the GPU's
-// and the Neural Engine's.  So are the weight-only rows, each for its own
-// graph's total, as the block's prompts are (nameWeightOnly,
+// The fp16 row is named for the type its running total is kept in, as the rate
+// rows are (`acc`, proof.cpp): on an M1 Pro the CPU's 16-bit one reads some
+// sixteen times the error of the GPU's and the Neural Engine's.  So are the
+// weight-only rows, each for its own graph's total (nameWeightOnly,
 // include/common/ml/ml_block.h).  The int8_qdq row stays on a unit that has no
-// int8 gemm row, because its answer was not int8 arithmetic: it says what
-// the format costs there.
+// int8 gemm row, because its answer was not int8 arithmetic: it says what the
+// format costs there.
 //
-// Every measurement here is also the answer check the rate rows ask before
-// they publish (CoreMLPeak::answerCheck, include/common/ml/answer_check.h), in
-// each weight layout, and for the convolution rows the fp16 and fp32
-// products written as a 1x1 convolution.  A wrong answer keeps its layout
-// out of the rate rows' races, withholds them where no layout answers
-// right, and files this row as an Error carrying its figure.
+// Every measurement here is also the answer check the rate rows ask before they
+// publish (CoreMLPeak::answerCheck, include/common/ml/answer_check.h), in each
+// weight layout, and for the convolution rows the fp16 and fp32 products
+// written as a 1x1 convolution.  A wrong answer keeps its layout out of the
+// rate rows' races.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
@@ -207,11 +203,10 @@ void measureMatMul(const coreml_device_info_t &dev, CoremlWeight w, unsigned war
   const std::string xRaw = coremlFillFloats(ioDtype, kDim * kDim, 0x243f6a88u);
 
   // The weights stored both ways, each timed: the speed rows race the two
-  // layouts (CoremlLayoutRace), and a layout can change the kernel and with
-  // it the arithmetic -- the M1 Pro's CPU multiplies blockwise int4 stored
-  // [in, out] in a slow kernel accumulating in fp32 (272 ppm), and stored
-  // [out, in], seven times faster, in the fp16 one its other rows read
-  // (3218).
+  // layouts (CoremlLayoutRace), and a layout can change the kernel and with it
+  // the arithmetic -- the M1 Pro's CPU multiplies blockwise int4 stored [in,
+  // out] in a kernel accumulating in fp32 (272 ppm), and stored [out, in] in
+  // the fp16 one (3218).
   std::vector<float> weights;   // exactly what the device multiplies, either way
   std::unique_ptr<CoremlSession> sess[2];
   double rate[2] = {0.0, 0.0}, createUs[2] = {0.0, 0.0};

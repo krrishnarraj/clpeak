@@ -1,33 +1,28 @@
 // transfer-bandwidth through Core ML: what it costs to get a tensor to this
-// compute unit and a result back.
-//
-// Every other test here keeps its tensors resident, because a model input
-// is copied into whatever memory the compute unit reads from -- on the
-// Neural Engine an IOSurface the driver owns -- and that copy would land in
-// every throughput figure.  This test measures the handover head-on.  All
-// three units share the host's memory, so what the rows show is the
-// framework's own cost of presenting a tensor to each, which is real: an
-// MLMultiArray reaches the Neural Engine through a copy, not a pointer.
+// compute unit and a result back.  All three units share the host's memory, so
+// what the rows show is the framework's own cost of presenting a tensor to
+// each: an MLMultiArray reaches the Neural Engine through a copy, not a
+// pointer.
 //
 // It cannot be done with a trivial graph, the way the ONNX backend does it
 // (src/onnx/transfer.cpp): Core ML's planner keeps trivial work on the CPU
-// whatever unit was asked for, so a graph that only slices its input would
-// measure the CPU under every device name.  Instead the same fp16 matmul --
-// heavy enough to be placed -- is built three ways that differ only in what
-// crosses the boundary, and the transfers are the differences between them:
+// whatever unit was asked for.  Instead the same fp16 matmul -- heavy enough to
+// be placed -- is built three ways that differ only in what crosses the
+// boundary, and the transfers are the differences between them:
 //
 //   resident   x constant, one row of the result     nothing crosses
 //   to-device  x a model input, one row of the result x crosses, out
 //   round trip x a model input, whole result out      x out and y back
 //
-// The matmul's own time cancels in every subtraction.  The kept row is a
-// slice, not a reduction: a reduce over 8192 rows is a pass the Neural
-// Engine runs at ~20 GB/s, which does not cancel against the round trip's
-// graph (it has none) and outweighed the copy back on macOS 27.  Sizes
-// double from 16 MB; the trip out is reported at the largest size (a
-// runtime may pass small tensors by pointer and copy only big ones), the
-// round trip and the trip back at the smallest.  The M1 Pro's Neural Engine
-// declines a live [32768, 1024] input, so its ladder ends at 32 MB.
+// The matmul's own time cancels in every subtraction.  The kept row is a slice,
+// not a reduction: a reduce over 8192 rows is a pass the round trip's graph
+// does not have, so it would not cancel, and the Neural Engine runs it at ~20
+// GB/s.
+//
+// Sizes double from 16 MB.  The trip out is reported at the largest size (a
+// runtime may pass small tensors by pointer and copy only big ones), the round
+// trip and the trip back at the smallest.  An M1 Pro's Neural Engine declines a
+// live [32768, 1024] input, so its ladder ends at 32 MB.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
@@ -137,9 +132,8 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
 
   // The sizes are named in the rows because they differ: the trip out is
   // reported at the largest size and the round trip at the smallest, so a
-  // reader sees the round trip outrun the trip out (47.6 against 14.7 GB/s
-  // on an M1 Pro's Neural Engine) and should not take it as one subtraction
-  // from the other.
+  // reader who sees the round trip outrun the trip out should not take it as
+  // one subtraction from the other.
   auto mb = [](int64_t rows, int64_t width) {
     return std::to_string(((uint64_t)rows * (uint64_t)width * 2) >> 20) + " MB";
   };
@@ -247,18 +241,15 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
         test.skip(roundtrip.id, ResultStatus::Error,
                   "moving the tensors cost no more than keeping them resident", rtNote, roundtrip.dims);
 
-      // Does returning the result copy anything?  Core ML can hand an
-      // output back in the buffer the unit wrote -- the Neural Engine's
-      // 16 MB result came back in 15 us, a terabyte a second of nothing --
-      // so the trip back is measured at the largest size too and has to
-      // have grown with it, and has to be resolvable beside the trip out
-      // at that size: the difference of two nearly equal times is noise
-      // around zero, and 3 us against 51 us once passed the growth test and
-      // published 659 GB/s for a return that costs nothing.  A twentieth of
-      // the trip out keeps the GPU's real copy (1.9 ms back against 4.7 ms
-      // out for 128 MB) and drops the Neural Engine's nothing (-12 us
-      // against 2 ms).  Where it did grow, the largest size is reported,
-      // as for the trip out.
+      // Does returning the result copy anything?  Core ML can hand an output
+      // back in the buffer the unit wrote, as it does the Neural Engine's.  So
+      // the trip back is measured at the largest size too, and has to have
+      // grown with it, and has to be resolvable beside the trip out at that
+      // size: the difference of two nearly equal times is noise around zero,
+      // and 3 us against 51 us passes the growth test as 659 GB/s for a return
+      // that costs nothing.  A twentieth of the trip out keeps an M1 Pro GPU's
+      // real copy (1.9 ms back against 4.7 ms out for 128 MB).  Where it did
+      // grow, the largest size is reported, as for the trip out.
       constexpr double kMinReturnShare = 0.05;
       double d2hFirst = rt.us - firstToDeviceUs;
       double d2hBps = d2hFirst > 0.0 ? (double)outBytes / (d2hFirst * 1.0e-6) : 0.0;
