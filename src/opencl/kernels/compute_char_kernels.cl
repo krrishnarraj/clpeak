@@ -81,7 +81,7 @@ __kernel void compute_char_v16(__global char *ptr, char _A)
     ptr[get_global_id(0)] = t.S0 + t.S1;
 }
 
-// ---- affine-chain variants (generated; see mad_chain.cl) ----
+// ---- rotating-chain variants (see mad_chain.cl) ----
 
 __kernel void compute_char_alt_v1(__global char *ptr, char _A)
 {

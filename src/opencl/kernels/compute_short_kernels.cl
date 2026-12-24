@@ -81,7 +81,7 @@ __kernel void compute_short_v16(__global short *ptr, short _A)
     ptr[get_global_id(0)] = t.S0 + t.S1;
 }
 
-// ---- affine-chain variants (generated; see mad_chain.cl) ----
+// ---- rotating-chain variants (see mad_chain.cl) ----
 
 __kernel void compute_short_alt_v1(__global short *ptr, short _A)
 {

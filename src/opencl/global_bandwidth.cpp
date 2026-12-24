@@ -126,12 +126,9 @@ int clPeak::runGlobalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, d
         uint64_t movedFloats = ndRangeTotal(globalSize) * widths[w] * FETCH_PER_WI;
         bps = ((float)movedFloats * sizeof(float)) / timed * 1e6f;
 
-        // OpenCL is the only backend carrying both offset shapes -- the other
-        // five implement the local-offset one alone -- so this race is the only
-        // evidence anywhere of whether the grid-stride shape ever wins.  Print
-        // both: if it never does by more than noise, the second family can go and
-        // every backend measures the same thing; if it does, the shape has to be
-        // ported to the other five instead.
+        // Both offset shapes are printed, because only OpenCL times both and
+        // this race is what would show the grid stride winning: *Global
+        // bandwidth* in include/common/kernel-rules.md.
         XPUPEAK_VLOG("global-memory-bandwidth %s: local-offset %.1f, global-offset %.1f B/s\n",
                      labels[w].c_str(),
                      ((float)movedFloats * sizeof(float)) / timed_lo * 1e6f,

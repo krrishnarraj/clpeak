@@ -66,14 +66,12 @@ __kernel void local_bandwidth_v4(__global float* output, __local float4* scratch
 }
 
 
-// The float8 travels as two float4 planes, lo at [lid] and hi at
-// [lsize + lid] (the host sizes scratch at 8 floats per work-item), as Metal's
-// kernel holds its value in two float4 arrays (Metal has no float8).  One
-// float8 per slot puts
-// neighbouring work-items 32 B apart, so each 16-byte half of the access
+// The float8 travels as two float4 planes, lo at [lid] and hi at [lsize + lid]
+// (the host sizes scratch at 8 floats per work-item).  One float8 per slot
+// puts neighbouring work-items 32 B apart, so each 16-byte half of the access
 // touches every other bank: two passes where banks are 4 B wide, as NVIDIA's
-// are.  That timed the conflict, not the memory: 1.66 against 2.37 TB/s on
-// an M1 Pro, and 5.05 against 9.75 on an RTX 5060, whose float4 reads 9.19.
+// are.  That times the conflict, not the memory: 5.05 against 9.75 TB/s on an
+// RTX 5060.
 __kernel void local_bandwidth_v8(__global float* output, __local float4* scratch)
 {
     uint lid   = get_local_id(0);

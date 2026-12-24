@@ -2,114 +2,35 @@ MSTRINGIFY(
 
 // The alternate MAD chains, shared by every compute_*_alt_v* kernel.
 //
-// Each compute family defines its chain at least twice: the squaring
-// recurrence
+// runComputeTest races them against the squaring chain (compute_*_v*) and
+// reports the fastest, since no one shape peaks on every vendor:
+// include/common/kernel-rules.md.  Every macro spells 16 chain instructions
+// per _16, so a work-item's op count matches the kernel it is raced against.
 //
-//     x = x*x + c                       (c a per-lane loop invariant)
+// AF* (affine, x_k = a*x_k + b) is the float families' shape: 4 chains at
+// vector width 1, 2 at width 2 and 1 from width 4 up.  Each family builds it
+// twice where the host defines XPUPEAK_ALT_SG16: compute_*_alt_v* at the
+// sub-group size the compiler picks, and compute_*_alt_sg16_v* pinned to 16
+// with intel_reqd_sub_group_size.  Both are raced wherever 16 is offered: an
+// Arc A380 loses a fifth of its fp32 rate at the SIMD32 its compiler picks,
+// and half its fp16 rate at 16.
 //
-// which the compute_*_v* kernels use, and a second shape with three distinct
-// source registers, which the compute_*_alt_v* kernels add -- the float
-// families' once more pinned to sub-group 16 where the device offers it (AF*,
-// below).  runComputeTest times them all and reports the fastest.  Every macro
-// here spells 16 chain instructions per _16, so the per-work-item op budget
-// matches the kernel it is raced against and the readings are comparable.
+// RT* (rotating, x_k = x_k * x_(k+1) + c) is the integer families' shape,
+// because an integer affine chain may legally be folded.  Apple's OpenCL
+// compiler does fold it, and int16, char16 and short16 read 15.5x high.  It
+// needs two accumulators to stay quadratic, so it never drops to one.  M24_*
+// is the same shape spelled with mad24.
 //
-// Why two shapes.  No single recurrence reaches peak on every vendor:
+// MP* is the mixed-precision family's: AF* over fp32 accumulators, rounded to
+// fp16 once per AF*_128 (MP*_NARROW, below).
 //
-//  - Intel Alchemist (Xe-HPG) halves a three-source mad unless all three
-//    source operands are distinct registers.  x = x*x + c reads {x, x, c} and
-//    lands at 0.496 instructions per lane per clock on an Arc A380, at every
-//    vector width, every chain count and every work-group size.  So does
-//    y = a*y + a, {a, y, a} -- it is the operand duplication, not the squaring.
-//    Pre-Xe Intel (UHD 630) is unaffected.
+// Chain seeds are CH_STRIDE apart, not 1.  At width 2 a step of 1 starts two
+// scalar chains on one value, and a compiler may then keep only one of them:
+// Vulkan's double2 read 4/3 high so (*The MAD chain*).  RT* and M24_* need no
+// stride, since they rewrite x_k from another accumulator.
 //
-//  - NVIDIA is the mirror image: one dependent chain reading three distinct
-//    registers runs at half rate, which four independent chains restore.
-//
-//  - CPU OpenCL runtimes are latency-bound and need the independent chains
-//    whatever the shape -- Intel's runtime and POCL both report a quarter of
-//    what they can do on a single chain.
-//
-// AF* (affine, x_k = a*x_k + b) is the float families' second shape.  N is 4
-// at vector width 1, 2 at width 2 and 1 from width 4 up, where the vector
-// itself already supplies the instruction-level parallelism.
-//
-// Every float family builds AF* twice where the host defines XPUPEAK_ALT_SG16:
-// compute_*_alt_v* at whatever sub-group size the compiler picks, and
-// compute_*_alt_sg16_v* pinned to 16 with intel_reqd_sub_group_size.  Intel's
-// compiler picks SIMD32 for these, and at SIMD32 Alchemist's register banks
-// catch a, b and x lined up more often than not: an Arc A380 read the fp32
-// widths at 3.92-3.95 TFLOPS there and 4.93-4.98 pinned to 16, mixed precision
-// 3.98-4.88 against 4.68-4.89 -- but fp16 9.48-9.56 at SIMD32 against 4.92-4.95
-// at 16, where this compiler drops fp16 to its fp32 rate.  Intel's CPU runtime
-// offers 16 as well, and there it changes the vectorisation: a Threadripper
-// 3955WX read fp32 at widths 1-2 at 1.92-2.06 TFLOPS pinned against
-// 1.52-1.63, and fp64 and fp16 slower.  So both are raced wherever 16 is
-// offered: *The second float shape* in include/common/kernel-rules.md.
-//
-// RT* (rotating, x_k = x_k * x_(k+1) + c) is the integer families' second
-// shape, and the reason they differ is not stylistic.  The affine form is
-// foldable -- two steps compose into a*a*x + a*b + b -- and for integers that
-// fold is a legal, ordinary optimisation, because integer multiply and add
-// really are associative and distributive.  Apple's OpenCL compiler performs
-// it: affine int16/char16/short16 came back 15.5x inflated.  Floating point is
-// safe by comparison, since the same fold needs FP reassociation, which
-// nothing in the toolchain set does by default.  RT keeps three distinct
-// source registers but multiplies by another accumulator instead of a loop
-// invariant, so the degree keeps rising and there is no closed form to fold
-// to; x_k is rewritten only every N instructions, which is where its
-// instruction-level parallelism comes from.  RT needs at least two
-// accumulators to stay quadratic, so it never drops to one chain.
-//
-// M24_* is the same rotating shape as RT*, spelled with mad24 for the 24-bit
-// fast-integer family.
-//
-// MP* is the mixed-precision family's second shape: AF* over an fp32
-// accumulator with a narrowing round-trip once per AF*_128 trip
-// (MP*_NARROW), which is the shape the CUDA, ROCm, Metal, Vulkan and oneAPI mp
-// kernels all use.
-//
-// It never narrows once per MAC, inside the chain:
-//
-//   a = wide(m) * wide(x) + a;  x = narrow(a);   every step
-//
-// which puts an uncounted conversion in the dependent chain for every counted
-// FMA -- two instructions issued per FMA, so at best half the fp32 rate.  An
-// Arc A380 read 2.78 TFLOPS that way against 4.89 for fp32.  Nor does the loop
-// carry the fp16 value itself, which collapses at vector widths (0.12x the
-// squaring rate on Intel's CPU runtime from width 4 up): it has no half
-// operands at all, only fp32 values that are periodically rounded to fp16 and
-// back.
-//
-// Because nothing in the loop is half, the invariant multiplier need not be
-// uniform across work-items -- a is an fp32 value and is seeded from the lane
-// id, as the oneAPI mp alt kernel does.  The per-work-item variation the family
-// needs (see compute_mp_kernels.cl) comes from it either way.  Folding is held
-// off by the same thing that holds it off for AF*: the fold needs FP
-// reassociation, which nothing in the toolchain set does by default, with
-// MAX_ALT_CHAIN_RATIO as the backstop.
-//
-// runComputeTest also refuses an alt reading more than MAX_ALT_CHAIN_RATIO
-// times the squaring one, as a backstop against a fold nobody predicted.
-//
-// Chain seeds are spaced CH_STRIDE apart, not 1 apart.  No two *scalar* chains
-// may start on the same value: independent chains under the same recurrence
-// stay bitwise identical forever, and a compiler that scalarises vectors then
-// CSEs one of them away, inflating the reading by chains/(chains-1).  A vector
-// seed already spans (A, A+1, ... A+W-1) across its own components, so at
-// width 2 a spacing of 1 gives x0 = (A, A+1) and x1 = (A+1, A+2) -- one
-// duplicated scalar chain out of four.  NVIDIA runs 3 of them, and Vulkan's
-// double2 read 423 GFLOPS on a 5060 whose FP64 units top out near 335.  Only
-// AF* and MP* need this: RT*/M24_* seed the same way but rewrite x_k from the
-// *other* accumulator, so equal starting values diverge on the first
-// instruction rather than tracking each other.
-//
-// Live values per lane stay at ~5 in both shapes, which is what *The MAD chain*
-// in include/common/kernel-rules.md requires.
-//
-// The chain is a plain contracted expression rather than fma()/mad() for the
-// reason compute_sp_kernels.cl gives: some OpenCL frontends treat the builtin
-// as a slow precise path.  Qualcomm's is 26x slower on it.
+// The chain is a plain contracted expression, not fma() or mad(), for the
+// reason compute_sp_kernels.cl gives.
 
 \n#undef CH_MAD
 \n#undef CH_STRIDE
@@ -176,18 +97,18 @@ MSTRINGIFY(
 \n#define RT2_16                 RT2_G RT2_G RT2_G RT2_G RT2_G RT2_G RT2_G RT2_G
 \n#define RT2_RES                (x0 + x1)
 \n
-\n// Mixed-precision (mp) chains.  The accumulator is FT throughout and the
-\n// narrow round-trip happens once per AF*_128 trip, not once per MAC: the
-\n// conversion is an uncounted instruction sitting in the dependent chain, so
-\n// at one per MAC it issues two instructions per counted FMA and halves the
-\n// reading: an Arc A380 read mp at 2.78 TFLOPS that way, against 4.89 for fp32
-\n// (57%).  The mp kernels of the other backends amortise the conversion the
-\n// same way, and compute_bf16_v*.comp and the oneAPI bf16 kernel do so at the
-\n// same depth.
+\n// Mixed precision.  The accumulator is FT throughout, and each x_k is rounded
+\n// to HT and back once per AF*_128, never once per MAC: the conversion is an
+\n// uncounted instruction in the dependent chain, and an Arc A380 read 2.78
+\n// TFLOPS that way against 4.89 for fp32.  Nor may the loop carry the HT value
+\n// itself, which reads 0.12x on Intel's CPU runtime from width 4 up.  See
+\n// *Mixed precision and bf16* in include/common/kernel-rules.md.
 \n//
-\n// These reuse the AF* float chains -- there are no half operands inside the
-\n// loop, so the multiplier need not be uniform across work-items; a is a float
-\n// and may vary per work-item, exactly as the oneAPI mp alt kernel seeds it.
+\n// No operand inside the loop is half, so a may differ between work-items, and
+\n// is seeded from the lane id.  Folding is held off as it is for AF*: it takes
+\n// FP reassociation, which nothing in the toolchain set does by default, and
+\n// runComputeTest refuses a reading above MAX_ALT_CHAIN_RATIO.
+\n
 \n#define MP_NARROW(HT, FT, x)   x = convert_##FT(convert_##HT(x));
 \n
 \n#define MP4_NARROW(HT, FT)     MP_NARROW(HT,FT,x0) MP_NARROW(HT,FT,x1) MP_NARROW(HT,FT,x2) MP_NARROW(HT,FT,x3)
