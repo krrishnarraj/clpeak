@@ -1,19 +1,18 @@
 // Apple simdgroup_matrix: fp16 inputs, fp32 accumulator, 8x8x8 tile per
 // simdgroup (32 threads).  M1-family GPUs have no dedicated matrix hardware:
-// these ops lower onto the fp32 FMA pipes, so the ceiling is the device's
-// fp32 FMA peak (~5.3 TFLOPS on a 16-core M1 Pro), not a higher "tensor"
-// number.
+// these ops lower onto the fp32 FMA pipes, so the ceiling is the device's fp32
+// FMA peak, not a higher "tensor" number.
 //
-// Sixteen independent accumulator chains keep the mma pipeline full: a
-// single c -> c chain is latency-bound (~3.3 TFLOPS on M1 Pro); sixteen
-// live chains reach ~5.1, ~97% of the FMA peak.
+// Sixteen independent accumulator chains keep the mma pipeline full.  An M1
+// Pro reads ~5.1 TFLOPS with them, ~97% of that peak, and ~3.3 with one, which
+// is latency-bound.
 //
-// simdgroup_multiply_accumulate(d, a, b, c) computes d = a*b + c -- the
-// first argument is a pure DESTINATION, not accumulated into.  Never fold
-// chains by writing into an accumulator that is still being counted: the
-// overwritten chain becomes dead code, the compiler deletes it, and the
-// reported TFLOPS inflate by the chain count.  Chains are reduced by storing
-// each tile and summing per lane instead.
+// simdgroup_multiply_accumulate(d, a, b, c) computes d = a*b + c -- the first
+// argument is a pure DESTINATION, not accumulated into.  Never fold chains by
+// writing into an accumulator that is still being counted: the overwritten
+// chain becomes dead code, the compiler deletes it, and the reported TFLOPS
+// inflate by the chain count.  Chains are reduced by storing each tile and
+// summing per lane instead.
 //
 // Per simdgroup ops = 256 outer * 16 chains * 8*8*8*2 = 4,194,304;
 // per thread = 131,072 (= MTL_SIMDGROUP_WORK_PER_WI in mtl_internal.h).

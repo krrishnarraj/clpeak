@@ -1,29 +1,22 @@
 // MPS-based GEMM peak benchmark.
 //
-// Goal: get close to vendor-advertised TFLOPS using Apple's high-level MPS
-// kernels rather than hand-written simdgroup_matrix code.  H2D / D2H
-// transfers are excluded from timing; only the encode + GPU exec window
-// is measured.
+// Apple's high-level MPS kernels rather than hand-written simdgroup_matrix
+// code, to get close to vendor-advertised TFLOPS.  H2D / D2H transfers are
+// excluded from timing; only the encode + GPU exec window is measured.
 //
 // We use TWO MPS APIs:
-//   * MPSMatrixMultiplication (older, lower-level) for fp32 / fp16 -- it
-//     consistently dispatches the simdgroup_matrix fast path from M1 (Apple7)
-//     onward and reaches near-peak.  MPSGraph's matmul on Apple7 falls back
-//     to a non-tile fp16 kernel that's ~10x slower, so it's the wrong tool
-//     for that dtype on that hardware.
-//   * MPSGraph for bf16 (gated to Apple9+ / OS support).  MPSMatrix doesn't
-//     support bf16; MPSGraph does, and on Apple9+ it lowers to bf16
-//     simdgroup_matrix.
+//   * MPSMatrixMultiplication for fp32 / fp16 -- it dispatches the
+//     simdgroup_matrix fast path from M1 (Apple7) onward.  MPSGraph's matmul on
+//     Apple7 falls back to a non-tile fp16 kernel that's ~10x slower.
+//   * MPSGraph for bf16 (gated to Apple9+ / OS support), which MPSMatrix doesn't
+//     support.
 //
-// int8 / int4 / fp8 are reported as `unsupported on this device` records.
-// MPSGraph's matmul is float-only; MPSMatrix doesn't accept ints either;
-// Apple silicon's hw int8 path is exposed via Core ML / MPSCNN
-// convolutions, not a general GEMM, so they're outside scope here.
+// int8 / int4 / fp8 are reported as unsupported: neither API's matmul takes
+// them, and Apple silicon's hw int8 path is exposed via Core ML / MPSCNN
+// convolutions, not a general GEMM.
 //
 // MPS picks the kernel and does not document it, so what a GEMM row says of
-// its arithmetic is read from a product (common/gemm_proof.h).  On
-// an M1 Pro fp32 operands keep their width, and fp16 products are added up in
-// a wider type, in groups of 8 whose sums are rounded to 16 bits first.
+// its arithmetic is read from a product (common/gemm_proof.h).
 
 #include "mtl_peak.h"
 #include <common/common.h>
@@ -128,16 +121,11 @@ double timeMPSMatMul(id<MTLCommandQueue> queue,
     }
 }
 
-// Choose the square GEMM dim by timing one small GEMM and extrapolating.
-//
-// MPS matmul is O(D^3), so t(D) = t(D0) * (D/D0)^3 and the D landing on the
-// target window is D0 * cbrt(target / t0).  Measured rather than derived from
-// gpuCoreCount because that count is unavailable on iOS (IOKit is not reachable
-// from a sandboxed app, so every iPhone and iPad looked like an 8-core base
-// config) and because a core count says nothing about clock or thermal state.
-// It also actually delivers the equal-wall-clock-window goal: work grows as
-// D^3, so scaling D linearly with core count stretched the window from ~50 ms
-// on an M1 base to ~550 ms on an M1 Ultra.
+// Choose the square GEMM dim by timing one small GEMM and extrapolating.  MPS
+// matmul is O(D^3), so t(D) = t(D0) * (D/D0)^3 and the D landing on the target
+// window is D0 * cbrt(target / t0).  Measured rather than derived from
+// gpuCoreCount, which is unavailable on iOS (IOKit is not reachable from a
+// sandboxed app) and says nothing about clock or thermal state.
 uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
                         const mtl_device_info_t &info)
 {

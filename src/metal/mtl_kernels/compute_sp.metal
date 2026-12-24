@@ -73,7 +73,7 @@ kernel void compute_sp8(device float* out [[buffer(0)]],
     // MSL has no float8, but a pair of float4s gives the same packed-FMA shape
     // and keeps the dependency chain identical to compute_sp_v8 in OpenCL.
     // Both chains share one invariant, so 8 values in flight cost 12 live
-    // registers here rather than the 16 the ping-pong form needed.
+    // registers.
     float4 xa = float4(A,        A + 1.0f, A + 2.0f, A + 3.0f);
     float4 xb = float4(A + 4.0f, A + 5.0f, A + 6.0f, A + 7.0f);
     float4 c  = float4((float)lid);

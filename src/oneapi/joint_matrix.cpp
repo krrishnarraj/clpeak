@@ -26,10 +26,7 @@ using xpupeak::Dim; using xpupeak::DType;
 // its `matrix_combinations` table becomes a row.  Each entry names the A, B
 // and accumulator element types plus a tile shape, where a dimension the
 // hardware leaves free is reported as 0 with a `max_*` bound (Xe reports M
-// that way) and a fixed dimension carries its single legal size.  Alchemist
-// (A380/A770) advertises seven: four 8-bit sign combinations at 8x8x32, fp16
-// and bf16 at 8x8x16, and a second, large bf16 tile at 32x32x16.  PVC / Xe2 /
-// Xe3 report N=16 and add tf32.
+// that way) and a fixed dimension carries its single legal size.
 //
 // joint_matrix needs M, N and K at compile time, so the shapes below are the
 // compiled set; a device advertising anything else records a row naming the
@@ -441,13 +438,10 @@ static void finalizeTiles(std::vector<JmTile> &tiles)
 //
 // SPREAD builds A and B the way every block kernel does, behind `spread`, the
 // flag the host leaves 0 (joint_matrix_spread.h).  Without it they stay
-// filled, one value to IGC, which holds such a tile in a few registers and
-// copies it out to full width at each DPAS.  That costs issue slots where the
-// tiles fit the registers, and is what keeps a tile that does not fit out of
-// spills: an A380's bf16 32x32x16 tile, whose accumulator alone fills its
-// 128 registers at SIMD8, read 18.7 TFLOPS on filled tiles and 2.25 on
-// spread ones, where its 8x8x16 chain read 15.5 and 16.3.  So the chain is
-// timed both ways and the faster is kept.
+// filled, which costs issue slots where the tiles fit the registers, and is
+// what keeps a tile that does not fit out of spills: an A380's bf16 32x32x16
+// tile read 18.7 TFLOPS filled and 2.25 spread.  So the chain is timed both
+// ways and the faster is kept.
 template <typename At, typename Bt, typename Acc, int M, int N, int K, bool SPREAD,
           typename FillA, typename FillB>
 static float runJmVariant(OneapiPeak &peak, OneapiDevice &dev,

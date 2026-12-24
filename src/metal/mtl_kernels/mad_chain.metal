@@ -4,37 +4,19 @@
 // newLibraryWithSource compiles the string as-is and cannot resolve #include
 // of a sibling file.
 //
-// Each compute family defines its chain twice: the squaring recurrence
+// runComputeKernel times the compute_* kernels' squaring chain and this one,
+// x_k = a*x_k + b over N independent accumulators (a, b per-thread loop
+// invariants), and reports the faster.  Both spell 16 chain instructions per
+// _16, so the per-thread op budget is identical and the two readings are
+// comparable.  N is 4 at vector width 1, 2 at width 2 and 1 from width 4 up.
 //
-//     x = x*x + c                       (c a per-thread loop invariant)
+// Why two shapes: *The second float shape* in include/common/kernel-rules.md.
+// Apple GPUs are not the reason -- they run the squaring chain at full rate --
+// but racing keeps every backend on the same footing.
 //
-// which the compute_* kernels use, and the affine recurrence over N
-// independent accumulators
-//
-//     x_k = a*x_k + b                   (a, b per-thread loop invariants)
-//
-// which the compute_*_alt kernels add.  runComputeKernel times both and
-// reports the faster.  Both spell 16 chain instructions per _16, so the
-// per-thread op budget is identical and the two readings are comparable.
-//
-// Why two shapes, and why the integer families elsewhere in XpuPeak use a third
-// one instead: *The second float shape* in include/common/kernel-rules.md.
-// Apple GPUs are not the reason this exists -- they run the squaring chain at
-// full rate -- but racing costs nothing here and keeps every backend on the
-// same footing.
-//
-// N is 4 at vector width 1, 2 at width 2 and 1 from width 4 up, where the
-// vector already supplies the instruction-level parallelism.  Live values per
-// lane stay at ~5 either way, which is what the MAD chain rules require.
-//
-// Chain seeds are spaced CH_STRIDE apart, not 1 apart.  No two *scalar* chains
-// may start on the same value: independent chains under the same recurrence
-// stay bitwise identical forever, and a compiler that scalarises vectors then
-// CSEs one of them away, inflating the reading by chains/(chains-1).  A vector
-// seed already spans (A, A+1, ... A+W-1) across its own components, so at
-// width 2 a spacing of 1 gives x0 = (A, A+1) and x1 = (A+1, A+2) -- one
-// duplicated scalar chain out of four.  NVIDIA runs 3 of them, and Vulkan's
-// double2 read 423 GFLOPS on a 5060 whose FP64 units top out near 335.
+// Chain seeds are CH_STRIDE apart, not 1.  At width 2 a step of 1 starts two
+// scalar chains on one value, and a compiler may then run them once, which
+// reads high: *The MAD chain* there.
 
 #define CH_MAD(d, m1, m2, ad)  d = fma(m1, m2, ad);
 #define CH_STRIDE 4

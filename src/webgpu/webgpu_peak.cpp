@@ -209,29 +209,18 @@ static const char *webgpuNativeApi(WGPUBackendType bt)
   }
 }
 
-// One adapter, as both the listing and the run describe it (include/common/
-// AGENTS.md § What a backend describes at beginDevice()), from
-// WGPUAdapterInfo and the adapter's limits.  It takes only the runtime and the
-// adapter, so enumerate() calls it with what it holds.
+// One adapter, as both the listing and the run describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()), from
+// WGPUAdapterInfo and the adapter's limits.  What goes where for WebGPU:
+// src/webgpu/AGENTS.md § Identity and description.  It takes only the runtime
+// and the adapter, so enumerate() calls it with what it holds.
 //
-// Who the adapter is, and what it says of the hardware
-// (include/common/hardware_link.h).  webgpu.h names no UUID, LUID, PCI
-// address or registry ID, so nothing here links strongly: a GPU joins the
-// other backends' views of it by its vendor (the sole rule), or, where the
-// implementation names no vendor -- wgpu-native over Metal reports vendor and
-// device id 0 and an empty vendor string -- as the run's one GPU (the
-// wildcard rule).  The adapter type is what places it: an integrated GPU is
-// in the host's package, as Metal's view of it is, so a WebGPU-only run on a
-// Mac still puts it on the SoC; a CPU adapter (lavapipe, SwiftShader, WARP)
-// is the host CPU.
-//
-// The software path: the implementation and its version as the loader found
-// them (WebgpuRuntime::implementation: empty for one that does not say), the
-// API under it from the adapter's backend type, and the adapter's
-// description, which is where wgpu-native puts the driver's own version.
-// The extras are the implementation's word for the architecture and the
-// largest storage buffer a shader can bind, which bounds the bandwidth
-// tests' buffers.  Never the library's path.
+// webgpu.h names no UUID, LUID, PCI address or registry ID, so nothing here
+// links strongly: a GPU joins the other backends' views of it by its vendor
+// (the sole rule), or, where nothing names the vendor, as the run's one GPU
+// (the wildcard rule).  The adapter type places it: an integrated GPU is in
+// the host's package, and a CPU adapter (lavapipe, SwiftShader, WARP) is the
+// host CPU.
 static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter adapter,
                                         int index)
 {

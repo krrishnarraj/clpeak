@@ -44,28 +44,18 @@ static T jmFillStep(T v, int k)
     return (T)((float)v + 0.25f * (float)k);
 }
 
-// Both shapes are the Vulkan backend's cooperative-matrix run
-// (src/vulkan/shaders/coopmat_chain.glsl): four A tiles and four B tiles,
-// sixteen distinct products a trip in a straight-line block, a trip count
-// passed in at run time so nothing lets the compiler unroll or fold the run,
-// and tiles spread on a branch the host never takes, so no compiler can hold
-// one as a single value (joint_matrix_spread.h).  joint_matrix.cpp passes
-// JM_ITERS / 16 trips, the same 256 mads a sub-group as its chain.
+// Both shapes are the Vulkan backend's cooperative-matrix run, whose header
+// has why each part of it is there (src/vulkan/shaders/coopmat_chain.glsl):
+// four A tiles and four B tiles, sixteen distinct products a trip in a
+// straight-line block, a trip count passed in at run time, and tiles spread on
+// a branch the host never takes (joint_matrix_spread.h).  joint_matrix.cpp
+// passes JM_ITERS / 16 trips, the same 256 mads a sub-group as its chain,
+// which has a back-edge between every two.
 //
-// ACCS 1 carries the sixteen on one accumulator -- Vulkan's plain build.  The
-// chain in joint_matrix.cpp (runJmVariant) runs one mad a loop trip, and a
-// back-edge between every MulAdd is what Vulkan's coopmat_chain.glsl measured
-// halving an A380's rate.  On an Arc A380 (driver 9034) Vulkan's block read
-// 30.8 TFLOPS fp16 and 61.5 TOPS int8 on one accumulator.
-//
-// ACCS 4 carries them on four (Vulkan's CM_CHAIN_ALT), each B tile meeting all
-// four accumulators in a row.  Alchemist forwards no accumulator from one DPAS
-// to the next (IGC's hasDpasFwdAndDoubleSrcReadSupression is Xe3P-only), and
-// what IGC does issue back to back is a run of DPAS that write different
-// accumulators and read the same B tile (canInSameDPASMacro).  On the A380
-// Vulkan read 26.2 TFLOPS fp16 and 52.3 TOPS int8 this way, behind its one
-// accumulator.  Every accumulator is stored, so a block takes ACCS tiles of
-// the buffer.
+// ACCS 1 carries the sixteen on one accumulator, Vulkan's plain build.  ACCS 4
+// carries them on four, its CM_CHAIN_ALT: each B tile meets all four
+// accumulators in a row, the run of DPAS that IGC issues back to back.  Every
+// accumulator is stored, so a block takes ACCS tiles of the buffer.
 template <int ACCS, typename At, typename Bt, typename Acc, int M, int N, int K,
           typename FillA, typename FillB>
 static float runJmBlockVariant(OneapiPeak &peak, OneapiDevice &dev,

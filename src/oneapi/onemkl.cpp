@@ -136,22 +136,18 @@ int OneapiPeak::runOnemkl(OneapiDevice &dev, benchmark_config_t &)
   };
 
   // Run ONE GEMM dtype in full isolation: its own context + queue + buffers,
-  // all torn down before the next dtype.  Two reasons:
-  //  1. A faulting GEMM (e.g. fp64 returning a *sticky* CL_OUT_OF_RESOURCES on
-  //     some drivers) corrupts only this disposable context, so the shared
-  //     dev.stream stays healthy for every later benchmark.
-  //  2. Per-dtype isolation means each dtype reports its own pass/fail instead
-  //     of one bad dtype poisoning all the rest — a precise signal for the
-  //     driver team about exactly which GEMM dtype faults.
+  // all torn down before the next dtype.  A faulting GEMM (e.g. fp64 returning
+  // a *sticky* CL_OUT_OF_RESOURCES on some drivers) then corrupts only this
+  // disposable context, not the shared dev.stream, and each dtype reports its
+  // own pass/fail.
   //
-  // A dtype with several forms races them, as cuBLASLt's and hipBLASLt's
-  // candidate algorithms are raced (cuda_blas.cpp): each form runs its warm-up
-  // -- the first call builds its kernel, so it is never timed -- and then a
-  // short probe, and the fastest is timed over the 5 s budget.  oneMKL picks
-  // the kernel, and nothing in its interface says which overload and layout
-  // reach its fastest one on a given GPU.  That form's answer is then looked
-  // at, after its timing, so that a check which faults the context costs the
-  // row nothing; where the answer refuses it, the next fastest is timed.
+  // A dtype with several forms races them, because nothing in oneMKL's
+  // interface says which overload and layout reach its fastest kernel on a
+  // given GPU.  Each form runs its warm-up -- the first call builds its
+  // kernel, so it is never timed -- and then a short probe, and the fastest is
+  // timed over the 5 s budget.  That form's answer is looked at after its
+  // timing, so that a check which faults the context costs the row nothing;
+  // where the answer refuses it, the next fastest is timed.
   auto measure = [&](DType type, const Dims &dims, std::int64_t dim, const std::vector<GemmForm> &forms) {
     const std::string id = rowId(dims);
     const char *const label = id.c_str();

@@ -36,20 +36,17 @@ int WebgpuPeak::runComputeInt32(WebgpuDevice &dev, benchmark_config_t &cfg)
 }
 
 // The readings key beside Vulkan's and OpenCL's int8_dp: the same measurement,
-// the rate of a 4x8 int8 dot product, through whatever the implementation makes
-// of dot4I8Packed.  Where the GPU has the instruction it is the instruction;
-// where it has none, what is measured is the implementation's lowering.
+// the rate of a 4x8 int8 dot product, through whatever the implementation
+// makes of dot4I8Packed.  Where the GPU has the instruction it is the
+// instruction; where it has none, what is measured is the implementation's
+// lowering.
 //
-// Apple's GPUs are the second kind: MSL has no 4x8 dot, so wgpu-native (naga's
-// MSL) and Vulkan (Mesa's KosmicKrisp, NIR to MSL) both emulate it, and on an
-// M1 Pro WebGPU reads 0.64x Vulkan's (379 vs 589 GOPS).  The difference is how
-// each reads the bytes of the operand that changes every dot: naga as
-// `as_type<packed_char4>(v)[i]`, Mesa as a shift pair, `int(v << (24 - 8i)) >>
-// 24`.  With that one operand's reads rewritten as Mesa's in naga's own MSL
-// (substituted when the library is built), WebGPU reads 589 GOPS, Vulkan's
-// figure; the loop-invariant operand's form, and 16-bit multiplies, change
-// nothing.  So the gap is naga's lowering, and the reading is what a WebGPU
-// program gets on that GPU (wgpu-native 29.0.1.1, macOS 27.2.1).
+// Apple's GPUs are the second kind: MSL has no 4x8 dot.  An M1 Pro reads 0.64x
+// Vulkan's rate here (macOS 27.2.1), and the gap is naga's lowering
+// (wgpu-native 29.0.1.1), not this test.  It reads the bytes of the operand
+// that changes every dot as `as_type<packed_char4>(v)[i]`, where Mesa's
+// KosmicKrisp uses a shift pair; with those reads rewritten, WebGPU reads
+// Vulkan's figure.
 int WebgpuPeak::runComputeInt8DP(WebgpuDevice &dev, benchmark_config_t &cfg)
 {
   const int32_t params[4] = {4, 0, 0, 0};
