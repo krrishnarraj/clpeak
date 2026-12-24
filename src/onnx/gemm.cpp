@@ -1,50 +1,23 @@
 // gemm: MatMul peak through an ONNX Runtime execution provider.
 //
-// Both operands are model constants and the result is reduced to a single
-// row, so nothing large crosses the host boundary per run.  That shape is
-// forced by discrete GPUs: with A as a graph input and C returned to the
-// host, an RTX 5060 reported 15 TFLOPS for fp16 while a whole transformer
-// block -- whose weights are resident -- reached 28 on the same device.  The
-// peak was measuring PCIe.  On unified-memory devices the difference is
-// small, but the graph is identical everywhere so the rows stay comparable.
-//
-// A graph of constants is a constant expression, though, and a vendor
-// compiler is entitled to evaluate it while it builds: QNN and OpenVINO
-// both did, and their timed runs measured dispatch.  So a runtime scalar
-// scales the activation operand *before* the multiply wherever the probe
-// finds that costs nothing but one elementwise pass (see OnnxLiveShape and
-// onnx_probe.cpp); the result-scaled form survives where no live operand
-// builds, and there the fold check below stands guard over it.
-//
-// Every row but NVFP4 is a chain: sixteen distinct square layers in one
-// graph, each one's product the next one's activations.  One multiply per
-// dispatch measured what surrounds the multiply as much as the multiply.  On
-// QNN's HTP, whose profiler counts cycles per operation, the pass that keeps
-// a single int8 8192-cube live and the reduction that brings its row back
-// took 48% of the run -- the multiply itself at 26 TOPS inside a row that
-// read 13 -- while sixteen layers per dispatch read 29 TOPS with each layer
-// at 35.  The Neural Engine gained 25% the same way, ONNX Runtime's CPU 13%,
-// the Adreno 6%.  A chain is also how a model runs.  Most of what still
-// separates the 29 from the 35 is that same live pass, 13% of the chain,
-// which is why a live chain runs it over a narrow seed (OnnxLiveSeed): with
-// it the same HTP reads 35 TOPS int8 and 10.2 TFLOPS fp16, without it 29.4
-// and 9.05.
+// Every row but NVFP4, a single multiply, is the three ML backends' chain.  Why
+// it is a chain, why its operands stay on the device and why it starts from a
+// live seed is in include/common/ml/ml_gemm.h.  The runtime scalar enters in
+// whichever OnnxLiveShape the probe found to build (onnx_probe.cpp).  The
+// result-scaled form, which a compiler may fold, survives where no live operand
+// builds, and there the fold check (FoldCheck) stands guard over it.
 //
 // One test, `gemm`: the same chained model in every arithmetic type the
-// provider accepts, the int8 one raced with its layers spelled as 1x1
-// convolutions (kIntVariants says why).  The int8 QDQ reading is measured
-// in ops rather than flops and carries that unit itself.  int8 is
-// the dtype most NPUs are actually built for, so an NPU whose only measured
-// readings are the int8 ones is the expected shape, not a gap.  The
-// weight-only formats have no row here (gemm_setup.h): their arithmetic is
-// fp16's, and where their bytes matter is the transformer block's decode.
+// provider accepts, the int8 one counted in ops and raced with its layers
+// spelled as 1x1 convolutions (kIntVariants).  An NPU whose only measured
+// readings are the int8 ones is the expected shape, not a gap.  The weight-only
+// formats have no row here (gemm_setup.h).
 //
 // Accepting a type is not multiplying in it, and a timing cannot tell.  So a
-// row quantized on both sides is timed only in a live shape whose answer
-// proves the format's arithmetic (OnnxPeak::proof, proof.cpp), an fp16 or
-// bf16 one only where nothing says the multiply ran wider
-// (onnxWidenedReason), and its `acc` names the type its products were added
-// up in.
+// row quantized on both sides is timed only in a live shape whose answer proves
+// the format's arithmetic (OnnxPeak::proof, proof.cpp), an fp16 or bf16 one
+// only where nothing says the multiply ran wider (onnxWidenedReason), and its
+// `acc` names the type its products were added up in.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -77,23 +50,18 @@ namespace
   constexpr uint64_t kProtobufCeiling = (2ull << 30) - (64ull << 20);
 
   // Taller activations against narrower layers, after the square ladder.  A
-  // square rung's weights grow with its activations, D^2 a layer, so past
-  // some width they stop fitting a GPU's cache and the multiply waits on
-  // memory: on an Arc A380 OpenVINO's fp16 kernels read 21 TFLOPS at
-  // 2048-wide layers (8 MB of weights each against a 4 MB cache) and 15 at
-  // 4096, but 26.7 at 1024-wide layers fed 32768 rows -- 87% of the card's
-  // register-only matrix rate -- while 8192 rows against the 2048-wide layers
-  // read 20.8, so it is the weights' size and not the rows that does it.  So
-  // where the square ladder fell more than this share short of its best at a
-  // width above the best -- that cliff's signature -- it tries layers half
-  // as wide fed four times the rows (the best rung's own multiply-adds, so
-  // its run time), stops there if that is slower than the square best, and
-  // otherwise doubles the rows the way the square ladder climbs
-  // (kOnnxPlateauGain, one grace).  A ladder that stopped
-  // still rising has no cliff to step around, and its best rung is its
-  // slowest: a tall one there costs a compile and a budget for nothing -- on
-  // ONNX Runtime's CPU provider, whose best rungs take half a minute a run,
-  // minutes.
+  // square rung's weights grow with its activations, D^2 a layer, so past some
+  // width they stop fitting a GPU's cache and the multiply waits on memory: on
+  // an Arc A380 OpenVINO's fp16 kernels read 21 TFLOPS at 2048-wide layers and
+  // 15 at 4096, but 26.7 at 1024-wide layers fed 32768 rows.
+  //
+  // So where the square ladder fell more than this share short of its best at a
+  // width above the best, it tries layers half as wide fed four times the rows
+  // (the best rung's own multiply-adds, so its run time), stops there if that
+  // is slower than the square best, and otherwise doubles the rows the way the
+  // square ladder climbs (kOnnxPlateauGain, one grace).  A ladder that stopped
+  // still rising has no cliff to step around, and a tall rung there costs a
+  // compile and a budget for nothing.
   constexpr double kTallCliffShare = 0.9;
   constexpr int64_t kMinTallDim = 512;       // the narrowest tall layer
   constexpr int64_t kMaxTallRowsPerDim = 16; // rows up to 16x the best width
@@ -223,10 +191,8 @@ namespace
       return "a " + std::to_string(dim) + (layers > 1 ? "-wide chain" : "-cube multiply");
     }
     // A rung that fails is logged whatever the row ends up saying.  Above a
-    // measured rung the row publishes the rungs below it, and the failure
-    // would leave no trace of its own: an S24's WebGPU provider timed 1024
-    // and 2048 and lost its device at 4096, and only the runtime's log said
-    // so.
+    // measured rung the row publishes the rungs below it, and the failure would
+    // leave no trace of its own.
     void logFailure(int64_t dim, const char *what, const std::string &why) const
     {
       XPUPEAK_VLOG("%s: %lld^3 x%d %s: %s\n", tag.c_str(), (long long)dim, layers, what,
@@ -264,13 +230,12 @@ namespace
 
   Found Ladder::climb(int64_t upTo, OnnxReduceView &rowView)
   {
-    // A foldable graph keeps the column maxima.  Its product is a constant,
-    // and reduced to one value it is a constant small enough for a compiler
-    // to evaluate while it builds: TensorRT did exactly that to NVFP4's
-    // single result-scaled multiply on an RTX 5060 -- 59 us at 1024 against
-    // a 55 us submission, a rung the column maxima had timed at 24 TFLOPS on
-    // the way to 238 -- and folds none of the row-shaped forms.  A live shape
-    // has nothing constant to evaluate, so the race decides there.
+    // A foldable graph keeps the column maxima.  Its product is a constant, and
+    // reduced to one value it is small enough for a compiler to evaluate while
+    // it builds: TensorRT did that to NVFP4's result-scaled multiply on an RTX
+    // 5060 -- 59 us at 1024 against a 55 us submission -- and folds none of the
+    // row-shaped forms.  A live shape has nothing constant to evaluate, so the
+    // race decides there.
     view = (foldable && rowView == OnnxReduceView::TwoStep) ? OnnxReduceView::Rows : rowView;
 
     timeScout();
@@ -448,16 +413,13 @@ namespace
   Ladder::Built Ladder::buildRung(int64_t dim)
   {
     Built b = buildIn(view, dim);
-    // A provider can take the multiply and refuse the reduction behind it
-    // at a real size -- the QNN Adreno backend did at every size from 1024,
-    // leaving the multiply in a partition fed by constants alone, which it
-    // then rejected as "Zero tensor size!".  The same values reduced in
-    // another view are the spellings worth a compile: TwoStep falls back to
-    // the column maxima every provider has taken, and those to the rank-4
-    // view.  Not after running out of memory, which says the size is too
-    // big however it is spelled.
-    // A convolution row reduces its 4-D product directly, so the view
-    // changes nothing there and a retry would only rebuild the same graph.
+    // A provider can take the multiply and refuse the reduction behind it at a
+    // real size: the QNN Adreno backend did at every size from 1024, as "Zero
+    // tensor size!".  So the same values reduced in another view are worth a
+    // compile: TwoStep falls back to the column maxima every provider has
+    // taken, and those to the rank-4 view.  Not after running out of memory,
+    // which says the size is too big however it is spelled, nor for a
+    // convolution row, which reduces its 4-D product directly.
     if (!b.refused && !b.g.session && !b.g.offDevice && view != OnnxReduceView::Rank4 && !v.conv1x1 &&
         onnxFailureStatus(b.g.error) == ResultStatus::Unsupported && !onnxReasonIsOutOfMemory(b.g.error) &&
         !xpupeak::cancelRequested())
@@ -624,20 +586,13 @@ namespace
 
   // Whether a rung measured slower than a ceiling, which ends the ladder.
   //
-  // quickEnough() asks the same question of the *next* size, but it has to
-  // answer it by extrapolating from the rate of the size before -- and an
-  // extrapolation cannot see a cliff, which is exactly what it is being asked
-  // to look for.  A provider that falls off one reads as fast right up to the
-  // rung that collapses: Core ML runs fp16 at 6.1 TFLOPS at 4096 and 0.34 at
-  // 8192, so the prediction for 8192 came out nineteen times short of the
-  // truth.
-  //
-  // This one is not a prediction.  The rung has been measured, its multiplies
-  // took longer than one is allowed to take, and the next size is eight times
-  // the work -- so there is nothing above this worth the wait, whatever the
-  // rate did.  The same for a GPU's run (gpuRunCapUs): this one held the
-  // device longer than --max-time-ml-gpu and survived it, and the next would
-  // hold it eight times as long.
+  // quickEnough() asks the same question of the *next* size, but by
+  // extrapolating, which cannot see a cliff: Core ML runs fp16 at 6.1 TFLOPS at
+  // 4096 and 0.34 at 8192.  This one is measured, and the next size is eight
+  // times the work, so there is nothing above it worth the wait.  The same for
+  // a GPU's run (gpuRunCapUs): this one held the device longer than
+  // --max-time-ml-gpu and survived it, and the next would hold it eight times
+  // as long.
   bool Ladder::measuredPastCap(int64_t dim, double probeUs) const
   {
     if (probeUs / layers > kLadderMaxPassUs)
@@ -671,14 +626,13 @@ namespace
       found.folded = true;
       return;
     }
-    // A foldable ladder that ended after one rung has nothing to compare
-    // that rung against.  When it ended because the next size would not fit
-    // or the rung itself took seconds, real work demonstrably happened; when
-    // a compile-time gate ended it, the gate is the fold's own signature --
-    // a compiler evaluating 2 GFLOP with reference code takes a minute --
-    // and the one timing is indistinguishable from dispatch.  Without this
-    // rule QNN reads 12 TFLOPS fp32, 12 TFLOPS fp16 and 12 TOPS int8 from one
-    // rung each, all the same 179 us.
+    // A foldable ladder that ended after one rung has nothing to compare that
+    // rung against.  When it ended because the next size would not fit or the
+    // rung itself took seconds, real work demonstrably happened.  When a
+    // compile-time gate ended it, the gate is the fold's own signature -- a
+    // compiler evaluating 2 GFLOP with reference code takes a minute -- and the
+    // one timing is indistinguishable from dispatch: QNN read 12 TFLOPS fp32,
+    // 12 fp16 and 12 TOPS int8 from one rung each, all the same 179 us.
     if (rungs == 1 && !endedOnWork)
     {
       XPUPEAK_VLOG("%s: one rung, ended on a compile-time gate; cannot rule out folding\n", tag.c_str());
@@ -803,10 +757,9 @@ namespace
   //
   // A first tall rung slower than the square best ends the phase.  One that
   // beat it by any margin spends the rows' one grace instead: its rows are the
-  // fewest the phase tries, and on an Arc A380 they had not yet filled the
-  // card -- 8192, 16384 and 32768 rows read 23.1, 24.7 and 25.6 TFLOPS at
-  // 1024-wide layers -- so the built-in OpenVINO's fp32, whose first rung came
-  // in 10.0% up to the third figure, stopped there at 22.7.
+  // fewest the phase tries, and may not fill the card yet -- 8192, 16384 and
+  // 32768 rows read 23.1, 24.7 and 25.6 TFLOPS on an Arc A380 at 1024-wide
+  // layers.
   bool Ladder::tallGoesOn(int64_t dim, int64_t rows, double rate)
   {
     const bool climbed = rate > found.best * kOnnxPlateauGain;

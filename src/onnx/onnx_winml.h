@@ -1,24 +1,21 @@
 #ifndef XPUPEAK_ONNX_WINML_H
 #define XPUPEAK_ONNX_WINML_H
 
-// Windows ML's execution-provider catalog, reached through the flat C API
-// of Microsoft.Windows.AI.MachineLearning.dll (the `WinMLEp*` entry points
-// of WinMLEpCatalog.h in the Microsoft.Windows.AI.MachineLearning NuGet).
+// Windows ML's execution-provider catalog, reached through the flat C API of
+// Microsoft.Windows.AI.MachineLearning.dll (the `WinMLEp*` entry points of
+// WinMLEpCatalog.h in the Microsoft.Windows.AI.MachineLearning NuGet).
 //
-// On Windows 11 24H2 the vendor providers -- Qualcomm's QNN, Intel's
-// OpenVINO, AMD's Vitis AI, NVIDIA's TensorRT for RTX -- are not part of
-// any runtime: the catalog knows which of them fit the machine, installs
-// them from the Microsoft Store on request, and hands back the path of
-// each one's plugin library, which then registers like any other
-// (onnx_plugin.h).  That is the one route to those NPUs that needs no
-// vendor download and no matching of package versions by hand.
+// On Windows 11 24H2 the vendor providers -- Qualcomm's QNN, Intel's OpenVINO,
+// AMD's Vitis AI, NVIDIA's TensorRT for RTX -- are not part of any runtime: the
+// catalog knows which of them fit the machine, installs them from the Microsoft
+// Store on request, and hands back the path of each one's plugin library, which
+// then registers like any other (onnx_plugin.h).
 //
-// The DLL is Microsoft's and is not shipped with XpuPeak: it is loaded from
-// the path `--onnx-winml` names, or found beside the loaded onnxruntime
-// (the NuGet package carries both in one directory) or the executable.
-// Everything here is dlopen'd, like the runtime itself; a build needs no
-// Windows ML SDK.  Off Windows the resolution simply reports that the
-// catalog is a Windows feature.
+// The DLL is Microsoft's and is not shipped with XpuPeak: it is loaded from the
+// path `--onnx-winml` names, or found beside the loaded onnxruntime (the NuGet
+// package carries both in one directory) or the executable.  A build needs no
+// Windows ML SDK.  Off Windows the resolution reports that the catalog is a
+// Windows feature.
 
 #include <string>
 #include <vector>

@@ -1,26 +1,21 @@
 #ifndef XPUPEAK_ONNX_PLUGIN_H
 #define XPUPEAK_ONNX_PLUGIN_H
 
-// Plugin execution providers (ONNX Runtime 1.22+).
+// Plugin execution providers (ONNX Runtime 1.22+): a separately shipped shared
+// library exporting CreateEpFactories is registered on the environment by path,
+// and the runtime then enumerates every hardware device it can serve through
+// GetEpDevices.  Qualcomm's QNN EP has had only this shape since its 2.0
+// (Microsoft's built-in QNN packages stop at ORT 1.24), and it is how Windows
+// ML hands out the vendor providers it installs from the Store.
 //
-// A provider no longer has to be compiled into the runtime: a separately
-// shipped shared library exporting CreateEpFactories is registered on the
-// environment by path, and the runtime then enumerates every hardware
-// device it can serve through GetEpDevices.  Qualcomm's QNN EP moved to
-// this shape with its 2.0 (Microsoft's built-in QNN packages stop at ORT
-// 1.24), and it is how Windows ML hands out the vendor providers it
-// installs from the Store -- so without it, a stock runtime on a Snapdragon
-// laptop reaches the CPU and DirectML and nothing else.
-//
-// Two things differ from a built-in provider, and both are kept in this
-// file rather than spread through the session code: the libraries are
-// registered on the environment (onnxEnv() syncs them when it creates the
-// launch's one environment, and again whenever the configured set changes:
-// what went is unregistered, what came is registered), and a session is
-// attached through the OrtEpDevice-based append
-// (SessionOptionsAppendExecutionProvider_V2) -- the string-keyed append
-// knows only the built-in names and answers "not supported in this build"
-// for a plugin, whatever was registered.
+// Two things differ from a built-in provider, and both are kept in this file:
+// the libraries are registered on the environment (onnxEnv() syncs them when it
+// creates the launch's one environment, and again whenever the configured set
+// changes: what went is unregistered, what came is registered), and a session
+// is attached through the OrtEpDevice-based append
+// (SessionOptionsAppendExecutionProvider_V2).  The string-keyed append knows
+// only the built-in names and answers "not supported in this build" for a
+// plugin, whatever was registered.
 
 #include "onnx_runtime.h"
 #include "onnx_peak.h"

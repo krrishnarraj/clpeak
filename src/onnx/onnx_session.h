@@ -31,40 +31,34 @@ struct OnnxSessionResult
   bool offDevice = false;
 };
 
-// Build a session for `ep` from in-memory model bytes (through a temporary
-// file for a provider that needs one: onnxProviderNeedsModelFile).  For non-CPU EPs the
-// EP is appended with XpuPeak's default options for that provider and CPU
-// fallback is disabled.  On failure `error` carries a one-line reason
-// suitable for a skip row.
-// `keepConstantsUnfolded` stops ORT evaluating a subgraph of constants at
-// load time.  Needed only by the throughput models whose operands are both
-// initializers -- without it the whole matmul is computed once during session
-// creation and every timed run measures nothing.
-// `profile` records which kernels the provider actually runs; collect them
-// afterwards with onnxCollectExecutedOps().
-// `keepQdqUnfused` additionally holds off the QDQ selector, which rewrites
-// DequantizeLinear/MatMul/QuantizeLinear into QLinearMatMul.  That fusion is
-// what makes an int8 row an int8 row, but QLinearMatMul is an integer operator
-// and has no float8 type constraint, so on a float8 graph the rewrite produces
-// a model that fails its own type check -- "Type 'tensor(float8e4m3fn)' of
-// input parameter (A_q) of operator (QLinearMatMul) is invalid".  A provider
-// with real float8 matmul hardware consumes the QDQ nodes itself and never
-// wanted the rewrite.
-// `verifyPlacement` asks the provider's runtime where it put the work and
-// refuses the session when that is not the unit the row is named for.
-// Today that is the CoreML provider's compute plan (onnx_coreml_plan.h);
-// every other provider is judged by the fallback guard alone.  It is off
-// for the probes -- the viability check and the 32-cube fusion probe --
-// which ask whether a graph builds and fuses, not where a real size runs:
-// Core ML sends anything that small to the CPU, and verifying it would
-// declare the provider dead on a machine whose Neural Engine takes every
-// 2048-cube it is offered.
-// `keepQdqInPlace` holds off QDQ propagation, which copies a quantize or a
-// dequantize across a Reshape, Transpose, Squeeze, Unsqueeze, Slice or
-// MaxPool, so that the quantized region grows past where the model ended it.
-// A graph whose float parts are meant to stay float needs it: without it,
-// ONNX Runtime's CPU provider ran the fp32 transformer block's attention
-// scores as MatMulIntegerToFloat, int8 arithmetic that no Q/DQ node asked for.
+// Build a session for `ep` from in-memory model bytes (through a temporary file
+// for a provider that needs one: onnxProviderNeedsModelFile).  For non-CPU EPs
+// the EP is appended with XpuPeak's default options for that provider and CPU
+// fallback is disabled.  On failure `error` carries a one-line reason suitable
+// for a skip row.
+//
+// - `keepConstantsUnfolded` stops ORT evaluating a subgraph of constants at
+//   load time.  Needed only by the throughput models whose operands are both
+//   initializers: without it the whole matmul is computed once during session
+//   creation and every timed run measures nothing.
+// - `profile` records which kernels the provider actually runs; collect them
+//   afterwards with onnxCollectExecutedOps().
+// - `keepQdqUnfused` holds off the QDQ selector, which rewrites
+//   DequantizeLinear/MatMul/QuantizeLinear into QLinearMatMul.  That fusion is
+//   what makes an int8 row an int8 row, but on a float8 graph it produces a
+//   model that fails its own type check (onnxQdqFusionIsLegal).
+// - `verifyPlacement` asks the provider's runtime where it put the work and
+//   refuses the session when that is not the unit the row is named for.  Today
+//   that is the CoreML provider's compute plan (onnx_coreml_plan.h); every
+//   other provider is judged by the fallback guard alone.  Off for the probes,
+//   which ask whether a graph builds and fuses: Core ML sends anything that
+//   small to the CPU, and verifying it would declare the provider dead.
+// - `keepQdqInPlace` holds off QDQ propagation, which copies a quantize or a
+//   dequantize across a Reshape, Transpose, Squeeze, Unsqueeze, Slice or
+//   MaxPool.  A graph whose float parts are meant to stay float needs it:
+//   without it, ONNX Runtime's CPU provider ran the fp32 transformer block's
+//   attention scores as MatMulIntegerToFloat, int8 arithmetic that no Q/DQ node
+//   asked for.
 OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
                                     const onnx_ep_info_t &ep,
                                     const std::string &modelBytes,
@@ -74,30 +68,26 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
                                     bool verifyPlacement = true,
                                     bool keepQdqInPlace = false);
 
-// Names of the kernels a profiled session executed, one entry per kernel
-// launch in execution order -- so a kernel that ran twice appears twice.
-// Empty when profiling was off or unavailable.
+// Names of the kernels a profiled session executed, one entry per kernel launch
+// in execution order, repeats kept: a graph shape that adds one more Cast to a
+// provider that already casts once is running an extra pass, and the shape
+// probe compares the counts.  Empty when profiling was off or unavailable.
 //
-// This answers a question no timing can: whether a row measured the operation
-// its name claims.  ONNX Runtime rewrites graphs before running them, and a
-// provider that declines to fuse a quantized matmul will dequantize the
-// operands and multiply them in floating point instead -- producing a
-// perfectly good number that is not an int8 number at all.  Duplicates are
-// kept because counts matter too: a graph shape that adds one more Cast to
-// a provider that already casts once is running an extra pass, and the
-// shape probe compares the counts.
+// This answers whether a row measured the operation its name claims: a provider
+// that declines to fuse a quantized matmul dequantizes the operands and
+// multiplies them in floating point instead.
+//
 // When `opInType` is non-null it also receives the element type the compute
-// kernel actually consumed, as ORT names it in the profile ("float",
-// "float16", "bfloat16", ...), or empty when no such kernel ran.  `ofOp`
-// picks which kernel to read it from; null means the MatMul family.
-// SessionEndProfiling is one-shot, so this is the only chance to read it.
+// kernel actually consumed, as ORT names it in the profile ("float", "float16",
+// "bfloat16", ...), or empty when no such kernel ran.  `ofOp` picks which
+// kernel to read it from; null means the MatMul family.  It is the one signal
+// that catches a provider quietly widening the arithmetic: ORT inserts a
+// "precision-free" Cast in front of an fp16 kernel when the one it picks wants
+// fp32, and the row then measures fp32 under the fp16 label.  A cast *count*
+// cannot see it, since the widened graph can carry fewer Cast nodes than the
+// narrow one.
 //
-// It is the one signal that catches a provider quietly widening the
-// arithmetic: ORT inserts a "precision-free" Cast in front of an fp16 kernel
-// when the one it picks wants fp32, and the row then measures fp32 under the
-// fp16 label -- the CPU EP's fp16 convolution rows land on its fp32 rows to
-// three figures for exactly this reason.  A cast *count* cannot see it, since
-// the widened graph can carry fewer Cast nodes than the narrow one.
+// SessionEndProfiling is one-shot, so this is the only chance to read it.
 std::vector<std::string> onnxCollectExecutedOps(const OrtRuntime &rt,
                                                 OrtSession *session,
                                                 std::string *opInType = nullptr,
@@ -114,24 +104,20 @@ size_t onnxCountOp(const std::vector<std::string> &ops, const char *name);
 // the verbose log.
 std::string onnxJoinOps(const std::vector<std::string> &ops);
 
-// Do the kernels say the provider did not take the quantized pattern?  A
-// first filter, never the proof: it turns away a graph whose own profile
-// shows a float multiply, and picks the scheme and shapes worth asking.  What
-// was multiplied only the answer says (OnnxPeak::proof, proof.cpp).
+// Do the kernels say the provider did not take the quantized pattern?  A first
+// filter, never the proof: it turns away a graph whose own profile shows a
+// float multiply, and picks the scheme and shapes worth asking.  What was
+// multiplied only the answer says (OnnxPeak::proof, proof.cpp).
 //
-// Evidence comes in two shapes.  A provider that executes ONNX operators one
-// at a time names each kernel, and a fused quantized matmul shows up as
-// something like QLinearMatMul.  A provider that compiles whole subgraphs --
-// TensorRT, Core ML, QNN -- reports one opaque kernel of its own instead,
-// whose name says nothing at all: TensorRT builds a perfectly good int8
-// engine and calls it `TRTKernel_graph_xpupeak_7216741020808563463_0`.
-//
-// So the test looks for the *failure* rather than the success: a bare
-// floating-point MatMul (or Conv, for the row spelled as convolutions)
-// sitting beside the dequantize nodes, which is exactly what a provider that
-// declined to fuse leaves behind.  Anything else passes, and it cannot have
-// quietly run on the CPU instead, because the fallback guard would have
-// failed the session.
+// The test looks for the *failure* rather than the success: a bare
+// floating-point MatMul (or Conv, for the row spelled as convolutions) sitting
+// beside the dequantize nodes, which is what a provider that declined to fuse
+// leaves behind.  A success has no one name: a provider that executes ONNX
+// operators one at a time says something like QLinearMatMul, and one that
+// compiles whole subgraphs -- TensorRT, Core ML, QNN -- reports one opaque
+// kernel whose name says nothing.  Anything else passes, and it cannot have
+// quietly run on the CPU instead, because the fallback guard would have failed
+// the session.
 bool onnxOpsRanQuantizedMatMul(const std::vector<std::string> &ops);
 
 // The recognisable quantized kernel among `ops`, or an empty string when the
@@ -147,30 +133,27 @@ size_t onnxCountQuantizedKernels(const std::vector<std::string> &ops);
 // Two constraints, and the binding one is named.  A datatype cannot be spelled
 // below the opset that introduced it, and a model declaring a newer opset fails
 // to *load*, with a message about IR versions that says nothing about the
-// datatype.  And a quantized type QLinearMatMul cannot carry additionally needs
-// a runtime that honours `disable_specified_optimizers`, since the QDQ selector
-// would otherwise rewrite the graph into one that fails its own type check --
-// ONNX Runtime before 1.18 accepts that request and ignores it, the same defect
-// the constant-folding guard in gemm.cpp reports.
+// datatype.  And a quantized type QLinearMatMul cannot carry
+// (onnxQdqFusionIsLegal) needs a runtime that honours
+// `disable_specified_optimizers`: ONNX Runtime before 1.18 accepts that request
+// and ignores it.
 std::string onnxDtypeUnsupportedReason(const OrtRuntime &rt, int dtype);
 
-// Empty when `ep` can be handed a `dtype` graph -- quantized in and out with
-// a per-tensor scale when `qdq`, weight-only with one scale per `blockSize`
-// rows when that is positive -- otherwise the reason it must not be, phrased
-// for a skip row.
+// Empty when `ep` can be handed a `dtype` graph -- quantized in and out with a
+// per-tensor scale when `qdq`, weight-only with one scale per `blockSize` rows
+// when that is positive -- otherwise the reason it must not be, phrased for a
+// skip row.
 //
-// Every other refusal in this backend is learned by asking: the provider
-// builds the graph or says why not, and the row reports its words.  This is
-// for the graphs a provider does not decline but takes the process down with,
-// where asking is the fault -- the answer arrives as an access violation, and
-// every row after it, on every provider, is never run.  Checked before the
-// gemm probe builds a variant, which is what every test consults, and again
-// by the accuracy row, which builds the same graph in its own shape.
+// Every other refusal in this backend is learned by asking.  This is for the
+// graphs a provider does not decline but takes the process down with, and every
+// row after it, on every provider.  Checked before the gemm probe builds a
+// variant, which is what every test consults, and again by the accuracy row,
+// which builds the same graph in its own shape.
 //
 // A fault only one test provokes belongs to that test instead (block.cpp's
-// `variantFence`), so the rows it does not touch stay measured.  Every fence
-// in the tree is listed in NOTES.md at the repository root, with what
-// lifting it takes.
+// `variantFence`), so the rows it does not touch stay measured.  Every fence in
+// the tree is listed in NOTES.md at the repository root, with what lifting it
+// takes.
 std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
                                     bool qdq, int64_t blockSize);
 
@@ -216,10 +199,9 @@ bool onnxProviderNeedsUnoptimizedGraph(const onnx_ep_info_t &ep);
 // built from the model's bytes written to a temporary file instead of from
 // memory.  The Compute Graph provider is one: "WinMLCGEP currently requires
 // file-backed ONNX for JIT compilation" (the same sample's README).  Given a
-// model from memory it declines every node in GetCapability without a word
-// -- a single fp16 Mul included, unoptimized -- and the fallback guard
-// refuses the session (Adreno X1-45, Arc A380, RTX 4060, RTX 4070; issue
-// 238).  The file goes when the session is built.
+// model from memory it declines every node in GetCapability without a word, and
+// the fallback guard refuses the session (issue 238).  The file goes when the
+// session is built.
 bool onnxProviderNeedsModelFile(const onnx_ep_info_t &ep);
 
 // While held (nesting-safe) and --verbose is on, every non-CPU session is
@@ -275,26 +257,23 @@ inline double onnxTimeRuns(const OrtRuntime &rt, OrtSession *session, const char
 // One-line human-readable form of an OrtStatus (releases the status).
 std::string onnxStatusText(const OrtRuntime &rt, OrtStatus *st);
 
-// Has the runtime reported its accelerator device lost since the flag was
-// last cleared?
+// Has the runtime reported its accelerator device lost since the flag was last
+// cleared?
 //
-// A GPU that is reset out from under the provider -- a Mali driver timing out
-// a hung shader and answering vkWaitForFences with VK_ERROR_DEVICE_LOST, which
-// is what a Pixel 7a does to the WebGPU EP on the first non-trivial graph --
+// A GPU that is reset out from under the provider -- a Pixel 7a's Mali driver
+// answers the WebGPU EP's first non-trivial graph with VK_ERROR_DEVICE_LOST --
 // does not come back.  Every later session still builds, every later inference
-// still fails, and the run spends its whole budget proving it: 52 of 83 rows
-// and 53 of 58 seconds in the report that prompted this.  So the loss is
-// latched the moment the runtime mentions it, whether that is in a status
-// message handed back to us or a line it only logged, and runAll() abandons
-// the provider rather than asking it 52 more questions.
+// still fails, and a run would spend its whole budget proving it.  So the loss
+// is latched the moment the runtime mentions it, whether that is in a status
+// message handed back to us or a line it only logged: onnxCreateSession()
+// refuses every new session on the device at once, and runAll() abandons the
+// provider.
 //
-// Set from the ORT logger (above any verbosity filter -- the WebGPU EP reports
-// the loss at INFO, so a non-verbose run would otherwise never see it) and
-// from onnxStatusText().  A device the provider opened once and can no longer
-// open -- QNN's "Failed to create device" after an earlier session built --
-// counts as lost too.  Once latched, onnxCreateSession() refuses every new
-// session on the device at once.  Cleared per provider in runAll(), with the
-// record of whether it has opened its device.
+// Set from the ORT logger (above any verbosity filter, since the WebGPU EP
+// reports the loss at INFO) and from onnxStatusText().  A device the provider
+// opened once and can no longer open -- QNN's "Failed to create device" after
+// an earlier session built -- counts as lost too.  Cleared per provider in
+// runAll(), with the record of whether it has opened its device.
 bool onnxDeviceLost();
 void onnxClearDeviceLost();
 
@@ -312,13 +291,11 @@ bool onnxReasonIsOutOfMemory(const std::string &reason);
 // The status a refusal deserves.  ONNX's ordinary refusals *are* capability
 // facts -- a provider declining nodes under the CPU-fallback guard, a missing
 // bf16 kernel, the empty status ORT returns for a float4 graph -- so
-// Unsupported stays the default and only a device failure is promoted to
-// Error.  Reporting a dead GPU as "unsupported" would be a claim about the
-// format, and a reader has no way to tell it from a real one: this run said
-// "unsupported" against fp32 matmul on a GPU that does fp32 matmul perfectly
-// well when it is alive.
-// `current` is never downgraded: a caller that has already concluded the
-// ladder failed for a reason of its own keeps its Error.
+// Unsupported stays the default and only a device failure is promoted to Error.
+// "Unsupported" from a dead GPU would be a claim about the format, and a reader
+// has no way to tell it from a real one.  `current` is never downgraded: a
+// caller that has already concluded the ladder failed for a reason of its own
+// keeps its Error.
 ResultStatus onnxFailureStatus(const std::string &reason,
                                ResultStatus current = ResultStatus::Unsupported);
 

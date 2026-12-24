@@ -241,13 +241,11 @@ void OnnxGraph::reduceRows(const std::string &in, const std::string &out,
 std::string OnnxGraph::build()
 {
   // A chain's initializers run to a gigabyte, so they are never copied: the
-  // model is assembled in their own storage, the header written into the
-  // room kept in front of them and the rest of the graph appended after.
-  // Field order means nothing to protobuf, so the graph carries its
-  // initializers first.  Copied out into a model of its own, the weights sat
-  // in memory three times over -- the caller's operands, here, and the model
-  // -- and on a Threadripper's CPU provider that, not ONNX Runtime, set a
-  // gemm rung's peak.
+  // model is assembled in their own storage, the header written into the room
+  // kept in front of them and the rest of the graph appended after.  A copy
+  // holds the weights in memory three times over, and that, not ONNX Runtime,
+  // sets a gemm rung's peak on the CPU provider.  Field order means nothing to
+  // protobuf, so the graph carries its initializers first.
   Pb gname;
   gname.str(2, "xpupeak");           // GraphProto.name
 
@@ -651,21 +649,18 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
   // the product to fp32 means everything downstream of it is fp32 too.
   const int tailDtype = reduceInFloat ? ONNX_DT_FLOAT : dtype;
 
-  // OperandScaled: the runtime scalar multiplies A before the matmul, so
-  // nothing downstream is constant and no compiler can evaluate the multiply
-  // at build time.  It costs one elementwise pass over A per run -- and on a
-  // provider without an elementwise kernel for the datatype it costs an
-  // inserted Cast that runs the whole matmul in the wrong width (the CPU EP
-  // on fp16 came back equal to its fp32 row, 0.41 against 0.40).  The probe
-  // profiles for that and falls back to ResultScaled there.
+  // OperandScaled: the runtime scalar multiplies A before the matmul, so no
+  // compiler can evaluate the multiply at build time.  It costs one elementwise
+  // pass over A per run -- and on a provider without an elementwise kernel for
+  // the datatype it costs an inserted Cast that runs the whole matmul in the
+  // wrong width (the CPU EP on fp16 came back equal to its fp32 row).  The
+  // probe profiles for that and falls back to ResultScaled there.
   //
   // ResultScaled: the scalar multiplies the reduced result instead, which
-  // leaves the matmul a product of two constants.  Correct only while
-  // constant folding stays disabled, and only on providers whose compiler
-  // does not fold on its own -- QNN and OpenVINO both did, leaving the timed
-  // runs flat at ~170 us from 1024 to 2048 (98 "TFLOPS" fp32 against a 45
-  // TOPS spec).  gemm.cpp guards this form by checking the timings scale
-  // with the size.
+  // leaves the matmul a product of two constants.  Correct only while constant
+  // folding stays disabled, and only on providers whose compiler does not fold
+  // on its own, as QNN's and OpenVINO's do.  gemm.cpp guards this form by
+  // checking the timings scale with the size.
   g.input("S", live ? dtype : tailDtype, {});
   g.initializer(live ? "A0" : "A", dtype, {M, seeded ? seed->width : K},
                 aRaw);
@@ -749,15 +744,12 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
       bytes += w.size();
   g.reserveInitializers(bytes);
   // Every quantization scale is a build-time constant, and the runtime
-  // dependency enters elsewhere.  A runtime scale looks tidier, since it keeps
-  // the dequantize out of constant folding's reach without disabling anything,
-  // and ONNX Runtime is happy with it: QLinearMatMul takes its scales as
-  // inputs.  TensorRT is not.  It bakes quantization into the engine at build
-  // time, and a scale it cannot see until the run means it cannot commit to
-  // integer arithmetic.  On an RTX 5060 that showed as 20 TOPS --
-  // indistinguishable from the same card's fp32 and a third of its fp16.
-  // With constant scales the same test reads 125 TOPS, 1.9x the fp16 rate,
-  // which is what int8 tensor cores are supposed to do.
+  // dependency enters elsewhere.  ONNX Runtime is happy with a runtime scale,
+  // which keeps the dequantize out of constant folding's reach without
+  // disabling anything.  TensorRT is not: it bakes quantization into the engine
+  // at build time, and a scale it cannot see until the run means it cannot
+  // commit to integer arithmetic.  An RTX 5060 read 20 TOPS so, and 125 with
+  // constant scales.
   g.setOpset(std::max(onnxOpsetForDtype(actDtype), onnxOpsetForDtype(wDtype)));
   const LayerForm form(M, conv1x1);
   const bool resultScaled = (shape == OnnxLiveShape::ResultScaled);
@@ -971,14 +963,9 @@ std::string onnxTransferModel(OnnxTransfer dir, int64_t elems)
   switch (dir)
   {
   case OnnxTransfer::ToDevice:
-    // Everything arrives; one row goes back.  Gather rather than a
-    // reduction: a reduction reads the whole tensor on the device, and on a
-    // provider with no real host transfer that read *is* the measurement --
-    // the CPU EP reported 4 GB/s for a "transfer" that never happens, which
-    // was its fp16 reduction rate and nothing else.  Picking one row still
-    // forces the whole input across, because a graph input is materialised
-    // in full before any kernel sees it; 8 KB back against 16 MB and more
-    // in cannot be seen.
+    // Everything arrives; one row goes back, gathered and never reduced
+    // (onnx_model.h says why).  8 KB back against 16 MB and more in cannot be
+    // seen.
     g.input("X", ONNX_DT_FLOAT16, {rows, cols});
     {
       std::string idx(sizeof(int64_t), '\0');
@@ -1023,31 +1010,22 @@ std::string onnxTransferModel(OnnxTransfer dir, int64_t elems)
 namespace
 {
 
-// Deterministic weights in [-0.25, 0.25), halved from the GEMM recipe's
-// [-0.5, 0.5).  A single projection is fine with the full range, but the
-// block chains seven of them and downstream of attention the SwiGLU squares
-// the magnitudes (`G * sigmoid(G) * U`): at [-0.5, 0.5) the 5504-deep down
-// projection overflows fp16 at every prompt length, and every
-// fp16-arithmetic variant (fp16, int4_weight, int8_weight) would
-// ReduceMax into inf.  The deterministic generator makes the absmax walk
-// exhaustive rather than sampled: at the halved range the largest value
-// anywhere in the block is 1954, at the 64-token prompt (1156 at 512 tokens
-// and 1150 at 2048, whose input is a seed's rank-64 widening, and 22 while
-// decoding), 33x under fp16's 65504.  Small magnitudes remain the point --
-// accumulation over thousands of terms stays away from the NaN/denormal slow
-// paths raw random bit patterns would hit.  What does land under fp16's
-// smallest normal is the tail of three reads and what they feed: sigmoid(G),
-// where the gate runs widest at 64 tokens (9%, and 5% and 3% of the SiLU and
-// the SwiGLU product after it) and 2-3% of it at 512 and 2048, the softmax at
-// 2048 tokens (3%), and the attention average over a long context (3% at
-// 8192).  Nothing else reaches 1%.
+// Deterministic weights in [-0.25, 0.25), halved from the GEMM recipe's [-0.5,
+// 0.5).  A single projection is fine with the full range, but the block chains
+// seven of them and downstream of attention the SwiGLU squares the magnitudes
+// (`G * sigmoid(G) * U`): at [-0.5, 0.5) the 5504-deep down projection
+// overflows fp16 at every prompt length, and every fp16-arithmetic variant
+// (fp16, int4_weight, int8_weight) would ReduceMax into inf.  At the halved
+// range the largest value anywhere in the block is 1954, at the 64-token
+// prompt, 33x under fp16's 65504.  Nor does the block compute on denormals,
+// whose slow paths would time something else: at most 9% of any tensor lands
+// under fp16's smallest normal.
 //
-// Position-hashed rather than a running sequence, because onnxFillBlockedWeights
-// has to visit each block twice -- once for its maximum, once to quantize
-// against it -- and drawing from the same generator is what makes every
-// precision row multiply the *same* matrix, differing only in how it is stored.
-// `spread` is the width of the range; only the prompt's seed widening asks for
-// another.
+// Position-hashed rather than a running sequence, because
+// onnxFillBlockedWeights has to visit each block twice, and drawing from the
+// same generator is what makes every precision row multiply the *same* matrix,
+// differing only in how it is stored.  `spread` is the width of the range; only
+// the prompt's seed widening asks for another.
 std::string blockWeights(int64_t rows, int64_t cols, uint32_t seed, int dtype,
                          float spread = 0.5f)
 {
@@ -1085,17 +1063,11 @@ std::string floatScalar(float v, int dtype)
 }
 
 // Quantization scale for a K-deep dot product's result: four sigma of the sum
-// mapped onto the widest 8-bit code, exactly as gemm.cpp's qdqOutputScale
-// does.  Each projection has its own K, so each gets its own.  Like gemm's,
-// it assumes operands in [-1, 1], which the block's are not.  Most of its
-// products are far smaller, so their codes are coarse; the down projection's
-// output is the exception.  At 512 tokens 60% of it lies beyond
-// 127 * blockQdqScale(5504) on fp32 values (10% before the prompt entered
-// through the seed, whose rank-64 input widens it), and in the int8 graph
-// itself -- fake quantization at every QuantizeLinear/DequantizeLinear
-// boundary, inputs at blockQdqScale(d), outputs at blockQdqScale(K) -- 8% of
-// it saturates (0% before the seed).  The two methods differ and neither
-// number is the other's.
+// mapped onto the widest 8-bit code, exactly as gemm_setup.cpp's qdqOutputScale
+// does.  Each projection has its own K, so each gets its own.  Like gemm's, it
+// assumes operands in [-1, 1], which the block's are not.  Most of its products
+// are far smaller, so their codes are coarse; the down projection's output is
+// the exception, and 8% of it saturates in the int8 graph at 512 tokens.
 float blockQdqScale(int64_t K)
 {
   return (float)(4.0 * std::sqrt((double)K) / 3.0 / 127.0);
@@ -1130,24 +1102,21 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
   // The activations are a constant scaled by a runtime scalar, and the result
   // leaves as one reduced row.  Passing a [S, d] tensor in and out each run
   // costs a discrete GPU two host transfers it does not otherwise need -- 4 MB
-  // against a 1.9 ms layer on an RTX 5060, about 15% -- while the weights, the
-  // thing the layer is actually made of, are resident either way.  Scaling by
-  // a runtime value also keeps every node downstream of it non-constant, which
-  // is what the floating-point variants rely on.  The quantized ones need more
-  // than that -- a weight dequantize has nothing but constants on its inputs --
-  // so block.cpp disables constant folding for all of them alike.
+  // against a 1.9 ms layer on an RTX 5060, about 15%.  Scaling by a runtime
+  // value also keeps every node downstream of it non-constant, which is what
+  // the floating-point variants rely on.  The quantized ones need more than
+  // that -- a weight dequantize has nothing but constants on its inputs -- so
+  // block.cpp disables constant folding for all of them alike.
   //
-  // A long prompt scales a [S, seedWidth] seed rather than its whole input,
-  // and one more multiply widens the seed into the [S, d] activations: the
-  // GEMM chains' narrow way in (OnnxLiveSeed), for the same reason.  Over the
-  // whole input the scaling was the largest single node in QNN's fp16 layer
-  // at 512 tokens -- a quarter of its cycles, 6.4 an element on the vector
-  // units -- and a real layer does not have it.  The widening is
-  // seedWidth / d of one projection, a quarter of a percent of the layer, and
-  // is not counted.  Its weights spread over [-a, a), a = sqrt(3 / seedWidth),
-  // so seedWidth products of the seed's [-0.25, 0.25) values sum to the plain
-  // input's rms of 0.144; the input is rank seedWidth all the same, which is
-  // what moves the magnitudes quoted at blockWeights and blockQdqScale.
+  // A long prompt scales a [S, seedWidth] seed rather than its whole input, and
+  // one more multiply widens the seed into the [S, d] activations: the GEMM
+  // chains' narrow way in (OnnxLiveSeed), for the same reason.  Over the whole
+  // input the scaling was a quarter of the cycles of QNN's fp16 layer at 512
+  // tokens.  The widening is a quarter of a percent of the layer, and is not
+  // counted.  Its weights spread over [-a, a), a = sqrt(3 / seedWidth), so
+  // seedWidth products of the seed's [-0.25, 0.25) values sum to the plain
+  // input's rms of 0.144; the input is rank seedWidth all the same, which moves
+  // the magnitudes downstream (blockWeights, blockQdqScale).
   g.input("S", act, {});
   if (sh.seedWidth > 0)
   {
@@ -1167,45 +1136,31 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
 
   // ---- Quantization constants, shared by every projection ----------------
   //
-  // Present only in the W8A8 form.  Every scale is a build-time constant: a
-  // runtime one keeps the dequantize out of constant folding's reach without
-  // disabling an optimizer, and ONNX Runtime accepts it, but TensorRT bakes
-  // quantization into the engine when it builds and a scale it cannot see
-  // until the run leaves it unable to commit to integer arithmetic.  See
-  // onnxResidentQdqMatMulModel, where the same choice cost 6x.
+  // Present only in the W8A8 form.  Every scale is a build-time constant, as in
+  // onnxResidentQdqMatMulModel, which says why.
   if (sh.qdq)
   {
     // One activation scale for all seven projections: blockQdqScale(d), which
-    // is four sigma of a d-deep product of [-1, 1] operands.  No one scale
-    // fits every input here -- their rms runs from 0.003 (the attention
-    // average while decoding) to 18 (the SwiGLU product at 512 tokens) --
-    // and this one takes the side where little saturates, 2% of that SwiGLU
-    // product: most codes are zero instead, 90% of the layer input's and 95%
-    // of the attention average's at 512 tokens.  Sized for the block's own
-    // [-0.25, 0.25) operands, a sixteenth of this, it would saturate a third
-    // of the SwiGLU product and still round the decoding attention average to
-    // zero.
-    // Neither costs a rate anything on integer units that do not skip zeros,
-    // and this row measures rate, not accuracy; what a real deployment does
-    // instead is calibrate per tensor.
+    // is four sigma of a d-deep product of [-1, 1] operands.  No one scale fits
+    // every input here -- their rms runs from 0.003 (the attention average
+    // while decoding) to 18 (the SwiGLU product at 512 tokens) -- and this one
+    // takes the side where little saturates and most codes are zero.  Neither
+    // costs a rate anything on integer units that do not skip zeros, and this
+    // row measures rate, not accuracy; what a real deployment does instead is
+    // calibrate per tensor.
     //
     // **The scales are fp32 and cannot be anything else.**  QuantizeLinear has
-    // taken half-precision scales since opset 19, and spelling them that way
-    // in a half-precision block is the obvious move -- it keeps the whole graph
-    // at one width.  It produces a model that is valid right up until ORT
-    // rewrites it: the QDQ selector fuses DequantizeLinear/MatMul/Quantize into
-    // QLinearMatMul, which carries fp32 scales and nothing else, and the
-    // rewritten graph then fails its own type check with "Type
-    // 'tensor(float16)' of input parameter (U_cs) of operator (QLinearMatMul)
-    // is invalid".  The message reads as though the emitted graph were broken
-    // and it was not -- the same trap float8 hit from the other direction, and
-    // the same lesson: check what ORT rewrote the graph into.
+    // taken half-precision scales since opset 19, and a graph spelled that way
+    // is valid right up until ORT rewrites it: the QDQ selector fuses
+    // DequantizeLinear/MatMul/QuantizeLinear into QLinearMatMul, which carries
+    // fp32 scales and nothing else, and the rewritten graph fails its own type
+    // check with "Type 'tensor(float16)' of input parameter (U_cs) of operator
+    // (QLinearMatMul) is invalid".
     //
-    // Holding the fusion off with keepQdqUnfused is the wrong answer here.
-    // Fusing is the entire point of an int8 row; a graph that stays unfused
-    // dequantizes and multiplies in float, which the caller's fusion check
-    // rejects anyway.  So the scales are fp32 and `projection` casts across
-    // the boundary instead.
+    // Holding the fusion off with keepQdqUnfused is the wrong answer here: a
+    // graph that stays unfused multiplies in float, which the caller's fusion
+    // check rejects.  So the scales are fp32 and `projection` casts across the
+    // boundary instead.
     g.initializer("qa_scale", ONNX_DT_FLOAT, {},
                   floatScalar(blockQdqScale(d), ONNX_DT_FLOAT));
     g.initializer("qa_zp", sh.qActDtype, {}, quantZeroPoint(sh.qActDtype));
@@ -1223,10 +1178,8 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
   // ---- One projection, in whichever precision the shape asks for ---------
   //
   // The three forms differ here and nowhere else.  Attention, softmax, the
-  // SwiGLU and the residuals stay in `actDtype` in all of them, which is both
-  // what quantized inference does in practice and what keeps the rows
-  // comparable: whatever separates two of them is the projection precision,
-  // because nothing else moved.
+  // SwiGLU and the residuals stay in `actDtype` in all of them, so whatever
+  // separates two rows is the projection precision.
   //
   // Distinct seeds so no two projections share a matrix; a repeated weight
   // would let a runtime cache or fold work that a real model cannot.
@@ -1255,16 +1208,15 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
                     floatScalar(blockQdqScale(K), ONNX_DT_FLOAT));
 
       // The quantization boundary is fp32 because QLinearMatMul's scales are
-      // (see above), so a half-precision block casts into it and back out.
-      // The casts sit *outside* the Q/DQ pattern -- before the first
-      // QuantizeLinear and after the last DequantizeLinear -- so the
+      // (see above), so a half-precision block casts into it and back out.  The
+      // casts sit *outside* the Q/DQ pattern -- before the first QuantizeLinear
+      // and after the last DequantizeLinear -- so the
       // DequantizeLinear-to-MatMul adjacency ORT matches on is untouched.
       //
-      // They are two passes over an activation tensor per projection, which is
-      // 2 MB at the 512-token prompt against 54 GFLOP of layer, and 4 KB while
-      // decoding -- nothing to a GPU or a CPU, and the prompt's fp32 form in
-      // block.cpp has none.  Casting the *weights* would cost everywhere, and
-      // is why they are quantized offline into the initializer instead.
+      // They are two passes over an activation tensor per projection, 2 MB at
+      // the 512-token prompt against 54 GFLOP of layer.  Casting the *weights*
+      // would cost everywhere, and is why they are quantized offline into the
+      // initializer instead.
       const std::string src = (act == ONNX_DT_FLOAT) ? in : out + "_i32";
       if (act != ONNX_DT_FLOAT)
         g.node("Cast", {in}, {src}, {OnnxAttr::num("to", ONNX_DT_FLOAT)});
@@ -1565,16 +1517,16 @@ bool onnxQdqFusionIsLegal(int dtype)
 
 float onnxQuantScaleFor(int dtype)
 {
-  // int8 stores [-127, 127] and needs 1/127 to come back to [-1, 1]; the
-  // float8 types store the value itself, so their scale is one.  Both land in
-  // the same dequantized range on purpose -- the accuracy rows then differ
-  // only by how each format rounded, which is the comparison worth having.
+  // int8 stores [-127, 127] and needs 1/127 to come back to [-1, 1]; the float8
+  // types store the value itself, so their scale is one.  Both land in the same
+  // dequantized range on purpose -- the accuracy rows then differ only by how
+  // each format rounded.
   //
-  // The int8 codes span the whole range, never the narrower one ONNX
-  // Runtime's quantizer offers for x86 without VNNI (`reduce_range`).  There
-  // MLAS's U8S8 kernel sums pairs of products in int16, which saturates on
-  // full-range weights -- 18% RMS error on a Zen 2 beside a 1.3 TOPS rate --
-  // and that cost is what the int8 rows exist to report.
+  // The int8 codes span the whole range, never the narrower one ONNX Runtime's
+  // quantizer offers for x86 without VNNI (`reduce_range`).  There MLAS's U8S8
+  // kernel sums pairs of products in int16, which saturates on full-range
+  // weights -- 18% RMS error on a Zen 2 -- and that cost is what the int8 rows
+  // exist to report.
   switch (dtype)
   {
   case ONNX_DT_FLOAT8E4M3FN:

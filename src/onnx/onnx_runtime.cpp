@@ -79,16 +79,12 @@ uint64_t onnxWinmlGeneration()
 #ifdef _WIN32
 // Let a runtime loaded by path find the DLLs it ships with.  A dependency
 // linked at build time is resolved beside the DLL that needs it, but ONNX
-// Runtime *delay-loads* DirectML.dll (and d3d12/dxgi), and a delay-load is
-// a plain LoadLibrary by name when the provider is first attached -- exe
-// directory, system, current directory, PATH, never the runtime's own
-// directory.  So a DirectML-capable onnxruntime.dll picked from a package
-// directory (the Windows ML runtime, the DirectML NuGet) attached its
-// provider, went looking for DirectML.dll, and a delay-load with nothing
-// to find is a structured exception, not a refusal: the process died in
-// the viability probe.  SetDllDirectory puts the runtime's directory in
-// the current-directory slot of that search, for the whole process, which
-// is where every other backend's libraries live anyway (system32).
+// Runtime *delay-loads* DirectML.dll (and d3d12/dxgi) when the provider is
+// first attached: a plain LoadLibrary by name, which never looks in the
+// runtime's own directory.  A delay-load with nothing to find is a structured
+// exception, not a refusal, and ends the process in the viability probe.
+// SetDllDirectory puts the runtime's directory in the current-directory slot of
+// that search, for the whole process.
 static void searchBesideRuntime(const std::string &path)
 {
   const size_t slash = path.find_last_of("/\\");
@@ -104,13 +100,10 @@ static void searchBesideRuntime(const std::string &path)
 }
 
 // Absolute filesystem path of the default runtime, bypassing the loader's
-// already-loaded-module cache.  LoadLibrary("onnxruntime.dll") with a bare
-// name returns the first-loaded module of that basename -- after one or more
-// custom DLLs (usually also named onnxruntime.dll) are mapped that is a
-// custom build, not the system one, so "Use default" would stick on (or fall
-// back to) a previous pick.  SearchPath searches the filesystem only, so the
-// absolute path it returns loads the file it names.  Empty when no system
-// runtime is on the search path.
+// already-loaded-module cache.  LoadLibrary("onnxruntime.dll") with a bare name
+// returns the first-loaded module of that basename, which may be a custom
+// build, so "Use default" would stick on a previous pick.  SearchPath searches
+// the filesystem only.  Empty when no system runtime is on the search path.
 static std::string resolveWindowsDefaultAbsolute()
 {
   std::string buf(32768, '\0');

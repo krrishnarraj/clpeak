@@ -675,20 +675,18 @@ int OnnxPeak::runAll()
 }
 
 // What a plugin provider holds on the environment goes with its device.
-// Registering a plugin library makes ORT create a shared allocator for
-// each of its devices on the OrtEnv (ORT 1.23+), from the factory's own
-// implementation -- for a GPU provider a device-memory pool -- and that
-// allocator outlives every session.  Sessions are what XpuPeak releases;
-// the pool is what a provider that runs after it sees.  On an RTX 5060
-// (ORT 1.30, the CUDA provider as a plugin), every TensorRT graph with a
-// matmul or a convolution failed to build after the plugin's tests, and
-// the built-in CUDA provider after that lost its largest points, where
-// the same providers run clean alone -- the signature of a device whose
-// memory is spoken for.  Creating the shared allocator again replaces
-// the one registration made (the API's own "create/replace"), so the
-// old one is destroyed, returning what it held, and the device is left
-// exactly as registration left it for a later run.  A memory type the
-// factory does not provide is skipped; a refusal is logged, not fatal.
+// Registering a plugin library makes ORT create a shared allocator for each of
+// its devices on the OrtEnv (ORT 1.23+) -- for a GPU provider a device-memory
+// pool -- and that outlives every session, so a provider that runs after it
+// finds the memory taken: on an RTX 5060 (ORT 1.30, the CUDA provider as a
+// plugin) every TensorRT graph with a matmul or a convolution then failed to
+// build.
+//
+// Creating the shared allocator again replaces the one registration made (the
+// API's own "create/replace"), so the old one is destroyed, returning what it
+// held, and the device is left exactly as registration left it for a later run.
+// A memory type the factory does not provide is skipped; a refusal is logged,
+// not fatal.
 static void replaceSharedAllocators(const OrtRuntime &rt, const onnx_ep_info_t &ep)
 {
   if (!ep.epDevicePtr || rt.apiVersion < 23 || !rt.api->CreateSharedAllocator ||
@@ -729,11 +727,9 @@ void OnnxPeak::runProvider(const OrtRuntime &rt, const onnx_ep_info_t &ep, int i
   // A device lost under a previous provider is not this one's problem.
   onnxClearDeviceLost();
 
-  // On a CPU provider, the thread that runs every test below takes the
-  // core ONNX Runtime's pool leaves for it, until the provider is done
-  // (onnx_threads.h).  Left to the scheduler it shared a core with a
-  // pinned pool thread in most runs on a 16-core Threadripper, which cost
-  // a matmul row up to half its rate.
+  // On a CPU provider, the thread that runs every test below takes the core
+  // ONNX Runtime's pool leaves for it, until the provider is done
+  // (onnx_threads.h).
   const OnnxCallerPin callerPin(rt, ep);
 
   // Global tiny probe once per EP: learn which dtypes this EP can
@@ -770,9 +766,8 @@ void OnnxPeak::runProvider(const OrtRuntime &rt, const onnx_ep_info_t &ep, int i
   auto deviceLost = [&] { return canLoseDevice && onnxDeviceLost(); };
 
   // Run one benchmark, unless the device has already been lost -- see
-  // onnxDeviceLost().  The probe above can lose it before the first test:
-  // on a Pixel 7a the 32^3 gemm probe hangs the GPU and the driver resets
-  // it, so the whole provider is gone before a single row is measured.
+  // onnxDeviceLost().  The probe above can lose it before the first test, as a
+  // Pixel 7a's 32^3 gemm probe does.
   auto phase = [&](Benchmark b, int (OnnxPeak::*fn)(const OrtRuntime &,
                                                     const onnx_ep_info_t &,
                                                     benchmark_config_t &)) {
@@ -799,11 +794,9 @@ void OnnxPeak::runProvider(const OrtRuntime &rt, const onnx_ep_info_t &ep, int i
   // remaining test would otherwise have filed against a device that cannot
   // answer.  An error, not a warning: those tests were never measured.
   //
-  // What was measured before the loss stands.  The S24 whose WebGPU
-  // provider was reset by a 4096-wide fp32 chain published 262 GFLOPS for
-  // that row, from the 1024 and 2048 rungs timed before it.  The ladders
-  // (gemm, conv, the block) also drop a size timed across the loss, whose
-  // cut-short run can still come back a success.
+  // What was measured before the loss stands.  The ladders (gemm, conv, the
+  // block) also drop a size timed across the loss, whose cut-short run can
+  // still come back a success.
   if (deviceLost())
     XPUPEAK_LOG(Error,
                 "ONNX %s: the device was lost during the run (the driver reset "

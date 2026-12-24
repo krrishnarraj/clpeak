@@ -1,17 +1,11 @@
 // transfer-bandwidth through ONNX Runtime: what it costs to get data to the
-// accelerator and back.
+// accelerator and back, which every other test in this backend keeps its
+// tensors resident to avoid.
 //
-// Every other test in this backend is built to keep tensors resident,
-// because otherwise a discrete GPU is measured through its PCIe bus rather
-// than its arithmetic -- a mistake that cost this backend two rounds of
-// wrong numbers before it was caught.  This test measures that cost head-on
-// instead of designing around it.
-//
-// It matters because vendors never quote it and it decides whether
-// offloading is worth doing at all: an accelerator that computes ten times
-// faster than the host is no help if reaching it costs more than the work
-// saved.  On unified-memory devices there is no transfer to speak of and
-// these rows read close to memory speed, which is itself the answer.
+// It decides whether offloading is worth doing at all: an accelerator that
+// computes ten times faster than the host is no help if reaching it costs more
+// than the work saved.  On unified-memory devices there is no transfer to speak
+// of and these rows read close to memory speed, which is itself the answer.
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
@@ -218,18 +212,12 @@ void Trips::tripOut()
     lastBps = bps;
   }
 
-  // Does a transfer happen at all?  A provider that shares memory with the
-  // host hands its input over by pointer, so the time does not grow with the
-  // tensor -- the CPU EP returns the same microsecond for 16 MB and 128 MB,
-  // which divided out to an absurd 133 TB/s.  Checking that the time scales
-  // with the size settles it without naming a bandwidth any real link would
-  // have to stay under, which would need revising as links get faster.
-  // The test is that the time grew, not that it grew in proportion: a
-  // transfer amortises its fixed cost as it gets bigger, so an eightfold
-  // tensor can take only three times as long.  TensorRT does exactly that --
-  // 3437 us for 16 MB against 11169 us for 128 MB -- and demanding
-  // proportionality declared its perfectly real copy to be no copy at all.
-  // Where nothing is copied the time does not move at all: 4 us at both.
+  // Does a transfer happen at all?  A provider that shares memory with the host
+  // hands its input over by pointer, so the time does not grow with the tensor:
+  // the CPU EP returns the same 4 us for 16 MB and 128 MB.  The test is that
+  // the time grew, not that it grew in proportion, since a transfer amortises
+  // its fixed cost as it gets bigger: TensorRT takes 3437 us for 16 MB and
+  // 11169 us for 128 MB.
   if (lastElems > firstElems && firstUs > 0.0)
   {
     transfers = (lastUs > firstUs * 2.0);
@@ -256,19 +244,16 @@ void Trips::tripOut()
               note, h2d.dims);
 }
 
-// One measurement, at the smallest rung.
+// One measurement, at the smallest rung.  A link saturates rather than
+// improving with size, so a sweep buys nothing, and the compilation this graph
+// provokes does not scale gently: the ANE compiles a 16 MB elementwise graph in
+// seconds and a 64 MB one in more than ten minutes.
 //
-// Not swept, and deliberately at the small end.  A link saturates rather
-// than improving with size, so a sweep buys nothing -- and the compilation
-// this graph provokes does not scale gently: the ANE compiles a 16 MB
-// elementwise graph in seconds and a 64 MB one in more than ten minutes.
-//
-// Attempted even when no trip-out size was usable.  The two graphs are
-// placed differently by a runtime that decides per operation: Core ML
-// keeps the trip-out's gather on the CPU under the Neural Engine
-// configuration, which refuses that row, while the round trip's
-// elementwise pass over 16 MB is exactly the smallest thing its planner
-// sends to the Neural Engine.
+// Attempted even when no trip-out size was usable, since a runtime that decides
+// per operation places the two graphs differently: Core ML keeps the trip-out's
+// gather on the CPU under the Neural Engine configuration, which refuses that
+// row, and sends the round trip's elementwise pass over 16 MB to the Neural
+// Engine.
 void Trips::roundTrip()
 {
   const xpupeak::MlTransferRow roundtrip(xpupeak::dim::Direction::Roundtrip);

@@ -21,19 +21,12 @@ struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
 enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
 
-// How the doubling ladders (gemm, convolution) decide to stop.
-//
-// Every device climbs to a plateau: the rate rises with size while dispatch
-// and the passes around the arithmetic still matter, and levels off -- or
-// falls off a cliff -- once they do not.  Where that happens differs by an
-// order of magnitude between a phone and a workstation, so no fixed size or
-// time budget is right for both.  The ladder climbs while each size beats the
-// best so far by more than kOnnxPlateauGain, and stops once kLadderStrikes
-// sizes in a row have not (include/common/ml/ml_ladder.h).  That grace is
-// withheld only from a size that fell where the next one would cost seconds a
-// run (ladderDropEnds), and a size that was cheap to run and build does not use
-// it up (LadderPlateau).  A slow device plateaus early and pays for fewer
-// compiles.  Core ML's and LiteRT's ladders ask for less (kLadderGain).
+// What a size has to beat the best so far by to count as a gain, on the
+// doubling ladders (gemm, convolution).  They climb until the rate plateaus
+// rather than to a size or a time budget, because where that happens differs by
+// an order of magnitude between a phone and a workstation.  When a climb ends
+// is include/common/ml/ml_ladder.h's (LadderPeak).  Core ML's and LiteRT's
+// ladders ask for less (kLadderGain).
 constexpr double kOnnxPlateauGain = 1.10;
 
 // Every ONNX graph's compile cap, the block's included: the gemm chain's
@@ -47,41 +40,35 @@ constexpr double kOnnxMaxBlockCreateUs = xpupeak::kMlMaxChainCreateUs;
 // If it exceeds this, the dtype is emulated/slow and the full 1024
 // ladder will be minutes - skip the variant early.
 constexpr double kOnnxTinyMaxCreateUs = 10.0e6;
-// How many sizes a doubling ladder climbs past a provider's runtime sending
-// the work to another compute unit (onnx_session.h, offDevice) before
-// concluding the unit will never take the shape.  Core ML's planner is the
-// case: it keeps a 1024-cube matmul and a 32-square convolution on the CPU
-// under the Neural Engine configuration and sends the next sizes up, and
-// its resident-tensor ladder was refused twice (8 and 32 MB) before the
-// 128 MB rung landed.  Four covers that with one to spare, and bounds what
-// an fp32 graph -- which the Neural Engine never takes -- costs in compiles
-// before its row says so.
+// How many sizes a doubling ladder climbs past a provider's runtime sending the
+// work to another compute unit (onnx_session.h, offDevice) before concluding
+// the unit will never take the shape.  Core ML's planner is the case: it keeps
+// a 1024-cube matmul and a 32-square convolution on the CPU under the Neural
+// Engine configuration and sends the next sizes up, and it has refused two
+// rungs of a resident-tensor ladder before taking one.  Four covers that with
+// one to spare, and bounds what an fp32 graph -- which the Neural Engine never
+// takes -- costs in compiles before its row says so.
 constexpr int kOnnxOffDevicePatience = 4;
 
 // One benchmarkable "device" of this backend: an ONNX Runtime execution
-// provider (EP).  NPUs are reachable only through such vendor runtimes --
-// the EP is the closest thing to an ISA they expose -- so each EP the
-// loaded runtime offers is enumerated as a device, including CPU/GPU EPs:
-// running the same micro-graphs on them makes NPU-vs-GPU-vs-CPU numbers
-// comparable on one machine.
+// provider (EP).  NPUs are reachable only through such vendor runtimes, so each
+// EP the loaded runtime offers is enumerated as a device, the CPU's and GPUs'
+// included.
 //
-// OpenVINO is the exception: one EP fronts three different pieces of
-// silicon (NPU, GPU, CPU) selected by its `device_type` option, so it
-// enumerates as three devices sharing one providerKey and differing only
-// in epDevice.  A target with no hardware behind it (an Arc dGPU box has
-// no NPU) is filtered by the viability probe before it ever lists.
+// OpenVINO is the exception: one EP fronts three different pieces of silicon
+// (NPU, GPU, CPU) selected by its `device_type` option, so it enumerates as
+// three devices sharing one providerKey and differing only in epDevice.  A
+// target with no hardware behind it is filtered by the viability probe before
+// it ever lists.
 //
-// Providers can also arrive as *plugin libraries* (ONNX Runtime 1.22+):
-// a separately shipped shared library registered on the environment --
-// Qualcomm's QNN EP since its 2.0, the ones Windows ML installs from the
-// Store.  Those the runtime enumerates per hardware device (`GetEpDevices`),
-// so each (provider, device) pair is one entry here, with `epDevicePtr`
-// naming the OrtEpDevice a session is appended for, `library` the
-// registration it came from and `vendor` / `hardware` what the runtime
-// says about the silicon.  The pointer belongs to the runtime's
-// environment and is valid until its library is unregistered -- a change
-// of plugin libraries between runs -- which is also when enumeration runs
-// again.
+// Providers can also arrive as *plugin libraries* (ONNX Runtime 1.22+,
+// onnx_plugin.h).  Those the runtime enumerates per hardware device
+// (`GetEpDevices`), so each (provider, device) pair is one entry here, with
+// `epDevicePtr` naming the OrtEpDevice a session is appended for, `library` the
+// registration it came from and `vendor` / `hardware` what the runtime says
+// about the silicon.  The pointer belongs to the runtime's environment and is
+// valid until its library is unregistered -- a change of plugin libraries
+// between runs -- which is also when enumeration runs again.
 struct onnx_ep_info_t
 {
   std::string providerKey; // ORT registration name, e.g. "CoreMLExecutionProvider"

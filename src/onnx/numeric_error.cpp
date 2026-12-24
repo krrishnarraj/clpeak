@@ -1,42 +1,35 @@
 // numeric-error: how much accuracy each datatype actually costs on this
-// execution provider, measured as relative RMS error against an fp32
-// reference computed on the CPU EP from the very same values.
-//
-// A TOPS figure without this is half a number: int8 is fast because it threw
-// precision away, and how much it threw away is not visible from the speed.
+// execution provider, measured as relative RMS error against an fp32 reference
+// computed on the CPU EP from the very same values.  A TOPS figure without this
+// is half a number: how much precision int8 threw away is not visible from its
+// speed.
 //
 // The quantized rows try the same signed→unsigned schemes as gemm behind the
-// same first filter: a provider whose own kernels say it dequantized the
-// operands and multiplied in floating point has no row, since the error would
-// be the quantization scheme's alone.  gemm then asks for proof of the
-// arithmetic (proof.cpp) and this test does not: where the answer is not the
-// format's arithmetic its rate is skipped and this row stays, saying what the
-// format costs on this provider.  The two stay in step on folding: when
-// gemm's resident ladder proves the provider folded the operands, the rate is
-// refused and this row is suppressed with it (see onnxGemmFolded), even
-// though this test's non-resident graph would still run.
+// same first filter: a provider whose own kernels say it multiplied in floating
+// point has no row, since the error would be the quantization scheme's alone.
+// gemm then asks for proof of the arithmetic (proof.cpp) and this test does
+// not: where the answer is not the format's arithmetic its rate is skipped and
+// this row stays, saying what the format costs on this provider.  Where gemm's
+// ladder proves the provider folded the operands, this row is suppressed with
+// the rate (onnxGemmFolded).
 //
-// The fp16 and bf16 rows read what their running total costs, and are named
-// for the type it is kept in, as the rate rows are (`acc`, proof.cpp).  A
-// weight-only row says whether its kernel multiplied integers or floats, and
-// is named for the total of one that multiplied floats, as the transformer
-// block's prompt is.
+// The fp16 and bf16 rows are named for the type their running total is kept in,
+// as the rate rows are (`acc`, proof.cpp).  A weight-only row says whether its
+// kernel multiplied integers or floats, and is named for the total of one that
+// multiplied floats, as the transformer block's prompt is.
 //
-// The fp32 row does a second job.  XpuPeak's CPU-fallback guard works at
-// ORT's partitioning level, so it cannot see an EP that accepts a node and
-// then quietly computes it at lower precision internally -- Core ML running
-// an fp32 graph on the fp16 Neural Engine is the standard example.  An fp32
-// row reading far above the low single digits of ppm is that downgrade
-// showing up as a measurement instead of a footnote.
+// The fp32 row does a second job.  XpuPeak's CPU-fallback guard works at ORT's
+// partitioning level, so it cannot see an EP that accepts a node and then
+// quietly computes it at lower precision, as Core ML does with an fp32 graph on
+// the fp16 Neural Engine.  An fp32 row far above the low single digits of ppm
+// is that downgrade.
 //
-// Every measurement here is also the answer check the rate rows ask before
-// they publish (OnnxPeak::answerCheck, include/common/ml/answer_check.h): one
-// per gemm format and spelling -- nvfp4's with no accuracy row of its own --
-// one per weight format the transformer block stores, and one per
-// convolution precision, the product written as a 1x1 convolution.  A
-// format gemm races in two spellings has one row, reading the winner's
-// check.  A wrong answer withholds the rate rows and files this row as an
-// Error carrying its figure.
+// Every measurement here is also the answer check the rate rows ask before they
+// publish (OnnxPeak::answerCheck, include/common/ml/answer_check.h): one per
+// gemm format and spelling -- nvfp4's with no accuracy row of its own -- one
+// per weight format the transformer block stores, and one per convolution
+// precision, the product written as a 1x1 convolution.  A format gemm races in
+// two spellings has one row, reading the winner's check.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -471,15 +464,12 @@ OnnxDims actDimsOf(const Variant &v)
 
 // The three runs below give a kind's product, or false with the reason in `c`.
 
-// The quantized type never crosses the graph boundary.  The input is
-// handed over as the fp32 values it dequantizes to and quantized on
-// device; the result is dequantized before it leaves.  That costs
-// nothing in accuracy -- every value passed in is already exactly
-// representable in the target type, so the added QuantizeLinear
-// round-trips it -- and it is the only way an EP that implements a type
-// internally but refuses it at its boundary can be measured at all.
-// TensorRT is exactly that: it imports float8 initializers and answers
-// "input onnx tensor data type: 17 not supported" for a float8 input.
+// The quantized type never crosses the graph boundary (`floatIo`,
+// onnx_model.h): the input is handed over as the fp32 values it dequantizes to,
+// and the result is dequantized before it leaves.  That costs nothing in
+// accuracy, since every value passed in is already exactly representable in the
+// target type, and it is the only way to measure an EP that implements a type
+// but refuses it at its boundary, as TensorRT does float8.
 bool runQdq(const OrtRuntime &rt, const onnx_ep_info_t &ep, const Variant &v, OnnxPeak::AnswerCheck &c,
             Product &p)
 {
@@ -779,13 +769,11 @@ int OnnxPeak::runNumericError(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     const std::string id = xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
 
     // Paired suppression: gemm's ladder proved this provider folded the
-    // resident operands for this label, so its rate was refused as
-    // meaningless.  This test's non-resident graph cannot fold and would
-    // still produce a number -- but a rate without its accuracy is half a
-    // number, and so is an accuracy without its rate.  Suppress rather than
-    // publish one half of the pair alone.  The record is this process's: a
-    // run resumed after gemm finished in the part before has none, and
-    // publishes the accuracy alone.
+    // resident operands for this label, so its rate was refused as meaningless.
+    // This test's non-resident graph cannot fold and would still produce a
+    // number, but one half of the pair is not published alone.  The record is
+    // this process's: a run resumed after gemm finished in the part before has
+    // none, and publishes the accuracy alone.
     if (onnxGemmFolded(ep, read->label))
     {
       XPUPEAK_VLOG("numeric-error[%s/%s]: suppressed (gemm folded)\n",

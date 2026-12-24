@@ -1,27 +1,17 @@
-// global-memory-bandwidth through ONNX Runtime: the rate this provider
-// reads a resident weight out of main memory.
+// global-memory-bandwidth through ONNX Runtime: the rate this provider reads a
+// resident weight out of main memory.  What is timed and what is reported is
+// the rule the three ML backends share (include/common/ml/ml_stream.h).
 //
-// The probe is one matrix-vector product, y = x * W, against a weight held
-// as an initializer -- the shape of generating a token.  W being a constant
-// means it sits wherever the provider keeps weights after session creation,
-// so this measures the provider's read path and not the host handing a
-// buffer over; the vector is one row, so nothing large comes back; and at
-// two operations per weight the arithmetic cannot be the limit.  One product
-// per run, deliberately: the Apple Neural Engine refuses a chained program
-// (ANEProgramProcessRequestDirect fails) while running the single product.
-//
-// What is timed and what is reported is the rule the three ML backends share
-// (include/common/ml/ml_stream.h): the weight doubles from 64 MB, each rung
-// times one whole run, and the reading is the slope of time over bytes once
-// two marginal rates agree.  The cost of asking -- an RTX 5060 charges
-// ~17 us a submission, half of what 8 MB takes to move -- cancels in the
-// difference, so no floor graph is subtracted.
+// The probe is one matrix-vector product, y = x * W, against a weight held as
+// an initializer, so W sits wherever the provider keeps weights after session
+// creation and this measures its read path, not the host handing a buffer over.
+// One product per run, deliberately: the Apple Neural Engine refuses a chained
+// program (ANEProgramProcessRequestDirect fails) while running the single
+// product.
 //
 // It has to be a matmul rather than something simpler.  An elementwise-plus-
-// reduction graph measures the reduction: on an M1 Pro it read ~22 GB/s
-// against a machine that does roughly ten times that, because reductions are
-// not what any provider optimises.  A GEMV is the operation every provider
-// tunes hard.
+// reduction graph measures the reduction, which no provider optimises: on an M1
+// Pro it read ~22 GB/s, about a tenth of what the machine does.
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
@@ -39,13 +29,13 @@
 namespace
 {
 
-// The spellings raced (ml_stream.h).  The element width is one: a provider
-// with no native fp16 kernel for the product converts every fp16 tensor on
-// the way in and would report the conversion under this heading -- ONNX
-// Runtime's CPU EP read a flat 2 GB/s on a Threadripper whose fp32 decode
-// row streams 38.  The operator is the other: a compiler built for
-// convolutions can run the product faster as a 1x1 Conv, as gemm's int8
-// race finds.  Listed in the order a tie keeps them, the decode shape first.
+// The spellings raced (ml_stream.h), listed in the order a tie keeps them, the
+// decode shape first.  The element width is one: a provider with no native fp16
+// kernel for the product converts every fp16 tensor on the way in and would
+// report the conversion under this heading -- ONNX Runtime's CPU EP read a flat
+// 2 GB/s on a Threadripper whose fp32 decode row streams 38.  The operator is
+// the other: a compiler built for convolutions can run the product faster as a
+// 1x1 Conv.
 struct Form
 {
   int dtype;

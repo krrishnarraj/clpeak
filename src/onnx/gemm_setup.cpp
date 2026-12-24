@@ -58,25 +58,17 @@ const Variant kFpVariants[] = {
 };
 const size_t kFpVariantCount = sizeof(kFpVariants) / sizeof(kFpVariants[0]);
 
-// The int8 chain twice, its layers as MatMuls and again as 1x1
-// convolutions -- the same multiply-accumulates in the operator NPU
-// compilers were first tuned for, and not a detail on most providers -- and
-// one reading of the faster (gemm.cpp), whose form says which.  QNN's HTP ran it at 38 TOPS against
-// 35 for the MatMul spelling, and through ONNX Runtime 1.24.4's built-in QNN
-// at 36 against 5 -- its FullyConnected int8 path is the slow one.
-// TensorRT on an RTX 5060 read 142 against 135, and ONNX Runtime's CPU
-// provider 4-6% more on an M1 Pro.  On a Zen 2 Threadripper the two read
-// the same, 1.84 and 1.85 TOPS, with the calling thread on a core of its
-// own (onnx_threads.h).  Sharing a core with a pool thread costs the MatMul
-// spelling half its rate there (0.95) and the convolution a seventh (1.59).
-// The fp16 chain was measured the same way and lost or tied on every
-// provider tried (QNN's HTP and Adreno, the Neural Engine, the CPU), so it
-// has no row.  Neither do activations four times taller than the layers: on
-// those providers they gained fp16 nothing and cost the HTP's int8 seven
-// eighths of its rate.  Every chain's ladder tries taller activations
-// against narrower layers instead, and only where its wider square layers
-// fell off (gemm.cpp, kTallCliffShare) -- which is where they paid, 27% on
-// an Arc A380's fp16.
+// The int8 chain twice, its layers as MatMuls and again as 1x1 convolutions,
+// and one reading of the faster (gemm.cpp), whose form says which.  The two are
+// the same multiply-accumulates, the second in the operator NPU compilers were
+// first tuned for, and not a detail: ONNX Runtime 1.24.4's built-in QNN runs
+// the convolutions at 36 TOPS and the MatMuls at 5.
+//
+// The fp16 chain spelled so lost or tied on every provider tried, so it has no
+// row.  Neither do activations four times taller than the layers: they gained
+// fp16 nothing and cost QNN's HTP seven eighths of its int8 rate.  Every
+// chain's ladder tries them instead only where its wider square layers fell off
+// (gemm.cpp, kTallCliffShare).
 const Variant kIntVariants[] = {
     {ONNX_DT_INT8, true, "int8_qdq",
      {{Dim::Dtype, DType::Int8}, {Dim::Quant, dim::Quant::Qdq}, {Dim::Form, "matmul"}},
@@ -156,18 +148,18 @@ std::string raceWinner(const void *peak, const onnx_ep_info_t &ep, const std::st
 
 std::vector<OnnxLiveShape> liveShapesFor(const Variant &v)
 {
-  // Result-scaled first everywhere: it is the fastest shape on a provider
-  // that does not fold (a live operand costs a pass, and on the ANE compiles
-  // to a ~20% slower program), so it is what most devices should measure.
-  // The live forms follow as fallbacks the ladder drops to only when the
-  // result-scaled ladder is caught folding -- which happens on the vendor
-  // compilers (QNN, OpenVINO GPU/NPU) and nowhere else observed.
+  // Result-scaled first everywhere: it is the fastest shape on a provider that
+  // does not fold, since a live operand costs a pass, and on the ANE compiles
+  // to a ~20% slower program.  The live forms follow as fallbacks the ladder
+  // drops to only when the result-scaled ladder is caught folding -- which
+  // happens on the vendor compilers (QNN, OpenVINO GPU/NPU) and nowhere else
+  // observed.
   //
   // NVFP4 and the float8/float4 QDQ rows have no live fallback: their
-  // activations are quantized codes whose dequantize must sit directly
-  // against the matmul to fuse, Add has no float8/float4 type constraint,
-  // and the one provider that runs them (TensorRT) does not fold, so the
-  // timing guard is their only backstop.
+  // activations are quantized codes whose dequantize must sit directly against
+  // the matmul to fuse, Add has no float8/float4 type constraint, and the one
+  // provider that runs them (TensorRT) does not fold, so the timing guard is
+  // their only backstop.
   if (v.nvfp4 || (v.qdq && !onnxQdqFusionIsLegal(v.dtype)))
     return {OnnxLiveShape::ResultScaled};
 
@@ -291,12 +283,11 @@ float qdqOutputScale(int64_t K, int outDtype)
 {
   // Each dequantized product is a pair of values in [-1, 1], so a K-deep dot
   // product has standard deviation sqrt(K)/3; four sigma keeps nearly every
-  // output inside the widest code without compressing the useful range into
-  // a handful of codes.  For the 8-bit types that code is 127 -- float8
-  // reaches further but its precision is scale-invariant, so the choice does
-  // not matter and the established figures stay comparable.  Float4 tops out
-  // at 6, and using 127 there would saturate almost every value it was
-  // handed.
+  // output inside the widest code without compressing the useful range into a
+  // handful of codes.  For the 8-bit types that code is 127 -- float8 reaches
+  // further, but its precision is scale-invariant, so the choice does not
+  // matter.  Float4 tops out at 6, and using 127 there would saturate almost
+  // every value it was handed.
   const double top = (outDtype == ONNX_DT_FLOAT4E2M1) ? 6.0 : 127.0;
   return (float)(4.0 * std::sqrt((double)K) / 3.0 / top);
 }

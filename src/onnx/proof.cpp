@@ -1,19 +1,17 @@
 // What a provider's answer shows of the arithmetic it ran: the probes of
-// include/common/arith_proof.h in the rate rows' own graphs, each built and
-// run once and memoised beside the answer checks (numeric_error.cpp).
+// include/common/arith_proof.h in the rate rows' own graphs, each built and run
+// once and memoised beside the answer checks (numeric_error.cpp).
 //
-// A provider that takes a graph whole names one opaque kernel, and one that
-// names its kernels names them by operator: QLinearMatMul says the pattern
-// was matched, never what was multiplied.  The gemm probe's fusion check
-// (onnxOpsRanQuantizedMatMul) only turns away the graphs whose kernels say
-// they were not.  So a gemm row quantized on both sides is published only
-// where the answer proves its arithmetic, in the live shape it is timed in,
-// and a transformer block's prompt only where its projections' does.
+// A kernel's name proves nothing.  A provider that takes a graph whole names
+// one opaque kernel, and QLinearMatMul says the pattern was matched, never what
+// was multiplied.  So a gemm row quantized on both sides is published only
+// where the answer proves its arithmetic, in the live shape it is timed in, and
+// a transformer block's prompt only where its projections' does.
 //
 // The probe matmul sums products that cancel exactly, so it proves the kernel
-// adds exact products and not what one does past the ends of its range: the
-// CPU provider's kernels on an x86 CPU without VNNI add pairs of products in
-// 16 bits and saturate on full-range weights, which the format's accuracy row
+// adds exact products and not what one does past the ends of its range: the CPU
+// provider's kernels on an x86 CPU without VNNI add pairs of products in 16
+// bits and saturate on full-range weights, which the format's accuracy row
 // reports.
 //
 // An fp16 or bf16 row claims its operands and the type its products are added
@@ -21,10 +19,10 @@
 // is the profile's to say, or the CPU's (onnxWidenedReason).
 //
 // A weight-only format claims neither: its row says what the kernel did.  The
-// check product cannot ask it -- MatMulNBits quantizes the activations block
-// by block, in scales of its own -- so the size of its answer's error says
-// whether it multiplied integers (weightOnlyKernel), and where it did not, the
-// same probe as fp16's says what its products are added up in.
+// check product cannot ask it -- MatMulNBits quantizes the activations block by
+// block, in scales of its own -- so the size of its answer's error says whether
+// it multiplied integers (weightOnlyKernel), and where it did not, the same
+// probe as fp16's says what its products are added up in.
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
