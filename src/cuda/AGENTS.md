@@ -29,10 +29,10 @@ By `cudaDescribe()`, which needs `cuInit` and no context.
 - **Identity**: the UUID, which NVIDIA's Vulkan and OpenCL drivers report too;
   the PCI address; on Windows the LUID.
 - **Facts**: the PCI device id, the `sm_` arch, SMs, clock, integrated or its
-  memory.
+  memory, the power limit.
 - **Software**: the CUDA version the driver speaks, and NVIDIA's driver
-  version.  That and the device id come from NVML, and are absent where it does
-  not load.
+  version.  That, the device id and the power limit come from NVML
+  (`include/common/nvml.h`), and are absent where it does not load.
 - **Properties**: none.  The toolkit is `CudaPeak::buildSdk()`, a fact of the
   build.
 

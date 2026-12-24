@@ -72,6 +72,8 @@ void main() {
       expect(s.osName, 'macOS');
       expect(s.osVersion, '27.2');
       expect(s.memoryBytes, 34359738368);
+      expect(s.memory.type, 'lpddr5');
+      expect(s.memory.speedMts, 0);
       // The OS's name, the annotation naming nothing here.
       expect(meta.systemName, 'MacBook Pro (14-inch, 2021)');
       expect(meta.conditions.powerSource, 'ac');
@@ -127,6 +129,7 @@ void main() {
           ['pkg0:cpu', 'pkg1:discrete']);
       expect(doc.processorById('gpu0')!.package, 'pkg1');
       expect(doc.processorById('gpu0')!.facts.memoryBytes, 8150581248);
+      expect(doc.processorById('gpu0')!.facts.powerLimitW, 145);
       // The OS's to say, so on the processor and on no device.
       expect(doc.processorById('gpu0')!.facts.revisionId, 'a1');
       expect(doc.devicesOf('gpu0').map((r) => r.facts.revisionId).toSet(), {''});
@@ -139,6 +142,11 @@ void main() {
       expect(meta.systemInfo.name, isEmpty);
       expect(meta.systemInfo.board, 'Pro WS WRX80E-SAGE SE WIFI');
       expect(meta.systemInfo.chassisType, 3);
+      final memory = meta.systemInfo.memory;
+      expect(
+          '${memory.type} ${memory.speedMts} ${memory.channels} '
+          '${memory.modules} ${memory.widthBits}',
+          'ddr4 3200 8 8 64');
       expect(meta.systemName, 'Threadripper workstation');
       expect(meta.conditions.cpuGovernor, 'schedutil');
       expect(meta.systemInfo.osDistribution, 'Ubuntu 24.04.3 LTS');

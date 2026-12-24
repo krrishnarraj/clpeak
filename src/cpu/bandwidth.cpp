@@ -199,8 +199,7 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   for (int i = 0; i < 3; i++)
   {
     const Level &lvl = levels[i];
-    const Dims stDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read},
-                      {Dim::Scope, dim::Scope::Core}};
+    const Dims stDims = onOneCore({{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}});
     const Dims mtDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}};
     const std::string stId = cpuReadingId(*this, stDims, named, dim::Scope::Core);
     const std::string mtId = cpuReadingId(*this, mtDims, named, dim::Scope::Device);
@@ -261,11 +260,9 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     const char *cStNote = "One thread copying inside L1 -- one read plus one write "
                           "for every byte moved.";
     const char *cMtNote = "Every core copying inside its own L1 at the same time.";
-    const Dims wSt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write},
-                   {Dim::Scope, dim::Scope::Core}};
+    const Dims wSt = onOneCore({{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write}});
     const Dims wMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write}};
-    const Dims cSt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy},
-                   {Dim::Scope, dim::Scope::Core}};
+    const Dims cSt = onOneCore({{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}});
     const Dims cMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}};
     const std::string wStId = cpuReadingId(*this, wSt, named, dim::Scope::Core);
     const std::string wMtId = cpuReadingId(*this, wMt, named, dim::Scope::Device);

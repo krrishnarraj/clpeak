@@ -226,8 +226,6 @@ int CpuPeak::runMemoryLatency(benchmark_config_t &cfg)
       "to do -- each read's address comes from the previous read, so the "
       "hardware cannot start the next one early.",
       TestShape::Heterogeneous, "memory level"};
-  // One thread walks every chase, on the fastest core.
-  spec.dims = {{Dim::Scope, dim::Scope::Core}};
   auto test = currentDeviceScope->beginTest(spec);
 
   // `gap` is why a cache level has no working set (cacheSizeGap): no L3 is a
@@ -261,14 +259,14 @@ int CpuPeak::runMemoryLatency(benchmark_config_t &cfg)
     pool->run(1, [&, bytes, i](int) { ns[(size_t)i] = chaseLatencyNs(bytes); });
   }
 
-  // Every reading is one thread's (the test's scope), so each is named by
+  // Every reading is one thread's, on the fastest core, so each is named by
   // where it reads and how: `L2`, `DRAM linear`, `DRAM x8`, `page_stride`.
   const std::vector<Dim> named{Dim::Level, Dim::Pattern, Dim::InFlight};
   auto idOf = [&](const Dims &d) { return cpuReadingId(*this, d, named); };
 
   for (int i = 0; i < 4; i++)
   {
-    const Dims where{{Dim::Level, levels[i].where}};
+    const Dims where = onOneCore({{Dim::Level, levels[i].where}});
     if (levels[i].gap)
       test.skip(idOf(where), ResultStatus::Unsupported, levels[i].gap, levels[i].note, where);
     else if (ns[(size_t)i] > 0)
@@ -287,7 +285,8 @@ int CpuPeak::runMemoryLatency(benchmark_config_t &cfg)
     pool->run(1, [&](int) { nsLin = chaseLatencyNs(dramB, /*randomOrder=*/false); });
     const char *note = "Main memory again, but read in address order, so the "
                        "hardware can fetch ahead -- the best case DRAM gets.";
-    const Dims linear{{Dim::Level, dim::Level::Dram}, {Dim::Pattern, dim::Pattern::Linear}};
+    const Dims linear = onOneCore({{Dim::Level, dim::Level::Dram},
+                                   {Dim::Pattern, dim::Pattern::Linear}});
     if (nsLin > 0) test.emit(idOf(linear), (float)(nsLin * 1e-9), note, linear);
     else           test.skip(idOf(linear), ResultStatus::Error, "latency walk failed", note,
                              linear);
@@ -305,8 +304,8 @@ int CpuPeak::runMemoryLatency(benchmark_config_t &cfg)
   const char *note32 = "Thirty-two chases at once -- deep enough that the core "
                        "runs out of room for further overlap, so the cost per "
                        "read stops falling.";
-  const Dims x8{{Dim::Level, dim::Level::Dram}, {Dim::InFlight, 8}};
-  const Dims x32{{Dim::Level, dim::Level::Dram}, {Dim::InFlight, 32}};
+  const Dims x8  = onOneCore({{Dim::Level, dim::Level::Dram}, {Dim::InFlight, 8}});
+  const Dims x32 = onOneCore({{Dim::Level, dim::Level::Dram}, {Dim::InFlight, 32}});
   if (ns8 > 0)  test.emit(idOf(x8),  (float)(ns8 * 1e-9), note8, x8);
   else          test.skip(idOf(x8),  ResultStatus::Error, "latency walk failed", note8, x8);
   if (ns32 > 0) test.emit(idOf(x32), (float)(ns32 * 1e-9), note32, x32);
@@ -319,7 +318,7 @@ int CpuPeak::runMemoryLatency(benchmark_config_t &cfg)
   const char *noteTlb = "The address-translation cost on its own: the data is "
                         "cached, but every read lands on a different page.";
   // No level: the nodes sit in whichever cache holds a megabyte.
-  const Dims pages{{Dim::Pattern, dim::Pattern::PageStride}};
+  const Dims pages = onOneCore({{Dim::Pattern, dim::Pattern::PageStride}});
   if (nsTlb > 0) test.emit(idOf(pages), (float)(nsTlb * 1e-9), noteTlb, pages);
   else           test.skip(idOf(pages), ResultStatus::Error, "latency walk failed", noteTlb,
                            pages);

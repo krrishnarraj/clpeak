@@ -157,6 +157,6 @@ int CpuPeak::runComputeIntDiv(benchmark_config_t &cfg)
     emitCompute(*this, test, {}, v, cfg);
   else
     test.skip(cpuReadingId(*this, {}, {}, dim::Scope::Core), ResultStatus::Unsupported,
-              "no integer divide kernel", "", {{Dim::Scope, dim::Scope::Core}});
+              "no integer divide kernel", "", onOneCore());
   return 0;
 }

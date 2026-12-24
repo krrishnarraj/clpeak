@@ -41,6 +41,7 @@ struct HostCpu {
         std::uint64_t rank   = 0;     // the OS's ranking: higher is faster
         int           maxMHz = 0;     // 0 where the OS does not say
         std::string   part;           // its kind of core, where known: "Cortex-X4", "P-core"
+        int           cluster = -1;   // its place in facts.clusters, -1 where they have none
         // The instance it reads at L1d / L2 / L3 ([1] to [3]): an index into
         // `caches`, -1 where the OS lists none.
         int           cache[4] = {-1, -1, -1, -1};

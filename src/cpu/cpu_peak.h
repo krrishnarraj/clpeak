@@ -76,6 +76,9 @@ struct cpu_device_info_t {
   // Empty where threads cannot be pinned (macOS): the scheduler places them.
   std::vector<cpu_core_t> cores;
   std::string stCore;               // names the ST core when the cores differ ("Cortex-X4, cpu7")
+  // The ST core's kind, its place in facts.clusters; -1 for a CPU of one kind
+  // of core, and where it is not known.
+  int stCluster = -1;
 
   uint64_t l1dCacheBytes  = 0;       // the ST core's L1 data cache
   uint64_t l1dTotalBytes  = 0;       // aggregate L1d across all cores
@@ -164,6 +167,9 @@ public:
   // Workers whose last pin attempt failed, as "cpuN (error)" -- for a
   // --verbose line.  Empty where pinning is advisory.
   std::vector<std::string> pinFailures() const;
+  // Whether worker `tid`'s last pin attempt took; true where pinning is
+  // advisory.
+  bool pinned(int tid) const;
 
 private:
   void workerLoop(int tid);
@@ -223,6 +229,12 @@ public:
   double runWorkload(int nThreads, const Workload &body,
                      unsigned int targetTimeUsLocal, unsigned int forcedIters,
                      const std::vector<double> *weight = nullptr);
+
+  // The dims of a reading one thread took on the fastest core: `own`, with
+  // `scope: core` and, on a CPU of several kinds of core, the `cluster` it ran
+  // on.  On each reading and never on a test's spec: a resumed run may find
+  // the fastest core withheld, and a test it reopens keeps its first dims.
+  Dims onOneCore(Dims own = {}) const;
 
   // ---- benchmarks ----
   int runComputeSP(benchmark_config_t &cfg);

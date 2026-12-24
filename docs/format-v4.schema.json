@@ -203,6 +203,17 @@
         },
         "arch": {"description": "C. The binary's architecture: arm64, x86_64.", "type": "string"},
         "memory_bytes": {"description": "C. Physical memory.", "$ref": "#/$defs/count"},
+        "memory": {
+          "description": "C. How the memory is set up. Each key absent when not known.",
+          "type": "object",
+          "properties": {
+            "type": {"description": "C. ddr4, ddr5, lpddr5, ...", "$ref": "#/$defs/word"},
+            "speed_mts": {"description": "C. The transfer rate it runs at, in MT/s.", "$ref": "#/$defs/count"},
+            "channels": {"description": "C. The channels its modules are on, where the firmware names them.", "$ref": "#/$defs/count"},
+            "modules": {"description": "C. The memory devices that are in, a soldered package one of them.", "$ref": "#/$defs/count"},
+            "width_bits": {"description": "C. One module's data width.", "$ref": "#/$defs/count"}
+          }
+        },
         "ext": {"$ref": "#/$defs/ext"}
       }
     },
@@ -270,6 +281,7 @@
         "compute_unit": {"description": "C. What one is called: SM, CU, Xe-core, core.", "type": "string"},
         "clock_mhz": {"description": "C.", "$ref": "#/$defs/count"},
         "memory_bytes": {"description": "C.", "$ref": "#/$defs/count"},
+        "power_limit_w": {"description": "C. The power a discrete GPU may draw as the run found it, in watts.", "$ref": "#/$defs/count"},
         "isa": {"description": "C. A CPU's: arm64, x86_64.", "$ref": "#/$defs/word"},
         "cores": {"description": "C.", "$ref": "#/$defs/count"},
         "threads": {"description": "C.", "$ref": "#/$defs/count"},
@@ -497,7 +509,8 @@
         "impl": {"description": "variant.", "$ref": "#/$defs/word"},
         "form": {"description": "variant; free text.", "type": "string"},
         "tile": {"description": "variant; free text.", "type": "string"},
-        "problem_size": {"description": "variant.", "$ref": "#/$defs/count"}
+        "problem_size": {"description": "variant.", "$ref": "#/$defs/count"},
+        "cluster": {"description": "variant; a place in the CPU's clusters, from 0.", "$ref": "#/$defs/count"}
       }
     }
   }

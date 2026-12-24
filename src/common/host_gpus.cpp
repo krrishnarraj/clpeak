@@ -1,12 +1,14 @@
 #include <common/host_gpus.h>
 #include <common/hardware_link.h>   // the identifiers' one written form
 #include <common/host_info.h>       // SystemInfo
+#include <common/nvml.h>
 #include <common/system_read.h>
 #include <common/text.h>
 #include <common/vocabulary.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <tuple>
 
@@ -398,6 +400,28 @@ void addAppleGpu(const SystemInfo &system, std::vector<HostGpu> &out)
     }
 }
 
+// The power a card may draw, in watts, by its driver's hwmon: amdgpu's cap,
+// or the sustained limit of Intel's i915 and xe.  0 where the driver gives
+// none.  Both are in microwatts, and anyone may read them.
+unsigned hwmonPowerLimit(const std::string &device)
+{
+    const std::string root = device + "/hwmon/";
+    std::vector<std::string> monitors;
+    if (DIR *dir = opendir(root.c_str()))
+    {
+        while (const dirent *e = readdir(dir))
+            if (e->d_name[0] != '.') monitors.push_back(e->d_name);
+        closedir(dir);
+    }
+    std::sort(monitors.begin(), monitors.end());
+    for (const std::string &m : monitors)
+        for (const char *limit : {"/power1_cap", "/power1_max"})
+            if (const unsigned long long microwatts =
+                    std::strtoull(readLine(root + m + limit).c_str(), nullptr, 10))
+                return static_cast<unsigned>((microwatts + 500000) / 1000000);
+    return 0;
+}
+
 // The PCI bus's display class: VGA, 3D and other display controllers, with a
 // monitor on them or not.  Of the GPUs on no PCI bus only a Mac's is listed,
 // not an ARM board's.
@@ -438,6 +462,8 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
         if (std::ifstream(path + "/revision"))   // Linux 4.10 on
             g.facts.revisionId = pciRevisionText(readHexNumber(path + "/revision"));
         g.facts.integrated = integratedAt(name, vendor, functions, system.isVirtual);
+        // An integrated GPU's limit is the whole chip's.
+        if (g.facts.integrated != 1) g.facts.powerLimitW = hwmonPowerLimit(path);
         out.push_back(std::move(g));
     }
     if (!system.isVirtual) addAppleGpu(system, out);
@@ -454,13 +480,37 @@ std::vector<HostGpu> listGpus(const SystemInfo &) { return {}; }
 
 #endif
 
+// The power limits of NVIDIA's cards, whose driver gives them through NVML
+// alone.  By the bus address, or where the OS's list has none (Windows') by
+// the model's id, if every card of that model has one limit.
+void addNvidiaPowerLimits(std::vector<HostGpu> &gpus)
+{
+    const std::string nvidia = pciIdText(0x10de);
+    for (HostGpu &g : gpus)
+    {
+        if (g.facts.vendorId != nvidia || g.facts.integrated == 1 || g.facts.powerLimitW) continue;
+        const std::string &bus = g.identity.pciBus;
+        const NvmlGpu *found = nullptr;
+        bool one = true;
+        for (const NvmlGpu &n : nvmlFacts().gpus)
+        {
+            if (bus.empty() ? n.deviceId != g.facts.deviceId : n.pciBus != bus) continue;
+            one   = one && (!found || found->powerLimitW == n.powerLimitW);
+            found = &n;
+        }
+        if (found && one) g.facts.powerLimitW = found->powerLimitW;
+    }
+}
+
 } // namespace
 
 std::vector<HostGpu> probeHostGpus(const SystemInfo &system)
 {
     try
     {
-        return listGpus(system);
+        std::vector<HostGpu> gpus = listGpus(system);
+        addNvidiaPowerLimits(gpus);
+        return gpus;
     }
     catch (...)
     {

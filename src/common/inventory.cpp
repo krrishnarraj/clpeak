@@ -44,6 +44,22 @@ namespace
     return buf;
   }
 
+  // How the memory is set up: "memory LPDDR5 · 6400 MT/s · 4 channels · 8 modules of 16 bits".
+  std::string memoryLine(const MemoryInfo &m)
+  {
+    if (m.empty())
+      return "";
+    std::string type = m.type;
+    for (char &c : type)
+      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    std::string modules = m.modules ? counted(m.modules, "module") : "";
+    if (m.modules && m.widthBits)
+      modules += " of " + std::to_string(m.widthBits) + " bits";
+    return "memory " + joined({type, m.speedMts ? std::to_string(m.speedMts) + " MT/s" : "",
+                               m.channels ? counted(m.channels, "channel") : "", modules},
+                              " · ");
+  }
+
   // The machine in one line: what a person calls it, then what the OS says
   // it is.  Never anything that names the unit or its owner: `system` holds
   // none of that (docs/format-v4.md, Never recorded).  Its memory is the CPU
@@ -126,8 +142,10 @@ namespace
       }
     }
     else if (f.integrated != 1 && !f.vendorId.empty() && !f.deviceId.empty())
-      lines.push_back("PCI " + f.vendorId + ":" + f.deviceId +
-                      (f.revisionId.empty() ? "" : " rev " + f.revisionId));
+      lines.push_back(joined({"PCI " + f.vendorId + ":" + f.deviceId +
+                                  (f.revisionId.empty() ? "" : " rev " + f.revisionId),
+                              f.powerLimitW ? "power limit " + std::to_string(f.powerLimitW) + " W" : ""},
+                             " · "));
     return lines;
   }
 
@@ -391,6 +409,9 @@ void printInventory(const std::vector<BackendInventory> &inv, std::ostream &os,
     const std::string system = systemLine(hw->system);
     if (!system.empty())
       os << "\n " << system << "\n";
+    const std::string setup = verbose ? memoryLine(hw->system.memory) : "";
+    if (!setup.empty())
+      os << " " << setup << "\n";
   }
 
   for (const Group &g : groups)

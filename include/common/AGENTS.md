@@ -260,9 +260,11 @@ another or says there is none.
 | `coreml_cache.h` | Core ML's compile cache, which never evicts, purged.  Source: `coreml_cache.mm`, a stub elsewhere |
 | `host_cpu.h` | The one probe of the host CPU: name, facts, topology |
 | `cpu_features.h` | The running CPU's instruction-set features |
-| `system_read.h` | How the probes ask the machine: a file, sysctl, the registry, CPUID |
+| `system_read.h` | How the probes ask the machine: a file, sysctl, the registry, CPUID, the firmware's SMBIOS table |
 | `text.h` | What several files do to a piece of text: trim, join, count, pad, hex |
 | `host_gpus.h` | The GPUs the OS lists, and which one this process uses |
+| `host_memory.h` | `system.memory`: the kind of DRAM, its rate, modules and channels |
+| `nvml.h` | What only NVIDIA's management library says: driver version, PCI ids, power limits |
 | `backend_registry.h` | `BackendEntry`, `backendEntry<P>()` and the one list of backends.  Source: `src/registry/backend_registry.cpp` |
 | `json_writer.h` | `JsonWriter`, the one JSON emitter.  Source: `json.cpp` |
 

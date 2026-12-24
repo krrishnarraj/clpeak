@@ -47,8 +47,10 @@ The kernels and how one is picked:
   `MT`, one per usable CPU.  The names hold no count, so machines compare.  In
   `MT` the threads claim work from a shared counter, so a fast core does more.
 - **`emitCompute()` authors what all of them share**: the notes for `ST` and
-  `MT`, the instruction set's dims, `scope: core` on an `ST` reading, and a
-  race's `form`.  A call site never repeats them.
+  `MT`, the instruction set's dims, `scope: core` on an `ST` reading with the
+  `cluster` it ran on, and a race's `form`.  A call site never repeats them.
+- **A row of its own takes its one-core dims from `onOneCore()`**, on each
+  reading and never on the test's spec.
 - **A kernel this host cannot run is a skip**, whose reason names the CPU only
   when the CPU lacks the feature, and otherwise the build, the OS or XpuPeak
   (`unsupportedReason()`).

@@ -83,6 +83,7 @@ enum class Dim : unsigned char {
     // Appended after the seed list
     Bound,              // what limits a compute kernel (SMT scaling's one-chain rows)
     Precision,          // whether the arithmetic was as wide as `dtype` says (an ML runtime's fp32)
+    Cluster,            // the kind of core a one-core reading ran on: its place in the CPU's clusters
     COUNT
 };
 
@@ -337,6 +338,15 @@ enum class FormFactorEvidence : unsigned char {
     Model, Os, Characteristics, Battery, PlatformRole, Chassis, DeviceTree, Default, COUNT
 };
 const char *toString(FormFactorEvidence e);
+
+// The kind of DRAM the system's memory is, by the generation its bus speaks.
+enum class MemoryType : unsigned char {
+    Ddr, Ddr2, Ddr3, Ddr4, Ddr5,
+    Lpddr, Lpddr2, Lpddr3, Lpddr4, Lpddr4x, Lpddr5, Lpddr5x,
+    Hbm, Hbm2, Hbm3, COUNT
+};
+const char *toString(MemoryType t);
+bool        fromString(const std::string &s, MemoryType &out);
 
 enum class PowerSource : unsigned char { Ac, Battery, COUNT };
 const char *toString(PowerSource p);

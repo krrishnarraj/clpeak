@@ -63,6 +63,16 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
     }
     w.strIf("arch", s.arch);
     if (s.memoryBytes) w.uint("memory_bytes", s.memoryBytes);
+    if (const MemoryInfo &m = s.memory; !m.empty())
+    {
+        w.beginObjectInline("memory");
+        w.strIf("type", m.type);
+        if (m.speedMts) w.uint("speed_mts", m.speedMts);
+        if (m.channels) w.uint("channels", m.channels);
+        if (m.modules) w.uint("modules", m.modules);
+        if (m.widthBits) w.uint("width_bits", m.widthBits);
+        w.endObject();
+    }
     writeExt(w, s.ext);
     w.endObject();
 }
@@ -432,6 +442,7 @@ void writeFacts(JsonWriter &w, const HardwareFacts &f)
     w.strIf("compute_unit", f.computeUnit);
     if (f.clockMhz) w.uint("clock_mhz", f.clockMhz);
     if (f.memoryBytes) w.uint("memory_bytes", f.memoryBytes);
+    if (f.powerLimitW) w.uint("power_limit_w", f.powerLimitW);
     writeCpuFacts(w, f.cpu);
 }
 

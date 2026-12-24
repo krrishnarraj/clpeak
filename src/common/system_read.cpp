@@ -1,9 +1,12 @@
 #include <common/system_read.h>
 #include <common/text.h>
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
@@ -50,6 +53,80 @@ std::string readLine(const std::string &path)
 std::uint32_t readHexNumber(const std::string &path)
 {
     return static_cast<std::uint32_t>(std::strtoul(readFile(path).c_str(), nullptr, 16));
+}
+#endif
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+unsigned SmbiosStructure::byte(std::size_t at) const
+{
+    return at < length ? data[at] : 0u;
+}
+
+unsigned SmbiosStructure::word(std::size_t at) const
+{
+    return at + 2 <= length ? data[at] | unsigned(data[at + 1]) << 8 : 0u;
+}
+
+std::uint32_t SmbiosStructure::dword(std::size_t at) const
+{
+    return at + 4 <= length ? word(at) | std::uint32_t(word(at + 2)) << 16 : 0u;
+}
+
+std::string SmbiosStructure::text(std::size_t at) const
+{
+    unsigned number = byte(at);   // from 1; 0 is no string
+    const unsigned char *s = strings, *const end = strings + stringsLength;
+    while (number && s < end)
+    {
+        const unsigned char *const stop = std::find(s, end, '\0');
+        if (--number == 0) return trimmed(std::string(s, stop));
+        s = stop == end ? end : stop + 1;
+    }
+    return "";
+}
+
+// A structure is its formatted part, as long as its second byte says, then
+// its strings, ended by two NULs, which a structure with no string has too.
+void eachSmbiosStructure(const unsigned char *table, std::size_t size,
+                         const std::function<bool(const SmbiosStructure &)> &visit)
+{
+    std::size_t at = 0;
+    while (at + 4 <= size)
+    {
+        SmbiosStructure s;
+        s.type   = table[at];
+        s.data   = table + at;
+        s.length = table[at + 1];
+        if (s.length < 4 || s.length > size - at || s.type == 127) return;   // 127 ends the table
+        at += s.length;
+        s.strings = table + at;
+        std::size_t end = at;
+        while (end + 1 < size && (table[end] || table[end + 1])) end++;
+        s.stringsLength = end - at;
+        if (!visit(s)) return;
+        at = end + 2;
+    }
+}
+
+bool eachSmbiosStructure(const std::function<bool(const SmbiosStructure &)> &visit)
+{
+#if defined(_WIN32)
+    const DWORD provider = 0x52534D42;   // 'RSMB'
+    const UINT  size     = GetSystemFirmwareTable(provider, 0, nullptr, 0);
+    if (size <= 8) return false;
+    std::vector<unsigned char> raw(size);
+    if (GetSystemFirmwareTable(provider, 0, raw.data(), size) != size) return false;
+    // RawSMBIOSData: four bytes of version, the table's length, the table.
+    DWORD length = 0;
+    std::memcpy(&length, raw.data() + 4, sizeof(length));
+    eachSmbiosStructure(raw.data() + 8, std::min<std::size_t>(length, size - 8), visit);
+    return true;
+#else
+    std::string raw;
+    if (!readFile("/sys/firmware/dmi/tables/DMI", raw) || raw.empty()) return false;
+    eachSmbiosStructure(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), visit);
+    return true;
+#endif
 }
 #endif
 

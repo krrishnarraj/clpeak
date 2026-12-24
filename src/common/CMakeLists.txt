@@ -11,6 +11,7 @@ add_library(peak_common STATIC
     hardware_names.cpp
     host_cpu.cpp
     host_gpus.cpp
+    host_memory.cpp
     host_resources.cpp
     kernel_constants.cpp
     path_scrub.cpp
@@ -19,6 +20,7 @@ add_library(peak_common STATIC
     logger_text.cpp
     measures.cpp
     model_key.cpp
+    nvml.cpp
     options.cpp
     host_info.cpp
     json.cpp

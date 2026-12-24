@@ -1,0 +1,215 @@
+#include <common/host_memory.h>
+#include <common/diagnostics.h>
+#include <common/system_read.h>
+#include <common/text.h>
+#include <common/vocabulary.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <map>
+#include <set>
+#include <sstream>
+
+#if defined(__APPLE__)
+namespace xpupeak {
+namespace apple {
+std::string memoryType();   // host_info_apple.mm: "LPDDR5" on Apple silicon; "" elsewhere
+} // namespace apple
+} // namespace xpupeak
+#endif
+
+namespace xpupeak {
+namespace {
+
+// "LPDDR5" as the vocabulary has it, "" for what is none of its words: a
+// hypervisor's "RAM", "Unknown", an Optane module's "Logical non-volatile
+// device".
+std::string memoryTypeWord(const std::string &text)
+{
+    MemoryType t;
+    const std::string word = lower(trimmed(text));
+    return fromString(word, t) ? word : "";
+}
+
+// The channel a slot is on, as a key two slots of one channel share: its name
+// up to the channel's own letter or number.  "ChannelA-DIMM1" and
+// "Controller1-ChannelA-DIMM0" give "channela" and "controller1-channela",
+// "P0 CHANNEL A" "p0 channela".  Only a name that says "channel" tells:
+// "DIMM_A1" is channel A on a desktop board and CPU A on a server's.  "" too
+// where what comes before is the slot's own.
+std::string channelIn(const std::string &name)
+{
+    static const char kWord[] = "channel";
+    const std::string s = lower(name);
+    const size_t word = s.find(kWord);
+    if (word == std::string::npos) return "";
+    const std::string before = s.substr(0, word);
+    if (before.find("dimm") != std::string::npos || before.find("slot") != std::string::npos)
+        return "";
+    size_t at = word + sizeof(kWord) - 1;
+    while (at < s.size() && !std::isalnum(static_cast<unsigned char>(s[at]))) at++;
+    // One run of digits, or one letter: "ChannelA0" is channel A.
+    size_t end = at;
+    while (end < s.size() && std::isdigit(static_cast<unsigned char>(s[end]))) end++;
+    if (end == at && at < s.size()) end++;
+    return end == at ? "" : before + kWord + s.substr(at, end - at);
+}
+
+// A module's channel, by either of its slot's names.  Where the other one
+// names a node, a processor or a controller, that is part of it: a server can
+// say "Channel A" once for each of its CPUs.
+std::string channelOf(const MemoryModule &m)
+{
+    std::string channel = channelIn(m.locator);
+    const std::string &other = lower(channel.empty() ? m.locator : m.bank);
+    if (channel.empty()) channel = channelIn(m.bank);
+    if (channel.empty()) return "";
+    auto says = [&other](const char *word) { return other.find(word) != std::string::npos; };
+    const bool ownPlace = says("channel") || says("dimm") || says("slot");
+    const bool within   = says("node") || says("cpu") || says("socket") || says("proc") ||
+                          says("controller");
+    return within && !ownPlace ? other + " " + channel : channel;
+}
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+// SMBIOS's number for a kind of memory (DSP0134, Memory Device — Type).
+const char *smbiosMemoryType(unsigned code)
+{
+    switch (code)
+    {
+    case 0x12: return "ddr";
+    case 0x13: case 0x14: return "ddr2";   // 14: fully buffered
+    case 0x18: return "ddr3";
+    case 0x1a: return "ddr4";
+    case 0x1b: return "lpddr";
+    case 0x1c: return "lpddr2";
+    case 0x1d: return "lpddr3";
+    case 0x1e: return "lpddr4";
+    case 0x20: return "hbm";
+    case 0x21: return "hbm2";
+    case 0x22: return "ddr5";
+    case 0x23: return "lpddr5";
+    case 0x24: return "hbm3";
+    default:   return "";
+    }
+}
+
+// The memory devices of the firmware's own table; false where it is not to
+// be read.
+bool memoryInSmbios(std::vector<MemoryModule> &out)
+{
+    return eachSmbiosStructure([&out](const SmbiosStructure &s) {
+        if (s.type != 17) return true;
+        const unsigned size = s.word(0x0c);
+        if (size == 0 || size == 0xffff) return true;   // an empty slot; not known
+        MemoryModule m;
+        m.type = smbiosMemoryType(s.byte(0x12));
+        const unsigned width = s.word(0x0a), speed = s.word(0x20);
+        m.widthBits = width == 0xffff ? 0 : width;
+        m.speedMts  = speed == 0xffff ? s.dword(0x58) & 0x7fffffffu : speed;
+        m.locator   = s.text(0x10);
+        m.bank      = s.text(0x11);
+        out.push_back(std::move(m));
+        return true;
+    });
+}
+#endif
+
+} // namespace
+
+// Lines of the form `E:MEMORY_DEVICE_0_TYPE=DDR5`, by systemd's dmi_memory_id
+// (systemd 248 on).  A slot with nothing in it has no SIZE.  The record has
+// the modules' serial numbers too: a key not named here is passed over.
+std::vector<MemoryModule> memoryInUdev(const std::string &record)
+{
+    static const char kPrefix[] = "E:MEMORY_DEVICE_";
+    std::map<unsigned, MemoryModule> slots;
+    std::set<unsigned> filled;
+    std::istringstream in(record);
+    std::string line;
+    while (std::getline(in, line))
+    {
+        if (!startsWith(line, kPrefix)) continue;
+        const size_t number = sizeof(kPrefix) - 1;
+        const size_t key    = line.find('_', number);
+        const size_t eq     = line.find('=', number);
+        if (key == std::string::npos || eq == std::string::npos || key > eq) continue;
+        const std::string name = line.substr(key + 1, eq - key - 1);
+        const auto value = [&] { return trimmed(line.substr(eq + 1)); };
+        const auto count = [&] {
+            return static_cast<unsigned>(std::strtoul(value().c_str(), nullptr, 10));
+        };
+        const unsigned slot =
+            static_cast<unsigned>(std::strtoul(line.c_str() + number, nullptr, 10));
+        if (name == "SIZE") filled.insert(slot);
+        else if (name == "TYPE") slots[slot].type = memoryTypeWord(value());
+        else if (name == "CONFIGURED_SPEED_MTS") slots[slot].speedMts = count();
+        else if (name == "DATA_WIDTH") slots[slot].widthBits = count();
+        else if (name == "LOCATOR") slots[slot].locator = value();
+        else if (name == "BANK_LOCATOR") slots[slot].bank = value();
+    }
+    std::vector<MemoryModule> out;
+    for (auto &kv : slots)
+        if (filled.count(kv.first)) out.push_back(std::move(kv.second));
+    return out;
+}
+
+MemoryInfo memoryOf(const std::vector<MemoryModule> &modules)
+{
+    MemoryInfo m;
+    std::set<std::string> channels;
+    bool named = true, oneWidth = true;
+    for (const MemoryModule &x : modules)
+    {
+        if (x.type.empty()) continue;   // firmware's flash, a hypervisor's "RAM"
+        if (!m.modules)
+        {
+            m.type      = x.type;
+            m.widthBits = x.widthBits;
+        }
+        // A Xeon Max has HBM beside its DDR5, and which one a test used no
+        // table says.
+        if (x.type != m.type) return MemoryInfo();
+        m.modules++;
+        oneWidth = oneWidth && x.widthBits == m.widthBits;
+        // Memory runs at one rate, its slowest module's.
+        if (x.speedMts) m.speedMts = m.speedMts ? std::min(m.speedMts, x.speedMts) : x.speedMts;
+        const std::string channel = channelOf(x);
+        named = named && !channel.empty();
+        channels.insert(channel);
+    }
+    if (!oneWidth) m.widthBits = 0;
+    if (m.modules && named) m.channels = static_cast<unsigned>(channels.size());
+    return m;
+}
+
+MemoryInfo probeMemory()
+{
+#if defined(__APPLE__)
+    MemoryInfo m;
+    m.type = memoryTypeWord(apple::memoryType());
+    return m;
+#elif defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    std::vector<MemoryModule> modules;
+    const char *from = "SMBIOS";
+    if (!memoryInSmbios(modules))
+    {
+#if defined(__linux__)
+        from    = "udev";
+        modules = memoryInUdev(readFile("/run/udev/data/+dmi:id"));
+#endif
+    }
+    // The slots' names are what the channels were counted by, so a count that
+    // looks wrong is explained here; nothing in them is a unit's.
+    for (const MemoryModule &m : modules)
+        XPUPEAK_VLOG("memory: %s's '%s' / '%s': %s, %u MT/s, %u bits\n", from, m.locator.c_str(),
+                     m.bank.c_str(), m.type.empty() ? "no kind of DRAM" : m.type.c_str(),
+                     m.speedMts, m.widthBits);
+    return memoryOf(modules);
+#else
+    return MemoryInfo();
+#endif
+}
+
+} // namespace xpupeak

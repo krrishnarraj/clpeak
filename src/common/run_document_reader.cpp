@@ -100,6 +100,14 @@ void readSystem(const JsonValue &v, SystemInfo &s)
     }
     s.arch        = v.str("arch");
     s.memoryBytes = readBytes(v, "memory_bytes");
+    if (const JsonValue *m = v.find("memory"); m && m->isObject())
+    {
+        s.memory.type      = m->str("type");
+        s.memory.speedMts  = readUint(*m, "speed_mts");
+        s.memory.channels  = readUint(*m, "channels");
+        s.memory.modules   = readUint(*m, "modules");
+        s.memory.widthBits = readUint(*m, "width_bits");
+    }
     s.ext         = readExt(v);
 }
 
@@ -145,6 +153,7 @@ void readFacts(const JsonValue &v, HardwareFacts &f)
     f.computeUnit  = v.str("compute_unit");
     f.clockMhz     = readUint(v, "clock_mhz");
     f.memoryBytes  = readBytes(v, "memory_bytes");
+    f.powerLimitW  = readUint(v, "power_limit_w");
 
     CpuFacts &c = f.cpu;
     c.isa     = v.str("isa");

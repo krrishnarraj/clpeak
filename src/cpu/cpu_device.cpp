@@ -75,6 +75,10 @@ static void applyTopology(cpu_device_info_t &info, const xpupeak::HostCpu &host,
     return;
   if (info.cores.front().maxMHz > 0)
     info.clockMHz = info.cores.front().maxMHz;
+  if (info.facts.clusters.size() > 1)
+    for (const xpupeak::HostCpu::Cpu &h : host.cpus)
+      if (h.id == info.cores.front().id)
+        info.stCluster = h.cluster;
   refreshCacheSizes(info);
 }
 
@@ -226,6 +230,7 @@ void detectCpuInfo(cpu_device_info_t &info)
   info.physicalCores = (int)host.physicalCores;
   info.facts         = std::move(host.facts);
   info.topologyLines = std::move(host.topologyLines);
+  info.stCluster     = -1;
 
   detectIsa(info);
 
@@ -236,6 +241,8 @@ void detectCpuInfo(cpu_device_info_t &info)
   // with, but its scheduler gives a lone busy thread one (the fp32 ST row
   // reads a P-core's rate run after run) -- so the per-instance sizes are
   // perf level 0's.
+  if (info.facts.clusters.size() > 1)
+    info.stCluster = 0;   // the facts list the performance levels in order
   info.l1dCacheBytes = sysctlU64("hw.perflevel0.l1dcachesize");
   info.l2CacheBytes = sysctlU64("hw.perflevel0.l2cachesize");
   if (!info.l1dCacheBytes)

@@ -75,7 +75,8 @@
       "distribution_id": "ubuntu"
     },
     "arch": "x86_64",
-    "memory_bytes": 137438953472
+    "memory_bytes": 137438953472,
+    "memory": {"type": "ddr4", "speed_mts": 3200, "channels": 8, "modules": 8, "width_bits": 64}
   },
   "conditions": {
     "power_source": "ac",
@@ -168,6 +169,7 @@
       "compute_unit": "SM",
       "clock_mhz": 2497,
       "memory_bytes": 8150581248,
+      "power_limit_w": 145,
       "evidence": {"pci_bus": "7e05b9d1c2a84f36"}
     }
   ],

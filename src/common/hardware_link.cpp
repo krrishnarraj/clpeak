@@ -678,6 +678,7 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
         }
         if (!m.clockMhz) m.clockMhz = f.clockMhz;
         if (!m.memoryBytes) m.memoryBytes = f.memoryBytes;
+        if (!m.powerLimitW) m.powerLimitW = f.powerLimitW;
         if (m.integrated < 0) m.integrated = f.integrated;
     }
     return m;

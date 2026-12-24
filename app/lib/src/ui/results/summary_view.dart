@@ -717,7 +717,16 @@ class SystemPanel extends StatelessWidget {
       ('Maker', other(s.manufacturer)),
       ('OS', os),
       ('Architecture', s.arch),
-      ('Memory', s.memoryBytes > 0 ? formatBytes(s.memoryBytes) : ''),
+      (
+        'Memory',
+        [
+          if (s.memoryBytes > 0) formatBytes(s.memoryBytes),
+          s.memory.type.toUpperCase(),
+          if (s.memory.speedMts > 0) '${s.memory.speedMts} MT/s',
+          if (s.memory.channels > 0)
+            '${s.memory.channels} channel${s.memory.channels == 1 ? '' : 's'}',
+        ].where((v) => v.isNotEmpty).join(', ')
+      ),
       (
         'Power',
         [

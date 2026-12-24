@@ -118,6 +118,7 @@ const DimKeyInfo kDims[] = {
     {"problem_size", DC::Variant, DK::Integer, DD::None, ""},
     {"bound", DC::Identity, DK::Word, DD::Value, "throughput"},
     {"precision", DC::Identity, DK::Word, DD::Value, "full"},
+    {"cluster", DC::Variant, DK::Integer, DD::None, ""},
 };
 XPUPEAK_VOCAB_LIST(Dim, kDims);
 
@@ -310,6 +311,9 @@ const char *const kFormFactors[]    = {"mobile", "laptop", "desktop", "server"};
 const char *const kFormDetails[]    = {"phone", "tablet", "embedded"};
 const char *const kFormEvidence[]   = {"model", "os", "characteristics", "battery",
                                        "platform_role", "chassis", "device_tree", "default"};
+const char *const kMemoryTypes[]    = {"ddr", "ddr2", "ddr3", "ddr4", "ddr5", "lpddr", "lpddr2",
+                                       "lpddr3", "lpddr4", "lpddr4x", "lpddr5", "lpddr5x", "hbm",
+                                       "hbm2", "hbm3"};
 const char *const kPowerSources[]   = {"ac", "battery"};
 const char *const kBackendKinds[]   = {"gpu", "cpu", "ai"};
 const char *const kBackendStatuses[] = {"ran", "no_runtime", "no_device", "not_selected",
@@ -330,6 +334,7 @@ XPUPEAK_VOCAB_LIST(Vendor, kVendors);
 XPUPEAK_VOCAB_LIST(FormFactor, kFormFactors);
 XPUPEAK_VOCAB_LIST(FormFactorDetail, kFormDetails);
 XPUPEAK_VOCAB_LIST(FormFactorEvidence, kFormEvidence);
+XPUPEAK_VOCAB_LIST(MemoryType, kMemoryTypes);
 XPUPEAK_VOCAB_LIST(PowerSource, kPowerSources);
 XPUPEAK_VOCAB_LIST(BackendKind, kBackendKinds);
 XPUPEAK_VOCAB_LIST(BackendStatus, kBackendStatuses);
@@ -561,6 +566,8 @@ bool fromString(const std::string &s, Vendor &out) { return parseIn(kVendors, s,
 const char *toString(FormFactor f) { return nameIn(kFormFactors, f); }
 const char *toString(FormFactorDetail d) { return nameIn(kFormDetails, d); }
 const char *toString(FormFactorEvidence e) { return nameIn(kFormEvidence, e); }
+const char *toString(MemoryType t) { return nameIn(kMemoryTypes, t); }
+bool fromString(const std::string &s, MemoryType &out) { return parseIn(kMemoryTypes, s, out); }
 const char *toString(PowerSource p) { return nameIn(kPowerSources, p); }
 bool fromString(const std::string &s, PowerSource &out) { return parseIn(kPowerSources, s, out); }
 const char *toString(BackendKind k) { return nameIn(kBackendKinds, k); }

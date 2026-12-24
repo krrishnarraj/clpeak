@@ -69,8 +69,8 @@ namespace dim = xpupeak::dim;
 // performs in one of them (flops for FP, ops for INT).
 //
 // `unit`, when non-empty, overrides the test's for these two readings.
-// `dims` are the two readings' own; the ST reading adds `scope: core`, and MT
-// keeps the default, the whole processor.  `named` are the keys of `dims` that
+// `dims` are the two readings' own; the ST reading adds what onOneCore() says,
+// and MT keeps the default, the whole processor.  `named` are the keys of `dims` that
 // tell this pair apart from the test's other readings: each reading's id is
 // them and its scope (`fp32 fdiv ST`, or `ST` alone).
 //
@@ -158,8 +158,7 @@ namespace dim = xpupeak::dim;
   auto opts = [&](const char *threadNote, const Reading &r, bool singleThread) {
     logger::EmitOptions o;
     std::string note = threadNote;
-    o.dims = dims;
-    if (singleThread) o.dims.set({Dim::Scope, dim::Scope::Core});
+    o.dims = singleThread ? peak.onOneCore(dims) : dims;
     if (forms.size() > 1)
     {
       note.pop_back();   // the full stop

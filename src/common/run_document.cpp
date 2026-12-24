@@ -250,7 +250,8 @@ bool HardwareFacts::empty() const
 {
     return vendorId.empty() && deviceId.empty() && revisionId.empty() && vendorName.empty() &&
            arch.empty() &&
-           !computeUnits && computeUnit.empty() && !clockMhz && !memoryBytes && integrated < 0 &&
+           !computeUnits && computeUnit.empty() && !clockMhz && !memoryBytes && !powerLimitW &&
+           integrated < 0 &&
            cpu.empty();
 }
 

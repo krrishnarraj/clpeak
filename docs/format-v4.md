@@ -283,6 +283,7 @@ answer is absent, and what would identify the unit or its owner is never read
 | `os` | C | `name`: `macOS`, `iOS`, `Android`, `Linux`, `Windows`, `Windows Server`. `version`, the user-visible release: `27.2`, `16`, Linux's `VERSION_ID` (`24.04`), `11 24H2`. `build`: `26B123`, `BP2A.250605.031`, `26100.2314`. `kernel`, the kernel's release where it is not the version (Darwin's, Linux's, Android's). On Linux `distribution`, os-release's `PRETTY_NAME` ("Ubuntu 24.04.1 LTS"), and `distribution_id`, its `ID` (`ubuntu`), which every release of the distribution has: what a reader groups by |
 | `arch` | C | the binary's architecture: `arm64`, `x86_64` |
 | `memory_bytes` | C | physical memory |
+| `memory` | C | how that memory is set up (below): `type`, `speed_mts`, `channels`, `modules`, `width_bits` |
 | `ext` | — | experimental fields |
 
 **Where it comes from**, per OS:
@@ -293,7 +294,7 @@ answer is absent, and what would identify the unit or its owner is never read
 | iOS | `Apple`; `hw.machine`, or `SIMULATOR_MODEL_IDENTIFIER` in the simulator; no name | the CPU brand; where the kernel has only `Apple processor`, which is any of them, the chip in Metal's name for the GPU ("Apple A17 Pro" of "Apple A17 Pro GPU") | mobile; `iPhone…` phone, `iPad…` tablet (`model`) | the simulator, whose hardware and kernel are the Mac's |
 | Android | `ro.product.manufacturer`, `.brand`, `.model`, `.device`; `ro.product.marketname`, its partition copies, `ro.config.marketing_name`, `ro.vendor.oplus.market.name` | `ro.soc.manufacturer` + `ro.soc.model`, which is `soc_model` too | mobile; tablet where `ro.build.characteristics` says `tablet`, else phone, and no detail for a TV, a watch or a car (`characteristics`; `os` where the property is empty) | the emulator (`ro.kernel.qemu`, `ro.boot.qemu`, `ro.hardware` `ranchu` or `goldfish`); a kernel of another ISA than the binary's |
 | Linux | DMI `sys_vendor`, `product_name`, `product_family`, `product_version`, `board_vendor`, `board_name`; on a board with no DMI, `/proc/device-tree/model`, made by the vendor its first `compatible` names. A Mac with Apple silicon has DMI from its boot loader, with macOS's model id, and its `name` from the device tree's `model`, without the `Apple` it starts with | an ARM or RISC-V machine's, in its device tree's `compatible` (below), except a VM's; else the CPU brand | DMI `chassis_type` (`chassis`), then ACPI's `pm_profile` (`platform_role`), then a battery under `/sys/class/power_supply` (`battery`), then a device-tree board (`device_tree`) | DMI vendor and product strings, `/sys/hypervisor`, the x86 `hypervisor` CPU flag, a `linux,dummy-virt` device tree; a kernel of another ISA than the binary's |
-| Windows | SMBIOS through `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily`, `SystemVersion`, `BaseBoardManufacturer`, `BaseBoardProduct`; `chassis_type` from `GetSystemFirmwareTable`'s SMBIOS table, of which nothing else is read | the CPU brand | `PowerDeterminePlatformRoleEx` (`platform_role`), then a battery (`GetSystemPowerStatus`, `battery`) | SMBIOS vendor and product strings — not the CPUID hypervisor bit, which virtualization-based security sets on bare metal; `IsWow64Process2` |
+| Windows | SMBIOS through `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily`, `SystemVersion`, `BaseBoardManufacturer`, `BaseBoardProduct`; `chassis_type` from `GetSystemFirmwareTable`'s SMBIOS table, of which nothing else but `memory` is read | the CPU brand | `PowerDeterminePlatformRoleEx` (`platform_role`), then a battery (`GetSystemPowerStatus`, `battery`) | SMBIOS vendor and product strings — not the CPUID hypervisor bit, which virtualization-based security sets on bare metal; `IsWow64Process2` |
 
 - **Chassis types**: 8, 9, 10, 14, 31, 32 → laptop; 17, 23, 25, 28, 29 →
   server; 3–7, 13, 15, 35, 36 → desktop; 30 → mobile, tablet; 33, 34 →
@@ -342,6 +343,30 @@ answer is absent, and what would identify the unit or its owner is never read
   that lists systems takes a `desktop` whose `model` is absent, or is found in
   its `board` whatever the case of either, as built from parts and names it by
   the board. A laptop's board can have its model's name too, and is a product.
+
+- **`memory`** says what the chip does not: the bandwidth of a CPU, an
+  integrated GPU or an NPU is that of the machine's memory, and one chip
+  reads twice as fast in one machine as in another. `type` is the kind of
+  DRAM (*Vocabulary*); `speed_mts` the transfer rate it runs at in MT/s, not
+  the modules' rating; `modules` how many memory devices are in, a soldered
+  package one of them; `width_bits` one module's data width, without ECC's;
+  `channels` how many channels the modules are on. With both, the bus is as a
+  rule `channels` × `width_bits` wide. Each is absent where the firmware does not
+  say or its modules do not agree, and all of them where it lists two kinds
+  of memory.
+  - **Windows** has it from the SMBIOS table's memory devices, and so has
+    **Linux** as root; any other Linux user from what udev read there at boot
+    (systemd 248 and later). **macOS** gives the `type` alone, on Apple
+    silicon. **Android and iOS** give nothing, nor does a board with no
+    SMBIOS.
+  - A **channel** is counted only where a slot's name has the word
+    (`P0 CHANNEL A`, `ChannelA-DIMM0`), as many boards' do; `DIMM_A1` is a
+    channel on one board and a CPU on another. So a reader that finds
+    `modules` and no `channels` knows only that there are no more channels
+    than modules.
+  - SMBIOS has no number of its own for LPDDR4X and LPDDR5X, which read
+    `lpddr4` and `lpddr5` there. A virtual machine's memory is its
+    hypervisor's word, or absent.
 
 ## Conditions
 
@@ -425,7 +450,7 @@ a consumer can merge them differently.
 | `package` | its package's `id` |
 | `vendor`, `vendor_name` | the vendor (*Vocabulary*), and the vendor's own string |
 | `name` | what its devices call it (below). Absent where nothing names it: a GPU no device reached, on Linux. The host CPU's is the OS's brand string for it, else CPUID's, else the cores its MIDRs name (`4x Cortex-A55 + 4x Cortex-A78`) |
-| GPU and NPU facts | `vendor_id` and `device_id` (the PCI ids, lower-case hex — a model's ids, not a unit's), `revision_id` (the PCI revision, the same way, `0` included: `a1`, `c8`), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `memory_bytes` |
+| GPU and NPU facts | `vendor_id` and `device_id` (the PCI ids, lower-case hex — a model's ids, not a unit's), `revision_id` (the PCI revision, the same way, `0` included: `a1`, `c8`), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `memory_bytes`, `power_limit_w` (below) |
 | CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
 | `evidence` | a GPU's, where the OS lists it: the listing's identifiers, as a device's `evidence` has them (*Linking*) |
 | `ext` | experimental fields |
@@ -453,6 +478,15 @@ one device id and a revision each — `744c` is the RX 7900 XTX at `c8`, the XT
 at `cc` and the GRE at `ce` — so with it the three ids name the card, as AMD's
 own table of them does (libdrm's `amdgpu.ids`), and an AMD card's model key
 has it (*Model keys*). For another vendor's GPU it is the chip's stepping.
+
+**`power_limit_w`** is the power a discrete GPU may draw, in watts, as the
+run finds it. One model is sold at many: a laptop's maker sets it by the
+cooling, and an owner can lower or raise it, so two runs of one `device_id` far
+apart in compute may differ in this alone. It is a fact of the machine and never
+in a model key. NVIDIA's is what its driver enforces (NVML), on Windows and
+Linux; AMD's and Intel's their Linux drivers' cap (`power1_cap`,
+`power1_max`). Absent for any other GPU, an integrated one included, whose
+limit is the whole chip's.
 
 **The host package's kind** is `soc` on a machine that is built on one by the
 system's own account — Apple silicon, iOS, Android, Windows on Arm (not
@@ -941,6 +975,7 @@ a 64-bit integer divide.
 | `form` | variant | text | — | a spelling of the same work: a race's winner, a layout, a graph form |
 | `tile` | variant | text | — | a matrix tile or instruction shape |
 | `problem_size` | variant | a number | — | a GEMM's edge, where a test sweeps sizes |
+| `cluster` | variant | a number | — | the kind of core a `scope: core` reading ran on: its place in the CPU's `clusters[]`, from 0, the fastest. Absent on a CPU of one kind of core, and where the OS would not say or not keep the thread there. XpuPeak runs one-core readings on the fastest core it may use, which on a phone need not be the fastest there is. Apple silicon pins no thread, and a lone busy one gets a performance core: `0` |
 
 How today's labels map, for example: a GPU's single-precision `x4` →
 `{width: 4}`, its fp32 the family's; mixed precision's `x2` → `{width: 2}`,
@@ -1041,6 +1076,7 @@ mechanisms are its variants instead: `gemm@rocBLAS` and `gemm@hipBLASLt`.
 | CPU feature | x86: `sse2`, `ssse3`, `sse4_1`, `sse4_2`, `avx`, `avx2`, `fma`, `avx512f`, `avx512bw`, `avx512vl`, `avx512dq`, `avx512_vnni`, `avx512_bf16`, `avx512_fp16`, `avx_vnni`, `avx_vnni_int8`, `avx_vnni_int16`, `avx10`, `avx10_2`, `amx_tile`, `amx_int8`, `amx_bf16`, `amx_fp16`, `amx_fp8`; Arm: `neon`, `fp16`, `fhm`, `dotprod`, `bf16`, `i8mm`, `sve`, `sve2`, `sme`, `sme2`, `sme_f64f64`, `sme_i16i64`, `fp8dot4`. One word per capability on every OS; x86 words follow the Linux kernel's flags, Arm's are the FEAT_ names in lower case (`neon` for AdvSIMD) |
 | form factor | `mobile`, `laptop`, `desktop`, `server` |
 | form factor detail | `phone`, `tablet`, `embedded` |
+| `memory.type` | `ddr`, `ddr2`, `ddr3`, `ddr4`, `ddr5`, `lpddr`, `lpddr2`, `lpddr3`, `lpddr4`, `lpddr4x`, `lpddr5`, `lpddr5x`, `hbm`, `hbm2`, `hbm3` |
 | `form_factor_from` | `model`, `os`, `characteristics`, `battery`, `platform_role`, `chassis`, `device_tree`, `default` |
 | power source | `ac`, `battery` |
 | backend status | `ran`, `no_runtime`, `no_device`, `not_selected`, `not_reached`, `failed` |
@@ -1625,7 +1661,7 @@ shares. For each reading that has a `value`:
    keys*, or for a key the reader does not know by the file's `dim_keys`,
    and identity where that is silent — except where the value is the key's
    default for this family and data type. Variant dims (`quant`, `width`,
-   `chains`, `isa`, `simd_bits`, `impl`, `form`, `tile`, `problem_size`) never count:
+   `chains`, `isa`, `simd_bits`, `impl`, `form`, `tile`, `problem_size`, `cluster`) never count:
    the best is taken over them.
 6. **Text**: a string as written, a whole number in decimal (`2048`, also
    where the file says `2048.0`).
@@ -2036,7 +2072,7 @@ XpuPeak.
 | `"clpeak_version": "…"` | `"generator": {"name": "XpuPeak", "version": "…"}` |
 | `.clpeak.json` for a result (the app's files and these examples), with its `.clpeak.log` sidecar and `.clpeak.partial.json` checkpoint | `.xpupeak.json`, `.xpupeak.log`, `.xpupeak.partial.json` |
 | the app's history in `~/.clpeak` (`%USERPROFILE%\.clpeak`), or `<app documents>/clpeak` on a phone | `~/.xpupeak` (`%USERPROFILE%\.xpupeak`), or `<app documents>/xpupeak` |
-| `host`: `os`, `os_version`, `arch`, `cpu`, `logical_cores`, `memory_bytes` | `system`: the maker, model and marketing name, the SoC, the board, the form factor and chassis type, `virtual` and `translated`, the OS in detail, `arch`, `memory_bytes`. The CPU's cores go to its processor |
+| `host`: `os`, `os_version`, `arch`, `cpu`, `logical_cores`, `memory_bytes` | `system`: the maker, model and marketing name, the SoC, the board, the form factor and chassis type, `virtual` and `translated`, the OS in detail, `arch`, `memory_bytes`, how the `memory` is set up. The CPU's cores go to its processor |
 | `build.backends`: names | objects with `kind`, `portable` and `sdk` |
 | why a backend has no devices: the log's words only | `backends[]`, a `status` for each |
 | — | `run_id`, `conditions`, `annotations`, `invocation.standard` |

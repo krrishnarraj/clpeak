@@ -15,9 +15,11 @@
 // name).  Result files get shared, and nothing in one may identify the unit
 // or the person who ran it: every field is a property of the hardware model
 // or the OS build.  The probes never read the others; they are absent from
-// the code, not filtered out of its output.  Windows hands over the firmware's
-// SMBIOS table whole, serial numbers and all: one byte of it is read, the
-// chassis type, and none of its strings.
+// the code, not filtered out of its output.  The firmware's SMBIOS table comes
+// whole, serial numbers and all: the chassis type and the memory's kind, speed
+// and width are read from it, and of its strings only the memory slots' names
+// ("DIMM_A2"), to count the channels: a --verbose log shows them, `system`
+// does not.
 //
 // Fields the platform cannot answer are left empty / zero; the writer omits
 // them rather than emitting a placeholder.
@@ -38,6 +40,21 @@ struct OsInfo {
     std::string kernel;         // the kernel release, where it is not the version
     std::string distribution;   // Linux: /etc/os-release's PRETTY_NAME
     std::string distributionId; // Linux: its ID, the same in every release: "ubuntu"
+};
+
+// How the system's memory is set up, which decides its bandwidth as much as
+// the chip does.  Of the modules that are in: a soldered package is one.
+struct MemoryInfo {
+    std::string type;           // MemoryType: "ddr5", "lpddr5"
+    unsigned    speedMts  = 0;  // the transfer rate it runs at, not the modules' rating
+    unsigned    channels  = 0;  // the channels they are on, where the firmware names them
+    unsigned    modules   = 0;
+    unsigned    widthBits = 0;  // one module's data width
+
+    bool empty() const
+    {
+        return type.empty() && !speedMts && !channels && !modules && !widthBits;
+    }
 };
 
 struct SystemInfo {
@@ -62,6 +79,7 @@ struct SystemInfo {
     OsInfo        os;
     std::string   arch;         // the binary's: "arm64", "x86_64"
     std::uint64_t memoryBytes = 0;
+    MemoryInfo    memory;
 
     std::string ext;            // experimental fields, raw JSON (docs/format-v4.md)
 };

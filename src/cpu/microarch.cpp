@@ -70,7 +70,7 @@ int CpuPeak::runAtomics(benchmark_config_t &cfg)
                        "handed from core to core -- the time between completed "
                        "updates anywhere on the chip.";
   // One thread on one core, against every thread on one line.
-  const Dims unDims{{Dim::Scope, dim::Scope::Core}};
+  const Dims unDims = onOneCore();
   const Dims coDims{{Dim::Contention, dim::Contention::All}};
   if (ops1 > 0) test.emit("uncontended ST", (float)(1.0 / ops1), unNote, unDims);
   else          test.skip("uncontended ST", ResultStatus::Error, "workload failed", unNote,
@@ -159,7 +159,6 @@ int CpuPeak::runBranchPenalty(benchmark_config_t &cfg)
                         // The third reading is the difference between the other
                         // two, so nothing here is a variant of anything else.
                         TestShape::Heterogeneous};
-  spec.dims = {{Dim::Scope, dim::Scope::Core}};
   auto test = currentDeviceScope->beginTest(spec);
 
   // Pinned single-thread, like the pointer-chase.
@@ -172,17 +171,17 @@ int CpuPeak::runBranchPenalty(benchmark_config_t &cfg)
   {
     test.emit("predicted", (float)(pred * 1e-9),       // s/branch, sorted input
               "Time per if-statement on sorted data, where the CPU guesses right "
-              "every time.", {{Dim::Pattern, dim::Pattern::Predictable}});
+              "every time.", onOneCore({{Dim::Pattern, dim::Pattern::Predictable}}));
     test.emit("random", (float)(rnd * 1e-9),           // s/branch, 50/50 input
               "Time per if-statement on shuffled data, where the CPU is wrong "
-              "about half the time.");
+              "about half the time.", onOneCore());
     test.emit("penalty", (float)(std::max(pen, 0.0) * 1e-9), penNote,   // s per mispredict
-              {{Dim::Op, dim::Op::Mispredict}});
+              onOneCore({{Dim::Op, dim::Op::Mispredict}}));
   }
   else
   {
     test.skip("penalty", ResultStatus::Error, "branch benchmark failed", penNote,
-              {{Dim::Op, dim::Op::Mispredict}});
+              onOneCore({{Dim::Op, dim::Op::Mispredict}}));
   }
   return 0;
 }

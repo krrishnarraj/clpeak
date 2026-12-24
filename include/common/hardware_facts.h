@@ -76,6 +76,10 @@ struct HardwareFacts {
     std::string   computeUnit;     // what one is called: "SM", "CU", "Xe-core", "core"
     unsigned      clockMhz = 0;
     std::uint64_t memoryBytes = 0;
+    // The power a discrete GPU may draw as the run finds it, in watts: a
+    // laptop's maker sets it, and so may its owner, so one model runs at 60 W
+    // in one machine and 140 W in another.
+    unsigned      powerLimitW = 0;
     int           integrated = -1; // -1 unknown, 0 discrete, 1 integrated
     CpuFacts      cpu;             // a CPU's
 

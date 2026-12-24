@@ -83,7 +83,8 @@
       "kernel": "Darwin 27.2.0"
     },
     "arch": "arm64",
-    "memory_bytes": 34359738368
+    "memory_bytes": 34359738368,
+    "memory": {"type": "lpddr5"}
   },
   "conditions": {
     "power_source": "ac",
@@ -611,7 +612,7 @@
           "metrics": [
             {
               "id": "ST",
-              "dims": {"scope": "core"},
+              "dims": {"cluster": 0, "scope": "core"},
               "value": 1.03e+11
             },
             {
@@ -636,7 +637,7 @@
           "metrics": [
             {
               "id": "ST",
-              "dims": {"scope": "core"},
+              "dims": {"cluster": 0, "scope": "core"},
               "value": 5.15e+10
             },
             {
@@ -661,7 +662,7 @@
           "metrics": [
             {
               "id": "ST",
-              "dims": {"dtype": "int8", "scope": "core"},
+              "dims": {"cluster": 0, "dtype": "int8", "scope": "core"},
               "value": 4.1e+11
             },
             {
@@ -725,7 +726,7 @@
             },
             {
               "id": "read ST",
-              "dims": {"op": "read", "scope": "core"},
+              "dims": {"cluster": 0, "op": "read", "scope": "core"},
               "value": 6.1e+10
             }
           ]

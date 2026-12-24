@@ -284,6 +284,14 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   return wallUs > 0.0 ? finished() / (wallUs * 1e-6) : -1.0;
 }
 
+Dims CpuPeak::onOneCore(Dims own) const
+{
+  own.set({xpupeak::Dim::Scope, xpupeak::dim::Scope::Core});
+  if (info.stCluster >= 0)
+    own.set({xpupeak::Dim::Cluster, info.stCluster});
+  return own;
+}
+
 // The CPU as a device, for the listing and the run alike
 // (include/common/AGENTS.md § What a backend describes at beginDevice()).  Its
 // facts are the host CPU's in every run (probeHostCpu(), docs/format-v4.md,
@@ -355,6 +363,11 @@ int CpuPeak::runAll()
       ids.push_back(c.id);
     pool = new CpuThreadPool(ids.empty() ? info.logicalCores : (int)ids.size(), ids);
   }
+  // A worker the OS would not pin runs wherever it is put, which is no kind
+  // of core to name.
+  pool->run(1, [](int) {});
+  if (!pool->pinned(0))
+    info.stCluster = -1;
   // Sizes the OS lists a cache without -- an Android device tree with none
   // -- are measured on the pinned workers before the header names them.
   probeCacheSizes(info, *pool);

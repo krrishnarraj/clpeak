@@ -175,6 +175,8 @@ const dimKeys = <String, DimKeyInfo>{
   'precision': DimKeyInfo('precision', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'full', words: ['full', 'reduced']),
+  'cluster': DimKeyInfo(
+      'cluster', DimClass.variant, DimKind.integer, DimDefault.none),
 };
 
 /// Whether two readings must agree on [key] to be comparable.  A key this

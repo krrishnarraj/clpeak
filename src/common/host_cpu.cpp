@@ -546,14 +546,16 @@ static void logClusters(HostCpu &host)
 }
 
 // The facts' clusters, cores, threads and caches from the CPUs and cache
-// instances the OS lists, and the --verbose lines that show both.
-[[maybe_unused]] static void buildClusters(HostCpu &host,
-                                           const std::vector<TopoCpu> &cpus,
-                                           const TopoCaches &caches, bool arm)
+// instances the OS lists, and the --verbose lines that show both.  Returns
+// each CPU's place among the clusters, by the OS's number for it.
+[[maybe_unused]] static std::map<int, size_t> buildClusters(HostCpu &host,
+                                                            const std::vector<TopoCpu> &cpus,
+                                                            const TopoCaches &caches, bool arm)
 {
   CpuFacts &f = host.facts;
+  std::map<int, size_t> clusterOf;
   if (cpus.empty())
-    return;
+    return clusterOf;
 
   // The kinds of core, fastest first: by the best rank among each one's CPUs,
   // the first seen winning a tie.
@@ -584,7 +586,6 @@ static void logClusters(HostCpu &host)
 
   f.clusters.clear();
   std::vector<uint64_t> midrs;
-  std::map<int, size_t> clusterOf;   // CPU id -> cluster
   for (size_t k = 0; k < order.size(); k++)
   {
     const Tier &t = tiers[order[k]];
@@ -682,6 +683,7 @@ static void logClusters(HostCpu &host)
                                  (caches_.empty() ? std::string("no caches listed") : caches_));
   }
   logClusters(host);
+  return clusterOf;
 }
 
 // ---------------------------------------------------------------------------
@@ -714,9 +716,11 @@ struct CpuRecord
 } // anonymous namespace
 
 // Every online CPU and every cache instance the OS listed, as HostCpu keeps
-// them: a CPU's caches by their place in the list.
+// them: a CPU's caches by their place in the list, its kind of core by its
+// place among the facts' clusters.
 static void keepTopology(HostCpu &host, const std::vector<CpuRecord> &recs,
-                         const std::map<std::string, CacheInstance> &inst)
+                         const std::map<std::string, CacheInstance> &inst,
+                         const std::map<int, size_t> &clusterOf)
 {
   std::map<std::string, int> index;
   for (const auto &kv : inst)
@@ -731,6 +735,8 @@ static void keepTopology(HostCpu &host, const std::vector<CpuRecord> &recs,
     c.rank   = r.rank;
     c.maxMHz = r.maxMHz;
     c.part   = r.part;
+    if (const auto k = clusterOf.find(r.id); k != clusterOf.end())
+      c.cluster = (int)k->second;
     for (int lvl = 1; lvl <= 3; lvl++)
     {
       auto it = r.key[lvl].empty() ? index.end() : index.find(r.key[lvl]);
@@ -1007,6 +1013,7 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
   // x86 the PMU that claims it (Intel's P- and E-cores), since favoured cores
   // of one kind boost higher without being another kind.  The caches it
   // reads tell the rest apart (AMD's compact cores).
+  std::map<int, size_t> clusterOf;
   {
 #if defined(__aarch64__)
     const bool arm = true;
@@ -1066,10 +1073,10 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
       cpus.push_back(t);
     }
     host.facts.sockets = (armOneSocket() && !packages.empty()) ? 1u : (unsigned)packages.size();
-    buildClusters(host, cpus, caches, arm);
+    clusterOf = buildClusters(host, cpus, caches, arm);
   }
 
-  keepTopology(host, recs, inst);
+  keepTopology(host, recs, inst, clusterOf);
   (void)midrs;
 }
 
@@ -1161,6 +1168,7 @@ static void windowsTopology(HostCpu &host, const std::vector<WinCache> &caches,
   // The facts, from every processor of group 0: a kind of core is its
   // efficiency class, its MIDR on Arm, and the caches it reads.  GLPI gives
   // no clock.
+  std::map<int, size_t> clusterOf;
   {
 #if defined(_M_ARM64) || defined(__aarch64__)
     const bool arm = true;
@@ -1216,10 +1224,10 @@ static void windowsTopology(HostCpu &host, const std::vector<WinCache> &caches,
       t.tier = tier + cacheSignature(t, tc);
       cpus.push_back(t);
     }
-    buildClusters(host, cpus, tc, arm);
+    clusterOf = buildClusters(host, cpus, tc, arm);
   }
 
-  keepTopology(host, recs, inst);
+  keepTopology(host, recs, inst, clusterOf);
   (void)midrs;
 }
 #endif

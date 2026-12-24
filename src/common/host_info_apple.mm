@@ -27,15 +27,17 @@ namespace apple {
 // ("MacBook Pro (14-inch, 2021)"), "product-soc-name" the SoC ("Apple M1
 // Pro").  Only named keys are read: the node also holds the unit's
 // product-id, which a result never carries.
-std::string productProperty(const char *key)
+// A string of a device-tree node ("IODeviceTree:/product"), "" where the Mac
+// has none.
+static std::string deviceTreeString(const char *path, const char *key)
 {
 #if TARGET_OS_OSX
     // MACH_PORT_NULL is the default main port, on every macOS.
-    io_registry_entry_t product = IORegistryEntryFromPath(MACH_PORT_NULL, "IODeviceTree:/product");
-    if (product == MACH_PORT_NULL) return "";
+    io_registry_entry_t node = IORegistryEntryFromPath(MACH_PORT_NULL, path);
+    if (node == MACH_PORT_NULL) return "";
     std::string out;
     CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
-    CFTypeRef value = name ? IORegistryEntryCreateCFProperty(product, name, kCFAllocatorDefault, 0)
+    CFTypeRef value = name ? IORegistryEntryCreateCFProperty(node, name, kCFAllocatorDefault, 0)
                            : nullptr;
     if (value && CFGetTypeID(value) == CFDataGetTypeID())
     {
@@ -54,12 +56,25 @@ std::string productProperty(const char *key)
     }
     if (value) CFRelease(value);
     if (name) CFRelease(name);
-    IOObjectRelease(product);
+    IOObjectRelease(node);
     return out;
 #else
+    (void)path;
     (void)key;
     return "";
 #endif
+}
+
+std::string productProperty(const char *key)
+{
+    return deviceTreeString("IODeviceTree:/product", key);
+}
+
+// What the boot loader found the memory to be, which System Information shows
+// as well: "LPDDR5".  Its rate and width are the chip's, and said nowhere.
+std::string memoryType()
+{
+    return deviceTreeString("IODeviceTree:/chosen", "dram-type");
 }
 
 // iOS: what Metal calls the one GPU, "Apple A17 Pro GPU".  macOS has the SoC's

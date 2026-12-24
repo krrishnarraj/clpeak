@@ -74,6 +74,11 @@ int CpuThreadPool::pinTarget(int tid) const
   return (size_t)tid < pinIds.size() ? pinIds[(size_t)tid] : tid;
 }
 
+bool CpuThreadPool::pinned(int tid) const
+{
+  return tid >= 0 && tid < nMax && !pinError[(size_t)tid].load(std::memory_order_relaxed);
+}
+
 std::vector<std::string> CpuThreadPool::pinFailures() const
 {
   std::vector<std::string> out;

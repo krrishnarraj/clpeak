@@ -30,6 +30,42 @@ Map _map(Object? v) => v is Map ? v : const {};
 
 List _list(Object? v) => v is List ? v : const [];
 
+/// How the system's memory is set up, which decides its bandwidth as much as
+/// the chip does: `system.memory`.  Each field is empty (0) when not known.
+class MemoryInfo {
+  const MemoryInfo({
+    this.type = '',
+    this.speedMts = 0,
+    this.channels = 0,
+    this.modules = 0,
+    this.widthBits = 0,
+  });
+
+  /// `ddr5`, `lpddr5`.
+  final String type;
+
+  /// The transfer rate it runs at, not the modules' rating.
+  final int speedMts;
+
+  /// The channels its [modules] are on, where the firmware names them.
+  final int channels;
+  final int modules;
+
+  /// One module's data width.
+  final int widthBits;
+
+  factory MemoryInfo.fromJson(Object? json) {
+    final m = _map(json);
+    return MemoryInfo(
+      type: _str(m, 'type'),
+      speedMts: _int(m, 'speed_mts'),
+      channels: _int(m, 'channels'),
+      modules: _int(m, 'modules'),
+      widthBits: _int(m, 'width_bits'),
+    );
+  }
+}
+
 /// The machine a run happened on: the document's `system`.  Everything is
 /// optional, since which of it a platform can answer varies.
 class SystemInfo {
@@ -57,6 +93,7 @@ class SystemInfo {
     this.osDistributionId = '',
     this.arch = '',
     this.memoryBytes = 0,
+    this.memory = const MemoryInfo(),
   });
 
   /// `mobile`, `laptop`, `desktop`, `server` -- or empty where the file
@@ -120,6 +157,7 @@ class SystemInfo {
   /// The binary's architecture: `arm64`, `x86_64`.
   final String arch;
   final int memoryBytes;
+  final MemoryInfo memory;
 
   factory SystemInfo.fromJson(Object? json) {
     final m = _map(json);
@@ -148,6 +186,7 @@ class SystemInfo {
       osDistributionId: _str(os, 'distribution_id'),
       arch: _str(m, 'arch'),
       memoryBytes: _int(m, 'memory_bytes'),
+      memory: MemoryInfo.fromJson(m['memory']),
     );
   }
 }
@@ -465,6 +504,7 @@ class HardwareFacts {
     this.computeUnit = '',
     this.clockMhz = 0,
     this.memoryBytes = 0,
+    this.powerLimitW = 0,
     this.cpu = const CpuFacts(),
   });
 
@@ -489,6 +529,10 @@ class HardwareFacts {
   final String computeUnit;
   final int clockMhz;
   final int memoryBytes;
+
+  /// The power a discrete GPU may draw as the run found it, in watts: one
+  /// model has another in each laptop.
+  final int powerLimitW;
   final CpuFacts cpu;
 
   bool get isEmpty =>
@@ -502,6 +546,7 @@ class HardwareFacts {
       computeUnit.isEmpty &&
       clockMhz == 0 &&
       memoryBytes == 0 &&
+      powerLimitW == 0 &&
       cpu.isEmpty;
 
   /// From an object holding the facts flat: a processor, or a device's
@@ -519,6 +564,7 @@ class HardwareFacts {
       computeUnit: _str(m, 'compute_unit'),
       clockMhz: _int(m, 'clock_mhz'),
       memoryBytes: _int(m, 'memory_bytes'),
+      powerLimitW: _int(m, 'power_limit_w'),
       cpu: CpuFacts.fromJson(m),
     );
   }

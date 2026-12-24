@@ -1,5 +1,6 @@
 #include <common/host_info.h>
 #include <common/host_cpu.h>
+#include <common/host_memory.h>
 #include <common/host_resources.h>
 #include <common/json.h>
 #include <common/system_read.h>
@@ -10,7 +11,6 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -37,8 +37,9 @@
 // serial numbers (DMI product_serial, board_serial, ro.serialno), DMI
 // product_uuid, IORegistry product-id and IOPlatformUUID, hostnames, MAC
 // addresses, and names the user set (Android's device_name, iOS's
-// UIDevice.name, a simulator's SIMULATOR_DEVICE_NAME).  Windows' copy of the
-// SMBIOS table has the first two in it: chassisTypeIn() steps over them.
+// UIDevice.name, a simulator's SIMULATOR_DEVICE_NAME).  The SMBIOS table
+// Windows hands over has the first two in it: of its strings only a memory
+// slot's name is read (host_memory.cpp).
 
 #if defined(__APPLE__)
 // host_info_apple.mm: what only IOKit and Foundation answer.
@@ -262,38 +263,18 @@ bool regDword(const char *subkey, const char *value, DWORD &out)
                         nullptr, &out, &size) == ERROR_SUCCESS;
 }
 
-// The chassis type in a raw SMBIOS table (DMTF DSP0134): the byte at 5 of the
-// first system enclosure structure, type 3, whose top bit says only that the
-// chassis has a lock.  0 where there is none.  A structure is its formatted
-// part, as long as its second byte says, then its strings, ended by two NULs;
-// they are stepped over, never read, since serial numbers are among them.
-int chassisTypeIn(const unsigned char *table, size_t size)
-{
-    size_t at = 0;
-    while (at + 4 <= size)
-    {
-        const unsigned type = table[at], length = table[at + 1];
-        if (length < 4 || length > size - at || type == 127) break;   // 127 ends the table
-        if (type == 3) return length > 5 ? table[at + 5] & 0x7f : 0;
-        at += length;
-        while (at + 1 < size && (table[at] || table[at + 1])) at++;
-        at += 2;
-    }
-    return 0;
-}
-
-// The registry has the SMBIOS strings but no documented value for this.
+// The chassis type, for which the registry has no documented value: the byte
+// at 5 of the SMBIOS table's first system enclosure, type 3, whose top bit
+// says only that the chassis has a lock.  0 where there is none.
 int windowsChassisType()
 {
-    const DWORD provider = 0x52534D42;   // 'RSMB'
-    const UINT  size     = GetSystemFirmwareTable(provider, 0, nullptr, 0);
-    if (size <= 8) return 0;
-    std::vector<unsigned char> raw(size);
-    if (GetSystemFirmwareTable(provider, 0, raw.data(), size) != size) return 0;
-    // RawSMBIOSData: four bytes of version, the table's length, the table.
-    DWORD length = 0;
-    std::memcpy(&length, raw.data() + 4, sizeof(length));
-    return chassisTypeIn(raw.data() + 8, std::min<size_t>(length, size - 8));
+    int type = 0;
+    xpupeak::eachSmbiosStructure([&type](const xpupeak::SmbiosStructure &s) {
+        if (s.type != 3) return true;
+        type = static_cast<int>(s.byte(5) & 0x7f);
+        return false;
+    });
+    return type;
 }
 
 const char *const kCurrentVersion = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
@@ -831,6 +812,7 @@ SystemInfo probeSystem()
     s.os          = probeOs();
     s.arch        = hostArch();
     s.memoryBytes = xpupeak::systemMemoryBytes();
+    s.memory      = xpupeak::probeMemory();
 
 #if defined(__APPLE__)
     s.manufacturer = "Apple";
