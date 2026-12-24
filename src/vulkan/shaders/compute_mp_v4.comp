@@ -2,16 +2,14 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_GOOGLE_include_directive : require
 
-// Mixed-precision MAC: fp16 x fp16 + fp32 accumulator.  Dominant
-// arithmetic path in LLM training/prefill.  Distinct from compute_sp
-// (pure fp32) and from compute_hp (fp16 accumulator).
+// Mixed-precision MAC: fp16 x fp16 + fp32 accumulator.  Dominant arithmetic
+// path in LLM training/prefill.  Distinct from compute_sp (pure fp32) and from
+// compute_hp (fp16 accumulator).
 //
-// The accumulators are loop-carried in fp32 so glslang SSA-promotes
-// them to phis, and round-trip through fp16 once per outer iteration to
-// force the fp16 type into the data path.  A cast inside the FMA macro
-// would chain a downcast and two expands into the critical path of every
-// FMA -- that caps an RTX 5060 at ~5.7 TFLOPS, 27% of its FP32 rate.
-// The invariants are seeded through fp16 once.
+// The accumulators are loop-carried in fp32 so glslang SSA-promotes them to
+// phis, and round-trip through fp16 once per outer iteration to force the fp16
+// type into the data path.  Never inside the FMA macro: that caps an RTX 5060
+// at 27% of its FP32 rate.  The invariants are seeded through fp16 once.
 
 layout(local_size_x = 256) in;
 
@@ -23,14 +21,11 @@ layout(push_constant) uniform PushConstants {
     float A;
 } pc;
 
-// Compiled twice -- squaring chain and affine chain -- and raced against
-// each other at run time.  See mad_chain.glsl, and
-// include/common/kernel-rules.md for the rules both shapes obey.
-//
-// The inner loop is MAD_128, not MAD_16, matching compute_bf16_v*: the fp16
-// round-trip below runs once per accumulator per round, and at MAD_16 that
-// is up to 25% uncounted instruction overhead across the width sweep.  See
-// compute_mp_v1.comp for the Alchemist measurement behind it.
+// Compiled twice -- squaring chain and affine chain -- and raced against each
+// other at run time.  See mad_chain.glsl, and include/common/kernel-rules.md
+// for the rules both shapes obey.  The trip is MAD_128 and the chain counts
+// the usual ones, although each chain pays a round-trip of its own: *Mixed
+// precision and bf16* there.
 #define MAD_CHAINS 1
 #include "mad_chain.glsl"
 
@@ -40,7 +35,7 @@ void main()
 {
     CHAIN_DECL(vec4, vec4(f16vec4(pc.A, pc.A + 1.0, pc.A + 2.0, pc.A + 3.0)), vec4(f16vec4(gl_LocalInvocationID.x)))
 
-    // 16 iters * 128 FMAs * 2 ops = 4096 per WI (COMPUTE_FP_WORK_PER_WI).
+    // 4 iters * 128 FMAs * 4 lanes * 2 ops = 4096 per WI (COMPUTE_FP_WORK_PER_WI).
     for (int i = 0; i < 4; i++)
     {
         MAD_128

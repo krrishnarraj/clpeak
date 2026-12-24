@@ -4,15 +4,14 @@
 
 // BF16 x BF16 + FP32 accumulator -- the non-tensor-core BF16 MAD path.
 // Distinct from compute_mp (fp16 x fp16 + fp32) and from the cooperative
-// matrix BF16 test (tensor-core path).  Requires VK_KHR_shader_bfloat16
-// + shaderBFloat16Type.
+// matrix BF16 test (tensor-core path).  Requires VK_KHR_shader_bfloat16 +
+// shaderBFloat16Type.
 //
-// NVIDIA driver note (as of 595): bf16<->fp32 conversions on the shader
-// core are software-emulated, roughly 2x the cost of the fp16 cast in
-// compute_mp.  Hence MAD_128 rather than MAD_16 -- amortising two casts
-// over 128 chain instructions (~0.03 casts/FMA) is what closes the gap
-// to the FP32 ceiling; with the cast inside the FMA macro an RTX 5060
-// runs at ~1.9 TFLOPS.  Expected ceiling: FP32 peak.
+// The chain is fp32's, rounded through bf16 once per MAD_128: *Mixed precision
+// and bf16* in include/common/kernel-rules.md.  NVIDIA's driver (as of 595)
+// emulates bf16<->fp32 conversions in software, so inside the FMA macro the
+// cast costs even more than fp16's: an RTX 5060 then runs at ~1.9 TFLOPS.
+// Expected ceiling: FP32 peak.
 
 layout(local_size_x = 256) in;
 

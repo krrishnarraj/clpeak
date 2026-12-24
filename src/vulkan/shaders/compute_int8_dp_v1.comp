@@ -18,31 +18,15 @@ layout(push_constant) uniform PushConstants {
     int A;
 } pc;
 
-// Sixty-four dots per trip, not sixteen.  Worth 3.6% on a 5060, and no more:
-// the loop counter does not compete with the dots for an issue port.  __dp4a
-// measures 63.5 instructions per SM per clock on that card against IMAD's 63.9
-// -- the same slot, which on Turing and later is the FP32 pipe, while the
-// counter's add and compare go to the ALU pipe.  Fewer branches is all this is.
+// Sixty-four dots per trip, not sixteen: fewer branches, worth 3.6% on an RTX
+// 5060.  16 trips of 64 are the same 1024 dots as 64 trips of 16.
 //
-// The per-work-item budget is unchanged either way: 16 trips of 64 dots is the
-// same 1024 dots as 64 trips of 16.
-//
-
-// Not the saturation.  dotPacked4x8AccSatEXT is the saturating form and CUDA's
-// __dp4a is not -- there is no saturating dp4a in the ISA, so this one has to
-// carry a clamp somewhere -- but spelling it dotPacked4x8EXT + add and racing
-// the two on a 5060 gave 33524 against 33535 on one chain, and 28159/28459
-// against 29963/32068 on two and four, where the add stops folding into the
-// dot.  Identical or worse, never better.  The driver reports every 4x8-bit
-// form accelerated and evidently means it.
-//
-// So the ~20% this row sits below __dp4a on the same silicon (33535 against
-// 42293, which is 100% of that card's derived ceiling) is not the instruction
-// and not the loop.  Both kernels run the same two-accumulator chain with
-// nothing beside the dots.  What is left is how NVIDIA's Vulkan compiler
-// allocates registers for a three-source instruction against what ptxas does,
-// which is not reachable from GLSL.  Do not spend another shape on it without
-// a way to read the SASS.
+// This row sits ~20% below __dp4a on that card, and neither the loop nor the
+// saturation is why: dotPacked4x8EXT + add reads the same on one chain and
+// less on two and four, and both kernels run the same two-accumulator chain.
+// What is left is how NVIDIA's Vulkan compiler allocates registers for a
+// three-source instruction, which GLSL cannot reach.  Do not spend another
+// shape on it without a way to read the SASS.
 
 #include "dp4a_chain.glsl"
 

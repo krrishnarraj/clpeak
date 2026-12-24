@@ -328,15 +328,12 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
     // (VUID-RuntimeSpirv-cooperativeMatrixSupportedStages-08985).  Every
     // coopmat shader here is a compute shader, so a device without the compute
     // bit has no usable coopmat at all.
-    // The coopmat shaders specialize their workgroup size.  Compiled to
-    // SPIR-V 1.6 that is OpExecutionModeId LocalSizeId, which
-    // VUID-RuntimeSpirv-LocalSizeId-06434 makes conditional on maintenance4;
-    // compiled to 1.5, which is what CompileShaders.cmake targets and why, it
-    // is the classic LocalSize execution mode plus a gl_WorkGroupSize
-    // spec-constant composite and no feature is involved.  Detect maintenance4
-    // anyway and request it where present -- it costs nothing and keeps the
-    // modules loadable either way -- but do not gate coopmat on it.  It is
-    // core only from Vulkan 1.3, above the 1.2 the instance asks for
+    //
+    // maintenance4 is requested where present, and coopmat is not gated on it.
+    // The coopmat shaders specialize their workgroup size, which needs the
+    // feature only in SPIR-V 1.6 (CompileShaders.cmake, which targets 1.5, has
+    // why); enabling it keeps the modules loadable either way.  It is core
+    // only from Vulkan 1.3, above the 1.2 the instance asks for
     // (initInstance), so it goes through VK_KHR_maintenance4: asked of a
     // device that lists the extension, and enabled with it below.
     {

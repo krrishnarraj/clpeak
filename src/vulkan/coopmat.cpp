@@ -42,22 +42,16 @@ namespace
     uint32_t M, N, K, wgSize;
   };
 
-  // Push payload: the value the shader derives its four A and four B fills from,
-  // then the number of trips of the inner loop, then whether to fill the tiles
-  // element by element.  float and int32_t are both four bytes at offset 0, so
-  // one struct serves every dtype -- only the shader's spelling of the push
-  // block differs.
+  // Push payload: the value the shader derives its four A and four B fills
+  // from, then the number of trips of the inner loop, then whether to fill the
+  // tiles element by element.  float and int32_t are both four bytes at offset
+  // 0, so one struct serves every dtype -- only the shader's spelling of the
+  // push block differs.
   //
-  // The trip count is pushed rather than specialized on purpose.  A compile-time
-  // trip count is an invitation for the driver to unroll the whole run, and a
-  // fully unrolled run of an emulated tile is what a shader compiler chokes on;
-  // it also leaves the loop open to being folded into a closed form, which
-  // inflates these rows.  Push it and neither is possible.
-  //
-  // `spread` stays 0, so every tile is one value, as the shaders build it.  It
-  // is pushed so that no driver can know that: a driver that can see a tile is
-  // one value computes its dot products once, which is how llvmpipe read above
-  // its CPU's peak (shaders/coopmat_chain.glsl).
+  // The trip count and `spread`, which stays 0, are pushed so that no driver
+  // can know them.  One that did could unroll or fold the whole run, or
+  // compute a tile as one value, and the rows would read high:
+  // shaders/coopmat_chain.glsl.
   struct CoopPush
   {
     union
@@ -80,11 +74,9 @@ namespace
 
   // Each work-group runs this many times the per-WI budget, over this many
   // times fewer work-groups, so a dispatch takes as long as it would at the
-  // budget.  What a work-group does before its loop -- building its eight
-  // tiles -- it does once, so its cost shrinks with the trips that follow: at
-  // the budget alone an RTX 5060's int8 work-group ran 8 trips, and building
-  // tiles no compiler can see through (shaders/coopmat_chain.glsl) took 1.6%
-  // off that reading; at four times the budget it is within noise.
+  // budget.  It is for the eight tiles a work-group builds once, before its
+  // loop: at the budget alone that took 1.6% off an RTX 5060's int8 reading,
+  // and at four times it is within noise.
   const uint32_t kCoopGroupScale = 4;
 
   // A desc's second build: VK_ALT_SHADER(name) is its (pointer, size), or
@@ -124,22 +116,18 @@ namespace
   // count so work-per-WI stays ~kCoopGroupScale * COOPMAT_WORK_PER_WI
   // regardless of tile volume, and record the actual MxNxK that runs.
   //
-  // The shape goes on the reading's NOTE, not its name.  Different data types
-  // land on different shapes on one device (NVIDIA gives the 8-bit types K=32
-  // where fp16 gets K=16), so a name carrying the shape would differ between a
-  // device that measured the reading and one that skipped it -- the same reading
-  // under two ids.  The name stays the data type, which is what identifies it.
-  //
   // The caller has already set r.push.A to the fill this dtype wants, and
-  // d.metricDescription / d.metricDims to what this reading is; the tile joins its dims as `tile`, which is variant, so a reading
-  // taken at another device's tile still compares.  `refused` counts the
-  // tiles the driver refused to build before this one, so a reading taken at
-  // a fallback says so; --verbose names them.
+  // d.metricDescription / d.metricDims to what this reading is.  The shape
+  // joins the reading's note, and its dims as `tile`, which is variant.  Never
+  // its id: that has to be the same on a device that runs another shape, or
+  // skips the reading.  `refused` counts the tiles the driver refused to build
+  // before this one, so a reading taken at a fallback says so; --verbose names
+  // them.
   //
   // d.altSpirv, the four-accumulator build (shaders/coopmat_chain.glsl), is
-  // kept for this tile only where four accumulators fit the lane budget
-  // above; it stores four tiles per work-group, so the buffer is sized for
-  // four whenever it runs.
+  // kept for this tile only where four accumulators fit the lane budget above;
+  // it stores four tiles per work-group, so the buffer is sized for four
+  // whenever it runs.
   void bindCoopTile(CoopTileRun &r, vk_compute_desc_t &d,
                     const coopmat_tile_t &t, uint32_t wgSize, size_t refused)
   {
@@ -195,29 +183,16 @@ namespace
 
 #ifdef VK_HAS_COOPMAT_FP16_F16ACC
   // Why the fp16 x fp16 + fp16 row cannot be sent to this driver, or nullptr.
-  // A crash gate: the driver takes the process down where it should decline,
-  // so asking is itself the fault.  NOTES.md has the entry and what lifting it
-  // takes; lifting it is deleting the `if`.
-  //
-  // Qualcomm's driver dies inside vkCreateComputePipelines on this module -- a
-  // null-pointer SIGSEGV in its shader compiler (libllvm-qgl.so), at the
-  // 64x64x16 tile an Adreno 840 advertises for it, driver 0842.44.1, compiler
-  // E031.50.19.29.  The module is valid.  What the compiler cannot take is the
-  // fp16 accumulator reaching OpCooperativeMatrixMulAddKHR through an OpPhi,
-  // which is how the loop carries it once glslc -O has run spirv-opt's SSA
-  // rewrite.  Left in a Function variable (-O0) the same tile is declined with
-  // VK_ERROR_UNKNOWN, so building it unoptimised would buy a refusal, not a
-  // reading, and change the module every other driver compiles.  The other
-  // rows carry their accumulator through the same OpPhi and are still sent:
-  // that driver builds the fp32 one and declines the int8 one itself (it
-  // advertises no fp16 + fp32 tile).
+  // A crash gate: Qualcomm's shader compiler takes the process down inside
+  // vkCreateComputePipelines where it should decline (an Adreno 840, driver
+  // 0842.44.1), so asking is itself the fault.  NOTES.md has the entry and
+  // what lifting it takes; lifting it is deleting the `if`.
   //
   // Keyed on the driver, not the vendor -- Mesa's Turnip drives the same GPUs
   // with a compiler of its own -- and on every release of it, since one has
-  // been seen to crash and none is known to be fixed.  And on the row, not
-  // the tile: the smaller fp16 + fp16 tiles the 840 also advertises carry the
-  // accumulator through the same OpPhi, and a crash is not a refusal the tile
-  // fallback could move on from, so none of them is asked either.
+  // been seen to crash and none is known to be fixed.  And on the row, not the
+  // tile: a crash is not a refusal the tile fallback could move on from, so
+  // none of its tiles is asked.
   const char *f16AccumulatorFence(const vk_device_info_t &info)
   {
     if (info.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY)
@@ -231,18 +206,10 @@ namespace
 
 #ifdef VK_HAS_COOPMAT_INT8
   // Why the int8 x int8 + int32 row cannot be sent to this driver, or nullptr.
-  // A crash gate, like f16AccumulatorFence(): NOTES.md has the entry.
-  //
-  // Arm's Mali driver aborts inside vkCreateComputePipelines on this module --
-  // "LLVM ERROR: Do not know how to split this operator's operand!" and a
-  // SIGABRT from its shader compiler -- at the sint8 4x16x16 tile a
-  // Mali-G720 advertises, subgroup 16, driver r54p1.  The same driver builds
-  // and runs the fp32 and fp16 rows.
-  //
-  // Keyed on the driver, not the vendor -- Mesa's PanVK drives the same GPUs
-  // with a compiler of its own -- and on every release of it, since one has
-  // been seen to crash and none is known to be fixed.  And on the row, not
-  // the tile: a crash is not a refusal the tile fallback could move on from.
+  // A crash gate, keyed as f16AccumulatorFence() is and for the same reasons:
+  // Arm's Mali driver aborts inside vkCreateComputePipelines on this module,
+  // in its shader compiler (a Mali-G720, driver r54p1), where Mesa's PanVK has
+  // a compiler of its own.  NOTES.md has the entry.
   const char *int8Fence(const vk_device_info_t &info)
   {
     if (info.driverID == VK_DRIVER_ID_ARM_PROPRIETARY)

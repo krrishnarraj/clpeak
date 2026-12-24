@@ -257,12 +257,10 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   // Every pipeline here asks for a subgroup width: the desc's when it names
   // one (coopmat names its tile's), else the width the device reports.  Left
   // to choose, Intel's Windows driver compiles compute shaders at SIMD16, and
-  // Alchemist runs fp16 at double rate only at SIMD32: an Arc A380's half
-  // read 4.93 TFLOPS unpinned and at SIMD16, 2.47 at SIMD8 and 9.50 at SIMD32
-  // (half2/half4 9.46) against a 10.04 peak, whatever the chain shape, chain
-  // count, work-group size or MAD spelling.  A no-op on NVIDIA, which offers
-  // only 32, and wherever the device has no subgroup-size control.  A group
-  // that would need more subgroups than the device allows runs unpinned.
+  // Alchemist runs fp16 at double rate only at SIMD32: an Arc A380's half read
+  // 4.93 TFLOPS unpinned and 9.50 at SIMD32.  A no-op wherever the device has
+  // no subgroup-size control.  A group that would need more subgroups than the
+  // device allows runs unpinned.
   uint32_t subgroup = d.requiredSubgroupSize ? d.requiredSubgroupSize
                                              : dev.info.subgroupSize;
   if (subgroup && dev.info.maxComputeWorkgroupSubgroups &&
@@ -284,21 +282,18 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
     *built = dev.createComputePipeline(spirv, spirvSize, dsLayout, pipeLayout,
                                        pipeline, d.specInfo, width, fullWg);
     // A pinned subgroup width is a preference, not a requirement: if the
-    // driver won't build the stage pinned, build it unpinned and let it
-    // choose rather than drop the row.  Worth knowing about, though -- a
-    // coopmat shader that lands on several subgroups per work-group has every
-    // one of them recompute the same tile, so the reading comes out divided
-    // by that factor (see coopmatRequiredSubgroupSize() in vk_peak.h).  The
-    // half-width contender (below) is the exception: unpinned it would only
-    // time another case, so a refusal there just drops it.
+    // driver won't build the stage pinned, build it unpinned rather than drop
+    // the row.  Said under --verbose, because a coopmat shader that lands on
+    // several subgroups per work-group reads low by that factor
+    // (coopmatSubgroupWidth() in vk_peak.h).
     //
-    // Only where unpinned can differ, though: the pin has to have been
-    // applied (createComputePipeline drops one the device cannot take) and
-    // the device has to have another width to choose.  An Adreno 840 offers
-    // 64 alone, so retrying there built the same pipeline twice.  And a
-    // refusal of a pinned build does not say the width was refused -- only
-    // what the retry does says anything about that.  Nor for a width a caller
-    // is racing (d.pinOnly), which unpinned would only time another case.
+    // Only where unpinned can differ, though: the pin has to have been applied
+    // (createComputePipeline drops one the device cannot take), and the device
+    // has to have another width to choose.  Nor for a width that is being
+    // raced -- the half-width contender below, or a caller's (d.pinOnly) --
+    // which unpinned would only time another case.  A refusal of the pinned
+    // build does not say the width was refused; only what the retry does says
+    // anything about that.
     if (!*built && width == subgroup && !d.pinOnly && dev.canPinSubgroupSize(width) &&
         dev.info.minSubgroupSize < dev.info.maxSubgroupSize)
     {
@@ -327,14 +322,12 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
     return (float)((double)globalWIs * (double)d.workPerWI * 1e6 / timed);
   };
 
-  // The alt build again at half the pinned width, where the device offers it.
-  // At SIMD32 Alchemist's register banks catch the affine chain's operands
-  // lined up more often than not -- an Arc A380 read it at 3.44-4.83 TFLOPS
-  // there and 4.60-4.88 pinned to 16 -- while this driver keeps fp16's double
-  // rate only at SIMD32, so neither width is right for every family and both
-  // are timed.  A clear loser drops out (FormRace::dropTrailing); a tie does
-  // not settle it, because the allocator lays out every vector width afresh.
-  // See shaders/mad_chain.glsl.
+  // The alt build again at half the pinned width, where the device offers it:
+  // on Alchemist fp32 wants SIMD16 and fp16 SIMD32, so neither width is right
+  // for every family (*The second float shape* in
+  // include/common/kernel-rules.md).  A clear loser drops out
+  // (FormRace::dropTrailing); a tie does not settle it, because the allocator
+  // lays out every vector width afresh.
   uint32_t halfSubgroup = 0;
   if (d.raceHalfSubgroup && subgroup && dev.info.subgroupSizeControl &&
       dev.info.minSubgroupSize <= subgroup / 2 &&

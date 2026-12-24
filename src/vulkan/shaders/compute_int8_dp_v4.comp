@@ -8,7 +8,7 @@
 // scheduler hide more dp4a latency at the cost of register pressure -- if
 // occupancy drops, v2 is faster.
 //
-// Per-WI op budget: 64 iters * 16 dots * 8 ops = 8192 (same as v1/v2).
+// Per-WI op budget: 16 iters * 64 dots * 8 ops = 8192 (same as v1/v2).
 
 layout(local_size_x = 256) in;
 

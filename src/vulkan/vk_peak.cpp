@@ -181,21 +181,11 @@ static const char *vulkanNativeApi(VkDriverId driverID)
   }
 }
 
-// One device, as both the listing and the run describe it (include/common/
-// AGENTS.md § What a backend describes at beginDevice()).  It takes only the
-// VkPhysicalDevice, so enumerate() calls it with what it holds.
-//
-// Who the device is, as its driver says -- deviceUUID, the adapter LUID on
-// Windows, the PCI address where VK_EXT_pci_bus_info gives it -- and what it
-// says of the hardware (include/common/hardware_link.h).  NVIDIA's UUID is
-// CUDA's; other vendors' are their own, and the PCI address is what links
-// those across APIs.  A CPU device (llvmpipe, lavapipe) is the host CPU.
-//
-// The software path: the API version the device is used at, and the driver
-// by VkPhysicalDeviceDriverProperties -- its name as the implementation, the
-// API under it where it is a translation, its version decoded the vendor's
-// way.  The memory heaps and compute units are the processor's facts, so
-// nothing is left for properties.
+// One device, as both the listing and the run describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+// What goes where for Vulkan: src/vulkan/AGENTS.md § Identity and description.
+// It takes only the VkPhysicalDevice, so enumerate() calls it with what it
+// holds.
 static DeviceDescription vulkanDescribe(VkPhysicalDevice pd, int index)
 {
   DeviceDescription desc;
@@ -332,20 +322,15 @@ bool vkPeak::initInstance()
   // Vulkan 1.2, the version the shaders are built for: CompileShaders.cmake
   // targets vulkan1.2, and a SPIR-V 1.5 module is valid only on a device used
   // at 1.2 or later.  A device is used at the lower of this and its own
-  // version, so a 1.0 or 1.1 driver still runs, at its own: the Khronos and
-  // the Android loader both hand a 1.0 driver 1.0, and one of 1.1 or later
-  // must accept any version.  1.2 also makes valid the 1.2 structs the
-  // device setup uses without their extension -- the memory-model features
-  // coopmat enables, and the driver properties of a 1.2 driver that does not
-  // list VK_KHR_driver_properties -- while a later version's still takes its
-  // extension, as maintenance4 takes VK_KHR_maintenance4.  A device-version
-  // check above 1.2 would have to take the lower of the two; vulkanDescribe's
-  // and queryDriverInfo's stop at 1.2.
+  // version, so a 1.0 or 1.1 driver still runs, at its own.  1.2 also makes
+  // valid the 1.2 structs the device setup uses without their extension, while
+  // a later version's still takes its extension, as maintenance4 takes
+  // VK_KHR_maintenance4.  A device-version check above 1.2 would have to take
+  // the lower of the two; vulkanDescribe's and queryDriverInfo's stop at 1.2.
   //
   // No vkEnumerateInstanceVersion first: it only tells a 1.0 loader apart,
-  // which must refuse anything above 1.0, and the 1.0 instance it would
-  // grant instead is one this backend cannot use -- it calls 1.1 entry
-  // points directly.
+  // which must refuse anything above 1.0, and this backend could not use a 1.0
+  // instance -- it calls 1.1 entry points directly.
   appInfo.apiVersion = VK_API_VERSION_1_2;
 
   VkInstanceCreateInfo instCI = {};
@@ -668,17 +653,11 @@ int vkPeak::runAll()
       }
 
       // Rank every tile advertised for one input/accumulator dtype, best
-      // first.  We don't assume a shape -- among the advertised tiles prefer
-      // a square 16x16 face (fewer, larger MMAs per output element), then the
-      // largest volume (M*N*K) to minimize loop overhead.  Whatever K the
-      // hardware wants (16 for fp16/bf16, 32 for 8-bit types, ...) flows
-      // through to the shader as a specialization constant, and so does the
-      // width.
-      //
-      // Among widths for the same shape, prefer the device's native subgroup
-      // size, then the widest available: native is what every device measured
-      // so far wants, and falling to a narrower one is what lets a tile run at
-      // all when the driver does not offer it at the native width.
+      // first: a square 16x16 face (fewer, larger MMAs per output element),
+      // then the largest volume (M*N*K), which has the least loop overhead.
+      // Among widths for the same shape, the device's native subgroup size,
+      // then the widest, so that a tile the driver does not offer at the
+      // native width still runs.
       //
       // The first tile is the one that runs.  The rest are kept because a
       // driver can advertise a tile and then refuse to build it -- an Adreno

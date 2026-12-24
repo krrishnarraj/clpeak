@@ -103,14 +103,8 @@ struct vk_device_info_t {
                                   // width specifically, where the KHR one
                                   // reports the union over all widths.
   bool maintenance4Supported;     // VK_KHR_maintenance4 + maintenance4;
-                                  // requested where present, not required.
-                                  // It is the precondition for OpExecutionModeId
-                                  // LocalSizeId (VUID-RuntimeSpirv-LocalSizeId-
-                                  // 06434), which is how a specialized workgroup
-                                  // size compiles at SPIR-V 1.6; the shaders
-                                  // target 1.5, where the same GLSL becomes the
-                                  // classic LocalSize mode plus a
-                                  // gl_WorkGroupSize spec constant instead.
+                                  // requested where present, not required:
+                                  // vulkan_device.cpp has why.
 
   // Subgroup sizing.  subgroupSize is what VkPhysicalDeviceSubgroupProperties
   // reports; min/max/subgroupSizeControl come from VK_EXT_subgroup_size_control.
@@ -163,20 +157,14 @@ static inline uint64_t targetVulkanGlobalThreads(const vk_device_info_t &info)
   return targetGlobalThreads(0);
 }
 
-// Cooperative-matrix shaders compute one MxN tile per *subgroup* and store it
-// at the work-group's offset, so a work-group has to be exactly one subgroup:
-// if the driver splits the 32-thread group into 2 (Intel SIMD16) or 4 (SIMD8)
-// subgroups, every one of them redundantly computes the same tile into the
-// same place and the reported rate comes out divided by that factor.  So the
-// fix is to pin the stage's subgroup width to the work-group size wherever the
-// device allows it -- NVIDIA, RDNA and Arc all do.
-// Devices with no subgroup-size control, or whose subgroups can only be 64
-// (CDNA/GCN), return 0, and runComputeKernel falls back to the width the
-// device reports -- a no-op without size control.
-// The width one coopmat work-group runs at.  32 unless overridden: it is what
-// every device measured so far wants, and the shaders take it as a
-// specialization constant so an override changes the work-group and the pinned
-// subgroup together, keeping the one-subgroup-per-group invariant intact.
+// The width one coopmat work-group runs at: its tile's, or 32
+// (coopmatSubgroupWidths() adds narrower ones to time).  The shaders compute
+// one MxN tile per *subgroup* and store it at the work-group's offset, so a
+// work-group has to be exactly one subgroup.  If the driver splits it, every
+// subgroup computes the same tile, and the reported rate comes out divided by
+// their number.  So the stage is pinned to this width wherever the device
+// allows it, and the shaders take it as a specialization constant, so that the
+// two always change together.
 static inline uint32_t coopmatSubgroupWidth(const vk_device_info_t &info,
                                             uint32_t tileWidth)
 {
@@ -189,7 +177,9 @@ static inline uint32_t coopmatSubgroupWidth(const vk_device_info_t &info,
   return info.subgroupSize ? info.subgroupSize : 32;
 }
 
-// The width to pin the stage to, or 0 when the device will not let us.
+// The width to pin the stage to, or 0 when the device will not let us: no
+// subgroup-size control, or subgroups that can only be 64 (CDNA/GCN).
+// runComputeKernel then falls back to the width the device reports.
 static inline uint32_t coopmatRequiredSubgroupSize(const vk_device_info_t &info,
                                                    uint32_t tileWidth)
 {
@@ -202,14 +192,13 @@ static inline uint32_t coopmatRequiredSubgroupSize(const vk_device_info_t &info,
 
 // Every width a tile is timed at, coopmatSubgroupWidth()'s first.  A tile the
 // driver advertised at a width runs at that width alone.  One from the
-// width-agnostic KHR query leaves the width a guess -- that list is the union
-// over every width the device supports, and nothing says the matrix unit is
-// built around the widest.  Alchemist's DPAS is an 8-lane instruction: an Arc
-// A380 (driver 8993, no maintenance1) read coopmat int8 at 22.0 TOPS pinned to
-// 32, where joint_matrix, compiled to 8-wide sub-groups, read 31.0.  So each
-// narrower width the device can pin is timed too, while it still divides the
-// MxN tile spread across the lanes, and runCoopMatrix reports the fastest.
-// Not wider ones: the guess already starts at 32.
+// width-agnostic KHR query leaves the width a guess, since that list is the
+// union over every width the device supports, and Alchemist's DPAS is an
+// 8-lane instruction: an Arc A380 read coopmat int8 at 22.0 TOPS pinned to 32,
+// where joint_matrix at 8 read 31.0.  So each narrower width the device can
+// pin is timed too, while it still divides the MxN tile spread across the
+// lanes, and runCoopMatrix reports the fastest.  Not wider ones: the guess
+// already starts at 32.
 static inline std::vector<uint32_t> coopmatSubgroupWidths(const vk_device_info_t &info,
                                                           const coopmat_tile_t &t)
 {
@@ -426,10 +415,8 @@ struct vk_compute_desc_t
 
   // Also time the variants' alt build pinned to half the subgroup width the
   // pipelines are pinned to, where the device offers it, and keep the faster
-  // (see runComputeKernel).  The floating-point families set it -- Alchemist
-  // runs their affine chain up to a third faster at SIMD16 than at the SIMD32
-  // its driver needs for fp16's double rate -- and so does int8_dp, whose dot
-  // chain an A380 ran ~23% faster at the SIMD16 its driver picks unpinned.
+  // (see runComputeKernel).  The floating-point families and int8_dp set it,
+  // for Alchemist: *The second float shape* in include/common/kernel-rules.md.
   bool raceHalfSubgroup;
 
 

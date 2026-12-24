@@ -14,7 +14,7 @@ layout(push_constant) uniform PushConstants {
     int A;
 } pc;
 
-// Compiled twice -- squaring chain and affine chain -- and raced against
+// Compiled twice -- squaring chain and rotating chain -- and raced against
 // each other at run time.  See mad_chain.glsl, and
 // include/common/kernel-rules.md for the rules both shapes obey.
 #define MAD_CHAIN_INTEGER

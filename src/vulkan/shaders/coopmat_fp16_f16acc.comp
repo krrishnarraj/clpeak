@@ -5,18 +5,15 @@
 
 // Cooperative-matrix FP16 x FP16 + FP16 accumulator.
 //
-// The same inputs as coopmat_fp16.comp with the running total kept in 16 bits
-// instead of 32.  On GeForce that is a different rate, not a different
-// spelling of the same one: an RTX 5060 does 42.53 TFLOPS on the fp32-
-// accumulate tile and 83.38 on this one through CUDA's own WMMA, because the
-// consumer parts run fp32 accumulation at half rate.  Datacenter parts and
-// most other vendors run the two at the same rate, where this row simply
-// agrees with coopmat_fp16.
+// coopmat_fp16.comp with the running total kept in 16 bits.  On GeForce that
+// is a different rate, because the consumer parts run fp32 accumulation at
+// half rate: through CUDA's own WMMA an RTX 5060 does 42.53 TFLOPS on the
+// fp32-accumulate tile and 83.38 on this one.  Datacenter parts and most other
+// vendors run the two alike.
 //
-// Separate module rather than a spec constant on the existing one: the
-// accumulator type is part of the coopmat type, so it cannot be specialized,
-// and the driver advertises the two accumulators as separate properties that
-// a device may support independently.
+// A module of its own rather than a spec constant: the accumulator type is
+// part of the coopmat type, so it cannot be specialized, and a device may
+// advertise either accumulator without the other.
 //
 // See coopmat_chain.glsl for the shape of the MulAdd run and coopmat_fp16.comp
 // for how M/N/K reach the shader.
