@@ -134,35 +134,30 @@ static constexpr int MP_NACC = 24, MP_OPS_PER_STEP = 16;  // 2 FMLAL x 4 lanes x
 static double runMpChain(uint64_t outer)
 {
   float32x4_t acc[MP_NACC];
-  // FMLAL can only *add* to the fp32 accumulator (its operands are fp16), so a
-  // pure-FMLAL chain `acc += m*b` is a LINEAR function of the iteration count and
-  // -ffast-math closes it into `acc += N*m*b`, deleting every FMLAL -> a peak that
-  // beats the impossible fp16 ceiling (mp must be <= ~0.5x fp16, FMLAL doing half
-  // the flops/instr).  A live-operand recurrence, distinct per-chain coefficients,
-  // and even an asm("+w") barrier all FAILED on the aarch64 server clang -- the
-  // work stays *linear*, so it's always close-form-able.  The robust fix is the
-  // fp16 chain's trick: feed the accumulator back as a MULTIPLICAND so the
-  // recurrence is genuinely NONLINEAR (no closed form exists).
+  // The recurrence has to be NONLINEAR.  FMLAL can only *add* to the fp32
+  // accumulator (its operands are fp16), so `acc += m*b` is linear in the
+  // iteration count and -ffast-math closes it into `acc += N*m*b`, deleting
+  // every FMLAL: mp then reads above ~0.5x fp16, which it cannot reach, FMLAL
+  // doing half the flops/instr.  Distinct per-chain coefficients or an asm("+w")
+  // barrier do not stop it.  Feeding the accumulator back as a MULTIPLICAND
+  // does, since then no closed form exists.
   //
   // It feeds back with no conversion.  The high 16 bits of an fp32 are its
   // bfloat16, and read as an fp16 they are an ordinary number (2.0f's read 2.0,
   // 1e-3f's ~0.8; Inf or NaN only from 2^121 up), so each FMLAL multiplies by
   // element 1 or 3 of its own accumulator's register -- the high halves of fp32
   // lanes 0 and 1 -- and the loop is FMLALs and nothing else.  Narrowing instead
-  // (vcvt_f16_f32, which clang fills a vector with as FCVTN + FCVTN2) put two
-  // uncounted conversions in every step, and a Cortex-X4 issues FCVTN once a
-  // cycle on two of its four pipes: mp read 23 GFLOPS there against 101 fp32,
-  // where FMLAL runs at the fp32 rate.
+  // (vcvt_f16_f32) puts two uncounted conversions in every step: a Cortex-X4
+  // then reads 23 GFLOPS of mp against 101 of fp32.
   //
   // Each source lane pulls itself back toward zero (negative self coefficient,
   // small positive cross term), so the values settle into a small orbit around
   // zero: normal, finite, and never frozen.
   //
-  // 24 chains: an element operand gets no fast forwarding on the X4, and an fp32
-  // result read as fp16 is a precision change besides, so a self-fed step costs
-  // ~5 cycles and 16 chains would leave the four pipes a fifth idle.  The element
-  // register must be v0-v15, so chains 16-23 read the lanes of chains 0-7 rather
-  // than their own -- still values with no closed form.
+  // 24 chains: on the X4 a self-fed step costs ~5 cycles, and 16 chains would
+  // leave the four pipes a fifth idle.  The element register must be v0-v15, so
+  // chains 16-23 read the lanes of chains 0-7 rather than their own -- still
+  // values with no closed form.
   // Low half pairs with element 1 (lane 0's high bits), high half with element 3.
   static const float16_t kCoef[8] = {
       (float16_t)-0.0009765625f, (float16_t)0.0001220703125f, (float16_t)-0.00048828125f,
@@ -267,11 +262,9 @@ static double runInt8DpChain(uint64_t outer)
 #define CPU_HAS_INT8DP_FORMS 1
 static constexpr int I8_NACC = 16, I8_OPS_PER_INSTR = 32;
 // SDOT runs in four spellings, raced per reading (ChainVariant::alts).  A
-// Cortex-X4 read 200 GOPS one-thread with the first against 802 for SMMLA,
-// which does twice SDOT's work per instruction -- half the rate its
-// optimization guide gives (both four a cycle, accumulate latency one), from a
-// loop of nothing but SDOTs.  Nothing in the guide says which change of shape
-// recovers it, so each runs:
+// Cortex-X4 runs the first at half the rate its optimization guide gives (four
+// a cycle, accumulate latency one), and nothing in the guide says which change
+// of shape recovers it, so each runs:
 //   - 16 accumulators, every dot multiplying the same two registers;
 //   - 28 of them, should the latency be longer than listed;
 //   - four a x four b registers, so no two dots of a step share both operands
@@ -494,8 +487,7 @@ static double runBf16FmaChain(uint64_t outer)
 // ---- INT8 / INT16 dot product on x86 without VNNI ----------------------------
 // Before VNNI an x86 dot product is a sequence of core instructions, so this
 // block sits outside the XPUPEAK_CORE_ONLY guard (cl.exe's core-only TUs build
-// it too), and it fills a slot only where no dot instruction above already did
-// (the VNNI TUs keep theirs).
+// it too), and it fills a slot only where no dot instruction above already did.
 //
 //   int16: PMADDWD (two 16-bit products summed into each 32-bit lane) + PADDD
 //          into the accumulator -- the two instructions VPDPWSSD fuses.
@@ -510,15 +502,14 @@ static double runBf16FmaChain(uint64_t outer)
 // Shape: P product registers, each fed back through its own multiplies
 // (p = PMADDWD(p, b); int8: p = PMADDWD(PMADDUBSW(p, b), ones)), summed into Q
 // shared accumulators (q += p).  Every instruction stays on a loop-carried path
-// and the recurrence has no closed form, so clang -- which models both
-// instructions and would hoist them off constant operands -- cannot shrink it;
-// b and the ones come from a volatile so no splat-constant rewrite applies.
-// The split also suits the destructive two-operand SSE encodings: each
-// instruction overwrites the register the next one reads, so the 128-bit loop
-// needs no register copies (`acc += dot(acc, b)` would need a MOVDQA a step).
-// P covers the multiplies' latency x throughput on the widest core (Intel: two
-// a clock, 5 cycles each, int8 chaining two), Q the PADDD chains, all within
-// 16 registers (32 for AVX-512).
+// with no closed form, or clang, which models both, would hoist them off
+// constant operands; b and the ones come from a volatile so no splat-constant
+// rewrite applies.  Each instruction overwrites the register the next one
+// reads, so the destructive two-operand SSE encodings need no register copies
+// (`acc += dot(acc, b)` would need a MOVDQA a step).  P covers the multiplies'
+// latency x throughput on the widest core (Intel: two a clock, 5 cycles each,
+// int8 chaining two), Q the PADDD chains, all within 16 registers (32 for
+// AVX-512).
 //
 // cl.exe defines __AVX2__ / __AVX512BW__ under /arch but no SSE macros: its
 // SSE2 is _M_X64 (or _M_IX86_FP >= 2), and SSSE3 is safe only in its core-only

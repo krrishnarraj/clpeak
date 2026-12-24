@@ -85,19 +85,17 @@ int CpuPeak::runAtomics(benchmark_config_t &cfg)
 
 // ---------------------------------------------------------------------------
 // Branch mispredict penalty: the classic sorted-vs-shuffled data-dependent
-// branch.  Same data, same instruction stream -- sorted input predicts
-// perfectly, shuffled input is a coin flip the predictor cannot learn (the
-// pattern period, N elements, is far beyond any TAGE history), so the time
-// delta divided by the mispredict count is the pipeline-refill cost.  That
-// cost is the single biggest determinant of interpreter/parser speed.
+// branch.  Same data, same instruction stream: sorted input predicts
+// perfectly, shuffled input is a coin flip whose period, N elements, is beyond
+// any TAGE history.  The time delta over the mispredict count is the
+// pipeline-refill cost.
 //
 // The taken arm writes through a volatile pointer: a conditional volatile
 // store cannot be speculated or if-converted, so the compiler MUST emit a
-// real conditional branch (clang/GCC turn a plain two-sided += into
-// csel/cmov, which has no misprediction to measure).  The store executes for
-// the same elements in both runs (same data), so its cost cancels in the
-// delta.  Verify with objdump: the loop body must contain a conditional
-// branch, not csel/cmov.
+// real conditional branch (clang/GCC turn a plain two-sided += into csel/cmov,
+// which has no misprediction to measure).  The store runs for the same
+// elements in both runs, so its cost cancels.  Verify with objdump: the loop
+// body must contain a conditional branch, not csel/cmov.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -193,13 +191,12 @@ int CpuPeak::runBranchPenalty(benchmark_config_t &cfg)
 // SMT scaling: two fp32 FMA kernels from the widest ISA, each run with ONE
 // thread per physical core and then on every logical thread.
 //
-// The first is the fp32 compute chain itself, NACC independent accumulators --
-// enough to fill every FMA pipe from one thread.  A second thread can only
-// share those pipes, so ~1.0x is the expected x86 answer, not a failure: a
-// Zen 3 5700X3D read 1.01 against 1.00 TFLOPS (8 cores x 32 flops/clk x
-// 3.95 GHz is its peak), a Zen 2 3955WX 2.08 against 2.07.  Only a core that
-// will not let a lone thread use every pipe (statically partitioned SMT) can
-// read above 1.0x here; below it exposes resource-starved SMT.
+// The first is the fp32 compute chain itself, whose NACC independent
+// accumulators fill every FMA pipe from one thread.  A second thread can only
+// share those pipes, so ~1.0x is the expected x86 answer, not a failure (a Zen
+// 3 5700X3D reads 1.01 against 1.00 TFLOPS).  Only a core that will not let a
+// lone thread use every pipe (statically partitioned SMT) can read above 1.0x
+// here; below it exposes resource-starved SMT.
 //
 // The second is the same instruction on ONE accumulator (fp32lat), so every
 // FMA waits on the one before it and a lone thread leaves most issue slots

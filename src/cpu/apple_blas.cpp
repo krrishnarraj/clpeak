@@ -1,27 +1,22 @@
 // Apple Accelerate-framework GEMM tests: the sanctioned route to the matrix
 // coprocessor Apple does not expose as an ISA (AMX on M1-M3, SME units on
-// M4+; AVX on Intel Macs).  The per-ISA microbench rows in cpu_matrix.cpp
-// probe only *architectural* engines (BFMMLA/SMMLA/SME), so on M1-M3 they
-// report Unsupported while ~2/3 of the chip's CPU matrix throughput lives
-// behind Accelerate -- these rows close that gap.
+// M4+; AVX on Intel Macs).  cpu_matrix.cpp covers only *architectural* engines
+// (BFMMLA/SMMLA/SME).
 //
-//   * Accelerate GEMM: cblas_sgemm / cblas_dgemm over a size sweep.  The
-//     coprocessor has a real size cliff (fp64 peaks near N=512, fp32 near
-//     N=2048, both sag at larger N), so the headline row is the sweep peak
-//     and an "8k" row reports the large-N sustained rate.  Per-size results
-//     go to stderr under --verbose.
+//   * Accelerate GEMM: cblas_sgemm / cblas_dgemm over a size sweep, since the
+//     rate falls off past a size.  The headline row is the sweep's peak, and
+//     an "8k" row reports the large-N sustained rate.
 //   * BNNS matmul: fp16 / bf16 via the direct BNNSMatMul call.
 //   * BNNS int8: BNNSMatMul refuses it, so it goes through the fully connected
 //     layer, int8 x int8 into int32 -- the same product, its weights the
-//     transposed operand.  BNNSGraph takes int8 operands too, between
-//     dequantize and quantize, but widens them: the multiply is the fp16 row's
-//     own matfp loop, a tenth of its codes are off by one, and its 3.8 "TOPS"
-//     would be fp16's rate under int8's name.  So it has no int8 row.
+//     transposed operand.  BNNSGraph takes int8 operands too, but widens them
+//     and multiplies in fp16: a tenth of its codes are off by one.  So it has
+//     no int8 row.
 //   * BNNSGraph matmul: the API that replaces BNNSMatMul (macOS 15 / iOS 18),
 //     and the fp16 path Core ML's CPU unit runs.  On an M1 Pro it keeps its
-//     totals in fp16 and runs at over twice the direct call's rate, whose
-//     totals are wider.  Two accumulators are two measurements, so the rows
-//     stand side by side (`fp16`, `fp16 acc_fp16`) and do not race.
+//     totals in fp16 where BNNSMatMul's are wider, at over twice the rate.
+//     Two accumulators are two measurements, so the rows stand side by side
+//     (`fp16`, `fp16 acc_fp16`) and do not race.
 //
 // The library picks the kernel, so every row's data type is checked against a
 // product (common/arith_proof.h): once the sizes have been timed, the fastest
@@ -38,8 +33,8 @@
 // on an M1 all the same, and multiplies it in something else.
 //
 // Accelerate threads internally -- all but the fully connected layer, which
-// Int8Layer drives from several threads -- so these are single rows (no ST/MT
-// split): the number is the library/coprocessor peak, not a per-core figure.
+// Int8Layer drives from several threads -- so these are single rows, with no
+// ST/MT split.
 
 #include "cpu_peak.h"
 #include <common/common.h>
@@ -281,9 +276,9 @@ private:
 #pragma clang diagnostic pop
 
 // The rate of an N x N int8 matmul at the caller count it runs best with
-// (`callers`), 0 when it did not run (`error` says why).  M1 Pro, two
-// performance clusters: 1.4 TOPS from one caller, 2.8 from two, 2.9 from four,
-// 2.6 from ten.
+// (`callers`), 0 when it did not run (`error` says why).  An M1 Pro reads 1.4
+// TOPS from one caller, 2.8 from two, one per performance cluster, and less
+// from ten.
 double int8Ops(uint64_t n, CpuThreadPool &pool, int &callers, std::string &error)
 {
   std::vector<int8_t> x(n * n), w(n * n);

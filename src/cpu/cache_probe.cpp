@@ -26,68 +26,55 @@
 
 // ── Measuring the cache sizes the OS does not give ──────────────────────────
 //
-// An Android kernel lists its CPUs' caches from the device tree, and on most
-// phones that tree names the levels and leaves out their sizes: sysfs has an
-// L1d, an L2 and an L3 with no `size` (Galaxy S24, S24 Ultra, Z Fold8), or,
-// where the tree has no cache nodes at all, an L1d alone (CMF Phone 1).  A
-// working set is not sized for a cache it can only guess at, so the size is
-// measured: a dependent-load walk -- each load's address is the value the
-// last one read, so the core waits out every load in full -- gets slower in
-// steps as its working set outgrows each cache, and each step is where one
-// level ends.  The steps are matched, smallest first, to the levels the OS
+// Most Android device trees name the cache levels and leave out their sizes.
+// So the size is measured: a dependent-load walk, where each load's address is
+// the value the last one read, gets slower in steps as its working set outgrows
+// each cache.  The steps are matched, smallest first, to the levels the OS
 // lists, and a level whose step is not found stays unsized.  A level the OS
-// does not list is not made up: past an L1d a phone can show a partitioned
-// L3, a system cache only its big cores use and prefetch effects, and which
-// of those to call an L2 or an L3 would be a guess.
+// does not list is not made up: past an L1d a phone can show a partitioned L3,
+// a system cache only its big cores use and prefetch effects, and which of
+// those is an L2 or an L3 would be a guess.
 //
-// Two walks are timed at every size, and the faster kept:
+// Two walks are timed at every size, and the faster kept, since each can cost
+// more than the cache does and never less:
 //
 //   * one random across the whole set, which no prefetcher can follow, but
-//     which misses the TLB on every load once the set outgrows its reach --
-//     a rise of up to ~1.7x inside a Cortex-X4's 2 MB L2 that is a step of
-//     its own;
+//     which misses the TLB on every load past its reach: a rise of up to
+//     ~1.7x inside a Cortex-X4's 2 MB L2, which looks like a step;
 //   * one in runs of eight nodes inside a 4 KB region, the runs in random
-//     order, which looks a page up once a run -- but in which a prefetcher
-//     that sees a page used densely fetches more of it, and filled a CMF
-//     Phone 1's last-level cache with lines the walk did not read: its big
-//     cores fell to DRAM at 5 MB on it and at 13 MB on the random walk.
+//     order, which looks a page up once a run, but in which a prefetcher can
+//     fetch more of the page than the walk reads and fill the cache with it: a
+//     CMF Phone 1's big cores fall to DRAM at 5 MB on it, at 13 MB on the
+//     random walk.
 //
-// Each costs more, never less, than the cache does; so the faster of the two
-// is the cache -- unless the runs walk is under half the random one, which
-// only a prefetcher fetching the walk's own lines can do, and then it is the
-// random walk.  Where the kernel gives transparent huge pages the buffer asks
-// for them, and the TLB is out of it.
+// Where the runs walk is under half the random one, a prefetcher is fetching
+// the walk's own lines, and the random walk is taken.  The buffer asks for
+// transparent huge pages, which take the TLB out of it.
 //
 // What else stays out of the curve:
 //
 //   * The clock.  A phone changes it under load and heat, and a slower clock
-//     is a slower walk at every size, which reads as a step.  So each point
-//     is timed against a 4 KB walk -- the L1 -- either side of it, the faster
-//     of the two, and the curve is the ratio.  The levels inside the core
-//     scale with its clock; the steps between them stay where they are.
+//     reads as a step.  So each point is a ratio to a 4 KB walk, the L1, timed
+//     either side of it, the faster of the two.
 //   * Noise.  Each point is the fastest of several ~1 ms slices, the points
-//     about each step are timed again and keep their faster pass, a point
-//     out of line with both neighbours is set aside, and a step must climb
-//     1.4x: the next level out costs 1.5x-10x more than a cache.
+//     about each step are timed again and keep their faster pass, a point out
+//     of line with both neighbours is set aside, and a step must climb 1.4x:
+//     the next level out costs 1.5x-10x more than a cache.
 //
 // Where the size is read off the step depends on how evenly the level's sets
-// fill.  An L1d is indexed by virtual address, so its sets fill evenly and
-// the walk falls out of it at its size: the L1d is the last working set
-// before the rise.  The levels past it are indexed by physical address, and
-// a process's 4 KB pages land at random in their sets: some fill before the
-// cache does, and the rise spreads across its size -- a CMF Phone 1's 256 KB
-// L2 starts at 180 KB and ends past 512 KB, an M1 Pro's 12 MB starts at 8 --
-// so the size is where the rise is halfway.  On huge pages, each 2 MB of the
-// walk is contiguous, every level fills evenly, and every step is sharp: a
-// Threadripper's 512 KB L2 is flat to 512 KB, and halfway would be 584.
+// fill.  An L1d is indexed by virtual address and fills evenly, so its size is
+// the last working set before the rise.  The levels past it are indexed by
+// physical address, and a process's 4 KB pages land at random in their sets, so
+// the rise spreads across the size (a CMF Phone 1's 256 KB L2 from 180 KB to
+// past 512) and the size is where it is halfway.  On huge pages every level
+// fills evenly, every step is sharp, and halfway would read high.
 //
-// A class of core -- the cores of one rank, a phone's cluster -- shares a
-// cache layout, so one core of each measures it, pinned there; a cache
-// several classes read is measured by the fastest of them.  Each point is a
-// job of its own on that core's worker, which re-pins at each job and checks
-// where it ran, and between jobs the run's hold waits while the app is off
-// screen: a point timed off screen ran on the background's cores and clocks,
-// so it is timed again.
+// The cores of one rank, a phone's cluster, share a cache layout, so one core
+// of each measures it, pinned there; a cache several classes read is measured
+// by the fastest of them.  Each point is a job of its own on that core's
+// worker, which re-pins and checks where it ran.  Between jobs the run's hold
+// waits while the app is off screen, and a point timed off screen is timed
+// again.
 
 namespace {
 
@@ -455,10 +442,9 @@ std::vector<CacheStep> findCacheSteps(const std::vector<CacheSweepPoint> &pts)
 
   // A rise holds at least one steep interval.  A cache whose sets fill
   // unevenly hands over to the next level across an octave or two, gently
-  // at first and with pauses -- a CMF Phone 1's 256 KB L2 starts climbing at
-  // 152 KB, steepens at 181, eases at 300 and climbs on to 600 -- so a rise
-  // reaches back over the gentle climb that leads into it, and on through
-  // gentle intervals and through up to two flat ones where the climb
+  // at first and with pauses -- a CMF Phone 1's 256 KB L2 climbs from 152 KB
+  // to 600 -- so a rise reaches back over the gentle climb that leads into it,
+  // and on through gentle intervals and up to two flat ones where the climb
   // resumes gently.  Where it resumes steeply, that is the next level's.
   size_t i = 0;
   while (i + 1 < n)
@@ -625,9 +611,8 @@ void probeCacheSizes(cpu_device_info_t &info, CpuThreadPool &pool)
     return;
   info.cacheProbed = true;
 
-  // Far enough for the largest last-level caches there are -- a Grace's
-  // 114 MB, a 3D V-Cache die's 96 MB -- before the sweep stops on its own,
-  // which on a phone it does near 64 MB.
+  // Far enough for the largest last-level caches there are (a Grace's 114 MB)
+  // before the sweep stops on its own, which on a phone it does near 64 MB.
   const uint64_t cap = std::max<uint64_t>(xpupeak::memoryBudget(1ull << 30, 8), 64ull << 20);
   const auto deadline = Clock::now() + std::chrono::seconds(60);
 

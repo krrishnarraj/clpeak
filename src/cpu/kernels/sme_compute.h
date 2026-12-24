@@ -4,11 +4,8 @@
 // ===========================================================================
 // ARM SME (Scalable Matrix Extension) kernels: ZA-tile outer products (the
 // matrix-engine peak path) + streaming-SVE vector chains.  Covers Apple M4+
-// (SME2, SVL=512b -- Apple has NO non-streaming SVE, so this is its only
-// scalable-vector path) and Qualcomm Oryon Gen 3 (Snapdragon X2 Elite /
-// 8 Elite Gen 5, per-cluster SME units).
+// (SVL=512b, and NO non-streaming SVE) and Qualcomm Oryon Gen 3.
 //
-// SME specifics the fixed-width/SVE kernels don't have:
 //  - Each kernel body is `__arm_locally_streaming` (enters/exits streaming mode
 //    on entry/return) and, when it touches ZA, `__arm_new("za")` (fresh ZA
 //    state).  Callers need no attributes, so the fn-ptr dispatch is unchanged.
@@ -20,9 +17,9 @@
 //  - opsPerIter is SVL-dependent: computed from svcntsw()/svcntsd()/svcntsb()
 //    (the *streaming* VL, readable from non-streaming code) at table-build
 //    time, and reported as "SME (SVL=512b)" in the device header.
-//  - The SME unit is SHARED PER CLUSTER on every implementation so far (Apple:
-//    1/cluster; X2 Elite: 3; 8 Elite Gen 5: 2).  Expect MT ~= #clusters x unit
-//    peak, NOT #cores x ST -- that is real hardware behaviour, not a bug.
+//  - The SME unit is SHARED PER CLUSTER on every implementation so far.  Expect
+//    MT ~= #clusters x unit peak, NOT #cores x ST: real hardware behaviour, not
+//    a bug.
 //
 // Gated on __ARM_FEATURE_SME + XPUPEAK_CORE_ONLY-excluded; owns the one
 // #include <arm_sme.h> (which provides the streaming-compatible SVE ops too).
@@ -141,11 +138,10 @@ static double runSmeMatInt8Chain(uint64_t outer)
   return (double)svaddv_s32(pw, r);
 }
 
-// fp64: za64 FMOPA (FEAT_SME_F64F64; Apple M4+).  8 fp64 tiles (za0-7.d) --
-// the first native fp64 matrix engine on any CPU we benchmark.  Gated on the
-// ACLE macro OR the CMake-passed XPUPEAK_SME_F64F64: AppleClang 21 enables the
-// +sme-f64f64 *feature* (the intrinsic compiles) without defining the macro,
-// so CMake proves the intrinsic builds and passes the define itself.
+// fp64: za64 FMOPA (FEAT_SME_F64F64; Apple M4+).  8 fp64 tiles (za0-7.d).
+// Gated on the ACLE macro OR the CMake-passed XPUPEAK_SME_F64F64: AppleClang 21
+// enables the +sme-f64f64 *feature* (the intrinsic compiles) without defining
+// the macro, so CMake proves the intrinsic builds and passes the define itself.
 #if defined(__ARM_FEATURE_SME_F64F64) || defined(XPUPEAK_SME_F64F64)
 #define CPU_MAT_F64_KERNEL 1
 __arm_locally_streaming __arm_new("za")

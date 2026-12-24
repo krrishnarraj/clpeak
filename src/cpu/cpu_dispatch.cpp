@@ -252,11 +252,9 @@ int smeSVLBytes()
 // ---- Run-all menu: every supported variant, baseline-first -----------------
 // Unlike kernels() (which merges down to the single widest variant per kernel),
 // this exposes ALL supported ISA variants so the compute tests can report each
-// one separately.  Labels are the canonical isaName() style.  The "collapse
-// identical SSE float" rule is encoded by taking x86's 128-bit fp32/fp64 from
-// the SSE2 floor and its 128-bit int32 from the sse42 TU only: SSE4.2
-// fp32/fp64 codegen is identical to the SSE2 floor's, and SSE2 has no vector
-// int32 multiply to measure.
+// one separately.  x86's 128-bit fp32/fp64 come from the SSE2 floor alone,
+// since SSE4.2's codegen is identical, and its 128-bit int32 from the sse42 TU
+// alone, since SSE2 has no vector int32 multiply.
 //
 // No route here is #if-guarded on its TU.  Each reaches its table through
 // TU(), so its feature predicate runs in every build, and a kernel the CPU
@@ -265,12 +263,10 @@ int smeSVLBytes()
 // Feature bits are per-arch, so another arch's routes never enter.
 //
 // Every push names its ISA as an IsaTag: the label its test shows as
-// `variant`, and the dims that label stands for (IsaVariant), so the two are
-// authored together and cannot drift apart.  The width is the registers the
-// kernel works on: 128/256/512 for XMM/YMM/ZMM and NEON, the vector length
-// the CPU runs SVE or streaming SVE at, a tile row for AMX (64 bytes) as for
-// SME (its SVL), and a general register for a kernel that uses no vector
-// register at all (the scalar floor).
+// `variant`, and the dims that label stands for (IsaVariant).  The width is
+// the registers the kernel works on: 128/256/512 for XMM/YMM/ZMM and NEON, the
+// vector length the CPU runs SVE or streaming SVE at, a tile row for AMX (64
+// bytes) as for SME (its SVL), and a general register for the scalar floor.
 namespace {
 
 struct IsaTag {
