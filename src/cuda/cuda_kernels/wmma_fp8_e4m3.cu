@@ -10,23 +10,15 @@
 // Per warp ops = 256 outer * 8 chains * (16*8*32*2) = 16,777,216;
 // per thread = 524,288 (= 8 * COOPMAT_WORK_PER_WI).
 //
-// Consumer-Blackwell ceiling note: this kernel measures 85.13 TFLOPS on
-// RTX 5060 regardless of chain count or asm-block packing, so that is the
-// ceiling for the FP32-ACCUMULATE `mma.sync` FP8 form on sm_120.  It is
-// NOT the ceiling for FP8 as such: the fp16-accumulate form of this very
-// instruction measures 166.81 on the same part (`wmma_fp8_f16.cu`) and the
-// 2:4 sparse form 169.74 (`wmma_fp8_sparse.cu`) -- the same
-// half-rate-on-fp32-accumulate split that `wmma_fp16_f16.cu` documents for
-// fp16.  Stacking sparsity on the fp16 accumulator reaches 326.15
-// (`wmma_fp8_sparse_f16.cu`).  ~167 is therefore the ceiling for DENSE fp8
-// mma.sync specifically; going past that without sparsity would need wider
-// tiles -- `wgmma.mma_async` (Hopper+ warpgroup-scope MMA) or `tcgen05.mma`
-// (Blackwell-only, separate tensor memory).  Both are major undertakings and
-// the simpler mma.sync path is what we ship.
+// On GeForce the fp32 accumulator holds this form at half rate, whatever the
+// chain count or asm-block packing.  wmma_fp8_f16.cu lifts that and sparsity
+// doubles either: the table in wmma_fp8_sparse_f16.cu.  Past those, dense FP8
+// would need wider tiles -- `wgmma.mma_async` (Hopper+ warpgroup-scope MMA) or
+// `tcgen05.mma` (Blackwell-only, separate tensor memory).  Both are major
+// undertakings, and the simpler mma.sync path is what we ship.
 //
-// A DENSE m16n8k64 shape is INT8 / sub-byte only -- ptxas rejects it for
-// FP8; the k64 FP8 shape exists only in the SPARSE form
-// (`wmma_fp8_sparse.cu`), where K doubles because A is 2:4-compressed.
+// A DENSE m16n8k64 shape is INT8 / sub-byte only -- ptxas rejects it for FP8,
+// which has k64 only in the SPARSE form (`wmma_fp8_sparse.cu`).
 
 #include "mma_chains.cuh"
 

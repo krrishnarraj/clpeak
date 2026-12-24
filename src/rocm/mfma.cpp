@@ -6,35 +6,28 @@
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 #include <string>
 
-// Raw MFMA (matrix-core) peak microbenchmarks. Unlike the vector-ALU FMA
-// compute tests (single/half/double/mp/bf16), these drive the matrix cores
-// directly via __builtin_amdgcn_mfma_* and target the datasheet's PFLOPS/POPS
-// numbers (FP16/BF16 1.3 PFLOPS, INT8 2.6 POPS, FP8 2.61 PFLOPS on MI300X).
+// Raw MFMA (matrix-core) peak microbenchmarks.  Unlike the vector-ALU FMA
+// compute tests, these drive the matrix cores directly via
+// __builtin_amdgcn_mfma_* and target the datasheet's PFLOPS/POPS numbers
+// (FP16/BF16 1.3 PFLOPS, INT8 2.6 POPS, FP8 2.61 PFLOPS on MI300X).
 //
 // The 2:4 structured-sparse instructions (__builtin_amdgcn_smfmac_*, CDNA3+)
-// are readings of the same test, for the datasheet's "with Structured
-// Sparsity" columns: a sparse instruction consumes a 2:4-compressed A operand
-// and does the work of a dense tile twice the K depth in the same time, so the
-// *effective* throughput is ~2x the dense MFMA (MI300X: fp16/bf16 2.61 PFLOPS,
-// int8 5.22 POPS, fp8 5.22 PFLOPS).  Their FLOPs are counted with the
-// DENSE-equivalent K (the work the instruction actually does), which is what
-// yields the sparse 2x figure, and they say `sparsity: 2:4` -- the dim that
-// keeps them apart from the dense rows of their data type.
+// are readings of the same test.  One takes a 2:4-compressed A operand and
+// does the work of a dense tile twice the K depth in the same time, so its
+// FLOPs are counted with the DENSE-equivalent K, which is what yields the
+// datasheet's sparse 2x, and its row says `sparsity: 2:4`.
 //
-// Capability detection is intentionally NOT a per-arch equality/threshold list:
-//   * A numeric "gfx >= N" compare is unsafe -- the gfx space is partitioned by
-//     family, not capability. gfx9xx (CDNA / data-center) has MFMA; gfx10/11/12
-//     (RDNA / consumer) have WMMA instead and no MFMA, yet sort numerically
-//     ABOVE gfx9xx. So a threshold would wrongly claim MFMA on RDNA.
-//   * Exact arch lists silently exclude future CDNA parts.
-// Instead we gate on the one stable invariant -- MFMA lives on the CDNA family
-// (gfx9xx) -- and leave the exact per-datatype support to each kernel's arch
-// group in CMakeLists.txt: clang hard-gates each mfma builtin per sub-target, so
-// a datatype is only built where it exists, and a CDNA part its group leaves out
-// is reported Unsupported. A part missing from the build altogether reads as an
-// Error naming its arch, never as a missing instruction. The kernels' op count
-// (MFMA_ITERS * MFMA_ACC, SMFMAC_ITERS * SMFMAC_ACC) must match the #defines in
-// mfma_*.hip and smfmac_*.hip.
+// Capability detection is intentionally NOT a per-arch equality/threshold
+// list.  A numeric "gfx >= N" compare would claim MFMA on RDNA: gfx10/11/12
+// sort above CDNA's gfx9xx, and have WMMA instead.  An exact arch list
+// silently excludes future CDNA parts.  So we gate on the family (gfx9xx) and
+// leave the per-datatype support to each kernel's arch group in
+// CMakeLists.txt, since clang hard-gates each mfma builtin per sub-target.  A
+// CDNA part a group leaves out is reported Unsupported, and a part missing
+// from the build altogether an Error naming its arch.
+//
+// The kernels' op count (MFMA_ITERS * MFMA_ACC, SMFMAC_ITERS * SMFMAC_ACC)
+// must match the #defines in mfma_*.hip and smfmac_*.hip.
 namespace {
 
 constexpr uint32_t kMfmaIters = 512;
