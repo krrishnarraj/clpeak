@@ -29,42 +29,30 @@ using xpupeak::Dim; using xpupeak::DType;
 
 // Second chain shape, raced against the one above: x_k = a*x_k + b over N
 // independent accumulators, three distinct source registers per fma.  Intel
-// Alchemist halves a three-source mad whose operands are not all distinct, so
-// x = x*x + c reports half rate there -- which is most of what this backend
-// runs on.  Full rationale, and why the integer families use a third shape
-// instead: *The second float shape* in include/common/kernel-rules.md.
-//
-// N is 4 at width 1, 2 at width 2 and 1 above, where the vector itself
-// supplies the parallelism; live values per lane stay at ~5 either way.
-// Both shapes issue 16 chain instructions per outer iteration, so the
+// Alchemist, which is most of what this backend runs on, halves a mad that
+// reads one register twice: *The second float shape* in
+// include/common/kernel-rules.md.  N is 4 at width 1, 2 at width 2 and 1
+// above.  Both shapes issue 16 chain instructions per outer iteration, so the
 // per-work-item op budget and the two readings stay comparable.
 //
-// A third shape races beside those two: the same affine chains with b
-// uniform -- one value in every component -- and, for fp32/fp16, 128 chain
-// instructions per trip.  Both are for Alchemist, which this backend mostly
-// runs on.  At SIMD32 a mad whose three sources share a register bank pays for
-// the conflict, and a uniform b caps that at one half of a mad; and these
-// loops are pinned rolled (#pragma unroll 1), so at 16 a trip the counter is
-// a tenth of the instructions issued.  It races rather than replacing the
-// second shape because, in its place on Intel's CPU runtime (Threadripper
-// 3955WX), it read float2/float4 at 291/701 GFLOPS against 783/1546 and cost
-// double2 and half2-half8 30-54%, while lifting float16 and double4-16 by
-// 38-90%: SYCL's vectors compile differently enough there that neither form
-// wins everywhere.
+// A third shape races beside those two: the same affine chains with b uniform
+// -- one value in every component -- and, for fp32/fp16, 128 chain
+// instructions per trip.  At SIMD32 a mad whose three sources share a register
+// bank pays for the conflict, and a uniform b caps that at one half of a mad;
+// and these loops are pinned rolled (#pragma unroll 1), so at 16 a trip the
+// counter is a tenth of the instructions issued.  It races rather than
+// replacing the second shape because on Intel's CPU runtime neither form wins
+// at every width: on a Threadripper 3955WX it read float2 at 291 GFLOPS
+// against 783, and float16 higher.
 //
 // A fourth races wherever the device offers a sub-group of 16: the second
-// shape's per-lane b at the third shape's depth, pinned to 16 lanes.  Vulkan
-// and OpenCL time their affine chain at that width too, because at SIMD32 an
-// Alchemist fp32 value spans four registers in both banks and the allocator
-// lays the three sources of a mad out to collide; at SIMD16 they mostly do
-// not.  On an Arc A380 (driver 8993), at the width the compiler picks, mp read
-// 3.42 TFLOPS with the second shape and 3.89 with the third, and pinned to 16
-// it read 4.60; float and float2 went from 4.08-4.12 to 4.85-4.88.  fp16 is
-// where oneAPI parts company with the other two: their fp16 pinned to 16 runs
-// at its fp32 rate, but here the pinned build read 9.50 against 9.75 at the
-// compiler's width and won at half8, 9.37 against 7.79, so nothing on that
-// card drops it.  The widths race as an xpupeak::FormRace that drops only a
-// clear loser (include/common/form_race.h), as in those two backends.
+// shape's per-lane b at the third shape's depth, pinned to 16 lanes, where an
+// Alchemist fp32 mad's sources mostly do not collide.  An Arc A380 (driver
+// 8993) read mp at 3.89 TFLOPS with the third shape and 4.60 with this.
+// Unlike Vulkan's and OpenCL's, oneAPI's fp16 keeps its double rate pinned to
+// 16, so nothing on that card drops it.  The widths race as an
+// xpupeak::FormRace that drops only a clear loser
+// (include/common/form_race.h), as in those two backends.
 template <int W> struct AffineChains { static constexpr int N = (W == 1) ? 4 : (W == 2) ? 2 : 1; };
 
 static bool offersSubGroup16(const oneapi_device_info_t &info)
@@ -74,19 +62,10 @@ static bool offersSubGroup16(const oneapi_device_info_t &info)
 }
 
 // Four-chain affine, for the families whose accumulator round-trips through a
-// narrow type once per outer iteration (mp, bf16).  The chains earn their keep:
-// with one chain, mp on an Intel CPU runtime measured 373.1 against 373.8, a
-// dead wash, while the four-chain float path on the same device went 396 ->
-// 1552 GFLOPS.
-//
-// Four chains do cost four conversions per round against the squaring build's
-// one, which is why both families run a 128-instruction inner loop rather than
-// MAD_16.  Amortised over 16 that was 25% uncounted instruction overhead, and
-// on Alchemist it is not a shape you can decline -- the squaring build, which
-// needs only one conversion, is the one the three-distinct-source rule halves
-// there.  An Arc A380 read mp at 2.78 TFLOPS against 4.89 for fp32 (57%) at
-// MAD_16, where an RTX 5060, free to take the squaring build, sat at 88%.
-// Over 128 the same four conversions cost ~3%.
+// narrow type once per outer iteration (mp, bf16).  Each chain pays for a
+// conversion of its own, which is why both families run a 128-instruction
+// inner loop rather than MAD_16: *Mixed precision and bf16* in
+// include/common/kernel-rules.md.
 #define MAD_G_AFF4(a, b)     x0 = sycl::fma(a, x0, b); x1 = sycl::fma(a, x1, b); \
                              x2 = sycl::fma(a, x2, b); x3 = sycl::fma(a, x3, b);
 #define MAD_16_AFF4(a, b)    MAD_G_AFF4(a, b) MAD_G_AFF4(a, b) \
@@ -160,11 +139,9 @@ template <typename T, int W, int STEPS, bool UNIFORM_B>
   }
   const VecT uniform(A + (T)2);
   const VecT &b = UNIFORM_B ? uniform : perLane;
-  // Chain n starts a whole vector width past chain n-1, not one past.
-  // Two scalar chains that start on the same value stay bitwise
-  // identical forever, and a compiler that scalarises the vector then
-  // CSEs one away, inflating the reading by NCHAIN/(NCHAIN-1).  At
-  // W=2 a +n spacing gives xs[0] = (A, A+1) and xs[1] = (A+1, A+2).
+  // Chain n starts a whole vector width past chain n-1, not one past, so that
+  // no two scalar chains start on one value: a compiler that scalarises the
+  // vector runs such a pair once, and the reading is NCHAIN/(NCHAIN-1) high.
   #pragma unroll
   for (int n = 0; n < NCHAIN; n++)
   {

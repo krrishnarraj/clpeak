@@ -3,13 +3,10 @@
 #extension GL_KHR_memory_scope_semantics : require
 #extension GL_EXT_bfloat16               : require
 
-// Cooperative-matrix BF16 x BF16 + BF16 accumulator.
-//
-// coopmat_bf16.comp with the running total kept in bf16, the bf16 twin of
-// coopmat_fp16_f16acc.comp.  A separate property a driver may or may not
-// advertise: NVIDIA's tensor cores have no bf16 accumulator and its driver
-// offers none (an RTX 5060 lists bf16 with fp32 only), while hardware with a
-// bf16-output matrix instruction (RDNA3's WMMA has one) may.  Gated on
+// Cooperative-matrix BF16 x BF16 + BF16 accumulator: coopmat_bf16.comp with
+// the running total kept in bf16.  A separate property a driver may or may not
+// advertise: NVIDIA's offers none, while hardware with a bf16-output matrix
+// instruction (RDNA3's WMMA has one) may.  Gated on
 // shaderBFloat16CooperativeMatrix and a bf16 + bf16 tile in the advertised
 // property list.  See coopmat_chain.glsl for the shape of the MulAdd run and
 // coopmat_fp16.comp for how M/N/K reach the shader.

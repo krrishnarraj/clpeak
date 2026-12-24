@@ -1,31 +1,15 @@
 // NVFP4 (E2M1 + UE4M3 scale) tensor-core throughput WITH 2:4 structured
-// sparsity, via inline `mma.sp::ordered_metadata` PTX.  Sparse counterpart of
-// `wmma_nvf4_e2m1.cu`.  Requires Blackwell sm_120a+.
+// sparsity, via inline `mma.sp::ordered_metadata` PTX at m16n8k128.  Sparse
+// counterpart of `wmma_nvf4_e2m1.cu`.  Requires Blackwell sm_120a+.
 //
-// Shape: the sparse FP4 path is m16n8k128 -- K is DOUBLED relative to the dense
-// m16n8k64 NVFP4 instruction (PTX ISA: "sparse mma.m16n8k128 with .e2m1 type").
-// Matrix A is stored 2:4-compressed (half the elements) plus a metadata operand
-// that selects which 2 of every 4 K-elements are non-zero; B is dense over the
-// full k128.  `.kind::mxf4nvf4` keeps the NVFP4 block-scale encoding (UE4M3
-// scale, 16-element blocks).
+// The doubled K (128 for the dense 64), the op count (16*8*128*2 = 32768 per
+// mma.sp), the qualifier and the metadata are those of wmma_int8_sparse.cu,
+// which has why.
 //
-// === Ops accounting ===
-// Count the nominal instruction shape M*N*K*2 = 16*8*128*2 = 32768 ops per
-// mma.sp.  No extra sparsity multiplier on top -- the doubled K (k128 vs the
-// dense k64) already encodes the 2x.  One m16n8k128 sparse mma issues at the
-// same rate as a dense m16n8k64 mma on hardware that accelerates 2:4, so this
-// reports ~2x the dense NVFP4 TOPS, matching NVIDIA's "with sparsity" AI-TOPS
-// definition.
+// An RTX 5060 reads 632.7 TFLOPS, ~1.93x its dense NVFP4 row.  Its advertised
+// 615 "AI TOPS" are this sparse rate.
 //
-// MEASURED, RTX 5060 (sm_120, GeForce/consumer Blackwell): 632.7 TFLOPS, i.e.
-// ~1.93x the dense NVFP4 (328) and ABOVE the advertised 615 "AI TOPS".  So
-// consumer Blackwell DOES accelerate FP4 2:4 sparsity at full rate.  The
-// advertised FP4 AI-TOPS figure is therefore the sparse number and IS reachable
-// on consumer parts via this instruction.  INT8 (wmma_int8_sparse.cu, 327.30 vs
-// 164.81 dense) and FP8 (wmma_fp8_sparse.cu) get their full 2x on this part
-// too: consumer Blackwell accelerates 2:4 across all three widths.
-//
-// === Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major) ===
+// Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major):
 //   A: m16 x k128 @ 2:4 (half non-zero) = 1024 bytes/2 / 32 = 16 B/thread = 4 x .b32
 //   B: k128 x  n8 packed FP4            = 1024 bytes   / 32 = 16 B/thread = 4 x .b32
 //   metadata: m16 x k128 2:4 selectors  =  128 bytes   / 32 =  4 B/thread = 1 x .b32
@@ -34,8 +18,8 @@
 // Operand order (confirmed compiling + running on sm_120a, CUDA 13.2):
 //   D, A{4}, B{4}, C, metadata, sparsity-selector(0x0),
 //   scaleA-reg, {byte,thread}, scaleB-reg, {byte,thread}.
-// scale_vec::4X tracks the COMPRESSED K=64 (nvf4 block16 -> 64/16 = 4), not the
-// logical k128; with 4X the scale selectors must both be {0,0}.
+// scale_vec::4X tracks the COMPRESSED K=64 (nvf4 block16 -> 64/16 = 4), not
+// the logical k128; with 4X the scale selectors must both be {0,0}.
 
 #include "mma_chains.cuh"
 

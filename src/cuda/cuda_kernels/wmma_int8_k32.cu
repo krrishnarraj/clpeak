@@ -1,11 +1,6 @@
-// INT8 tensor-core throughput at the m16n8k32 tile via inline mma.sync
-// PTX.  The wmma.h K=16 path (m16n16k16) halves INT8 tensor throughput.
-//
-// RTX 5060 (sm_120): this kernel (K=32, m16n8k32, 4 chains) hits 165
-// TIOPS; wmma_int8 (fragment API, K=16) hits 84 TIOPS -- HALF this path.
-// So on consumer Blackwell the native-tile mma.sync path is the one that
-// reaches peak (cuBLASLt int8 = 141 TOPS); the wmma fragment K=16 path
-// under-saturates.
+// INT8 tensor-core throughput at the m16n8k32 tile via inline mma.sync PTX,
+// the native tile, which is what reaches the peak on consumer Blackwell: an
+// RTX 5060 reads 165 TOPS here and 84 through wmma.h's K=16 (wmma_int8.cu).
 // Datacenter (sm_100) parts may behave differently.
 //
 // Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major):
@@ -13,8 +8,8 @@
 //   B: k32 x  n8 = 256 bytes / 32 threads =  8 bytes/thread = 2 x .b32
 //   C/D: m16 x n8 = 128 int32 / 32 threads = 4 int32/thread per accumulator
 //
-// 4 independent accumulator chains, packed into one non-volatile asm
-// block (same pattern as wmma_fp8_e4m3.cu).
+// 4 independent accumulator chains, packed into one non-volatile asm block
+// (why: mma_chains.cuh).
 //
 // Per warp ops = 256 outer * 4 chains * (16*8*32*2) = 8,388,608;
 // per thread = 262,144 (= 4 * COOPMAT_WORK_PER_WI).

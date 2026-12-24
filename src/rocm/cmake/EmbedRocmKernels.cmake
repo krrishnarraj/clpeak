@@ -52,27 +52,18 @@ endif()
 # include paths scrubbed; empty everywhere else.
 #
 # Clang honours the INCLUDE environment variable when it targets the MSVC
-# toolchain.  With INCLUDE set, HIP *device* compilation fails parsing MSVC's
-# own headers: vcruntime.h skips its uintptr_t typedef -- while intptr_t, two
-# lines above it in the same file, comes through fine -- and that cascades into
+# toolchain, and MSBuild's custom-build step, where the kernels compile, sets
+# it.  HIP *device* compilation then fails parsing MSVC's own headers:
+# vcruntime.h skips its uintptr_t typedef, and that cascades into
 # __clang_hip_math.h not seeing uint64_t and __clang_hip_cmath.h not seeing the
-# FP_* classification macros.
+# FP_* classification macros.  _xpupeak_rocm_supported_archs() below does not
+# show the fault, because it compiles at configure time, where INCLUDE is not
+# set.  Emptied, clang falls back to its own MSVC/Windows SDK detection.
 #
-# What pins this on the environment rather than on the source or the arch list:
-# _xpupeak_rocm_supported_archs() below compiles a kernel of the same shape as
-# the real ones (#include <hip/hip_runtime.h> plus an extern "C" __global__
-# function) and succeeds for every candidate arch -- but it runs through
-# execute_process() at configure time, where no MSVC environment is present.
-# The kernel compiles run inside MSBuild's custom-build step, which injects the
-# full MSVC environment.  Same compiler, same headers, same include chain; the
-# difference is INCLUDE.
-#
-# So emptying INCLUDE reproduces the environment the probe already proves works,
-# leaving clang to its own MSVC/Windows SDK detection.  EXTERNAL_INCLUDE goes
-# too, since clang also consults it for system headers.  Emptied rather than
-# unset because cmake -E env --unset needs CMake 3.24 and this project targets
-# 3.20.  Device-only compilation never links against host objects, so nothing
-# here can skew the ABI of what the build actually ships.
+# EXTERNAL_INCLUDE goes too, since clang also consults it for system headers.
+# Emptied rather than unset because cmake -E env --unset needs CMake 3.24 and
+# this project targets 3.20.  Device-only compilation never links against host
+# objects, so nothing here can skew the ABI of what the build actually ships.
 function(_xpupeak_hipcc_env_wrap out)
   if(WIN32)
     set(${out} "${CMAKE_COMMAND}" -E env "INCLUDE=" "EXTERNAL_INCLUDE=" PARENT_SCOPE)

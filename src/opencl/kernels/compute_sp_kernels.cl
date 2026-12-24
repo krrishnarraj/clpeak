@@ -5,14 +5,11 @@ MSTRINGIFY(
 // Chain shape (x = x*x + c, c loop-invariant, store x never c) and the reasons
 // behind it: see *The MAD chain* in include/common/kernel-rules.md.
 
-// The MAD is written as a plain contracted expression rather than the mad()
-// builtin.  Both request the same thing under the -cl-mad-enable we always
-// build with (mad() carries no accuracy guarantee either -- the spec permits
-// it to be a multiply followed by an add), but some frontends treat the
-// builtin as a slow precise path and never lower it to the hardware FMA:
-// Apple's deprecated CL-on-Metal compiler halves peak fp32 that way.  This
-// also matches the integer/char/short kernels here and the explicit fma
-// intrinsics every other XpuPeak backend uses.  Do not "restore" mad().
+// The MAD is a plain contracted expression, not the mad() or fma() builtin.
+// Under the -cl-mad-enable we always build with, mad() asks for nothing more,
+// but some compilers take a builtin for a slow precise path and never lower it
+// to the hardware FMA: Apple's CL-on-Metal compiler halves fp32 with mad(),
+// and Qualcomm's is 26x slower with fma().  Do not "restore" mad().
 
 \n#undef MAD_4
 \n#undef MAD_16

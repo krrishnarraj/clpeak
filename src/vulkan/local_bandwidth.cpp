@@ -9,32 +9,19 @@ using xpupeak::Dim;
 // Local memory bandwidth (Vulkan -- shared memory)
 // ---------------------------------------------------------------------------
 //
-// Same single-output-buffer scaffolding as runComputeKernel; only the bytes-
-// per-WI calculation differs per variant.  Width = 1/2/4 floats per slot.
+// Same single-output-buffer scaffolding as runComputeKernel; only the
+// bytes-per-WI calculation differs per variant.  Width = 1/2/4 floats per
+// slot.
 //
 // Under KosmicKrisp (Mesa's Vulkan driver over Metal) this reads about a
-// quarter of Metal's figure on Apple silicon, and the cost is in the MSL the
-// driver writes, not in these shaders.  It declares a shader's shared memory
-// as one `threadgroup char shared_data[N]` and reaches it through
-// `*(threadgroup T*)&shared_data[offset]` (emit_local_vars() and
-// load_shared/store_shared in Mesa's src/kosmickrisp/compiler/nir_to_msl.c).
-// A char array is 1-byte aligned, so Apple's compiler cannot prove those
-// accesses aligned and issues unaligned threadgroup loads and stores.  No GLSL
-// form avoids it: every shared access goes through that array.  On an M1 Pro
-// (macOS 27.2.1; KosmicKrisp of Vulkan SDK 1.4.357.1, Mesa 26.2.99), float /
-// float2 / float4 in TB/s, this test:
-//
-//   under KosmicKrisp                                  0.69  0.55  0.41
-//   under MoltenVK, whose MSL (SPIRV-Cross) declares   2.85  2.73  2.67
-//     typed threadgroup arrays
-//   Metal's own test                                   2.94  2.77  2.71
-//
-// and KosmicKrisp's MSL for these shaders (MESA_KK_DEBUG=msl), dispatched
-// through plain Metal on this test's grid, beside Metal's kernel there (2.85
-// 2.73 2.67):
-//
-//   as the driver writes it                            0.69  0.55  0.41
-//   with only alignas(16) added to shared_data         2.81  2.75  2.67
+// quarter of Metal's figure on Apple silicon: 0.69 against 2.94 TB/s at float
+// on an M1 Pro (macOS 27.2.1, Vulkan SDK 1.4.357.1), where MoltenVK reads
+// 2.85.  The cost is in the MSL that driver writes.  It declares shared memory
+// as one `threadgroup char shared_data[N]` (emit_local_vars() in Mesa's
+// src/kosmickrisp/compiler/nir_to_msl.c), which is 1-byte aligned, so Apple's
+// compiler issues unaligned loads and stores.  With only alignas(16) added to
+// shared_data, the same MSL reads Metal's rate.  No GLSL form avoids it: every
+// shared access goes through that array.
 
 int vkPeak::runLocalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
 {
@@ -125,11 +112,10 @@ int vkPeak::runLocalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
                 vkWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
-    // No barrier between the batched dispatches (serialize = false), as in
-    // the compute tests: shared memory is private to its workgroup, so
-    // dispatches that overlap still move every byte once.  MoltenVK spent
-    // ~45 us on each barrier on an M1 Pro (425 against 377 us a float
-    // dispatch); without them it matches Metal's serial encoder.
+    // No barrier between the batched dispatches (serialize = false), as in the
+    // compute tests: shared memory is private to its workgroup, so dispatches
+    // that overlap still move every byte once, and MoltenVK spends ~45 us on
+    // each barrier on an M1 Pro.
     float us = runKernel(dev, pipe, pipeLayout, descSet, numGroups,
                          cfg.targetTimeUs, forceIters ? specifiedIters : 0, false);
     if (us <= 0.0f)

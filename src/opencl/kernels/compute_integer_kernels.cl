@@ -81,7 +81,7 @@ __kernel void compute_integer_v16(__global int *ptr, int _A)
     ptr[get_global_id(0)] = t.S0 + t.S1;
 }
 
-// ---- affine-chain variants (generated; see mad_chain.cl) ----
+// ---- rotating-chain variants (see mad_chain.cl) ----
 
 __kernel void compute_integer_alt_v1(__global int *ptr, int _A)
 {

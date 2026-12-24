@@ -1,20 +1,15 @@
 // FP16 tensor-core throughput with fp16 (NOT fp32) accumulator, via inline
 // mma.sync PTX at m16n8k16.  Ampere+.
 //
-// Why a separate kernel: on GeForce (consumer Ada/Blackwell) fp16xfp16 with
-// an fp32 accumulator runs at HALF rate -- that is what the "+fp32" wmma_fp16
-// test measures (~42 TFLOPS on RTX 5060).  The full-rate path uses an fp16
-// accumulator (f16.f16.f16.f16), which is what cuBLASLt's ~78 fp16 number
-// uses.  This kernel measures that full-rate fp16-accumulate peak (~84).
-//
-// Accumulator differs from the +fp32 kernels: C/D is m16n8 in fp16 = 128
-// halfs / 32 threads = 4 halfs = 2 x .b32 (f16x2 packed) per chain, so each
-// chain has 2 accumulator registers, not 4.
+// Why a separate kernel: on GeForce (consumer Ada/Blackwell) fp16xfp16 with an
+// fp32 accumulator (wmma_fp16.cu) runs at HALF rate, ~42 TFLOPS on an RTX 5060
+// against ~84 here.  cuBLASLt's fp16 takes this path too.
 //
 // Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major):
 //   A: m16 x k16 = 512 bytes / 32 threads = 4 x .b32 (2 halfs each)
 //   B: k16 x  n8 = 256 bytes / 32 threads = 2 x .b32
-//   C/D: m16 x n8 = 128 halfs / 32 threads = 2 x .b32 (f16x2) per accumulator
+//   C/D: m16 x n8 = 128 halfs / 32 threads = 2 x .b32 (f16x2) per accumulator,
+//        where the +fp32 kernels have 4
 //
 // Per warp ops = 256 outer * 8 chains * (16*8*16*2) = 8,388,608;
 // per thread = 262,144 (= 4 * COOPMAT_WORK_PER_WI).

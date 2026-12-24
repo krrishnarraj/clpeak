@@ -171,15 +171,13 @@ static inline std::string emitChainResult(bool alt, bool isInt, uint32_t chains)
 // The multiply-add is spelled two ways, fma() and the contracted a*b + c, and
 // the float families race them (runComputeKernel), because the spelling alone
 // halves the rate on one stack and nothing in the API says which.  Dawn over
-// D3D12 writes fma() as HLSL mad() and compiles it with IEEE strictness
-// (DXC -Gis), which marks the FMad dx.precise -- and a precise FMad is never
-// fused, so the driver issues a multiply and an add.  On a UHD 630 (Gen9.5,
-// driver 101.2145) fma() read 205 GFLOPS in fp32 and mixed precision, at every
-// width and in both shapes, against Vulkan's 413 and the contracted fp16
-// chain's full double rate of 826.  The contracted form is no safe default
-// either: whether it is fused is the compiler's choice, not the shader's.
-// Mirrors Vulkan's defaults (mad_chain.glsl): fma() first for fp32 and mixed
-// precision, a*b + c first for fp16.
+// D3D12 writes fma() as HLSL mad() and compiles it with IEEE strictness (DXC
+// -Gis), and the precise FMad that gives is never fused: a UHD 630 (driver
+// 101.2145) read 205 GFLOPS in fp32 with it, against Vulkan's 413.  The
+// contracted form is no safe default either: whether it is fused is the
+// compiler's choice, not the shader's.  The form timed first is Vulkan's
+// default (mad_chain.glsl): fma() for fp32 and mixed precision, a*b + c for
+// fp16.
 
 // Single-precision (fp32) or half-precision (fp16) compute shader.
 // Per-WI budget: COMPUTE_FP_WORK_PER_WI = 4096 FLOPs across all widths.

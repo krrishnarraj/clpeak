@@ -24,7 +24,7 @@ void main()
 {
     CHAIN_DECL(dvec2, dvec2(pc.A, pc.A + 1.0lf), dvec2(gl_LocalInvocationID.x))
 
-    // 16 iters * 16 FMAs * 2 ops = 512 per WI (COMPUTE_DP_WORK_PER_WI).
+    // 8 iters * 16 FMAs * 2 lanes * 2 ops = 512 per WI (COMPUTE_DP_WORK_PER_WI).
     for (int i = 0; i < 8; i++)
     {
         MAD_16

@@ -186,11 +186,10 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
 
   // Get a calibrated (host, gpu) pair.  Stored in driver-domain units:
   //   ns since CLOCK_MONOTONIC epoch (POSIX) or QPC ticks (Windows).
-  // We re-read the matching host timestamp in the SAME domain inside the
-  // hot loop, so the units always match across the subtraction.  The driver
-  // bounds how far apart it read the two clocks; an RTX 5060's bound runs from
-  // 2.4 to 3.7 us between calls and its pairs 1 us apart, against a dispatch of
-  // 6 us, so the tightest of several is kept.
+  // We re-read the matching host timestamp in the SAME domain inside the hot
+  // loop, so the units always match across the subtraction.  The driver bounds
+  // how far apart it read the two clocks, up to 3.7 us on an RTX 5060 against
+  // a dispatch of 6 us, so the tightest of several is kept.
   auto getCalibrated = [&](uint64_t &hostOut, uint64_t &gpuOut) -> bool {
     VkCalibratedTimestampInfoEXT infos[2] = {};
     infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;

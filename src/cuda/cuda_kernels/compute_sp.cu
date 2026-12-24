@@ -1,6 +1,6 @@
 // Single-precision MAD-chain throughput.  Structure mirrors
-// src/shaders/compute_sp_v1.comp -- x = x*x + c, so each FMA depends on the
-// previous and the compiler cannot hoist anything out of the loop.
+// src/vulkan/shaders/compute_sp_v1.comp -- x = x*x + c, so each FMA depends on
+// the previous and the compiler cannot hoist anything out of the loop.
 //
 // 128 outer iters * 16 FMAs * 2 ops = 4096 ops per thread (= COMPUTE_FP_WORK_PER_WI).
 //

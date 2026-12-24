@@ -4,15 +4,12 @@
 #extension GL_EXT_float_e5m2               : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 
-// Cooperative-matrix FP8 x FP8 + FP16 accumulator, E5M2 -- the variant that spends its bits on range rather than accuracy.
-//
-// coopmat_fp8_e5m2.comp with the running total kept in 16 bits, for the reason
-// coopmat_fp16_f16acc.comp gives: GeForce parts run fp32 accumulation at half
-// rate, so on them this is a different rate, not a different spelling (an
-// RTX 5060's driver advertises both, 16x16x32 each).  Gated on
-// VK_EXT_shader_float8, shaderFloat16 and an fp8 + fp16 tile in the
-// advertised property list.  See coopmat_chain.glsl for the shape of the
-// MulAdd run and coopmat_fp16.comp for how M/N/K reach the shader.
+// Cooperative-matrix FP8 x FP8 + FP16 accumulator, E5M2: coopmat_fp8_e5m2.comp
+// with the running total kept in 16 bits, a rate of its own on GeForce for the
+// reason coopmat_fp16_f16acc.comp gives.  Gated on VK_EXT_shader_float8,
+// shaderFloat16 and an fp8 + fp16 tile in the advertised property list.  See
+// coopmat_chain.glsl for the shape of the MulAdd run and coopmat_fp16.comp for
+// how M/N/K reach the shader.
 
 layout(local_size_x_id = 3, local_size_x = 32) in;
 

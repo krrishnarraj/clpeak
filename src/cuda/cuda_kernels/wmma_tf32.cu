@@ -1,10 +1,10 @@
 // TF32 tensor-core throughput via inline mma.sync PTX at the native m16n8k8
 // tile with fp32 accumulator.  Ampere+.
 //
-// The native mma.sync tile and not the nvcuda::wmma fragment (m16n16k8), which
-// under-saturates consumer Blackwell: ~10.7 TFLOPS on RTX 5060, against ~21.3
-// here and ~20.6 from cuBLASLt.  TF32 always accumulates in fp32, so there is no
-// lower-precision "full-rate" accumulator to chase -- this IS the peak path.
+// Not the nvcuda::wmma fragment (m16n16k8), which under-saturates consumer
+// Blackwell: ~10.7 TFLOPS on an RTX 5060, against ~21.3 here.  TF32 always
+// accumulates in fp32, so there is no lower-precision "full-rate" accumulator
+// to chase -- this IS the peak path.
 //
 // TF32 operands are passed as .b32 holding the fp32 bit pattern; the mma
 // instruction consumes only the top 19 bits (tf32), so the raw float works.

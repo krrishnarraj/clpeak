@@ -13,23 +13,19 @@ using xpupeak::Dim; using xpupeak::DType;
 // builtin under __SYCL_DEVICE_ONLY__ (IGC's __builtin_IB_dp4a_ss, or
 // OpSDotAccSat by a __spirv_ declaration), for Intel GPUs alone.
 
-// Integer MAD macros: shape mirrors compute_int32.hip exactly.  The alternating
-// read/write builds a dependency chain so the loop can't be hoisted.
-// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
-// One IMAD_16 = 16 mul-adds = 32 int ops per lane.  Width-invariant total:
-// width W runs baseIters/W iters * 32*W ops = baseIters*32 ops/WI.
+// Integer MAD macros: shape mirrors compute_int32.hip exactly.  Chain shape
+// and why: see *The MAD chain* in include/common/kernel-rules.md.  One IMAD_16
+// = 16 mul-adds = 32 int ops per lane.  Width-invariant total: width W runs
+// baseIters/W iters * 32*W ops = baseIters*32 ops/WI.
 // baseIters=128 -> 4096 (COMPUTE_FP_WORK_PER_WI, matches ROCm int32).
 #define IMAD_4(x, c)  x = x * x + c; x = x * x + c; x = x * x + c; x = x * x + c;
 #define IMAD_16(x, c) IMAD_4(x, c) IMAD_4(x, c) IMAD_4(x, c) IMAD_4(x, c)
 
 // Second chain shape, raced against the one above: x_k = x_k * x_(k+1) + c
-// over N accumulators.  Intel Alchemist halves a three-source mad whose source
-// operands are not all distinct, and x = x*x + c reads {x, x, c}; rotating the
-// multiplier through the other accumulators fixes that while staying
-// quadratic, which the affine shape the FP families use is not.  That matters
-// here and not there: an integer affine recurrence folds legally, because
-// integer multiply and add really are associative and distributive.  Full
-// rationale in *The second integer shape* in include/common/kernel-rules.md.
+// over N accumulators.  It reads three distinct registers, as the FP families'
+// affine shape does, and stays quadratic, which that one does not: an integer
+// affine recurrence folds legally.  Full rationale in *The second integer
+// shape* in include/common/kernel-rules.md.
 //
 // N is 4 at width 1 and 2 above; rotating needs two accumulators minimum to
 // stay quadratic.  Both shapes issue 16 chain instructions per outer

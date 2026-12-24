@@ -334,16 +334,15 @@ int clPeak::runAll()
         auto deviceScope = backendScope.beginDevice(desc);
         currentDeviceScope = &deviceScope;
 
-        // Every program the selected tests run, one per test (clGetTestKernels)
-        // and built side by side.  On a cold driver cache the compile is most
-        // of a device's setup -- an Arc A380 spent ~45 s on the compute
-        // families as one program -- and a compiler works through one program
-        // at a time, so separate programs on separate threads put the CPU's
-        // cores on it.  Separate programs are also what NVIDIA's OpenCL needs:
-        // the local-bandwidth kernels' __local arguments and the image kernels'
-        // image2d_t reserve module-level resources that compress the register
-        // budget of every other kernel in the same program, triggering
-        // CL_OUT_OF_RESOURCES on the v16 kernels.
+        // Every program the selected tests run, one per test
+        // (clGetTestKernels) and built side by side.  On a cold driver cache
+        // the compile is most of a device's setup -- ~45 s on an Arc A380 for
+        // the compute families as one program -- and a compiler works through
+        // one program at a time.  NVIDIA's OpenCL needs them separate too: the
+        // local-bandwidth kernels' __local arguments and the image kernels'
+        // image2d_t reserve module-level resources that shrink the register
+        // budget of every other kernel in the program, and the v16 kernels
+        // then fail with CL_OUT_OF_RESOURCES.
         struct ProgramBuild
         {
           Benchmark which;

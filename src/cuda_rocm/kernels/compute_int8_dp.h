@@ -3,8 +3,8 @@
 // an int32, which is 8 operations.
 //
 // A step is two dots into a pair of accumulators that feed each other, with
-// nothing between them.  Another shape silently reports a wrong number: the top
-// of src/vulkan/shaders/dp4a_chain.glsl says why.
+// nothing between them.  Another shape silently reports a wrong number: *Dot
+// products and matrix units* in include/common/kernel-rules.md says why.
 //
 // The variants run 1, 2, 4 and 8 independent pairs, for as many dots as the
 // hardware can have in flight.  Each is 512 steps a thread, 8192 operations

@@ -1,25 +1,23 @@
 # EmbedMetalKernels.cmake
 #
-# Embeds .metal source files into the binary as C++ raw-string-literal
-# externs.  MTLDevice newLibraryWithSource: compiles them at runtime, so the
-# build never invokes `xcrun metal` and never emits a .metallib.  Mirrors
-# EmbedCudaKernels.cmake exactly; only the file extension and namespace
-# differ.
+# Embeds .metal source files into the binary as C++ raw-string-literal externs.
+# MTLDevice newLibraryWithSource: compiles them at runtime, so the build never
+# invokes `xcrun metal` and never emits a .metallib.
 #
 # Usage:
 #   embed_metal_kernels(TARGET <target> [PRELUDE <shared.metal>]
 #                       KERNELS <a.metal> <b.metal> ...)
 #
-# PRELUDE names a source that is prepended to every embedded kernel rather
-# than embedded on its own.  newLibraryWithSource compiles the string as-is
-# and cannot resolve #include of a sibling file, so a shared MSL header has
-# to be spliced in here (mad_chain.metal).
-# Generates ${CMAKE_CURRENT_BINARY_DIR}/mtl_kernels_generated.cpp with
-# `extern const char *<name>_src;` and `<name>_name;` per kernel, in the
-# mtl_kernels namespace declared in src/metal/mtl_peak.h.
+# PRELUDE names a source that is prepended to every embedded kernel rather than
+# embedded on its own.  newLibraryWithSource compiles the string as-is and
+# cannot resolve #include of a sibling file, so a shared MSL header has to be
+# spliced in here (mad_chain.metal).
 #
-# Defines XPUPEAK_MTL_HAS_<NAME> on the target so per-kernel host code can
-# be conditionally compiled.
+# Generates ${CMAKE_CURRENT_BINARY_DIR}/mtl_kernels_generated.cpp with `const
+# char *<name>_src;` and `<name>_name;` per kernel, in the mtl_kernels
+# namespace declared in src/metal/mtl_peak.h, and defines
+# XPUPEAK_MTL_HAS_<NAME> on the target so per-kernel host code can be
+# conditionally compiled.
 
 function(embed_metal_kernels)
   cmake_parse_arguments(EM "" "TARGET;PRELUDE" "KERNELS" ${ARGN})

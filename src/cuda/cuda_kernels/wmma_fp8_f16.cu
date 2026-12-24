@@ -3,22 +3,14 @@
 // (Hopper/Blackwell); PTX form `.f16.e4m3.e4m3.f16` -- D and C are fp16 while
 // A and B stay e4m3.
 //
-// Why a separate kernel: the same reason wmma_fp16_f16.cu exists.  GeForce
-// parts hold the fp32-accumulate tensor-core paths at half rate -- fp16+fp32
-// measures 42.55 TFLOPS on RTX 5060 against 83.39 for fp16+fp16.  The dense
-// FP8 test (wmma_fp8_e4m3.cu) accumulates in fp32 and lands at 85.13 there,
-// while cuBLASLt's fp8 GEMM on the same part reports 153.33.
+// Why a separate kernel: GeForce parts hold an fp32 accumulator at half rate,
+// for fp8 as for fp16 (wmma_fp16_f16.cu).  An RTX 5060 reads 166.81 TFLOPS
+// here and 85.13 in wmma_fp8_e4m3.cu, at the same shape and op count.  The cap
+// does NOT extend to the block-scaled FP4 path, which reaches its full rate
+// with an fp32 accumulator (wmma_nvf4_e2m1.cu).
 //
-// The shape is unchanged from the fp32-accumulate kernel (m16n8k32), so the
-// two rows are directly comparable: same instruction count, same nominal ops.
-//
-// MEASURED, RTX 5060 (sm_120, GeForce/consumer Blackwell): 166.81 TFLOPS,
-// i.e. 1.96x the 85.13 of the fp32-accumulate form and ABOVE cuBLASLt's
-// 153.33.  So the FP8 gap was the accumulator width, not the FP8 issue rate:
-// the same half-rate-on-fp32-accumulate rule that governs fp16 governs fp8.
-// Note this does NOT extend to the block-scaled FP4 path, which reaches its
-// full ~328 with an fp32 accumulator (wmma_nvf4_e2m1.cu) -- the cap bites on
-// fp16 and fp8, not on fp4.
+// Only E4M3 is measured: E5M2 shares the data path, so a second row would add
+// no information.
 //
 // Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major):
 //   A: m16 x k32 = 512 bytes / 32 threads = 16 bytes/thread = 4 x .b32
@@ -27,11 +19,7 @@
 //        per accumulator -- half the accumulator registers of the fp32 form.
 //
 // Per warp ops = 256 outer * 8 chains * (16*8*32*2) = 16,777,216;
-// per thread = 524,288 (= 8 * COOPMAT_WORK_PER_WI) -- identical accounting to
-// the fp32-accumulate kernel, so the two numbers can be compared directly.
-//
-// Only E4M3 is measured: E5M2 shares the data path (the dense pair reads 85.11
-// vs 85.10 on RTX 5060), so a second row would add no information.
+// per thread = 524,288 (= 8 * COOPMAT_WORK_PER_WI).
 
 #include "mma_chains_f16.cuh"
 

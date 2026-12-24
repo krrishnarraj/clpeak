@@ -10,7 +10,6 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 //
 //   dispatch  : CL_PROFILING_COMMAND_QUEUED -> CL_PROFILING_COMMAND_START.
 //               One-way host-enqueue -> device-execution-start latency.
-//               This is the historical XpuPeak number.
 //
 //   roundtrip : the host clock around enqueueNDRangeKernel + finish().
 //               Full host submit -> GPU complete -> signal back.
@@ -22,21 +21,15 @@ using xpupeak::Dim; namespace dim = xpupeak::dim;
 //
 // The event timer's unit is measured, because a driver need not count the
 // nanoseconds the spec says.  Apple's OpenCL returns raw mach_absolute_time()
-// ticks, which are nanoseconds only where the timebase is 1/1 (Intel Macs):
-// on Apple silicon (125/3) each is 41.67 ns, and nothing the driver reports
-// says so -- CL_DEVICE_PROFILING_TIMER_RESOLUTION is 1000.  M1 Pro, macOS
-// 27.2.1: all four stamps of each of 4000 launches lie between
-// mach_absolute_time() read before the enqueue and after finish(), and 2000
-// launches' first and last QUEUED stamps are 9411239 apart over 392.1 ms of
-// host clock, 41.668 ns each.  Read as nanoseconds, dispatch was 2.35 us
-// against a 212 us roundtrip; timed, it is 92 us.
+// ticks, 41.67 ns each on Apple silicon, and nothing the driver reports says
+// so: read as nanoseconds, an M1 Pro's dispatch is 2.35 us instead of 92
+// (macOS 27.2.1).
 //
-// Each launch's QUEUED stamp is taken between the host's t0 and t1 around
-// that launch, so the first and last launches bound the host time between
-// their stamps.  Where the stamps' difference, read as nanoseconds, fits that
-// bound, the timer counts the spec's nanoseconds and the stamps are used as
-// they are (NVIDIA, PoCL, Intel's CPU runtime); where it does not, one unit is
-// the host time between those two launches' t0 over the stamps' difference.
+// Each launch's QUEUED stamp is taken between the host's t0 and t1 around that
+// launch, so the first and last launches bound the host time between their
+// stamps.  Where the stamps' difference, read as nanoseconds, fits that bound,
+// the stamps are used as they are; where it does not, one unit is the host
+// time between those two launches' t0 over the stamps' difference.
 // ---------------------------------------------------------------------------
 
 int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)

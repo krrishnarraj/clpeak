@@ -1,22 +1,18 @@
 #include <hip/hip_runtime.h>
 
-// Raw WMMA (RDNA matrix-core / "AI accelerator") peak microbenchmark:
-// fp16 x fp16 + fp32, 16x16x16, wave32. This is the RDNA analogue of the CDNA
-// MFMA test (mfma_fp16) and of the Vulkan cooperative-matrix fp16 path -- it
-// drives the WMMA units directly via __builtin_amdgcn_wmma_* and targets the
-// datasheet matrix-FP16 peak (e.g. 195 TFLOPS on RX 9070 XT / gfx1201).
+// Raw WMMA (RDNA matrix-core / "AI accelerator") peak microbenchmark: fp16 x
+// fp16 + fp32, 16x16x16, wave32, via __builtin_amdgcn_wmma_*.  It targets the
+// datasheet matrix-FP16 peak (195 TFLOPS on an RX 9070 XT / gfx1201).
 //
 // RDNA3 (gfx11) and RDNA4 (gfx12) both expose WMMA, but the per-lane A/B
 // fragment width differs (gfx11 replicates the K=16 column as 16 halves/lane;
-// gfx12 packs 8) and the gfx12 builtin carries a _gfx12 suffix. gfx11 is
-// selected by clang's family macro: every gfx11 part -- the RDNA3 dies, Phoenix
-// and the RDNA3.5 APUs alike -- has this one WMMA, so a new member needs only
-// its entry in CMakeLists.txt. gfx12 is named part by part, because gfx1250 is
-// __GFX12__ too and its matrix unit is a different ISA. The #error keeps any
-// other arch from building at all; the arch groups in CMakeLists.txt never ask
-// for one, and the host reports a GPU with no slice as Unsupported -- never a
-// fabricated number. The op count below (2*M*N*K per call) is independent of
-// the fragment layout, so a successful run is physically meaningful.
+// gfx12 packs 8) and the gfx12 builtin carries a _gfx12 suffix.  gfx11 is
+// selected by clang's family macro: every gfx11 part has this one WMMA, so a
+// new member needs only its entry in CMakeLists.txt.  gfx12 is named part by
+// part, because gfx1250 is __GFX12__ too and its matrix unit is a different
+// ISA.  The #error keeps any other arch from building at all; the arch groups
+// in CMakeLists.txt never ask for one, and the host reports a GPU with no
+// slice as Unsupported.
 //
 // WMMA_ITERS * WMMA_ACC must match the host-side op count in wmma.cpp.
 #define WMMA_ITERS 512

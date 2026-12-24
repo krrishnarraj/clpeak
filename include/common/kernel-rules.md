@@ -10,7 +10,7 @@ hard-code are constants in `kernel_constants.h`.
 |---|---|
 | A floating-point compute kernel | *The MAD chain*, *The second float shape* |
 | An int32, int24, int16 or int8 compute kernel | *The MAD chain*, *The second integer shape* |
-| A bf16 or mixed-precision kernel | the same as fp32: the chain is fp32 between roundings |
+| A bf16 or mixed-precision kernel | the same as fp32, then *Mixed precision and bf16* |
 | An int8 dot product or a matrix-unit kernel | *Dot products and matrix units* |
 | An image bandwidth kernel | *Image walks* |
 | A global bandwidth kernel | *Global bandwidth* |
@@ -59,6 +59,15 @@ No one recurrence reaches peak on every GPU, so the float families race two:
 | `x = x*x + c` | `{x, x, c}` | Intel Alchemist (Xe-HPG), whose mad needs three distinct registers |
 | `x = a*x + b`, `a` per lane, four independent chains | three distinct registers | NVIDIA, at one chain; four restore it |
 
+- **Any repeated source register halves Alchemist's mad**, not the squaring
+  alone: `y = a*y + a` is halved too.  An Arc A380 issues 0.5 a lane a clock
+  at every vector width, chain count and work-group size.
+- **Four affine chains at width 1, two at width 2, one from width 4 up**, where
+  the vector itself supplies the parallelism.  The budget is four 32-bit
+  registers of chain state a lane, not four values: fp16 packs two a register,
+  so Vulkan and WebGPU carry twice as many fp16 chains.  CPU OpenCL runtimes
+  need the chains as NVIDIA does: on one, Intel's and POCL's read a quarter of
+  what they can do.
 - **`b` is per lane too** (`a + 2`).  A uniform `b` looks free of register
   conflicts in Intel's own listing, and an Arc A380 still reads 4.12 TFLOPS
   with it against 4.81.  Time a shape: a listing does not settle it.
@@ -84,6 +93,25 @@ families' second shape rotates the multiplier through the other accumulators:
 It reads three distinct registers and stays quadratic, so there is no closed
 form to fold to.  The same ratio guard applies.
 
+## Mixed precision and bf16
+
+The chain is fp32's, since a shader core issues the mixed MAD as an fp32 one.
+Every accumulator is rounded to fp16 or bf16 and back once per 128 chain
+instructions, which is what puts the narrow type in the data path.
+
+- **Never round once a MAC, nor once every 16.**  The conversion sits in the
+  dependent chain and nobody counts it.  An Arc A380 read 2.78 TFLOPS against
+  fp32's 4.89 both ways, a MAC apart through OpenCL and 16 apart through
+  oneAPI.  Each chain has a conversion of its own, so four chains cost 25% over
+  16 instructions and 3% over 128.
+- **Keep the usual chain counts all the same.**  One chain, to save
+  conversions, cost Vulkan's width 2 a tenth on an RTX 5060.
+- **Never carry the narrow value itself through the loop.**  Intel's CPU OpenCL
+  runtime then reads 0.12x from width 4 up.
+- **Seed `c` or `a` from the lane or thread id**, as every chain here does.
+  With each operand the same in all work-items, Intel's CPU OpenCL runtime
+  computes the chain once and broadcasts it: 8x high at widths 2 to 16.
+
 ## Which backend races what
 
 | backend | races |
@@ -99,13 +127,28 @@ Every race reports the fastest.
 ## Dot products and matrix units
 
 - **An int8 dot product step is two dots into a pair of accumulators that feed
-  each other**, 512 steps a work-item whatever the chain count.  Another shape
-  silently reports a wrong number.  The comment at the top of
-  `src/vulkan/shaders/dp4a_chain.glsl` says why; Vulkan and WebGPU also race
-  four accumulators in a cycle.
+  each other**, `a = dot(x, b, a)` and `b = dot(x, a, b)`, 512 steps a
+  work-item whatever the chain count.  Another shape silently reports a wrong
+  number.  Three rules leave this one:
+  - *A multiplicand changes at every dot.*  With both fixed the chain is
+    `a + n*dot(x, y)`, which a compiler folds: through Vulkan an RTX 5060 read
+    74.9 TOPS so, where its `__dp4a` reads 42.0.  The bytes of an accumulator
+    are no affine function of it, so the pair has no closed form.
+  - *Nothing runs between the dots.*  Rewriting an operand (`y ^= a`) is a
+    dependent op nobody counts: an Arc A380 read 8.8 TOPS with it and 19.5
+    without.
+  - *The three sources are distinct registers*, as a mad's are: Alchemist
+    halves `dot(x, a, a)`.
+- **Vulkan, OpenCL and WebGPU race a second shape, four accumulators in a
+  cycle.**  It is there for Alchemist's register banks:
+  `src/vulkan/shaders/dp4a_chain.glsl`.
 - **A matrix-unit chain keeps every tile live and distinct.**  Why, and how,
   is beside each: `src/vulkan/shaders/coopmat_chain.glsl` for cooperative
   matrix, the WMMA, MFMA and joint_matrix kernels for theirs.
+- **Reduce its chains by adding them, never with another multiply-add.**
+  `mma_sync` and `simdgroup_multiply_accumulate` overwrite their destination:
+  the chain folded into is dead code, the host still counts it, and the row
+  reads high by the number of chains.
 
 ## Image walks
 

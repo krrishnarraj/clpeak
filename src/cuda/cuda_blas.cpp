@@ -5,30 +5,24 @@
 // are excluded from timing; we measure only the kernel launch + execution
 // window via cuEvents.
 //
-// Note on GeForce parts (measured on an RTX 5060, sm_120):
-// NVIDIA runs tensor-core math with an fp32 accumulator at half the rate of
-// an fp16 one, as product segmentation vs the datacenter dies (B100 / B200),
-// which run both alike.  The cap is on the accumulator, not the input type --
-// at equal accumulators fp16 and bf16 match (wmma: 42.6 both) -- and it sets
+// Don't try to "fix" bf16 ~ 1/2 fp16 on GeForce parts.  NVIDIA runs their
+// tensor-core math with an fp32 accumulator at half the rate of an fp16 one,
+// whatever the input type (the datacenter dies run both alike), and that sets
 // this test's ratios:
-//   * fp16 asks for CUBLAS_COMPUTE_16F, so it runs at the full rate (79).
+//   * fp16 asks for CUBLAS_COMPUTE_16F, so it runs at the full rate (79 TFLOPS
+//     on an RTX 5060).
 //   * bf16 has no fp16-accumulate mode, so it always pays the cap: 1/2 fp16.
 //   * tf32 is tensor-core only (the ALUs have no tf32 op) and accumulates in
-//     fp32: half the capped fp16 rate, 21, which merely coincides with the
-//     FP32 ALU peak.  The fp32 row is the real SGEMM on the ALUs (15).
-//   * fp8 asks for CUBLAS_COMPUTE_32F and reads 2x fp16: near the
-//     fp16-accumulate mma.sync ceiling (167), not the fp32-accumulate one
-//     (85, wmma_fp8_e4m3.cu).  Its totals are wide all the same: at every
-//     distance along K, in all eight algorithms cuBLASLt offers, E4M3's carry
-//     65536 + 2^-6, where fp16 cannot hold the 65536 alone.  E5M2 x E4M3's
-//     and nvfp4's carry 32768 + 2^-3.  How these kernels outrun the raw
-//     instruction is not known, but a rate is no evidence of an accumulator:
-//     every row's answer is checked instead (common/gemm_proof.h).
-// This is intentional, not a kernel-selection bug -- the numbers are at peak
-// once the dtype/algo combo is correct.  Don't try to "fix" bf16 ~ 1/2 fp16
-// on these cards.  It is also why fp16 through a framework that keeps an fp32
-// accumulator -- ONNX Runtime's CUDA provider does by default -- reads at the
-// bf16 row's rate, not the fp16 row's.
+//     fp32: half the capped fp16 rate, which merely coincides with the FP32 ALU
+//     peak.
+//   * fp8 asks for CUBLAS_COMPUTE_32F and still reads 2x fp16, near the
+//     fp16-accumulate mma.sync ceiling (wmma_fp8_f16.cu), although its answers
+//     show totals wider than fp16.  How is not known, but a rate is no evidence
+//     of an accumulator: every row's answer is checked instead
+//     (common/gemm_proof.h).
+// It is also why fp16 through a framework that keeps an fp32 accumulator --
+// ONNX Runtime's CUDA provider does by default -- reads at the bf16 row's
+// rate, not the fp16 row's.
 
 #include "cuda_peak.h"
 #include <cublasLt.h>
@@ -690,9 +684,8 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     auto test = currentDeviceScope->beginTest(spec);
     blasTest = &test;
 
-        // fp32: full-precision GEMM on CUDA cores.  NN layout -- TN measured ~50%
-        // slower for fp32 on RTX 5060 because cuBLASLt's heuristic falls off the
-        // tuned kernel set for fp32 + TN.  The tensor cores multiply fp32 only as
+        // fp32: full-precision GEMM on CUDA cores, in the NN layout
+        // (createDescriptors has why).  The tensor cores multiply fp32 only as
         // tf32, and a kernel that used them would fail the row's check.
         runVariant({"fp32", "The tensor cores take fp32 only as tf32, which is the tf32 row."},
                    {{Dim::Dtype, DType::Fp32}},
@@ -736,21 +729,16 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
                        CUDA_R_16BF, CUDA_R_32F, CUBLAS_COMPUTE_32F,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
 
-        // fp8: cuBLASLt's fp8 matmul requires TN layout; inputs are 1-byte fp8,
-        // output is bf16, compute + scale are fp32.  Gated on cc >= 8.9
+        // fp8: cuBLASLt's fp8 matmul requires TN layout; inputs are 1-byte
+        // fp8, output is bf16, compute + scale are fp32.  Gated on cc >= 8.9
         // (Ada / Hopper / Blackwell).
         //
         // cuBLASLt does NOT support both A and B being E5M2 -- the heuristic
         // returns 0 results for that combo on every CUDA version we've tested
-        // (incl. 13.2 on sm_120).  The supported pairs are:
-        //     E4M3 x E4M3   -- canonical "training" fp8 path
-        //     E4M3 x E5M2   -- mixed
-        //     E5M2 x E4M3   -- mixed (typical inference: e5m2 activations,
-        //                              e4m3 weights)
-        // The second variant runs E5M2 x E4M3, its id `fp8_e5m2`, to measure
-        // the throughput of fp8 paths that include an E5M2 input.  Hardware
-        // throughput is the same as E4M3 x E4M3; the asymmetry comes from
-        // cuBLASLt's algorithm coverage, not the tensor cores.
+        // (incl. 13.2 on sm_120).  It takes E4M3 x E4M3 and either mix, so the
+        // second variant, its id `fp8_e5m2`, runs E5M2 x E4M3, typical
+        // inference (e5m2 activations, e4m3 weights).  The gap is cuBLASLt's
+        // coverage, not the tensor cores'.
         if (dev.info.fp8MmaSupported)
         {
             runVariant({"fp8 E4M3", "E4M3 has more precision than E5M2, and less range."},

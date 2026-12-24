@@ -6,7 +6,7 @@
 // See dp4a_chain.glsl for the chain shape and why every other spelling of it
 // is wrong.
 //
-// Per-WI op budget: 64 iters * 16 dots * 8 ops = 8192 (same as v1/v4).
+// Per-WI op budget: 16 iters * 64 dots * 8 ops = 8192 (same as v1/v4).
 
 layout(local_size_x = 256) in;
 

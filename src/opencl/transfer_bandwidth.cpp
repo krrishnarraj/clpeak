@@ -157,14 +157,12 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, device_info_t &dev
 
     // Warm up, probe one iteration to size the measurement window at
     // ~cfg.targetTimeUs, then run.  The copies are enqueued non-blocking and
-    // the batch is drained once, so the driver can keep the link busy -- the
-    // same shape as the async memcpy loops in the CUDA/ROCm/oneAPI backends.
+    // the batch is drained once, so the driver can keep the link busy, as in
+    // the CUDA, ROCm and oneAPI backends.
     //
     // Always wall-clock: CL profiling events time the device's command
-    // processing, which on a unified-memory device is near zero for a copy that
-    // moves nothing (Apple M1 reports ~70x the real rate).  The host clock over
-    // a ~targetTimeUs window is both accurate enough and the number a caller
-    // actually pays.  oneAPI times this the same way.
+    // processing, which on a unified-memory device is near zero for a copy
+    // that moves nothing (an Apple M1 reports ~70x the real rate).
     auto runTransfer = [&](std::function<void()> op) -> float
     {
       for (unsigned int w = 0; w < warmupCount; w++)

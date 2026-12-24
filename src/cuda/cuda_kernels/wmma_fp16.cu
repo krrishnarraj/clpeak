@@ -1,18 +1,11 @@
-// WMMA fp16xfp16+fp32 m16n16k16 -- the canonical Volta+ tensor-core
-// throughput test via the portable nvcuda::wmma fragment API.  Mirrors
-// src/shaders/coopmat_fp16.comp at the same tile shape and iteration count.
+// WMMA fp16xfp16+fp32 m16n16k16 -- the canonical Volta+ tensor-core throughput
+// test via the portable nvcuda::wmma fragment API.  Mirrors
+// src/vulkan/shaders/coopmat_fp16.comp at the same tile shape and op budget.
 //
-// Four independent accumulator chains (c0..c3) to hide the tensor MMA
-// latency.  Measured on RTX 5060 (sm_120): this fp32-accumulate path tops out
-// at ~42 TFLOPS and does NOT move with more chains or a native mma.sync tile
-// (both 42) -- on GeForce fp16xfp16 with an fp32 accumulator runs at HALF
-// rate.  The full-rate ~78 (cuBLASLt) number needs an fp16 accumulator; see
-// wmma_fp16_f16.cu.  This kernel is the honest fp32-accumulate measurement.
-//
-// All four chains are reduced element-wise at the end (NOT folded via
-// mma_sync, which overwrites its destination and would dead-code the extra
-// chains, reporting 4x the real rate; Metal's simdgroup_matrix kernels keep
-// the same rule).
+// Four independent accumulator chains (c0..c3) to hide the tensor MMA latency.
+// On GeForce an fp32 accumulator runs at HALF rate, so this tops out at ~42
+// TFLOPS on an RTX 5060, and neither more chains nor a native mma.sync tile
+// moves it.  The full-rate path is wmma_fp16_f16.cu.
 //
 // Per warp ops = 256 outer * 4 chains * (16*16*16*2) = 8,388,608;
 // per thread = 262,144 (= 4 * COOPMAT_WORK_PER_WI).

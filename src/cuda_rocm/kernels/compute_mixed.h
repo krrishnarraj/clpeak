@@ -2,11 +2,10 @@
 // accumulated.  The including source names the KERNEL, and NARROW(v), which
 // rounds an fp32 value to the narrow type and back.
 //
-// The chain is fp32 between roundings, since a shader core issues the mixed MAD
-// at its fp32 rate, and rounding inside it would put conversions on every step's
-// critical path.  x is rounded once a trip; c is rounded where it is made and
-// never changes, so it stays a value of the narrow type.  Chain shape: *The MAD
-// chain* in include/common/kernel-rules.md.
+// The chain is fp32 between roundings.  x is rounded once a trip; c is rounded
+// where it is made and never changes, so it stays a value of the narrow type.
+// Why, and the chain's shape: *Mixed precision and bf16* and *The MAD chain*
+// in include/common/kernel-rules.md.
 //
 // 16 trips x 128 MADs x 2 = 4096 operations a thread (COMPUTE_FP_WORK_PER_WI).
 

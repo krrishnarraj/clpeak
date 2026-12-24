@@ -15,52 +15,26 @@ MSTRINGIFY(
 // Intel's (GPU and CPU alike) defaults to 1.2 and defines neither macro, so
 // runAll passes -cl-std=CL3.0 to every device that lists OpenCL C 3.0.
 
-// The chain shape.  Three constraints have to hold at once, and breaking any
-// of them gives a wrong reading:
+// The chain is two accumulators feeding each other, a = dot(x, b, a) and then
+// b = dot(x, a, b), and any simpler one reads a wrong number: a multiplicand
+// has to change at every dot, nothing may run between the dots, and no dot may
+// read one register twice.  *Dot products and matrix units* in
+// include/common/kernel-rules.md has why.  v2..v16 run 2..16 independent
+// copies of the pair.
 //
-//  - Both multiplicands may not be loop-invariant.  a = dot_acc_sat(x, y, a)
-//    with x and y both fixed is a + n*dot(x, y), which a compiler may and does
-//    strength-reduce.  Through Vulkan that shape read 74939 GOPS on an RTX
-//    5060 whose dp4a peak, measured through CUDA's own __dp4a on the same
-//    card, is 33928 -- 2.2x past the hardware.
+// as_char4, not a cast.  It reads the accumulator's 32 bits as four bytes and
+// issues no instruction.  (char4)a would truncate it to its low byte and
+// broadcast that byte, which is arithmetic nobody counts, and loses three
+// quarters of the state that keeps the recurrence from folding.
 //
-//  - Nothing may run between the dots.  The obvious way to keep an operand
-//    moving is to rewrite it from the accumulator (y ^= a), but that XOR is a
-//    second dependent integer op per dot and the op budget credits none of it;
-//    on an Arc A380 it cost more than half the rate (8832 GOPS against 19497
-//    for the same instruction with nothing beside it).
+// Op accounting: 512 DP_STEPs of two dots a work-item, 8 ops a dot, is
+// COMPUTE_INT8_DP_WORK_PER_WI (8192) for every variant:
 //
-//  - All three source operands must be distinct registers.  Intel Alchemist
-//    halves a three-source op that reads the same register twice -- the rule
-//    mad_chain.cl is built around -- so a = dot_acc_sat(x, as_char4(a), a) is
-//    not the answer either.
+//   v1 64 iters x 8       v2 64 x 4 x 2 chains   v4 64 x 2 x 4
+//   v8 64 x 1 x 8         v16 32 x 1 x 16
 //
-// What satisfies all three: two accumulators feeding each other.  Each dot
-// reads {x, the other accumulator, its own}, three distinct registers, and
-// writes its own.  Every dot depends on the one before it, so a pair is one
-// dependent chain, not two; and because the dot extracts the bytes of a value
-// that is itself a 32-bit accumulator, the recurrence is not affine and has no
-// closed form to fold to.  v2..v16 run 2..16 independent copies of the pair,
-// which is what the ILP ladder measures.
-//
-// as_char4, not a cast.  The accumulator is int -- that is what dot_acc_sat
-// returns -- and the 4x8-bit dot takes char4, so the other accumulator has to
-// change type on the way in.  as_char4 reinterprets the same 32 bits: clang
-// lowers it to `bitcast i32 to <4 x i8>`, one register read differently, no
-// instruction issued, which is what keeps rule two.  The other spelling,
-// (char4)a, is a conversion rather than a reinterpret -- it truncates the
-// accumulator to its low byte and broadcasts that byte to all four lanes --
-// so it would add arithmetic the budget does not count and throw away three
-// quarters of the state that keeps the recurrence non-affine.
-//
-// Op accounting: 1024 dots per work-item, each 4 INT8 multiply-adds = 8 ops,
-// = COMPUTE_INT8_DP_WORK_PER_WI (8192), the same for every variant.  One
-// DP_STEP is two dots, so each variant issues 512 of them: v1 = 64 iters x 8,
-// v2 = 64 x 4 per chain x 2 chains, v4 = 64 x 2 x 4, v8 = 64 x 1 x 8,
-// v16 = 32 x 1 x 16.  Chain k holds accumulators a<k> and b<k>, seeded 4
-// apart from every other accumulator in the work-item: chains that start on
-// the same value stay bitwise equal forever and a compiler is free to keep
-// only one of them.
+// Every accumulator in a work-item starts 4 from the next: two that start
+// equal stay equal, and a compiler is free to keep only one of them.
 \n#if defined(cl_khr_integer_dot_product)
 \n  #pragma OPENCL EXTENSION cl_khr_integer_dot_product : enable
 \n#endif
@@ -204,22 +178,17 @@ __kernel void compute_int8_dp_v16(__global int *ptr, char _A)
 
 // ---- the second shape: four accumulators in a cycle ----
 //
-// compute_int8_dp_alt_v*, which runComputeTest races beside the pair chains
-// above (see mad_chain.cl for how twins are found), and where the host
-// defines XPUPEAK_ALT_SG16 again as compute_int8_dp_alt_sg16_v*, pinned to
-// sub-group 16.  Each dot multiplies the next two accumulators of its cycle,
-// a = dot(b, c, a), b = dot(c, d, b), c = dot(d, a, c), d = dot(a, b, d), so
-// nothing loop-invariant is left and every dot still reads three distinct
-// registers -- the Vulkan backend's DP4A_CHAIN_ALT (shaders/dp4a_chain.glsl,
-// which also has why Alchemist's register banks want it).  On an Arc A380
-// (driver 8993) Vulkan read the pair at 12.8-13.0 TOPS and the cycle at 17.1
-// pinned to 16, where these pairs read 12.5-14.4 at the width the compiler
-// picks.  Widths 1, 2 and 4 only, as in Vulkan: a cycle holds twice a pair's
-// accumulators, and eight or sixteen cycles would need 32 or 64 a lane.
+// compute_int8_dp_alt_v*, which runComputeTest races beside the pairs above,
+// and where the host defines XPUPEAK_ALT_SG16 again as
+// compute_int8_dp_alt_sg16_v*, pinned to sub-group 16.  It is the Vulkan
+// backend's DP4A_CHAIN_ALT, whose header has why Alchemist's register banks
+// want it (src/vulkan/shaders/dp4a_chain.glsl).  Widths 1, 2 and 4 only, as in
+// Vulkan: a cycle holds twice a pair's accumulators, and eight or sixteen
+// cycles would need 32 or 64 a lane.
 //
 // Same budget as the pairs: 1024 dots a work-item, sixteen a trip over 64
-// trips.  Cycle k starts 16 past cycle k-1 and each accumulator 4 past the
-// one before it, so no two start on the same value.
+// trips.  Cycle k starts 16 past cycle k-1 and each accumulator 4 past the one
+// before it, so no two start on the same value.
 
 \n#undef DPC
 \n#undef DPC_DECL

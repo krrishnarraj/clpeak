@@ -289,21 +289,12 @@ int vkPeak::runImageBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   ws[1].pBufferInfo = &bi;
   vkUpdateDescriptorSets(dev.device, 2, ws, 0, nullptr);
 
-  // The walk shapes raced.  A row-major sweep and its transpose both hand a
-  // warp a 1D run of texels, which is what a linear surface wants; a driver
-  // that stores the image swizzled instead -- Mali's 16x16 u-order blocks, where
-  // a 64-byte line holds a 2x2 quad of RGBA32F texels -- serves either of them
-  // half a line at a time.  The blocked shapes give a run of lanes a 2D block,
-  // so one line is consumed by one warp whatever the swizzle granularity.  Each
-  // shape reads every pixel exactly once, so the byte count is identical and
-  // none of them can flatter the result.
-  //
-  // Which block size wins is the driver's swizzle granularity, and the two
-  // measured devices want opposite ends of the range: a Mali G615 climbs with
-  // block size (14.4 / 14.5 / 14.9 GBPS at 2x2 / 4x4 / 16x16) while an M1 Pro
-  // falls (175.6 / 170.7 / 166.8).  So both ends are raced.  4x4 is not: it
-  // landed strictly between them on both, which is what a shape that can never
-  // win looks like.
+  // The walk shapes raced, and why none can flatter the result: *Image walks*
+  // in include/common/kernel-rules.md.  A row-major sweep and its transpose
+  // hand a warp a 1D run of texels, which is what a linear surface wants, and
+  // the blocked shapes a 2D block, for one the driver stores swizzled.  Both
+  // ends of the block's range are raced, since a Mali G615 climbs with block
+  // size and an M1 Pro falls.  4x4 landed between them on both, so it is not.
   struct Shape { const char *label; int32_t tileW, tileH; int32_t walk; };
   const Shape shapes[] = {
     { "row",       (int32_t)imgW,  1, 0 },

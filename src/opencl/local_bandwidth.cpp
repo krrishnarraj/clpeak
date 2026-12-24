@@ -4,32 +4,17 @@
 using xpupeak::Dim;
 
 // Under Apple's OpenCL this reads about half of Metal's figure at float on
-// Apple silicon.  The cost is in how that driver compiles the kernels'
-// barrier(CLK_LOCAL_MEM_FENCE), not in the kernels: it costs what Metal's
-// threadgroup_barrier(mem_flags::mem_device) costs, a fence on device memory
-// the loop never touches.  Metal's own kernel reads 2.86 TB/s at float with
-// mem_threadgroup or mem_none, and 1.47 with mem_device, as this test does.
-// OpenCL's CLK_LOCAL_MEM_FENCE is 1 and CLK_GLOBAL_MEM_FENCE 2, which are
-// Metal's mem_device and mem_threadgroup, so flags passed through unmapped
-// would give these timings.  That is an inference: the driver's program
-// binary holds only the source.  On an M1 Pro (macOS 27.2.1), copies of these
-// kernels on this test's grid, with every work-item's result checked, in TB/s
-// at float / float2 / float4 / float8:
+// Apple silicon: 1.46 against 2.93 TB/s on an M1 Pro (macOS 27.2.1).  The cost
+// is in that driver, not in the kernels: its barrier(CLK_LOCAL_MEM_FENCE)
+// costs what Metal's threadgroup_barrier(mem_flags::mem_device) costs, a fence
+// on device memory the loop never touches.  The two flags have one value, so
+// it may be passed through unmapped; that is an inference.
 //
-//   barrier(CLK_LOCAL_MEM_FENCE), as here         1.46  2.12  2.32  2.37
-//   barrier(CLK_LOCAL_MEM_FENCE |
-//           CLK_GLOBAL_MEM_FENCE)                 1.47
-//   barrier(CLK_GLOBAL_MEM_FENCE)                 2.82  2.71  2.67  2.56
-//   mem_fence(CLK_LOCAL_MEM_FENCE); barrier(0)    2.83  2.72  2.67  2.56
-//   Metal's own test                              2.93  2.77  2.70  2.58
-//
-// The two faster spellings leave local memory unordered by the OpenCL
-// specification, which the ping-pong needs ordered, and the second costs
-// elsewhere: on an RTX 5060 it reads 1.74 / 3.16 / 4.75 / 6.25 against these
-// kernels' 4.41 / 8.00 / 9.19 / 9.75.  So the kernels keep the barrier the
-// specification asks for.  A static __local array,
-// reqd_work_group_size(256, 1, 1), and Metal's 32M work-items instead of 8M
-// each move the float reading by under 3%.
+// The kernels keep the barrier the specification asks for.
+// barrier(CLK_GLOBAL_MEM_FENCE), and mem_fence(CLK_LOCAL_MEM_FENCE) with
+// barrier(0), do reach Metal's rate there, but they leave local memory
+// unordered by the OpenCL specification, which the ping-pong needs ordered,
+// and the second is slower at every width on an RTX 5060.
 
 int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)
 {

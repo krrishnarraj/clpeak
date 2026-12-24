@@ -1,43 +1,20 @@
 MSTRINGIFY(
 
-// Mixed-precision MAC: fp16 inputs multiplied, fp32 accumulator.
-// Dominant arithmetic path in LLM training/prefill -- distinct from
-// compute_hp (fp16 accumulator).
+// Mixed-precision MAC: fp16 inputs multiplied, fp32 accumulator.  Dominant
+// arithmetic path in LLM training/prefill -- distinct from compute_hp (fp16
+// accumulator).
 //
-// The chain is carried in fp32 and round-trips through fp16 once per MAD_128
-// round, not once per MAC.  On shader cores fp16xfp16+fp32 lowers to an fp32
-// FMA anyway, so the inner loop is the fp32 chain and the narrowing is what
-// puts the fp16 type in the data path -- the same structure the CUDA, ROCm,
-// Metal, Vulkan and oneAPI mp kernels use.
+// The chain is fp32's, rounded through fp16 once per MAD_128: never once per
+// MAC, and never with the fp16 value itself carried through the loop.  The
+// seed's get_local_id term is not decoration: without it Intel's CPU runtime
+// computes the whole chain once for all work-items and reads 8x high.  Why for
+// each: *Mixed precision and bf16* in include/common/kernel-rules.md, and *The
+// MAD chain* there for the shape.
 //
-// Never narrow after every MAC.  The conversion is an uncounted instruction --
-// it is not in the 4096-op budget -- and in the dependent chain once per
-// counted FMA it makes two instructions per FMA and caps the reading at half
-// the fp32 rate: that way an Arc A380 read mp at 2.78 TFLOPS against 4.89 for
-// fp32 (57%), where an RTX 5060 sat at 88%.
-//
-// Nor may the loop carry the fp16 value itself, which collapses at vector
-// widths (0.12x the squaring rate on Intel's CPU runtime from width 4 up).
-// Nothing in this loop is half; these are fp32 values periodically rounded to
-// fp16 and back.
-//
-// On Intel GPUs even that rounding never reaches the hardware.  IGC folds a
-// float->half->float round-trip away -- compiled for an Arc A380 (ocloc
-// -device acm-g11), every fptrunc/fpext pair is gone by codegen, the seeds'
-// included, with or without -cl-mad-enable -- so there these kernels are the
-// fp32 chain exactly, and any gap between them and compute_sp is code
-// generation, not arithmetic.
-//
-// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
-//
-// The seed carries a get_local_id term.  It is not decoration: without it
-// every operand in this family is uniform across work-items, and a runtime
-// that vectorises across work-items can compute the whole chain once and
-// broadcast it.  Intel's CPU runtime does exactly that: without the term it
-// reads 7.96-8.02x too high at vector widths 2 through 16 -- precisely the
-// AVX2 fp32 lane count -- and 1.37x at scalar width 1, so the broadcast needs
-// the vector types.  Every backend's mp kernel seeds from the thread or lane
-// id for this.
+// On Intel GPUs the rounding never reaches the hardware.  IGC folds a
+// float->half->float round-trip away (seen in ocloc's code for an Arc A380),
+// so there these kernels are the fp32 chain exactly, and any gap between them
+// and compute_sp is code generation, not arithmetic.
 
 \n#if defined(cl_khr_fp16)
 \n  #pragma OPENCL EXTENSION cl_khr_fp16 : enable

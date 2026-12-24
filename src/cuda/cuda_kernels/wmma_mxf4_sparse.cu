@@ -1,38 +1,20 @@
 // MXFP4 (E2M1 + UE8M0 scale) tensor-core throughput WITH 2:4 structured
-// sparsity, via inline `mma.sp::ordered_metadata` PTX.  Sparse counterpart of
-// `wmma_mxf4_e2m1.cu`.  Requires Blackwell sm_120a+.
+// sparsity, via inline `mma.sp::ordered_metadata` PTX at m16n8k128.  Sparse
+// counterpart of `wmma_mxf4_e2m1.cu`.  Requires Blackwell sm_120a+.
 //
-// Shape: the sparse FP4 path is m16n8k128 -- K is DOUBLED relative to the dense
-// m16n8k64 MXFP4 instruction (PTX ISA: "sparse mma.m16n8k128 with .e2m1 type").
-// Matrix A is stored 2:4-compressed (half the elements) plus a metadata operand
-// selecting which 2 of every 4 K-elements are non-zero; B is dense over the full
-// k128.  `.kind::mxf4` keeps the MXFP4 block-scale encoding (UE8M0 scale,
-// 32-element blocks).
+// The doubled K (128 for the dense 64), the op count (16*8*128*2 = 32768 per
+// mma.sp), the qualifier and the metadata are those of wmma_int8_sparse.cu,
+// which has why.
 //
-// === Ops accounting ===
-// Count the nominal instruction shape M*N*K*2 = 16*8*128*2 = 32768 ops per
-// mma.sp.  The doubled K (k128 vs the dense k64) already encodes the 2x; one
-// m16n8k128 sparse mma issues at the dense m16n8k64 rate on hardware that
-// accelerates 2:4 -> reports ~2x the dense MXFP4 TOPS, matching NVIDIA's "with
-// sparsity" AI-TOPS definition.
-//
-// Consumer Blackwell (RTX 5060, sm_120) DOES accelerate FP4 2:4 sparsity -- the
-// sibling NVFP4 sparse kernel measures ~632 TFLOPS (~1.93x dense, above the
-// advertised 615).  INT8 (wmma_int8_sparse.cu) and FP8 (wmma_fp8_sparse.cu)
-// get their full 2x on this part too.  Every sparse kernel here reaches 2x by
-// using the doubled-K shape against its dense counterpart -- see the shape note
-// in wmma_int8_sparse.cu for what a same-K pairing measures instead.
-//
-// === Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major) ===
+// Per-thread fragment layout (32 threads/warp, A=row-major, B=col-major):
 //   A: m16 x k128 @ 2:4 (half non-zero) = 1024 bytes/2 / 32 = 16 B/thread = 4 x .b32
 //   B: k128 x  n8 packed FP4            = 1024 bytes   / 32 = 16 B/thread = 4 x .b32
 //   metadata: m16 x k128 2:4 selectors  =  128 bytes   / 32 =  4 B/thread = 1 x .b32
 //   C/D: m16 x n8 = 128 fp32 / 32 = 4 fp32/thread per accumulator
 //
-// scale_vec::2X tracks the COMPRESSED K=64 (mxf4 block32 -> 64/32 = 2), not the
-// logical k128.  ptxas rejects `.scale_vec::4X` with `.kind::mxf4` (4X is the
-// NVFP4/block16 size); 2X is the mxf4/block32 size.  Operand order matches the
-// NVFP4 sparse kernel: D, A{4}, B{4}, C, meta, 0x0, scaleA, {0,0}, scaleB, {0,0}.
+// scale_vec::2X tracks the COMPRESSED K=64 (mxf4 block32 -> 64/32 = 2), not
+// the logical k128.  ptxas rejects `.scale_vec::4X`, the NVFP4/block16 size,
+// with `.kind::mxf4`.  Operand order: wmma_nvf4_sparse.cu.
 
 #include "mma_chains.cuh"
 
