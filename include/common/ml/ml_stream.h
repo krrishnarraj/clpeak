@@ -5,11 +5,9 @@
 // and LiteRT backends share for their global-memory-bandwidth `read` row.
 //
 // The probe is each backend's (its memory_bandwidth.cpp): a matrix-vector
-// product against a resident weight, the shape of generating a token -- two
-// operations per weight, nothing large returned.  What is shared is what is
-// timed and what is reported.  The weight doubles from 64 MB to 4 GB, and each
-// rung times one run whole, as every ML rung is timed, with no floor taken
-// off.  The reading is the slope of time over bytes once it is straight:
+// product against a resident weight, the shape of generating a token.  The
+// weight doubles from 64 MB to 4 GB, each rung times one run whole, and the
+// reading is the slope of time over bytes once it is straight:
 //
 //   S_k      64 MB << k, while the backend says the rung fits (its *HeldBytes()
 //            against memoryBudget()), its build is predicted inside the create
@@ -22,44 +20,33 @@
 //            row, agree within kMlStreamPlateauTie
 //   reading  (S_k - S_{k-2}) / (t_k - t_{k-2}), the slope over the plateau
 //
-// A cost every run pays -- a submission, a prediction's setup, the output's
-// copy -- is the same at every rung and cancels in the difference, on
-// whichever unit it was paid, where a floor graph small enough to cost
-// nothing else can land on another unit (Core ML's planner keeps one off the
-// Neural Engine) or cost as much as a rung (a 13.5 TB/s "rate" on LiteRT's
-// WebGPU).  A cache cannot inflate the reading either: a rung still partly
-// cached has the smaller time, which makes the next difference larger and
-// that marginal rate lower, and a cache that keeps a fixed part of the
-// weight across runs cancels in the difference like any fixed cost.  And the
-// plateau finds main memory without being told where it is: a 32 MB L2 is
-// behind it by 256 MB, a 96-128 MB cache by 1 GB, a phone's system cache of
-// a few MB at the first rungs.  A ladder that ends with no plateau is a skip
-// that names its last marginal rates and what ended it, never a cache's rate
-// under main memory's name.
+// No floor is taken off.  A cost every run pays is the same at every rung and
+// cancels in the difference, where a floor graph can land on another unit (Core
+// ML's planner keeps a small one off the Neural Engine) or cost as much as a
+// rung (a 13.5 TB/s "rate" on LiteRT's WebGPU).  A cache cannot inflate the
+// reading either: a rung still partly cached has the smaller time, which makes
+// the next marginal rate lower, and a part of the weight kept across runs
+// cancels like any fixed cost.  So the plateau finds main memory without being
+// told where it is, and a ladder that ends with none is a skip that names its
+// last marginal rates and what ended it.
 //
-// The slope holds only while the rungs run one program on more bytes, so
-// every rung has the same depth, kMlStreamDepth, and doubles the weight's
-// output rows (mlStreamRungShape).  A runtime picks its kernel and how many
-// threads share it from the shape: Core ML's CPU unit (BNNS, M1 Pro, macOS
-// 27.2.1) runs a matrix-vector product on one thread below a 16384-deep
-// reduction, on two at 16384 and on four from 32768.  A weight kept square
-// as it doubled grew deeper with the rungs -- 4096 at 64 MB, 32768 at 4 GB
-// -- so its ladder crossed from one core's rate (a straight 44 GB/s from
-// 64 to 256 MB, which the plateau took for main memory) into four cores'
-// (marginal rates of 75-130 GB/s from 512 MB), and the row flipped run to
-// run between the two and a skip.
+// The slope holds only while the rungs run one program on more bytes, so every
+// rung has the same depth, kMlStreamDepth, and doubles the weight's output rows
+// (mlStreamRungShape).  A runtime picks its kernel and how many threads share
+// it from the shape: Core ML's CPU unit (BNNS, M1 Pro, macOS 27.2.1) runs a
+// matrix-vector product on one thread below a 16384-deep reduction and on four
+// from 32768, so a weight kept square as it doubled crossed from one core's 44
+// GB/s, which the plateau took for main memory, to four cores' rate.
 //
-// Bytes are the weight's at its stored width, the decode row's rule; the
-// vectors are not counted: the input is the same at every rung and cancels
-// with the other fixed costs, and the output is 1/kMlStreamDepth of the
-// weight.
+// Bytes are the weight's at its stored width, the decode row's rule.  The
+// vectors are not counted: the input is the same at every rung and cancels, and
+// the output is 1/kMlStreamDepth of the weight.
 //
-// Spellings of the probe race (MultiFormRace, form_race.h): element widths,
-// a matmul against a 1x1 convolution, Core ML's weight layouts.  Every form
-// still in the race times each rung, so each climbs a ladder of its own, and
-// the race settles on the marginal rates the forms read at the same rung.  A
-// form stops climbing at its plateau, and the row is the best plateau any
-// form reached, naming that form.
+// Spellings of the probe race (MultiFormRace, form_race.h): element widths, a
+// matmul against a 1x1 convolution, Core ML's weight layouts.  Each form climbs
+// a ladder of its own and stops at its plateau, the race settles on the
+// marginal rates the forms read at the same rung, and the row is the best
+// plateau any form reached, naming that form.
 
 #include <common/diagnostics.h>
 #include <common/form_race.h>
@@ -103,10 +90,9 @@ inline uint64_t mlStreamRungBytes(int k)
 }
 
 // The reduction every rung's product has: deep enough that a runtime which
-// splits the reduction across threads has it to split from the first rung,
-// and shallow enough that the first rung, 64 MB of fp32, still has 512
-// output rows to split.  The 4 GB rung is 32768 x 65536 in fp16, the shape
-// a square weight had there.
+// splits the reduction across threads has it to split from the first rung, and
+// shallow enough that the first rung, 64 MB of fp32, still has 512 output rows
+// to split.
 constexpr int64_t kMlStreamDepth = 32768;
 
 // The [K, N] weight of `bytes` at `elemBytes` an element: K is
@@ -117,24 +103,21 @@ inline void mlStreamRungShape(uint64_t bytes, uint64_t elemBytes, int64_t &K, in
   N = (int64_t)(bytes / elemBytes / (uint64_t)kMlStreamDepth);
 }
 
-// The most a build may grow from one rung to the next and still predict the
-// one after.  Twice the weight is twice the bytes a compiler reads, copies
-// and lays out; a build that grew past 4x for it -- faster than the square
-// of its weight -- is a compile doing something else, which no growth
-// carried forward bounds.  That is a compile cliff, and it ends the form's
-// ladder after the rung it was seen at, as kMlCreateGrowthFactor ends a
-// conv ladder (ml_ladder.h), before a larger model is built.
+// The most a build may grow from one rung to the next and still predict the one
+// after.  Twice the weight is twice the bytes a compiler reads, copies and lays
+// out, so a build that grew past 4x is doing something else, which no growth
+// carried forward bounds.  That compile cliff ends the form's ladder after the
+// rung it was seen at, before a larger model is built, as kMlCreateGrowthFactor
+// ends a conv ladder (ml_ladder.h).
 //
-// The one seen: a matmul whose resident weight is stored [in, out].  Every
-// Core ML compiler on an M1 Pro (macOS 27.2.1) rewrites it to [out, in]
-// first, on the CPU -- MPSGraph's CanonicalizeMatMulTransposeConstantRHS
-// folds a transpose of the constant through BNNS, single-threaded, and the
-// CPU unit's BNNS graph compiler does the same work -- and then runs exactly
-// the [out, in] form's program, at its rate.  The GPU built 512 MB, 1 GB and
-// 2 GB in 1.9, 4.6 and 36 s (the [out, in] form: 1.6, 3.3 and 6.8 s), and
-// the 4 GB build, predicted at 4x, sat in the fold for 50 minutes at a
-// 14 GB peak footprint without returning; the CPU built 1 GB and 2 GB in 2.4
-// and 25 s and its 4 GB build did not return either.
+// The one seen: a matmul whose resident weight is stored [in, out].  Every Core
+// ML compiler on an M1 Pro (macOS 27.2.1) rewrites it to [out, in] on the CPU
+// -- MPSGraph's CanonicalizeMatMulTransposeConstantRHS through BNNS,
+// single-threaded, and the CPU unit's BNNS graph compiler alike -- and then
+// runs exactly the [out, in] form's program, at its rate.  The GPU built 1 GB
+// and 2 GB in 4.6 and 36 s, and its 4 GB build sat in the fold for 50 minutes
+// at a 14 GB peak footprint without returning.  The CPU's did not return
+// either.
 constexpr double kMlStreamCreateGrowthMax = 4.0;
 
 // The next rung's build, predicted from the last two.  A rung is twice the

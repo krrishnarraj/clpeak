@@ -1,21 +1,18 @@
 #ifndef XPUPEAK_ANSWER_CHECK_H
 #define XPUPEAK_ANSWER_CHECK_H
 
-// Whether an ML runtime's answer is right: the line, the figure and the
-// words the ONNX Runtime, Core ML and LiteRT backends share.
+// Whether an ML runtime's answer is right: the line, the figure and the words
+// the ONNX Runtime, Core ML and LiteRT backends share.
 //
-// A fast kernel can be a wrong one -- LiteRT's OpenCL accelerator ran an int8
-// matmul at a TOPS on a Galaxy S24 and returned 2.5 million ppm -- and a
-// timing says nothing about what was computed.  So each backend's accuracy
-// matmul (its numeric_error.cpp) is also a check every rate row asks before
-// it publishes: measured once per device, format and form -- a weight layout,
-// a 1x1-convolution spelling -- on first use, since the rate tests run before
-// the accuracy one.  An answer at or past kWrongAnswerPpm, or with NaN or
-// infinity in it, withholds that format's gemm, conv and block rows as an
-// Error naming the figure (wrongAnswerReason), and its accuracy row is an
-// Error carrying the figure too (wrongAnswerRowReason), so the two halves of
-// the pair stand together.  A check that could not be measured -- refused,
-// sent to another unit, a quantized matmul left unfused -- gates nothing.
+// A fast kernel can be a wrong one: LiteRT's OpenCL accelerator ran an int8
+// matmul at a TOPS on a Galaxy S24 and returned 2.5 million ppm.  So each
+// backend's accuracy matmul (its numeric_error.cpp) is also a check every rate
+// row asks before it publishes, measured once per device, format and form -- a
+// weight layout, a 1x1-convolution spelling -- on first use.  A wrong answer
+// withholds that format's gemm, conv and block rows as an Error naming the
+// figure (wrongAnswerReason), and its accuracy row is an Error carrying it too
+// (wrongAnswerRowReason).  A check that could not be measured -- refused, sent
+// to another unit, a quantized matmul left unfused -- gates nothing.
 //
 // A rate row's own answer is checked too, but only for NaN and infinity: a
 // ladder reads back the row its timed runs reduced to (nonFiniteReason).
@@ -34,14 +31,12 @@ namespace xpupeak
 {
 
 // A relative RMS error at or past this is a wrong answer, not a loss of
-// precision.  The line sits between two populations.  The costliest right
-// answers are an fp4 answer, whose rounding alone costs about 12% at the
-// accuracy matmul's output scale, and the int8 matmul of a pre-VNNI x86 CPU,
-// whose 16-bit pair sums saturate and lose 18% on a Zen 2 -- a measured cost,
-// published beside its rate (onnxQuantScaleFor, src/onnx/onnx_model.cpp).  A
-// wrong answer reads far higher: exactly 100% for one that is zero
-// everywhere, 141% or more for one unrelated to the product, 252% for the
-// full-range int8 the S24 returned.
+// precision.  The costliest right answers are an fp4 answer, whose rounding
+// alone costs about 12% at the accuracy matmul's output scale, and the int8
+// matmul of a pre-VNNI x86 CPU, whose 16-bit pair sums saturate and lose 18% on
+// a Zen 2 -- a measured cost, published beside its rate (onnxQuantScaleFor,
+// src/onnx/onnx_model.cpp).  A wrong answer reads far higher: exactly 100% for
+// one that is zero everywhere, 141% or more for one unrelated to the product.
 constexpr double kWrongAnswerPpm = 500000.0;
 
 // One answer, measured: the relative RMS error of a matmul's answer against
@@ -189,31 +184,26 @@ enum class Multiply
   Integer,
 };
 
-// The error rounding the activations to int8 adds to an answer, beyond
-// which a weight-only answer is taken to have been multiplied as integers.
-// Every weight-only accuracy reference multiplies the codes the device was
-// handed, so the weights' rounding costs nothing and a kernel that widens
-// them answers like the 16-bit graph it becomes: the excess over that
-// graph's error, root-sum-square, was 80-200 ppm wherever the kernel was
-// float (Core ML on the Neural Engine, GPU and CPU, LiteRT's Metal
-// accelerator, ONNX Runtime's CUDA provider).  Quantizing these operands'
-// activations to int8 adds 3700-3900 ppm (XNNPACK's QD8 int8_weight 3918,
-// ONNX Runtime's CPU MatMulNBits 3754 over its fp16, LiteRT's WebGPU 8-bit
-// kernels 3734 over the same graph with them disallowed).  The line sits a
+// The error rounding the activations to int8 adds to an answer, beyond which a
+// weight-only answer is taken to have been multiplied as integers.  Every
+// weight-only accuracy reference multiplies the codes the device was handed, so
+// the weights' rounding costs nothing and a kernel that widens them answers
+// like the 16-bit graph it becomes: its excess over that graph's error,
+// root-sum-square, was 80-200 ppm on every float kernel measured.  Quantizing
+// these operands' activations to int8 adds 3700-3900 ppm (XNNPACK, ONNX
+// Runtime's CPU provider, LiteRT's WebGPU 8-bit kernels).  The line sits a
 // factor of four from each.
 constexpr double kActivationRoundingPpm = 1000.0;
 
-// The fp16 graph can also be the less exact of the two.  Where its kernel
-// keeps the running total in 16 bits it costs some 4700 ppm by itself, and an
-// integer kernel, whose total is an int32, lands under it: ONNX Runtime's CPU
-// provider on a Cortex-A78 read 4679 ppm for fp16 and 3759 for int8_weight,
-// the very figure it reads where fp16 is 207, and LiteRT's 8-bit kernels on a
-// Mali-G615 3926 against 4692.  An answer this far under fp16's,
-// root-sum-square, did not keep that total, and a float kernel that did not
-// would read a few hundred ppm: what it still has past kActivationRoundingPpm
-// is the activations' rounding.  Those two sit 2570 and 2790 under; float
-// kernels that share the 16-bit total scatter up to 1180 (LiteRT's Metal int4
-// 4539 against 4690, Core ML's CPU int4 3218 against 3320).
+// The fp16 graph can also be the less exact of the two.  Where its kernel keeps
+// the running total in 16 bits it costs some 4700 ppm by itself, and an integer
+// kernel, whose total is an int32, lands under it: ONNX Runtime's CPU provider
+// on a Cortex-A78 read 4679 ppm for fp16 and 3759 for int8_weight.  An answer
+// this far under fp16's, root-sum-square, did not keep that total, and a float
+// kernel that did not would read a few hundred ppm: what it still has past
+// kActivationRoundingPpm is the activations' rounding.  The integer kernels
+// measured sit 2570 and 2790 under; float kernels that share the 16-bit total
+// scatter up to 1180.
 constexpr double kWiderTotalPpm = 1750.0;
 
 // What a weight-only format's kernel multiplied in, by the size of its
@@ -233,14 +223,13 @@ inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck 
   return Multiply::Float;
 }
 
-// Whether a device holds an fp32 graph at half width.  Several accelerators
-// run an fp32 graph in 16 bits and store its weights that way -- QNN's HTP
+// Whether a device holds an fp32 graph at half width.  Several accelerators run
+// an fp32 graph in 16 bits and store its weights that way -- QNN's HTP
 // (enable_htp_fp16_precision), OpenVINO's GPU and NPU, the XDNA NPUs in bf16,
 // MediaTek's NeuroPilot APU through LiteRT -- so a reading that credits four
-// bytes an element moved two and reads twice the rate the device has: the
-// APU's fp32 decode row read 31.9 GB/s against fp16's 16.1 and the 15.7 its
-// memory streams.  It takes both of two findings, each measured by the
-// backend on its own graphs:
+// bytes an element moved two and reads twice the rate the device has: the APU's
+// fp32 decode row read 31.9 GB/s against fp16's 16.1.  It takes both of two
+// findings, each measured by the backend on its own graphs:
 //
 //   rounded  the fp32 answer carries 16-bit rounding (a narrowed
 //            computation): above kFp32ExactPpm against a double-precision
@@ -249,12 +238,11 @@ inline Multiply weightOnlyMultiply(const AnswerCheck &answer, const AnswerCheck 
 //            narrowed storage): fp32 streams more than kNarrowedRateRatio
 //            times fp16's bytes per second, or takes fp16's own time
 //            (within kSameShapeTimeRatio either way) where the two graphs
-//            hold the same number of elements -- one 16-bit kernel over the
-//            same bytes, whatever dispatch, clocks or shape do
+//            hold the same number of elements
 //
 // Rounding alone would condemn NVIDIA's TF32, which rounds the arithmetic and
-// still reads all four bytes (CUDA's fp32 answer, 261 ppm); speed alone would
-// condemn a CPU whose fp16 path converts and so takes fp32's time.
+// still reads all four bytes; speed alone would condemn a CPU whose fp16 path
+// converts and so takes fp32's time.
 struct Fp32Width
 {
   // The fp32 answer's relative RMS error, in ppm; negative when unmeasured.
@@ -280,11 +268,10 @@ constexpr double kFp32ExactPpm = 20.0;
 constexpr double kNarrowedRateRatio = 1.5;
 
 // Held at half width, fp32 and fp16 over the same elements are one kernel and
-// take the same time: ONNX Runtime's decode rows read 0.99x and 1.01x on an
-// Arc A380's OpenVINO GPU, the LiteRT block 1.00x on MediaTek's APU.  At full
-// width fp32 moves twice the bytes, and only a device where fp32 streams 1.6x
-// (2 / 1.25) fp16's bytes per second -- which the rate ratio already calls
-// narrowed -- lands inside.
+// take the same time: ONNX Runtime's decode rows read 0.99x and 1.01x on an Arc
+// A380's OpenVINO GPU.  At full width fp32 moves twice the bytes, and only a
+// device where fp32 streams 1.6x (2 / 1.25) fp16's bytes per second -- which
+// the rate ratio already calls narrowed -- lands inside.
 constexpr double kSameShapeTimeRatio = 1.25;
 
 inline bool fp32Rounded(const Fp32Width &w)
@@ -302,17 +289,16 @@ inline bool fp32HeldNarrow(const Fp32Width &w)
   return fp32Rounded(w) && (w.rateRatio > kNarrowedRateRatio || fp32SameTime(w));
 }
 
-// An fp32 row whose device multiplied it in something narrower: NVIDIA's TF32
-// through ONNX Runtime's CUDA provider (261 ppm, at a rate above cuBLAS's true
-// fp32), or an accelerator that runs fp32 in 16 bits (333 ppm on MediaTek's
-// APU).  Its rate is not fp32's, so it must not share fp32's measure key: the
-// row takes `precision: reduced`, and its description says so in place of
-// `note`, the sentence that calls it full width.  `c` is the fp32 answer of
+// An fp32 row whose device multiplied it in something narrower -- NVIDIA's TF32
+// through ONNX Runtime's CUDA provider (261 ppm), or an accelerator that runs
+// fp32 in 16 bits.  Its rate is not fp32's, so it must not share fp32's measure
+// key: the row takes `precision: reduced`, and its description says so in place
+// of `note`, the sentence that calls it full width.  `c` is the fp32 answer of
 // the form the row ran, `who` the unit, possessive ("this provider's").  Rows
-// of any other format, and answers that could not be measured, are left
-// alone.  Unlike fp32HeldNarrow() this is about the arithmetic alone: the
-// answer settles it, however the operands are stored.  Before the row's id is
-// spelled, which names the dim.
+// of any other format, and answers that could not be measured, are left alone.
+// Unlike fp32HeldNarrow() this is about the arithmetic alone, however the
+// operands are stored.  Called before the row's id is spelled, which names the
+// dim.
 inline bool markFp32Reduced(Dims &dims, std::string &description, const std::string &note, const AnswerCheck &c,
                             const std::string &who)
 {
@@ -350,26 +336,25 @@ enum class RowFormat { Fp32, Fp16, Bf16 };
 
 // What a ladder's timed runs computed, read once they are over.  Each
 // throughput graph reduces its answer to one row with a max, and nothing in
-// these graphs can overflow -- the gemm chains keep each layer's magnitude,
-// a convolution is a single layer, and the block's largest value sits some
-// 30x under fp16's -- so a NaN or an infinity in that row is a runtime
-// computing some other graph: TensorRT folding blocked int8 weights timed
-// all-NaN chains at 47-75 TFLOPS.  The caller withholds the timing as Error,
-// not Unsupported: the runtime took the graph rather than declining it, so
-// this says nothing about whether it has the format.
+// these graphs can overflow (the block's largest value sits some 30x under
+// fp16's), so a NaN or an infinity in that row is a runtime computing some
+// other graph: TensorRT folding blocked int8 weights timed all-NaN chains at
+// 47-75 TFLOPS.  The caller withholds the timing as Error, not Unsupported: the
+// runtime took the graph rather than declining it, so this says nothing about
+// whether it has the format.
 //
-// It sees only the reduced row: a tripwire, not an accuracy test.  A column
-// that is NaN throughout survives the max, and so does +inf, but a scattered
-// NaN survives only where the runtime's max propagates it -- IEEE maxNum,
-// which CUDA's fmaxf follows, drops it -- and a wrong answer that stays
-// finite passes.  The answer check (wrongAnswerReason) sees a different
-// graph, the accuracy matmul, and cannot stand in.
+// It is a tripwire, not an accuracy test.  A column that is NaN throughout
+// survives the max, and so does +inf, but a scattered NaN survives only where
+// the runtime's max propagates it -- IEEE maxNum, which CUDA's fmaxf follows,
+// drops it -- and a wrong answer that stays finite passes.  Nor can the answer
+// check (wrongAnswerReason) stand in: it sees a different graph, the accuracy
+// matmul.
 //
-// The reason, when any of the `count` values at `data`, in format `f`, is
-// NaN or infinite; empty when none is.  `who` names what returned the row
-// ("this provider"), `culprit` what computed it, as the subject after the
-// colon ("it"), and `where` the point of the ladder, with its preposition
-// ("at 1024-wide layers").
+// The reason, when any of the `count` values at `data`, in format `f`, is NaN
+// or infinite; empty when none is.  `who` names what returned the row ("this
+// provider"), `culprit` what computed it, as the subject after the colon
+// ("it"), and `where` the point of the ladder, with its preposition ("at
+// 1024-wide layers").
 inline std::string nonFiniteReason(const void *data, size_t count, RowFormat f, const char *who,
                                    const char *culprit, const std::string &where)
 {
