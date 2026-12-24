@@ -19,7 +19,6 @@
 #include <vector>
 
 class JsonWriter;
-struct CliOptions;
 struct LitertRuntime;
 
 // Which hardware accelerator a device row drives.  LiteRT's model of the

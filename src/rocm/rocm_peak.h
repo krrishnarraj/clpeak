@@ -6,14 +6,13 @@
 #include <common/inventory.h>
 #include <common/logger.h>
 #include <common/peak.h>
+#include <common/text.h>
 #include <rocm/rocm_backend.h>
 #include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-struct CliOptions;
 
 // One embedded kernel: a precompiled HIP code-object bundle (hipcc --genco at
 // build time) plus its file stem for diagnostics.  Defined fully at the bottom
@@ -133,7 +132,7 @@ static inline std::string rocmArchBase(const std::string &archName)
 static inline xpupeak::DType rocmFp8Format(xpupeak::DType type, const std::string &archBase)
 {
   using xpupeak::DType;
-  if (archBase.compare(0, 5, "gfx94") != 0) return type;
+  if (!xpupeak::startsWith(archBase, "gfx94")) return type;
   if (type == DType::Fp8E4m3) return DType::Fp8E4m3Fnuz;
   if (type == DType::Fp8E5m2) return DType::Fp8E5m2Fnuz;
   return type;

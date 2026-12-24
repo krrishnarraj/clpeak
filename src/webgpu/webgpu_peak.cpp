@@ -254,7 +254,7 @@ static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter ada
     // description is the context's GL_VERSION, which on an ES context must
     // begin "OpenGL ES" (the ES spec's glGetString), so that says which.
     if (ai.backendType == WGPUBackendType_OpenGL &&
-        desc.software.driver.rfind("OpenGL ES", 0) == 0)
+        xpupeak::startsWith(desc.software.driver, "OpenGL ES"))
       desc.software.nativeApi = xpupeak::toString(xpupeak::NativeApi::Opengles);
     const std::string arch = xpupeak::trimmed(wgpuToStdString(ai.architecture));
     if (!arch.empty())

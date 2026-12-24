@@ -1,6 +1,7 @@
 #include "rocm_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
+#include <common/text.h>
 
 using xpupeak::Dim;
 #include <string>
@@ -39,7 +40,7 @@ struct WmmaEntry
 // capability is which archs each kernel was built for.
 bool isRdnaWmmaFamily(const std::string &base)
 {
-  return base.compare(0, 5, "gfx11") == 0 || base.compare(0, 5, "gfx12") == 0;
+  return xpupeak::startsWith(base, "gfx11") || xpupeak::startsWith(base, "gfx12");
 }
 
 } // namespace

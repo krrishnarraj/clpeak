@@ -16,7 +16,6 @@
 // compiled and VK_ALT_SHADER(name): written by cmake/CompileShaders.cmake.
 #include "vk_shaders_generated.h"
 
-struct CliOptions;       // forward decl
 struct BackendInventory; // forward decl
 
 // Convenience: defined if any cooperative-matrix shader compiled.  Used by

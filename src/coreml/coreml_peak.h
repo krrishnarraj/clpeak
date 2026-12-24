@@ -17,7 +17,6 @@
 #include <tuple>
 #include <vector>
 
-struct CliOptions;
 enum class CoremlWeight;   // src/coreml/coreml_model.h
 
 // Which piece of silicon a Core ML compute device is.  Core ML has no

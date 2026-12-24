@@ -38,8 +38,6 @@ static inline void oneapiSkipWidths(logger::TestScope &test, std::initializer_li
               oneapiWidthNote(w), {{Dim::Width, w}});
 }
 
-struct CliOptions;
-
 struct oneapi_device_info_t {
   std::string deviceName;
   std::string vendor;

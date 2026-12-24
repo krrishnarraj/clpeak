@@ -13,7 +13,6 @@
 #include <webgpu/webgpu_backend.h>
 
 class JsonWriter;
-struct CliOptions;
 struct WebgpuRuntime;
 
 struct WGPUInstanceImpl;

@@ -103,6 +103,9 @@ struct QuantScheme
   const char *name;
 };
 
+// int8 has two spellings and no provider takes both.
+extern const QuantScheme kInt8Schemes[2];
+
 // Fills `out` (room for two) and returns how many apply to `v`.
 size_t schemesFor(const Variant &v, QuantScheme out[2]);
 

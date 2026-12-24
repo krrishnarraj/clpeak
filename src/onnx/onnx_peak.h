@@ -17,7 +17,6 @@
 #include <vector>
 
 class JsonWriter;
-struct CliOptions;
 struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
 enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)

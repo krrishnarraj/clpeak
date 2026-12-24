@@ -62,7 +62,9 @@ namespace
 // the same work.  This file's Variant and findVariant() are its own.
 using onnxgemm::dtypeSize;
 using onnxgemm::fillTensor;
+using onnxgemm::kInt8Schemes;
 using onnxgemm::qdqOutputScale;
+using onnxgemm::QuantScheme;
 
 // Fixed size for every provider: the error being measured depends on the
 // accumulation depth K, so it has to be the same K everywhere or the rows
@@ -466,24 +468,6 @@ OnnxDims actDimsOf(const Variant &v)
 {
   return v.conv1x1 ? OnnxDims{1, kDim, 32, 32} : OnnxDims{kDim, kDim};
 }
-
-// Quantization schemes, tried in order until one fuses - aligned with
-// gemm.cpp.  There is no single choice that works everywhere: TensorRT
-// rejects unsigned activations and demands a zero point of zero, while
-// x86 MLAS without VNNI implements only the unsigned form and quietly
-// declines to fuse the signed one.  Trying is the only way to know, and
-// the fusion check is what decides.  Both tests now gate on the same
-// decision so their supported sets stay symmetric.
-struct QuantScheme
-{
-  int actDtype;
-  int wDtype;
-  const char *name;
-};
-const QuantScheme kInt8Schemes[] = {
-    {ONNX_DT_INT8, ONNX_DT_INT8, "signed activations"},
-    {ONNX_DT_UINT8, ONNX_DT_INT8, "unsigned activations"},
-};
 
 // The three runs below give a kind's product, or false with the reason in `c`.
 

@@ -17,8 +17,6 @@
 #include <thread>
 #include <vector>
 
-struct CliOptions;
-
 // ---------------------------------------------------------------------------
 // One logical CPU the pool runs a worker on, as the OS describes it (Linux /
 // Android sysfs and device tree, Windows CPU sets).  The cache fields are the

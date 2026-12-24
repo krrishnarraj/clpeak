@@ -547,7 +547,7 @@ struct OnnxBlockShape
   bool    qdq      = false;            // quantize the activations too (W8A8)
 
   // Activation element type for the QDQ form.  int8 has two spellings and no
-  // provider takes both -- see kInt8Schemes in gemm.cpp -- so the caller
+  // provider takes both (kInt8Schemes in gemm_setup.h), so the caller
   // probes and keeps whichever fuses.  Ignored unless `qdq`.
   int     qActDtype = ONNX_DT_INT8;
 

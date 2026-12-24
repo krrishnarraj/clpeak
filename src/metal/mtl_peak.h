@@ -11,8 +11,6 @@
 #include <common/inventory.h>
 #include <metal/metal_backend.h>
 
-struct CliOptions; // forward decl
-
 // Forward-declare the implementation as opaque pointers so this header can
 // be included from pure C++ TUs (entry.cpp).  All Objective-C / Metal
 // types live behind these void* pimpls in mtl_peak.mm.

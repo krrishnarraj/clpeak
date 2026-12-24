@@ -4,6 +4,7 @@
 #include <common/options.h>
 #include <common/common.h>
 #include <common/reading_id.h>
+#include <common/text.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -199,7 +200,7 @@ std::string openclApiVersion(const cl::Device &device)
     return {};
   }
   const std::string prefix = "OpenCL ";
-  if (v.compare(0, prefix.size(), prefix) != 0)
+  if (!xpupeak::startsWith(v, prefix))
     return {};
   const size_t end = prefix.size();
   auto digits = [&](size_t from) {
