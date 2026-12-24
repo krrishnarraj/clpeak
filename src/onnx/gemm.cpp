@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // gemm: MatMul peak through an ONNX Runtime execution provider.
 //
 // Both operands are model constants and the result is reduced to a single
@@ -27,10 +25,10 @@
 // read 13 -- while sixteen layers per dispatch read 29 TOPS with each layer
 // at 35.  The Neural Engine gained 25% the same way, ONNX Runtime's CPU 13%,
 // the Adreno 6%.  A chain is also how a model runs.  Most of what still
-// separated the 29 from the 35 was that same live pass, 13% of the chain,
-// which is why a live chain now runs it over a narrow seed (OnnxLiveSeed):
-// the same HTP then read 35 TOPS int8 and 10.2 TFLOPS fp16, from 29.4 and
-// 9.05.
+// separates the 29 from the 35 is that same live pass, 13% of the chain,
+// which is why a live chain runs it over a narrow seed (OnnxLiveSeed): with
+// it the same HTP reads 35 TOPS int8 and 10.2 TFLOPS fp16, without it 29.4
+// and 9.05.
 //
 // One test, `gemm`: the same chained model in every arithmetic type the
 // provider accepts, the int8 one raced with its layers spelled as 1x1
@@ -678,9 +676,9 @@ namespace
     // or the rung itself took seconds, real work demonstrably happened; when
     // a compile-time gate ended it, the gate is the fold's own signature --
     // a compiler evaluating 2 GFLOP with reference code takes a minute --
-    // and the one timing is indistinguishable from dispatch.  QNN published
-    // 12 TFLOPS fp32, 12 TFLOPS fp16 and 12 TOPS int8 from one rung each,
-    // all the same 179 us, before this rule existed.
+    // and the one timing is indistinguishable from dispatch.  Without this
+    // rule QNN reads 12 TFLOPS fp32, 12 TFLOPS fp16 and 12 TOPS int8 from one
+    // rung each, all the same 179 us.
     if (rungs == 1 && !endedOnWork)
     {
       XPUPEAK_VLOG("%s: one rung, ended on a compile-time gate; cannot rule out folding\n", tag.c_str());
@@ -1172,5 +1170,3 @@ int OnnxPeak::runGemm(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   test.end();
   return 0;
 }
-
-#endif // ENABLE_ONNX

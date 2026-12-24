@@ -185,7 +185,7 @@ std::string litertNpuDir();
 // The stage directory (include/litert/litert_backend.h) and what the vendor
 // selection resolved inside it (litert_peak.cpp, litertStageNpuVendor).  A
 // resolved directory answers litertNpuDir() when no override is set; empty
-// means the runtime's own directory, as before.
+// means the runtime's own directory.
 void litertSetNpuStageDir(const std::string &dir);
 std::string litertNpuStageDir();
 void litertSetNpuResolvedDir(const std::string &dir);

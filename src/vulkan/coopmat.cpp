@@ -1,5 +1,3 @@
-#ifdef ENABLE_VULKAN
-
 #include "vk_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
@@ -53,8 +51,8 @@ namespace
   // The trip count is pushed rather than specialized on purpose.  A compile-time
   // trip count is an invitation for the driver to unroll the whole run, and a
   // fully unrolled run of an emulated tile is what a shader compiler chokes on;
-  // it also leaves the loop open to being folded into a closed form, which has
-  // inflated these rows before.  Push it and neither is possible.
+  // it also leaves the loop open to being folded into a closed form, which
+  // inflates these rows.  Push it and neither is possible.
   //
   // `spread` stays 0, so every tile is one value, as the shaders build it.  It
   // is pushed so that no driver can know that: a driver that can see a tile is
@@ -709,5 +707,3 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
 #endif
   return 0;
 }
-
-#endif // ENABLE_VULKAN

@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_peak.h"
 #include "onnx_runtime.h"
 #include "onnx_plugin.h"
@@ -892,5 +890,3 @@ BackendEntry onnxBackend()
 {
   return backendEntry<OnnxPeak>();
 }
-
-#endif // ENABLE_ONNX

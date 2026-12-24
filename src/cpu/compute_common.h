@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_COMPUTE_COMMON_H
 #define XPUPEAK_CPU_COMPUTE_COMMON_H
 
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/form_race.h>
 #include <common/reading_id.h>
@@ -405,5 +403,4 @@ struct FamilyRow {
   }
 }
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_COMPUTE_COMMON_H

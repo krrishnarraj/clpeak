@@ -31,7 +31,7 @@
 // so a first build is refused unbuilt too.  QNN's HTP built a 2048-wide
 // fp32 chain in 247 s against a 240 s cap and then, the fp16 ladder having
 // no build of its own at that size, the fp16 chain of the same shapes in
-// 308 s.  A graph smaller in any measure is built as before, so a format
+// 308 s.  A graph smaller in any measure is still built, so a format
 // keeps every size below what overran, and an overrun informs nothing of
 // another arithmetic's.  Nor of another test's: the sizes are no measure
 // of how a compiler takes another kind of graph.  On the same HTP, after

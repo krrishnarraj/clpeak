@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include "cpu_kernels.h"
@@ -86,7 +84,7 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
   // SMOPA into int32 tiles (the usual int16 accumulator, so no `acc` dim) and
   // FEAT_SME_I16I64's 4-way SMOPA into int64 tiles.  `acc` is named in the ids
   // so the two stay apart (`int16 ST`, `int16 acc_int64 ST`); the other rows
-  // carry no `acc` and spell as before.
+  // carry no `acc`.
   rows.push_back(
       { "16-bit whole numbers summed in pairs into 32-bit totals, for "
         "quantized work that needs more range than 8 bits.",
@@ -104,5 +102,3 @@ int CpuPeak::runCpuMatrix(benchmark_config_t &cfg)
   emitFamily(*this, base, rows, {Dim::Dtype, Dim::Acc}, cfg);
   return 0;
 }
-
-#endif // ENABLE_CPU

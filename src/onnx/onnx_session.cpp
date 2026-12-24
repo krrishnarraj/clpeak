@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_session.h"
 #include "onnx_coreml_plan.h"
 #include "onnx_model.h"
@@ -1459,5 +1457,3 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   res.session = session;
   return res;
 }
-
-#endif // ENABLE_ONNX

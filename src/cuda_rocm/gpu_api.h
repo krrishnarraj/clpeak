@@ -2,8 +2,8 @@
 #define XPUPEAK_GPU_API_H
 
 // What the sources in this directory are written against: CUDA's driver API or
-// HIP, under one set of names.  Each source is compiled twice, into peak_cuda
-// and into peak_rocm, and a target defines its own ENABLE_ macro alone.
+// HIP, under one set of names.  Each source is compiled twice, into peak_cuda,
+// which defines ENABLE_CUDA, and into peak_rocm, which does not.
 //
 //   GpuPeak, GpuDevice, GpuKernel   the backend's own classes
 //   gpu_kernels::                   its embedded kernels

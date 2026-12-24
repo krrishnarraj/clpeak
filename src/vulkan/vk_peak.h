@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_VK_PEAK_H
 #define XPUPEAK_VK_PEAK_H
 
-#ifdef ENABLE_VULKAN
-
 #include <vulkan/vulkan.h>
 #include <string>
 #include <vector>
@@ -18,7 +16,6 @@
 // compiled and VK_ALT_SHADER(name): written by cmake/CompileShaders.cmake.
 #include "vk_shaders_generated.h"
 
-struct CliOptions;       // forward decl
 struct BackendInventory; // forward decl
 
 // Convenience: defined if any cooperative-matrix shader compiled.  Used by
@@ -558,5 +555,4 @@ private:
   logger::DeviceScope *currentDeviceScope = nullptr;
 };
 
-#endif // ENABLE_VULKAN
 #endif // XPUPEAK_VK_PEAK_H

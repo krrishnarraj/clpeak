@@ -1,5 +1,3 @@
-#ifdef ENABLE_METAL
-
 #include "mtl_internal.h"
 
 #include <common/device_text.h>
@@ -179,5 +177,3 @@ BackendEntry metalBackend()
 {
     return backendEntry<MetalPeak>();
 }
-
-#endif // ENABLE_METAL

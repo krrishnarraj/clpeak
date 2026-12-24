@@ -64,8 +64,8 @@ void main()
 
     // No wrap on the pixel index.  The host sizes the dispatch so that
     // globalWIs * IMAGE_FETCH_PER_WI <= IMG_W * IMG_H, so the largest index a
-    // work-item can form is already the last texel -- the modulo that used to
-    // guard this never fired, and cost a runtime division per fetch to prove it.
+    // work-item can form is already the last texel -- a modulo here would never
+    // fire, and would cost a runtime division per fetch to prove it.
     // The walks are spelled as separate loops, not a select inside one, so
     // neither carries a branch the other's shape would have to pay for.
     vec4 sum = vec4(0.0);

@@ -64,7 +64,7 @@ function(xpupeak_add_isa_tu tag)
     add_library(${_t} OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/cpu_kernels_tu.cpp)
     target_include_directories(${_t} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(${_t} PRIVATE ENABLE_CPU XPUPEAK_ISA_TAG=${tag} ${TU_DEFS})
+    target_compile_definitions(${_t} PRIVATE XPUPEAK_ISA_TAG=${tag} ${TU_DEFS})
     target_compile_options(${_t} PRIVATE
         ${XPUPEAK_CPU_OPT} ${XPUPEAK_CPU_FAST_MATH} ${XPUPEAK_CPU_NO_LTO} ${TU_FLAGS})
     set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)

@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
 #include "webgpu_peak.h"
 #include <common/common.h>
@@ -264,5 +262,3 @@ int WebgpuPeak::runComputeKernel(WebgpuDevice &dev, benchmark_config_t &cfg,
   rt.api.wgpuBufferRelease(outputBuf);
   return 0;
 }
-
-#endif // ENABLE_WEBGPU

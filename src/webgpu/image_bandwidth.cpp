@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
 #include "wgsl_shaders.h"
 #include "webgpu_peak.h"
@@ -237,5 +235,3 @@ int WebgpuPeak::runImageBandwidth(WebgpuDevice &dev, benchmark_config_t &cfg)
   rt.api.wgpuTextureRelease(tex);
   return 0;
 }
-
-#endif // ENABLE_WEBGPU

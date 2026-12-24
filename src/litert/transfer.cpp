@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // transfer-bandwidth through LiteRT: what it costs to get a tensor to this
 // accelerator and a result back.
 //
@@ -225,5 +223,3 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
   test.end();
   return 0;
 }
-
-#endif // ENABLE_LITERT

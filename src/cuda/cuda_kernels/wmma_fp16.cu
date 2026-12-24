@@ -11,8 +11,8 @@
 //
 // All four chains are reduced element-wise at the end (NOT folded via
 // mma_sync, which overwrites its destination and would dead-code the extra
-// chains -- that inflated this number 4x before the fix; same lesson as the
-// Metal simdgroup_matrix fix).
+// chains, reporting 4x the real rate; Metal's simdgroup_matrix kernels keep
+// the same rule).
 //
 // Per warp ops = 256 outer * 4 chains * (16*16*16*2) = 8,388,608;
 // per thread = 262,144 (= 4 * COOPMAT_WORK_PER_WI).

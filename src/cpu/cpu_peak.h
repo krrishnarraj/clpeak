@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_PEAK_H
 #define XPUPEAK_CPU_PEAK_H
 
-#ifdef ENABLE_CPU
-
 #include <common/common.h>
 #include <common/inventory.h>
 #include <common/logger.h>
@@ -18,8 +16,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-struct CliOptions;
 
 // ---------------------------------------------------------------------------
 // One logical CPU the pool runs a worker on, as the OS describes it (Linux /
@@ -261,5 +257,4 @@ private:
   bool initialised = false;
 };
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_PEAK_H

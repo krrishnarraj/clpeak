@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // What an accelerator's answer shows of the arithmetic it ran: the probes of
 // include/common/arith_proof.h on the rate rows' own operators, each built
 // and run once and memoised beside the answer checks (numeric_error.cpp).
@@ -352,5 +350,3 @@ bool LitertPeak::acc32IsFp16(const LitertRuntime &rt, const litert_device_info_t
                dev.displayName.c_str());
   return true;
 }
-
-#endif // ENABLE_LITERT

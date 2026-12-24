@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 // _GNU_SOURCE before the first libc header, for glibc's cpu_set_t (see
 // thread_pool.cpp).
 #if defined(__linux__) && !defined(_GNU_SOURCE)
@@ -384,5 +382,3 @@ const char *cacheSizeGap(const cpu_device_info_t &info, int level)
                : "the OS lists an L1d but gives no size for it";
   return nullptr;
 }
-
-#endif // ENABLE_CPU

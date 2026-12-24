@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "wgsl_shaders.h"
 #include "webgpu_peak.h"
 #include <common/common.h>
@@ -114,5 +112,3 @@ int WebgpuPeak::runComputeMP(WebgpuDevice &dev, benchmark_config_t &cfg)
   d.skipMsg = "shader-f16 feature not supported! Skipped";
   return runComputeKernel(dev, cfg, d);
 }
-
-#endif // ENABLE_WEBGPU

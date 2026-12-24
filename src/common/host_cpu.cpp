@@ -134,9 +134,8 @@ static std::string x86Vendor()
 // architecturally mandatory: implementer byte [31:24] + part number [15:4].
 // Decoding uses a lookup table for KNOWN cores, but degrades gracefully on
 // unknown ones — the implementer byte alone names the vendor, and an unknown
-// part renders as "<Vendor> CPU (part 0x###)", never worse than the old
-// "Unknown CPU"/"Linux CPU" fallbacks.  Heterogeneous chips list each distinct
-// core with its count, e.g. "4x Cortex-X925 + 6x Cortex-A725".
+// part renders as "<Vendor> CPU (part 0x###)".  Heterogeneous chips list each
+// distinct core with its count, e.g. "4x Cortex-X925 + 6x Cortex-A725".
 // Linux + Windows only: macOS always has the sysctl brand string.
 // ---------------------------------------------------------------------------
 #if (defined(__aarch64__) || defined(_M_ARM64)) && (defined(__linux__) || defined(_WIN32))
@@ -223,7 +222,7 @@ static const char *armPartName(unsigned imp, unsigned part)
 // is its implementer, part AND variant: Qualcomm tells its Oryon core types
 // apart by the variant alone -- an 8 Elite Gen 5 has six part 0x002 variant
 // 2 cores and two variant 3 primes, a Snapdragon X2 Elite variants 2 and 1 --
-// so keyed on the part, the chip read as eight alike.  Kinds that share a
+// so keyed on the part alone, the chip reads as eight alike.  Kinds that share a
 // name then carry their top clock (`maxMHz`, by CPU number, 0 = unknown)
 // where it tells them apart, else their variant as Arm writes it ("r3").
 static std::string armCpuNameFromMidrs(const std::vector<uint64_t> &midrs,

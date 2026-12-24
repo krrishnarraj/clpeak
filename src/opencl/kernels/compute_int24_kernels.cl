@@ -2,9 +2,9 @@ MSTRINGIFY(
 
 // Avoiding auto-vectorize by using vector-width locked dependent code.
 // Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
-// mad24 is documented only for operands that fit in 24 bits; this chain (like
-// the ping-pong it replaced) feeds its own result back in and leaves that
-// range within a few steps, so the low bits are what is really being timed.
+// mad24 is documented only for operands that fit in 24 bits; this chain feeds
+// its own result back in and leaves that range within a few steps, so the low
+// bits are what is really being timed.
 
 \n#undef MAD_4INT
 \n#undef MAD_16INT

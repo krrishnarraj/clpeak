@@ -9,11 +9,10 @@
 //
 // Just enough to read an XpuPeak result document back
 // (run_document_reader.cpp) and nothing more.  Hand-rolled on purpose: it is
-// the only parser XpuPeak needs, it is smaller than the XML/CSV line scanners
-// it replaces, and it lets the classic-locale rule for numbers live in one
-// place -- the GUI hosts this code inside toolkits that call
-// setlocale(LC_ALL, "") (GTK's gtk_init does), and a comma decimal separator
-// would silently mis-read every value.
+// the only parser XpuPeak needs, and it lets the classic-locale rule for
+// numbers live in one place -- the GUI hosts this code inside toolkits that
+// call setlocale(LC_ALL, "") (GTK's gtk_init does), and a comma decimal
+// separator would silently mis-read every value.
 //
 // Writing is not here: the writers stream JSON text directly, so nothing has
 // to build a document in memory just to serialize it.

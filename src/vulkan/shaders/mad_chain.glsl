@@ -92,8 +92,8 @@
 // them away, inflating the reading by chains/(chains-1).  A vector seed already
 // spans (A, A+1, ... A+W-1) across its own components, so chain k has to start
 // a whole vector width away, not 1 away.  4 is the widest vector any shader
-// here uses.  This is not hypothetical: at +1 the width-2 shaders had
-// x0 = (A, A+1) and x1 = (A+1, A+2), and NVIDIA ran 3 of the 4 fp64 chains --
+// here uses.  This is not hypothetical: at +1 a width-2 shader has
+// x0 = (A, A+1) and x1 = (A+1, A+2), and NVIDIA runs 3 of the 4 fp64 chains --
 // double2 read 423 GFLOPS on a 5060 whose FP64 units top out near 335.
 #define MAD_CHAIN_STRIDE 4
 

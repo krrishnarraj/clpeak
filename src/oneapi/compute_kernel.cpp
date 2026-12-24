@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 
 // Shared helpers for the compute_*.cpp drivers.  Unlike the ROCm backend's
@@ -32,5 +30,3 @@ float computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs)
 }
 
 } // namespace xpupeak_oneapi
-
-#endif // ENABLE_ONEAPI

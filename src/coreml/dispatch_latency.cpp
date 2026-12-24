@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // kernel-launch-latency through Core ML: what it costs to hand this compute
 // unit one prediction and wait for its answer.  What is measured, and why two
 // workloads race for it, is include/common/ml/ml_launch.h.
@@ -194,5 +192,3 @@ int CoreMLPeak::runDispatchLatency(const coreml_device_info_t &dev, benchmark_co
                        dev.displayName.c_str());
   return 0;
 }
-
-#endif // ENABLE_COREML

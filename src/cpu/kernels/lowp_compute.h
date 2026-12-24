@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_KERN_LOWP_COMPUTE_H
 #define XPUPEAK_CPU_KERN_LOWP_COMPUTE_H
 
-#ifdef ENABLE_CPU
-
 // ===========================================================================
 // Low-/mixed-precision compute chains: fp16 FMA, bf16 dot, mixed-precision
 // (fp16xfp16+fp32 FMLAL), int8 dot product, and the AVX10.2 native bf16 vector
@@ -675,5 +673,4 @@ static double runInt8DpChain(uint64_t outer)
 
 #endif // CPU_IDOT_LANES
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_KERN_LOWP_COMPUTE_H

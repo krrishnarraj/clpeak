@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 // _GNU_SOURCE must precede the first libc header for glibc to expose cpu_set_t /
 // CPU_SET; harmless on Bionic (Android).  Defined before cpu_peak.h, which pulls
 // in <thread>/<mutex> and therefore libc headers.
@@ -140,5 +138,3 @@ void CpuThreadPool::run(int n, const std::function<void(int)> &body)
   cvDone.wait(lk, [&] { return remaining == 0; });
   job = nullptr;
 }
-
-#endif // ENABLE_CPU

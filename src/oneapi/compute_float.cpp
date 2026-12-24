@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/form_race.h>
@@ -554,5 +552,3 @@ int OneapiPeak::runComputeBF16(OneapiDevice &dev, benchmark_config_t &cfg)
       *this, dev, cfg, test, "SYCL bfloat16 header not available in this oneAPI toolchain");
 #endif
 }
-
-#endif // ENABLE_ONEAPI

@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ONNX_PEAK_H
 #define XPUPEAK_ONNX_PEAK_H
 
-#ifdef ENABLE_ONNX
-
 #include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
 #include <common/common.h>
@@ -19,7 +17,6 @@
 #include <vector>
 
 class JsonWriter;
-struct CliOptions;
 struct OrtRuntime;
 struct OrtEpDevice; // ONNX Runtime's (EP, hardware device) pair; opaque here
 enum class OnnxLiveShape; // how a timed graph is kept live (onnx_model.h)
@@ -316,5 +313,4 @@ struct OnnxRuntimeStatus
 };
 OnnxRuntimeStatus onnxRuntimeStatus();
 
-#endif // ENABLE_ONNX
 #endif // XPUPEAK_ONNX_PEAK_H

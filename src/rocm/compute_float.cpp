@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <common/common.h>
 
@@ -128,5 +126,3 @@ int RocmPeak::runComputeBF16(RocmDevice &dev, benchmark_config_t &cfg)
   d.skipMsg = "bf16 not supported by this ROCm device! Skipped";
   return runComputeKernel(dev, cfg, d);
 }
-
-#endif // ENABLE_ROCM

@@ -1,5 +1,3 @@
-#ifdef ENABLE_METAL
-
 #include "mtl_internal.h"
 
 NSArray<id<MTLDevice>> *copyXpuPeakMetalDevices()
@@ -145,5 +143,3 @@ void MetalDevice::cleanup()
         impl = nullptr;
     }
 }
-
-#endif // ENABLE_METAL

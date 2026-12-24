@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 // gemm: matrix-multiply peak through LiteRT, on whichever of the NPU,
 // the GPU and the CPU this device row names.
 //
@@ -729,5 +727,3 @@ int LitertPeak::runGemm(const LitertRuntime &rt, const litert_device_info_t &dev
   test.end();
   return 0;
 }
-
-#endif // ENABLE_LITERT

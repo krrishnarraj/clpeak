@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <sycl/sycl.hpp>
 
@@ -288,4 +286,3 @@ float runJmBlock(OneapiPeak &peak, OneapiDevice &dev, void *out, uint32_t *sgCou
 } // namespace xpupeak_oneapi
 
 #endif // XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
-#endif // ENABLE_ONEAPI

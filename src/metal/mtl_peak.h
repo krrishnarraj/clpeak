@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_MTL_PEAK_H
 #define XPUPEAK_MTL_PEAK_H
 
-#ifdef ENABLE_METAL
-
 #include <string>
 #include <vector>
 #include <memory>
@@ -12,8 +10,6 @@
 #include <common/peak.h>
 #include <common/inventory.h>
 #include <metal/metal_backend.h>
-
-struct CliOptions; // forward decl
 
 // Forward-declare the implementation as opaque pointers so this header can
 // be included from pure C++ TUs (entry.cpp).  All Objective-C / Metal
@@ -191,5 +187,4 @@ namespace mtl_kernels {
 
 }
 
-#endif // ENABLE_METAL
 #endif // XPUPEAK_MTL_PEAK_H

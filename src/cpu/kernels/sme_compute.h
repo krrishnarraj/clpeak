@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_KERN_SME_COMPUTE_H
 #define XPUPEAK_CPU_KERN_SME_COMPUTE_H
 
-#ifdef ENABLE_CPU
-
 // ===========================================================================
 // ARM SME (Scalable Matrix Extension) kernels: ZA-tile outer products (the
 // matrix-engine peak path) + streaming-SVE vector chains.  Covers Apple M4+
@@ -409,5 +407,4 @@ static double runSsveInt16DpChain(uint64_t outer)
 
 #endif // __ARM_FEATURE_SME && !XPUPEAK_CORE_ONLY
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_KERN_SME_COMPUTE_H

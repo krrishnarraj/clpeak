@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_KERN_BASE_COMPUTE_H
 #define XPUPEAK_CPU_KERN_BASE_COMPUTE_H
 
-#ifdef ENABLE_CPU
-
 // ===========================================================================
 // Base compute chains present in EVERY TU: fp32 / fp64 / int32 FMA-chains, the
 // int16 / int8 lane multiply-adds (x86 int16 and AArch64 only), and the
@@ -732,5 +730,4 @@ static void copyBufferVec(float *dst, const float *src, size_t M, uint64_t iters
 } // anonymous namespace
 } // namespace xpupeak_cpu
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_KERN_BASE_COMPUTE_H

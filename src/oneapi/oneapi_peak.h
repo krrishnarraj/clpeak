@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_ONEAPI_PEAK_H
 #define XPUPEAK_ONEAPI_PEAK_H
 
-#ifdef ENABLE_ONEAPI
-
 #include <sycl/sycl.hpp>
 #include <common/common.h>
 #include <common/inventory.h>
@@ -39,8 +37,6 @@ static inline void oneapiSkipWidths(logger::TestScope &test, std::initializer_li
     test.skip(xpupeak::readingId({{Dim::Width, w}}, {Dim::Width}), status, reason,
               oneapiWidthNote(w), {{Dim::Width, w}});
 }
-
-struct CliOptions;
 
 struct oneapi_device_info_t {
   std::string deviceName;
@@ -149,5 +145,4 @@ private:
   bool initRuntime();
 };
 
-#endif // ENABLE_ONEAPI
 #endif // XPUPEAK_ONEAPI_PEAK_H

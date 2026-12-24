@@ -26,5 +26,4 @@ target_include_directories(peak_webgpu PUBLIC
 target_include_directories(peak_webgpu SYSTEM PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../../third_party/webgpu
 )
-target_compile_definitions(peak_webgpu PRIVATE ENABLE_WEBGPU)
 target_compile_definitions(peak_common PRIVATE ENABLE_WEBGPU)

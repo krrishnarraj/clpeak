@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "gemm_setup.h"
 
 #include "onnx_peak.h"
@@ -102,10 +100,9 @@ const Variant *findVariant(const std::string &label)
   return nullptr;
 }
 
-// int8 has two spellings and no provider takes both.  The float8 formats have
-// one: activations and weights share the type, and there is no signed/unsigned
-// question because they are signed floats.
-static const QuantScheme kInt8Schemes[] = {
+// The float8 formats have one spelling: activations and weights share the type,
+// and there is no signed/unsigned question because they are signed floats.
+const QuantScheme kInt8Schemes[2] = {
     {ONNX_DT_INT8, ONNX_DT_INT8, "signed activations"},    // TensorRT, ARM
     {ONNX_DT_UINT8, ONNX_DT_INT8, "unsigned activations"}, // x86 without VNNI
 };
@@ -693,5 +690,3 @@ double batchRuns(const OrtRuntime &rt, const onnx_ep_info_t &ep, GemmSetup &g, d
 }
 
 } // namespace onnxgemm
-
-#endif // ENABLE_ONNX

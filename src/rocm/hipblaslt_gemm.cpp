@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 // hipBLASLt-based FP8 GEMM peak benchmark.
 //
 // rocBLAS (rocblas.cpp) covers fp32/fp64/fp16; FP8 GEMM on MI300 is the domain
@@ -520,5 +518,3 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   return 0;
 #endif // XPUPEAK_ROCM_HAS_HIPBLASLT
 }
-
-#endif // ENABLE_ROCM

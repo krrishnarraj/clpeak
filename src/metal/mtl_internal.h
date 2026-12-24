@@ -9,8 +9,6 @@
 // that header stays pure C++ with only forward declarations.
 // ---------------------------------------------------------------------------
 
-#ifdef ENABLE_METAL
-
 #include "mtl_peak.h"
 
 #import <Metal/Metal.h>
@@ -118,5 +116,4 @@ static inline uint64_t mtlTargetGlobalThreads(const mtl_device_info_t &info)
     return targetGlobalThreads(info.gpuCoreCount);
 }
 
-#endif // ENABLE_METAL
 #endif // XPUPEAK_MTL_INTERNAL_H

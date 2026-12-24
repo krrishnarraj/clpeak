@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_probe.h"
 #include "gemm_setup.h"
 #include "onnx_model.h"
@@ -1215,5 +1213,3 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   }
   return ok;
 }
-
-#endif // ENABLE_ONNX

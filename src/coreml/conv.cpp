@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // convolution: 2-D convolution peak through Core ML.
 //
 // Accelerators were built for convolution before they were asked to do
@@ -396,5 +394,3 @@ int CoreMLPeak::runConv(const coreml_device_info_t &dev, benchmark_config_t &cfg
   test.end();
   return 0;
 }
-
-#endif // ENABLE_COREML

@@ -1,8 +1,6 @@
 #ifndef XPUPEAK_CPU_KERN_MATRIX_COMPUTE_H
 #define XPUPEAK_CPU_KERN_MATRIX_COMPUTE_H
 
-#ifdef ENABLE_CPU
-
 // ===========================================================================
 // CPU matrix-engine kernels (the tensor-core analog): Intel AMX tile ops on x86
 // (int8 / bf16 / fp16 / fp8) and the ARM NEON matrix instructions SMMLA
@@ -209,5 +207,4 @@ static double runMatFp8Chain(uint64_t outer)
 
 #endif // XPUPEAK_CORE_ONLY
 
-#endif // ENABLE_CPU
 #endif // XPUPEAK_CPU_KERN_MATRIX_COMPUTE_H

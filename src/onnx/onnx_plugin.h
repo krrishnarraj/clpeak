@@ -22,8 +22,6 @@
 // knows only the built-in names and answers "not supported in this build"
 // for a plugin, whatever was registered.
 
-#ifdef ENABLE_ONNX
-
 #include "onnx_runtime.h"
 #include "onnx_peak.h"
 
@@ -95,5 +93,4 @@ std::string onnxEpLibraryPath(const std::string &registrationName);
 bool onnxEpTableEntry(const std::string &providerKey, std::string &display,
                       std::string &typeStr, DeviceType &deviceType);
 
-#endif // ENABLE_ONNX
 #endif // XPUPEAK_ONNX_PLUGIN_H

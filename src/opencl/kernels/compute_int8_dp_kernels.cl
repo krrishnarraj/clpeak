@@ -8,22 +8,21 @@ MSTRINGIFY(
 // OpenCL 3.0 exposes this as an optional *feature* rather than an extension,
 // so a conforming compiler may define __opencl_c_integer_dot_product_input_4x8bit
 // without ever defining cl_khr_integer_dot_product.  Checking only the
-// extension macro compiled the kernels out on Intel's CPU runtime even though
-// the device advertised the extension and reported the 4x8-bit capability,
+// extension macro compiles the kernels out on Intel's CPU runtime even though
+// the device advertises the extension and reports the 4x8-bit capability,
 // leaving clCreateKernel to fail with CL_INVALID_KERNEL_NAME.  And a feature
 // macro exists only in OpenCL C 3.0, which a compiler builds only when asked:
-// Intel's (GPU and CPU alike) defaults to 1.2, defines neither macro, and
-// compiled these kernels out until runAll passed -cl-std=CL3.0 to every
-// device that lists OpenCL C 3.0.
+// Intel's (GPU and CPU alike) defaults to 1.2 and defines neither macro, so
+// runAll passes -cl-std=CL3.0 to every device that lists OpenCL C 3.0.
 
-// The chain shape.  Three constraints have to hold at once, and each one has
-// already produced a wrong reading in another backend:
+// The chain shape.  Three constraints have to hold at once, and breaking any
+// of them gives a wrong reading:
 //
 //  - Both multiplicands may not be loop-invariant.  a = dot_acc_sat(x, y, a)
 //    with x and y both fixed is a + n*dot(x, y), which a compiler may and does
-//    strength-reduce.  The Vulkan backend shipped that shape and read 74939
-//    GOPS on an RTX 5060 whose dp4a peak, measured through CUDA's own __dp4a
-//    on the same card, is 33928 -- 2.2x past the hardware.
+//    strength-reduce.  Through Vulkan that shape read 74939 GOPS on an RTX
+//    5060 whose dp4a peak, measured through CUDA's own __dp4a on the same
+//    card, is 33928 -- 2.2x past the hardware.
 //
 //  - Nothing may run between the dots.  The obvious way to keep an operand
 //    moving is to rewrite it from the accumulator (y ^= a), but that XOR is a

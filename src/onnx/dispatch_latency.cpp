@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // kernel-launch-latency through ONNX Runtime: what it costs to hand this
 // execution provider one piece of work and wait for its answer.  What is
 // measured, and why two workloads race for it, is
@@ -186,5 +184,3 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                        ep.displayName.c_str());
   return 0;
 }
-
-#endif // ENABLE_ONNX

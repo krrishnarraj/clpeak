@@ -97,10 +97,9 @@ public:
     }
 
     // Seven significant digits: enough to round-trip a float's worth of
-    // precision (measurements are floats), enough to keep a six-digit GFLOPS
-    // reading whole, and -- unlike the fixed four decimals this replaced --
-    // it does not flatten the ONNX numeric-error readings, which are parts
-    // per million and used to be written as 0.0000.
+    // precision (measurements are floats), and enough to keep a six-digit
+    // GFLOPS reading whole.  Fixed decimals would not do: four of them write
+    // the numeric-error readings, which are parts per million, as 0.0000.
     static std::string fmtNum(double v)
     {
         // JSON has no NaN or infinity, so a non-finite number is written as

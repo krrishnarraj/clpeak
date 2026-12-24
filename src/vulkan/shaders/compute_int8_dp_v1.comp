@@ -18,12 +18,11 @@ layout(push_constant) uniform PushConstants {
     int A;
 } pc;
 
-// Sixty-four dots per trip, not sixteen.  Worth 3.6% on a 5060 and nothing
-// like the 23% first claimed for it: the theory was that the loop counter
-// competed with the dots for an issue port, and it does not.  __dp4a measures
-// 63.5 instructions per SM per clock on that card against IMAD's 63.9 -- the
-// same slot, which on Turing and later is the FP32 pipe, while the counter's
-// add and compare go to the ALU pipe.  Fewer branches is all this is.
+// Sixty-four dots per trip, not sixteen.  Worth 3.6% on a 5060, and no more:
+// the loop counter does not compete with the dots for an issue port.  __dp4a
+// measures 63.5 instructions per SM per clock on that card against IMAD's 63.9
+// -- the same slot, which on Turing and later is the FP32 pipe, while the
+// counter's add and compare go to the ALU pipe.  Fewer branches is all this is.
 //
 // The per-work-item budget is unchanged either way: 16 trips of 64 dots is the
 // same 1024 dots as 64 trips of 16.

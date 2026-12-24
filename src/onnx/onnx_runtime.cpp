@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_runtime.h"
 
 #include <common/common.h>
@@ -382,5 +380,3 @@ std::string onnxLoadDiagnostic()
   std::lock_guard<std::mutex> lock(g_mutex);
   return g_lib.error();
 }
-
-#endif // ENABLE_ONNX

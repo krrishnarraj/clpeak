@@ -1,5 +1,3 @@
-#ifdef ENABLE_ONNX
-
 // _GNU_SOURCE must precede the first libc header for glibc to expose
 // cpu_set_t and the CPU_* macros; harmless on Bionic (Android).
 #if defined(__linux__) && !defined(_GNU_SOURCE)
@@ -209,5 +207,3 @@ OnnxCallerPin::~OnnxCallerPin()
   (void)sched_setaffinity(0, sizeof own, &own);
 #endif
 }
-
-#endif // ENABLE_ONNX

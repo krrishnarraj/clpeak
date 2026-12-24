@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include "cpu_kernels.h"
@@ -162,5 +160,3 @@ int CpuPeak::runComputeIntDiv(benchmark_config_t &cfg)
               "no integer divide kernel", "", {{Dim::Scope, dim::Scope::Core}});
   return 0;
 }
-
-#endif // ENABLE_CPU

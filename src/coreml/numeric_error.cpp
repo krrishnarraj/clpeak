@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // numeric-error: what each weight format's speed row costs in
 // accuracy, on this compute unit.
 //
@@ -520,5 +518,3 @@ int CoreMLPeak::runNumericError(const coreml_device_info_t &dev, benchmark_confi
   test.end();
   return 0;
 }
-
-#endif // ENABLE_COREML

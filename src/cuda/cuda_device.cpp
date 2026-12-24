@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 #include "cuda_peak.h"
 #include <cstring>
 #include <cstdio>
@@ -176,5 +174,3 @@ CudaKernel CudaDevice::getKernel(const cuda_kernels::Blob &blob,
   k.status = ResultStatus::Ok;
   return k;
 }
-
-#endif // ENABLE_CUDA

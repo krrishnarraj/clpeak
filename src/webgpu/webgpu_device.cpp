@@ -1,5 +1,3 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
 #include "webgpu_peak.h"
 #include <common/common.h>
@@ -387,5 +385,3 @@ bool WebgpuDevice::submitAndWait(WGPUCommandBufferImpl *cmdBuf)
     return false;
   return ds->status == WGPUQueueWorkDoneStatus_Success && !isLost() && !hasError();
 }
-
-#endif // ENABLE_WEBGPU

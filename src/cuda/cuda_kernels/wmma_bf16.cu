@@ -3,7 +3,7 @@
 // input fragment type differs.  bf16 tensor MMA ALWAYS accumulates in fp32
 // (no fp16-accumulate mode), so this fragment path already reaches peak on
 // RTX 5060 (~42.5, at/above cuBLASLt bf16 41.4) -- a native mma.sync tile
-// was measured to make no difference.  Kept as-is.
+// was measured to make no difference.
 //
 // Per warp ops = 256 outer * 4 chains * (16*16*16*2) = 8,388,608;
 // per thread = 262,144 (= 4 * COOPMAT_WORK_PER_WI).

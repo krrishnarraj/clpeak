@@ -1,8 +1,8 @@
 // The one list of backends.  Compiled into both `xpupeak` and `xpupeak_ffi` (see
-// src/common/cmake/backends.cmake), with the same ENABLE_* macros as the
-// backend libraries it links, so the two binaries can never disagree about
-// which backends exist or in what order they run.  It sees each backend
-// through its public entry header alone, so no SDK header reaches it.
+// src/common/cmake/backends.cmake), with an ENABLE_* macro for each backend
+// library the binary links, so the two can never disagree about which backends
+// exist or in what order they run.  It sees each backend through its public
+// entry header alone, so no SDK header reaches it.
 
 #include <common/backend_registry.h>
 #include <algorithm>

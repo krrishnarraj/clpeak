@@ -1,8 +1,7 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <common/common.h>
 #include <common/reading_id.h>
+#include <common/text.h>
 
 using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
 #include <string>
@@ -63,7 +62,7 @@ struct MfmaEntry
 // precise per-datatype capability is which archs each kernel was built for.
 bool isCdnaFamily(const std::string &base)
 {
-  return base.compare(0, 4, "gfx9") == 0;
+  return xpupeak::startsWith(base, "gfx9");
 }
 
 constexpr const char *kDenseMissing = "MFMA instruction for this datatype not available on this GPU";
@@ -165,5 +164,3 @@ int RocmPeak::runMfma(RocmDevice &dev, benchmark_config_t &cfg)
 
   return 0;
 }
-
-#endif // ENABLE_ROCM

@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // global-memory-bandwidth through Core ML: the rate this compute unit reads
 // a resident weight out of main memory.
 //
@@ -177,5 +175,3 @@ int CoreMLPeak::runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_co
       dev.displayName.c_str());
   return 0;
 }
-
-#endif // ENABLE_COREML

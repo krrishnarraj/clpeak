@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 // cuBLASLt-based GEMM peak benchmark.
 //
 // Uses NVIDIA's high-level cuBLASLt matmul API rather than hand-written WMMA
@@ -836,5 +834,3 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     cuMemFree(dWS);
     return 0;
 }
-
-#endif // ENABLE_CUDA

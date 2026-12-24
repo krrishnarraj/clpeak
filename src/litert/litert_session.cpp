@@ -1,5 +1,3 @@
-#ifdef ENABLE_LITERT
-
 #include "litert_session.h"
 
 #include <common/common.h>
@@ -1258,5 +1256,3 @@ std::vector<std::string> LitertSession::profileOps(std::string &error, bool *run
   }
   return out;
 }
-
-#endif // ENABLE_LITERT

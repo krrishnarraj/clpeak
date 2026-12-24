@@ -1,4 +1,3 @@
-#ifdef ENABLE_METAL
 #include "mtl_internal.h"
 
 using xpupeak::Dim; using xpupeak::DType;
@@ -59,6 +58,3 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
     d.scalarSize       = sizeof(A);
     return runComputeKernel(dev, cfg, d);
 }
-
-
-#endif // ENABLE_METAL

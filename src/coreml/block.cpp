@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 // transformer-block: one fixed transformer decoder block through Core ML, run
 // in the two regimes that bound all LLM inference, at each precision a language
 // model ships in -- the rung above a raw matmul peak and below tokens per
@@ -889,5 +887,3 @@ int CoreMLPeak::runBlock(const coreml_device_info_t &dev, benchmark_config_t &cf
   test.end();
   return 0;
 }
-
-#endif // ENABLE_COREML

@@ -1,6 +1,5 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
+#include <common/text.h>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
@@ -150,7 +149,7 @@ RocmDevice::Slice RocmDevice::sliceFor(const rocm_kernels::Blob &blob) const
       return Slice::Present;
     // A generic slice (gfx11-generic) runs on members of its family where the
     // runtime supports it, which only the load can say.
-    generic = generic || (a.size() > 8 && a.compare(a.size() - 8, 8, "-generic") == 0);
+    generic = generic || xpupeak::endsWith(a, "-generic");
   }
   return generic ? Slice::Unknown : Slice::Absent;
 }
@@ -225,5 +224,3 @@ RocmKernel RocmDevice::getKernel(const rocm_kernels::Blob &blob,
   k.status = ResultStatus::Ok;
   return k;
 }
-
-#endif // ENABLE_ROCM

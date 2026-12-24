@@ -63,8 +63,8 @@ int clPeak::runGlobalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, d
     // Every kernel writes one float per work-item, and the widest launch is the
     // float one at numItems / FETCH_PER_WI work-items (the vector kernels launch
     // fewer, and run_kernel's work-group clamp only ever shrinks the range), so
-    // the output needs a sixteenth of the input -- worth spelling out now that
-    // the input is sized to outrun a 96 MB+ last-level cache.
+    // the output needs a sixteenth of the input -- which matters with an input
+    // sized to outrun a 96 MB+ last-level cache.
     cl::Buffer inputBuf = cl::Buffer(ctx, CL_MEM_READ_ONLY, (numItems * sizeof(float)));
     cl::Buffer outputBuf = cl::Buffer(ctx, CL_MEM_WRITE_ONLY, ((numItems / FETCH_PER_WI) * sizeof(float)));
     queue.enqueueWriteBuffer(inputBuf, CL_TRUE, 0, (numItems * sizeof(float)), arr);

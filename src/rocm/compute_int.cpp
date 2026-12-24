@@ -1,5 +1,3 @@
-#ifdef ENABLE_ROCM
-
 #include "rocm_peak.h"
 #include <common/common.h>
 
@@ -69,5 +67,3 @@ int RocmPeak::runComputeInt8DP(RocmDevice &dev, benchmark_config_t &cfg)
   d.notBuilt = "No 8-bit dot-product instruction on this GPU";
   return runComputeKernel(dev, cfg, d);
 }
-
-#endif // ENABLE_ROCM

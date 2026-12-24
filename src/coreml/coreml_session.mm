@@ -1,5 +1,3 @@
-#ifdef ENABLE_COREML
-
 #include "coreml_session.h"
 #include "coreml_internal.h"
 
@@ -697,5 +695,3 @@ bool CoremlSession::outputBytes(const std::string &name, std::vector<uint8_t> &o
     return ok;
   }
 }
-
-#endif // ENABLE_COREML

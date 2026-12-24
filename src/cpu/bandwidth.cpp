@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 #include "cpu_peak.h"
 #include <common/common.h>
 #include <common/run_document.h>
@@ -132,14 +130,14 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   };
 
   // Every MT worker's working set at `lvl`, sized for the core it is pinned to.
-  // One size for every thread was the old rule, and on a chip whose cores
-  // differ no single size fits: sized for the fastest core -- the one the
-  // header describes -- a little core's L1 or L2 overflows, and sized for the
-  // little core, a big core's "L2" slice can sit in its L1.  So each worker
-  // takes half its share of the instance its own core reads (the instance over
-  // the workers reading it -- an SMT sibling counts, or two threads each fill
-  // half of one core's L1 and together all of it), and never less than twice
-  // its share of the level below, or the row re-measures that faster cache.
+  // On a chip whose cores differ no single size fits every thread: sized for
+  // the fastest core -- the one the header describes -- a little core's L1 or
+  // L2 overflows, and sized for the little core, a big core's "L2" slice can
+  // sit in its L1.  So each worker takes half its share of the instance its own
+  // core reads (the instance over the workers reading it -- an SMT sibling
+  // counts, or two threads each fill half of one core's L1 and together all of
+  // it), and never less than twice its share of the level below, or the row
+  // re-measures that faster cache.
   // Where threads are not pinned (macOS), or the OS gave no size for a core,
   // the uniform rule stands: the table's split above.
   auto mtSlices = [&](const Level &lvl) {
@@ -360,8 +358,8 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 // off L3 by name: on multi-CCX/CCD AMD the per-instance L3 is only a slice, and
 // on a chip whose last level IS the L2 (Apple Silicon, Snapdragon X, most ARM
 // parts) there is no L3 to size off at all.  A Snapdragon X Elite has 36 MB of
-// aggregate L2 and reports no L3, so the old L3-only rule left the array at the
-// 64 MB floor — under 2x the cache — and the "DRAM" read row came back at
+// aggregate L2 and reports no L3, so an L3-only rule leaves the array at the
+// 64 MB floor — under 2x the cache — and its "DRAM" read row came back at
 // 149 GB/s on memory whose theoretical peak is 135.  Under-sizing never fails
 // loudly: it just serves part of the read out of cache and reports a number
 // above what the DIMMs can physically do.  4x total cache is the classic STREAM
@@ -526,5 +524,3 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
   (void)keep;
   return 0;
 }
-
-#endif // ENABLE_CPU

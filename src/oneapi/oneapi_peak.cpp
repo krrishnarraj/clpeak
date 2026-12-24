@@ -1,11 +1,10 @@
-#ifdef ENABLE_ONEAPI
-
 #include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/dynlib.h>
 #include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
+#include <common/text.h>
 #include <common/vocabulary.h>
 #include <algorithm>
 #include <chrono>
@@ -212,11 +211,11 @@ static DeviceDescription oneapiDescribe(int index, const sycl::device &d)
   // sub-group sizes the device offers (the largest is what they run at).
   try
   {
-    std::string sizes;
+    std::vector<std::string> sizes;
     for (size_t n : d.get_info<sycl::info::device::sub_group_sizes>())
-      sizes += (sizes.empty() ? "" : ", ") + std::to_string(n);
+      sizes.push_back(std::to_string(n));
     if (!sizes.empty())
-      desc.properties.push_back({"Sub-group sizes", sizes});
+      desc.properties.push_back({"Sub-group sizes", xpupeak::joined(sizes)});
   }
   catch (const sycl::exception &) {}
   return desc;
@@ -386,5 +385,3 @@ BackendEntry oneapiBackend()
 {
   return backendEntry<OneapiPeak>();
 }
-
-#endif // ENABLE_ONEAPI
