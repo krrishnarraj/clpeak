@@ -46,20 +46,24 @@ int vkPeak::runComputeInt8DP(VulkanDevice &dev, benchmark_config_t &cfg)
 {
   // v1 = one dp4a chain per thread, v2/v4 = two/four independent ones.  Each
   // is raced in both of shaders/dp4a_chain.glsl's shapes, the second at two
-  // subgroup widths too.  So each row is `chains`, never `width`.
+  // subgroup widths too, and in the first without the saturation.  So each row
+  // is `chains`, never `width`.
   static const vk_compute_variant_t variants[] = {
     { vk_shaders::compute_int8_dp_v1, vk_shaders::compute_int8_dp_v1_size,
       "One dependent chain of dot products.",
-      {{Dim::Chains, 1}}, VK_ALT_SHADER(compute_int8_dp_v1) },
+      {{Dim::Chains, 1}}, VK_ALT_SHADER(compute_int8_dp_v1),
+      VK_NO_SAT_SHADER(compute_int8_dp_v1) },
 #ifdef VK_HAS_COMPUTE_INT8_DP_V2
     { vk_shaders::compute_int8_dp_v2, vk_shaders::compute_int8_dp_v2_size,
       "2 independent chains.",
-      {{Dim::Chains, 2}}, VK_ALT_SHADER(compute_int8_dp_v2) },
+      {{Dim::Chains, 2}}, VK_ALT_SHADER(compute_int8_dp_v2),
+      VK_NO_SAT_SHADER(compute_int8_dp_v2) },
 #endif
 #ifdef VK_HAS_COMPUTE_INT8_DP_V4
     { vk_shaders::compute_int8_dp_v4, vk_shaders::compute_int8_dp_v4_size,
       "4 independent chains.",
-      {{Dim::Chains, 4}}, VK_ALT_SHADER(compute_int8_dp_v4) },
+      {{Dim::Chains, 4}}, VK_ALT_SHADER(compute_int8_dp_v4),
+      VK_NO_SAT_SHADER(compute_int8_dp_v4) },
 #endif
   };
   int32_t A = 4;

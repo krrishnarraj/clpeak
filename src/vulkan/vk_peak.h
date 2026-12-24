@@ -331,6 +331,10 @@ struct vk_compute_variant_t
   // nullptr = this variant has only the one shape.
   const uint32_t *altSpirv;
   size_t altSpirvSize;
+
+  // A dot product's third build, without the saturation (dp4a_chain.glsl).
+  const uint32_t *noSatSpirv = nullptr;
+  size_t noSatSpirvSize = 0;
 };
 
 struct vk_compute_desc_t

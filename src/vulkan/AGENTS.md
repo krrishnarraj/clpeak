@@ -69,7 +69,8 @@ description shows.
    second time as `<name>_alt` with that header's other shape.  Pass
    `VK_ALT_SHADER(<name>)` as the variant's last field, or in a cooperative
    matrix descriptor's `altSpirv`.  The runner times both and reports the
-   faster.
+   faster.  A dot-product shader gets a third build, `<name>_nosat`, passed as
+   `VK_NO_SAT_SHADER(<name>)`.
 4. A float family, and int8's dot product, sets `raceHalfSubgroup` too:
    `include/common/kernel-rules.md` § The second float shape.
 5. A cooperative-matrix shader takes M, N, K and the work-group width as

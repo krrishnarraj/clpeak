@@ -197,7 +197,7 @@ int LitertPeak::runTransferBandwidth(const LitertRuntime &rt, const litert_devic
       if (backUs > 0.05 * r.us)
         test.emit(d2h.id, (float)((double)bytes / (backUs * 1.0e-6)), d2hNote, d2h.dims);
       else
-        test.skip(d2h.id, ResultStatus::Error,
+        test.skip(d2h.id, ResultStatus::Unsupported,
                   "the round trip took no longer than the trip out, so the return copy cannot "
                   "be separated from it -- on a unified-memory device the result is read in "
                   "place",

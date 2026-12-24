@@ -14,6 +14,7 @@
 #include <common/console_mute.h>
 #include <common/ml/ml_transfer.h>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -22,6 +23,11 @@ namespace
 {
 
 constexpr unsigned int kSizeBudgetUs = 300000;
+
+// How much longer than the round trip the trip out has to take before its time
+// is no copy's (Trips::outIsNoCopy).  Up to this the two are one time read
+// twice: a provider that copies in and returns its result in place.
+constexpr double kTripTie = 1.10;
 
 using Run = xpupeak::MlTransferRun;
 
@@ -137,8 +143,8 @@ Run measure(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   return r;
 }
 
-// The rows on one provider.  Each trip leaves behind what the next needs: the
-// size the trip out was timed at, and the round trip's time.
+// The rows on one provider.  The trip out and the round trip are both timed
+// before either is filed, since each checks the other.
 struct Trips
 {
   OnnxPeak &peak;
@@ -146,13 +152,36 @@ struct Trips
   const onnx_ep_info_t &ep;
   logger::TestScope &test;
 
-  int64_t firstElems = 0;   // the smallest tensor the trip out ran, or 0
+  // The trip out, at the smallest and the largest size it ran, 0 where none.
+  int64_t firstElems = 0, lastElems = 0;
+  double firstUs = 0.0, lastUs = 0.0;
+  std::string outErr;       // why it stopped short
+  ResultStatus outStatus = ResultStatus::Unsupported;
   bool transfers = true;    // whether anything is copied at all
-  double roundUs = 0.0;     // the round trip, 0 where it could not be measured
 
-  void tripOut();
-  void roundTrip();
+  Run round;                // the round trip, at the smallest size
+
+  void timeOut();
+  void timeRound();
+  void fileOut();
+  void fileRound();
   void tripBack();
+
+  // Why the trip out's time is not a copy's, or empty.  The round trip takes
+  // the same tensor in, works on all of it and returns it, so a trip out that
+  // takes longer is timing its other half, the one row picked out: OpenVINO's
+  // CPU device takes 3.1 ms to gather a row of 16 MB, and 1.9 ms for the whole
+  // round trip.  The trip back is measured against the same gather.
+  std::string outIsNoCopy() const
+  {
+    if (firstUs <= 0.0 || round.us <= 0.0 || firstUs <= round.us * kTripTie)
+      return std::string();
+    char us[96];
+    std::snprintf(us, sizeof us, "(%.0f us at %s) than to take it in, square it and return all of it (%.0f us)",
+                  firstUs, roundSize().c_str(), round.us);
+    return std::string("this provider takes longer to pick one row out of the tensor ") + us +
+           ", so the copy cannot be told from the rest of the run";
+  }
 
   Run time(OnnxTransfer dir, int64_t elems, const xpupeak::MlBuildPlan &plan)
   {
@@ -174,17 +203,11 @@ const char *const kSharedNote =
 // transfer that never happened.  The largest size is the one that is
 // certainly real, and it is also where any fixed overhead has been
 // amortised away.
-void Trips::tripOut()
+//
+// The smallest is kept separately: the round trip is measured there and the
+// two have to be compared at one size.
+void Trips::timeOut()
 {
-  double  lastBps = 0.0;
-  // The smallest rung is kept separately: the round trip is measured there
-  // and the two have to be compared at one size.
-  double  firstUs = 0.0;
-  double  lastUs = 0.0;
-  int64_t lastElems = 0;
-  std::string firstErr;
-  ResultStatus errStatus = ResultStatus::Unsupported;
-
   for (int64_t elems = xpupeak::kMlTransferMinElems;; elems *= 2)
   {
     if (xpupeak::cancelRequested())
@@ -195,11 +218,8 @@ void Trips::tripOut()
     Run r = time(OnnxTransfer::ToDevice, elems, xpupeak::mlTransferPlan(elems, kOnnxMaxCreateUs));
     if (r.us <= 0.0)
     {
-      if (firstErr.empty())
-      {
-        firstErr  = r.error.empty() ? "run failed" : r.error;
-        errStatus = r.status;
-      }
+      outErr    = r.error.empty() ? "run failed" : r.error;
+      outStatus = r.status;
       break;
     }
 
@@ -209,7 +229,6 @@ void Trips::tripOut()
     const double bps = (double)elems * 2.0 / (r.us * 1.0e-6);
     XPUPEAK_VLOG("transfer-bandwidth[%s/h2d]: %lld MB -> %.1f GB/s\n",
                  ep.providerKey.c_str(), (long long)((elems * 2) >> 20), bps / 1.0e9);
-    lastBps = bps;
   }
 
   // Does a transfer happen at all?  A provider that shares memory with the host
@@ -228,20 +247,25 @@ void Trips::tripOut()
                    (long long)((firstElems * 2) >> 20), lastUs,
                    (long long)((lastElems * 2) >> 20));
   }
+}
 
+void Trips::fileOut()
+{
   const xpupeak::MlTransferRow h2d(xpupeak::dim::Direction::H2d);
   const std::string note =
       "Host to device: a tensor in, one row of it back.  Reported at the "
       "largest size" +
       (lastElems > 0 ? " (" + std::to_string((lastElems * 2) >> 20) + " MB)" : std::string()) +
       ", since some providers pass small tensors by pointer.";
-  if (lastBps > 0.0 && transfers)
-    test.emit(h2d.id, (float)lastBps, note.c_str(), h2d.dims);
-  else if (lastBps > 0.0)
-    test.skip(h2d.id, ResultStatus::Unsupported, kSharedNote, note, h2d.dims);
-  else
-    test.skip(h2d.id, errStatus, firstErr.empty() ? "unsupported" : firstErr,
+  if (lastUs <= 0.0)
+    test.skip(h2d.id, outStatus, outErr.empty() ? "unsupported" : outErr,
               note, h2d.dims);
+  else if (!transfers)
+    test.skip(h2d.id, ResultStatus::Unsupported, kSharedNote, note, h2d.dims);
+  else if (const std::string why = outIsNoCopy(); !why.empty())
+    test.skip(h2d.id, ResultStatus::Unsupported, why, note, h2d.dims);
+  else
+    test.emit(h2d.id, (float)((double)lastElems * 2.0 / (lastUs * 1.0e-6)), note.c_str(), h2d.dims);
 }
 
 // One measurement, at the smallest rung.  A link saturates rather than
@@ -254,7 +278,22 @@ void Trips::tripOut()
 // gather on the CPU under the Neural Engine configuration, which refuses that
 // row, and sends the round trip's elementwise pass over 16 MB to the Neural
 // Engine.
-void Trips::roundTrip()
+void Trips::timeRound()
+{
+  const int64_t elems = roundElems();
+  if ((uint64_t)elems * 2ull > xpupeak::mlTransferMaxBytes() || xpupeak::cancelRequested())
+  {
+    round.status = ResultStatus::Error;
+    round.error = "no usable size";
+    return;
+  }
+  // The same tensor's trip out predicts the round trip's build.
+  round = time(OnnxTransfer::RoundTrip, elems,
+               xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", xpupeak::mlTransferKey(elems), 1.0,
+                                   kOnnxMaxCreateUs));
+}
+
+void Trips::fileRound()
 {
   const xpupeak::MlTransferRow roundtrip(xpupeak::dim::Direction::Roundtrip);
   // Includes the elementwise pass, which dominates on hardware slow at that;
@@ -263,24 +302,14 @@ void Trips::roundTrip()
   const std::string note =
       "The whole cost of offloading a trivial operation: a tensor out, one "
       "elementwise pass, the result back, at " + roundSize() + ".";
+  if (round.us <= 0.0)
+  {
+    test.skip(roundtrip.id, round.status,
+              round.error.empty() ? "run failed" : round.error, note, roundtrip.dims);
+    return;
+  }
   const int64_t elems = roundElems();
-  if ((uint64_t)elems * 2ull > xpupeak::mlTransferMaxBytes() || xpupeak::cancelRequested())
-  {
-    test.skip(roundtrip.id, ResultStatus::Error, "no usable size", note, roundtrip.dims);
-    return;
-  }
-  // The same tensor's trip out predicts the round trip's build.
-  Run r = time(OnnxTransfer::RoundTrip, elems,
-               xpupeak::mlPlanFrom("transfer-bandwidth", "h2d", xpupeak::mlTransferKey(elems), 1.0,
-                                   kOnnxMaxCreateUs));
-  if (r.us <= 0.0)
-  {
-    test.skip(roundtrip.id, r.status,
-              r.error.empty() ? "run failed" : r.error, note, roundtrip.dims);
-    return;
-  }
-  roundUs = r.us;
-  const double bps = 2.0 * (double)elems * 2.0 / (r.us * 1.0e-6);
+  const double bps = 2.0 * (double)elems * 2.0 / (round.us * 1.0e-6);
   XPUPEAK_VLOG("transfer-bandwidth[%s/roundtrip]: %lld MB -> %.1f GB/s\n",
                ep.providerKey.c_str(),
                (long long)((elems * 2) >> 20), bps / 1.0e9);
@@ -303,8 +332,14 @@ void Trips::tripBack()
     test.skip(d2h.id, ResultStatus::Unsupported, kSharedNote, note, d2h.dims);
     return;
   }
+  if (const std::string why = outIsNoCopy(); !why.empty())
+  {
+    test.skip(d2h.id, ResultStatus::Unsupported, why, note, d2h.dims);
+    return;
+  }
 
   const int64_t elems = roundElems();
+  const double roundUs = round.us > 0.0 ? round.us : 0.0;
   Run compute;
   if (roundUs > 0.0 && !xpupeak::cancelRequested())
   {
@@ -335,7 +370,7 @@ void Trips::tripBack()
                   (compute.error.empty() ? std::string("run failed") : compute.error),
               note, d2h.dims);
   else
-    test.skip(d2h.id, ResultStatus::Error,
+    test.skip(d2h.id, ResultStatus::Unsupported,
               "returning the result cost no more than keeping it on device",
               note, d2h.dims);
 }
@@ -355,8 +390,10 @@ int OnnxPeak::runTransferBandwidth(const OrtRuntime &rt,
        "memory with the host makes no real transfer and says so.",
        TestShape::Heterogeneous, "direction"});
   Trips trips{*this, rt, ep, test};
-  trips.tripOut();
-  trips.roundTrip();
+  trips.timeOut();
+  trips.timeRound();
+  trips.fileOut();
+  trips.fileRound();
   trips.tripBack();
   test.end();
   return 0;

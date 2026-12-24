@@ -86,9 +86,10 @@ Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`
   comparable.  A line is set by what the next size costs, never by where one
   machine's readings settle.
 - **Main memory is the slope of a plateau**, not a floor subtracted.  Every
-  rung keeps one reduction depth, and a ladder that ends with no plateau is a
-  skip.  Bytes are the weight's at its stored width.  The row is `{op: read}`,
-  the key the native backends use.
+  rung keeps one reduction depth, the bytes have to be most of the run
+  (`kMlStreamMinByteShare`), and a ladder that ends with no plateau is a skip.
+  Bytes are the weight's at its stored width.  The row is `{op: read}`, the key
+  the native backends use.
 
 ## Building a session
 
@@ -98,7 +99,7 @@ Also theirs, one directory up: `arith_proof.h` (the probes), `form_race.h`
 - **A build states its plan**: predicted from an earlier build
   (`MlBuildPlan::predicted()`, `doubling()`, `mlPlanFrom()`) or declared a
   first build (`MlBuildPlan::first()`).  One predicted past its cap is refused
-  unbuilt, as `Unsupported`.  One that overran ends a ladder, keeping that
+  unbuilt, as `Skipped`.  One that overran ends a ladder, keeping that
   size's reading, and refuses a fixed point.
 - **A build states its graph's size** (`MlGraphSize`), so an overrun counts
   against every later graph of the same test and arithmetic that is at least as
@@ -159,7 +160,8 @@ Four checks stand between a timing and a row.
 
 `Unsupported` is a claim about the format, in the runtime's own words and never
 with an empty reason.  `Error` is about the run: a graph the runtime took and
-got wrong, or a lost device.
+got wrong, or a lost device.  `Skipped` is XpuPeak's own choice: a run or a
+build past a bound it sets.
 
 ## What a row counts
 

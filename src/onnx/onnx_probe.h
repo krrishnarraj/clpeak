@@ -107,17 +107,6 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 // is credited with.  Memoized per runtime and provider.
 int onnxStreamDtype(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
-// The bandwidth that probe measured in the width it chose, in bytes/second,
-// or 0 when neither width could be timed.  It is a read of 64 MB of resident
-// weights through the operation every provider tunes hardest, *net of the
-// cost of submitting it*: DirectML charges 156 us per submission, so the raw
-// figure came out at 48 GB/s where that provider streams 717.
-//
-// It is the ceiling the transformer block's decode rows are read against: they
-// count the bytes a model declares, and a row above this one is a provider that
-// stores them narrower.
-double onnxStreamBps(const OrtRuntime &rt, const onnx_ep_info_t &ep);
-
 // Does this provider hold fp32 tensors at half width?  The rule is the ML
 // backends' (xpupeak::fp32HeldNarrow, answer_check.h); the streaming probe
 // gives it its inputs: the fp32 matrix-vector product's error against a

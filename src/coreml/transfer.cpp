@@ -214,7 +214,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
   if (lastH2dBps > 0.0)
     test.emit(h2d.id, (float)lastH2dBps, h2dNote.c_str(), h2d.dims);
   else if (firstRows > 0)
-    test.skip(h2d.id, ResultStatus::Error,
+    test.skip(h2d.id, ResultStatus::Unsupported,
               "handing the input over cost no more than holding it resident, so no copy "
               "could be measured",
               h2dNote, h2d.dims);
@@ -238,7 +238,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
       if (rt.us > firstResidentUs)
         test.emit(roundtrip.id, (float)((double)(inBytes + outBytes) / ((rt.us - firstResidentUs) * 1.0e-6)), rtNote.c_str(), roundtrip.dims);
       else
-        test.skip(roundtrip.id, ResultStatus::Error,
+        test.skip(roundtrip.id, ResultStatus::Unsupported,
                   "moving the tensors cost no more than keeping them resident", rtNote, roundtrip.dims);
 
       // Does returning the result copy anything?  Core ML can hand an output
@@ -274,7 +274,7 @@ int CoreMLPeak::runTransferBandwidth(const coreml_device_info_t &dev, benchmark_
                   "the result is handed back without a copy -- the time did not grow with its size",
                   d2hNote, d2h.dims);
       else
-        test.skip(d2h.id, ResultStatus::Error,
+        test.skip(d2h.id, ResultStatus::Unsupported,
                   "returning the result cost no more than keeping it on device", d2hNote, d2h.dims);
     }
   }

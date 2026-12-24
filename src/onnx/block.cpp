@@ -583,18 +583,11 @@ namespace
     const onnx_ep_info_t &ep;
     const double runCapUs;   // the longest one pass may hold a GPU (gpuRunCapUs), 0 elsewhere
 
-    // What this provider demonstrably streams, measured (see onnxStreamBps).
     // The decode rows count the bytes the model *declares*, which is all XpuPeak
     // can know: a provider is free to store them narrower than asked, and no
-    // vendor publishes which do.  A row implying more traffic than the device
-    // has been seen to move is that happening, and it is caught by measurement
-    // rather than by a list of provider names -- the point being that a
-    // provider nobody here has run gets the same treatment.
-    const double streamBps = onnxStreamBps(rt, ep);
-    // The one narrowing the probe can prove rather than suspect: fp32 held at
-    // half width (onnxFp32Narrowed).  Where it is proven the fp32 row is
-    // credited the bytes that move, instead of carrying a note beside a figure
-    // twice what the device streamed.
+    // vendor publishes which do.  One narrowing is proven by measurement: fp32
+    // held at half width (onnxFp32Narrowed).  There the fp32 row is credited
+    // the bytes that move.
     const bool fp32Narrowed = onnxFp32Narrowed(rt, ep);
 
     VariantResult results[kNVariants];
@@ -931,7 +924,7 @@ namespace
     if (std::string slow = tooSlow(flops, promptRate(v, vr), runCapUs, "one pass", "this provider");
         !slow.empty())
     {
-      pt.status = ResultStatus::Error;
+      pt.status = ResultStatus::Skipped;
       pt.error = slow;
       XPUPEAK_VLOG("transformer-block[%s/%s]: skipping prefill %lld, %s\n",
                    ep.providerKey.c_str(), v.label, (long long)kPrefillSeq,
@@ -1009,7 +1002,7 @@ namespace
     if (std::string slow = tooSlow(flops, refDecodeRate, runCapUs, "one token", "this provider");
         !slow.empty())
     {
-      pt.status = ResultStatus::Error;
+      pt.status = ResultStatus::Skipped;
       pt.error = slow;
       XPUPEAK_VLOG("transformer-block[%s/%s]: skipping decode kv%lld, %s\n",
                    ep.providerKey.c_str(), v.label, (long long)kDecodeKv,
@@ -1182,23 +1175,18 @@ namespace
   // is not what moved.
   std::string BlockRows::trafficClause(double bytes, double us, bool isRef) const
   {
-    // More traffic than this provider has been seen to move means it is
-    // not moving what the format declares -- it stored the weights
-    // narrower than asked, which several accelerators do to an fp32
-    // graph by default.  Measured, so it holds for any provider.
-    if (streamBps > 0.0 && bytes / (us * 1.0e-6) > streamBps)
-      return "; above the " + std::to_string((long long)(streamBps / 1.0e9)) +
-             " GB/s this provider streams, so stored narrower";
-
-    // The cheaper and far more sensitive version of the same question, and it
-    // needs no second measurement: this row and the fp16 reference ran the
-    // identical layer and differ only in the width they declare.  If one
-    // declares half again as many bytes as the other and takes the same time to
-    // move them, the byte count is not describing the traffic.  Which of the
-    // two is wrong depends on the provider, so the row says what was seen
-    // rather than guessing: OpenVINO's GPU serves an fp32 graph at 16 bits, and
-    // ONNX Runtime's x86 CPU EP converts fp16 up.  The absolute check above
-    // misses both.  A row it already caught says only that.
+    // This row and the fp16 reference ran the identical layer and differ only
+    // in the width they declare.  If one declares half again as many bytes as
+    // the other and takes the same time to move them, the byte count is not
+    // describing the traffic.  Which of the two is wrong depends on the
+    // provider, so the row says what was seen rather than guessing: OpenVINO's
+    // GPU serves an fp32 graph at 16 bits, and ONNX Runtime's x86 CPU EP
+    // converts fp16 up.
+    //
+    // Never against a rate read elsewhere.  A matrix-vector product is no
+    // ceiling on what the provider can stream: Windows ML on an RTX 4060 read
+    // 18.7 GB/s from the streaming probe's 2048-deep one, and its fp32 token
+    // row 166.
     if (refDecodeUs > 0.0 && refDecodeBytes > 0.0 && !isRef)
     {
       const double byteRatio = bytes / refDecodeBytes;

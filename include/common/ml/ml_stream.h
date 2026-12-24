@@ -17,7 +17,8 @@
 //   t_k      one run at S_k
 //   b_k      (S_k - S_{k-1}) / (t_k - t_{k-1}), the marginal rate
 //   plateau  the first k at which b_{k-1} and b_k, from three rungs timed in a
-//            row, agree within kMlStreamPlateauTie
+//            row, agree within kMlStreamPlateauTie, and the bytes at their slope
+//            are most of the run (kMlStreamMinByteShare)
 //   reading  (S_k - S_{k-2}) / (t_k - t_{k-2}), the slope over the plateau
 //
 // No floor is taken off.  A cost every run pays is the same at every rung and
@@ -45,8 +46,9 @@
 // Spellings of the probe race (MultiFormRace, form_race.h): element widths, a
 // matmul against a 1x1 convolution, Core ML's weight layouts.  Each form climbs
 // a ladder of its own and stops at its plateau, the race settles on the
-// marginal rates the forms read at the same rung, and the row is the best
-// plateau any form reached, naming that form.
+// marginal rates the forms read at the same rung, where the bytes are most of
+// the run (kMlStreamMinByteShare), and the row is the best plateau any form
+// reached, naming that form.
 
 #include <common/diagnostics.h>
 #include <common/form_race.h>
@@ -71,6 +73,16 @@ namespace xpupeak
 constexpr uint64_t kMlStreamFirstBytes = 64ull << 20;   // the first rung
 constexpr int kMlStreamRungs = 7;                       // 64 MB .. 4 GB
 constexpr double kMlStreamPlateauTie = 1.10;            // two marginal rates that agree
+
+// The least of a run that its bytes, at a slope, must account for before that
+// slope is a reading or a race is settled on it: half.  The rest is the cost
+// every run pays, which cancels only as far as it is the same at each rung.
+// Where it is most of the run, a small change in it is as large as the time the
+// bytes add, and two slopes can agree on nothing.  A GPU still raising its
+// clocks over the short first rungs changes it: Windows ML on an RTX 4060 read
+// 453 and 486 GB/s from 64 to 256 MB, 42% of the run, on a card whose memory
+// moves 272, while another form read 260 from 256 MB to 1 GB, 93% of it.
+constexpr double kMlStreamMinByteShare = 0.5;
 
 // A form that has timed nothing climbs past a refusal only this far (64, 128
 // and 256 MB).  A planner keeps small work off a unit that takes larger --
@@ -279,6 +291,21 @@ inline double marginal(const Ladder &l, int k)
          ((l.us[k] - l.us[k - 1]) * 1.0e-6);
 }
 
+// The share of rung k's run that reading its bytes at `bps` takes.
+inline double byteShare(const Ladder &l, int k, double bps)
+{
+  if (bps <= 0.0 || l.us[k] <= 0.0)
+    return 0.0;
+  return (double)mlStreamRungBytes(k) / (bps * 1.0e-6) / l.us[k];
+}
+
+// The slope from rung k-2 to k, over two marginal rates.
+inline double slope(const Ladder &l, int k)
+{
+  return (double)(mlStreamRungBytes(k) - mlStreamRungBytes(k - 2)) /
+         ((l.us[k] - l.us[k - 2]) * 1.0e-6);
+}
+
 inline bool agree(double a, double b)
 {
   if (a <= 0.0 || b <= 0.0)
@@ -307,7 +334,12 @@ inline std::string lastRates(const Ladder &l)
            " alone was timed)";
   if (ks.size() == 1)
     return "one marginal rate, " + one(ks[0]);
-  return "the last marginal rates were " + one(ks[0]) + " and " + one(ks[1]);
+  std::string text = "the last marginal rates were " + one(ks[0]) + " and " + one(ks[1]);
+  // Two that agree are no plateau where the run is mostly its fixed cost.
+  if (agree(marginal(l, ks[0]), marginal(l, ks[1])))
+    text += ", at which the bytes are " + std::to_string((int)(byteShare(l, ks[1], slope(l, ks[1])) * 100.0)) +
+            "% of a run, too few to tell from the cost every run pays";
+  return text;
 }
 
 // "2.4 s", "180 ms".
@@ -423,12 +455,12 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
       XPUPEAK_VLOG("memory-bandwidth[%s]: %s %s: %.1f us a run, build %.2f s, marginal %s\n", tag,
                    forms[f].c_str(), at.c_str(), m.us, m.buildUs * 1.0e-6,
                    b > 0.0 ? mlStreamRateText(b).c_str() : "-");
-      if (b > 0.0)
+      if (byteShare(l, k, b) >= kMlStreamMinByteShare)
       {
         rate[f] = b;
         build[f] = m.buildUs;
       }
-      if (k >= 2 && agree(marginal(l, k - 1), b))
+      if (k >= 2 && agree(marginal(l, k - 1), b) && byteShare(l, k, slope(l, k)) >= kMlStreamMinByteShare)
       {
         l.plateau = k;
         l.climbing = false;
@@ -475,8 +507,7 @@ MlStreamResult mlStreamPlateau(const std::vector<std::string> &forms, const MlSt
     if (l.plateau < 0)
       continue;
     const int k = l.plateau;
-    const double bps = (double)(mlStreamRungBytes(k) - mlStreamRungBytes(k - 2)) /
-                       ((l.us[k] - l.us[k - 2]) * 1.0e-6);
+    const double bps = slope(l, k);
     if (res.measured && bps <= res.bps)
       continue;
     res.measured = true;

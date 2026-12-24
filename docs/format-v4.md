@@ -865,7 +865,7 @@ invented word for that pair would read worse than none.
 | `label` | I | display form; **omitted when it equals `id`**, which is the usual case |
 | `dims` | C | the reading's coordinates, over its test's |
 | `value` | C | the reading, in the test's `unit`: always a finite number. Present exactly when the reading succeeded; a measurement that came out NaN or infinite is an `error` reading instead. A reader takes a reading without one as not measured, whatever its `status` says: one it does not know, or none, reads as `error` |
-| `status` | C | `unsupported` \| `skipped` \| `error`. **Omitted for a successful reading** — every row of a healthy file is `ok`, so spelling it out on each would be noise |
+| `status` | C | `unsupported` (the hardware, driver or runtime cannot, or its answer shows the reading would not be what it is named for) \| `skipped` (XpuPeak chose not to run it, past a time bound of its own) \| `error` (it ran and failed). **Omitted for a successful reading** — every row of a healthy file is `ok`, so spelling it out on each would be noise |
 | `reason` | I | why, for a non-`ok` reading |
 | `description` | I | what this one reading means |
 | `unit`, `quantity` | C | present only when this reading overrides its test's |
