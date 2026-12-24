@@ -1,32 +1,27 @@
-// numeric-error: what each format's speed row costs in accuracy, on
-// this accelerator.
+// numeric-error: what each format's speed row costs in accuracy, on this
+// accelerator, as relative RMS error.  int8 is fast because it discarded
+// precision, and the speed row cannot say how much.
 //
-// A rate without its accuracy is half a number: int8 is fast because it
-// discarded precision, and the speed row cannot say how much.  Each format
-// is therefore also measured as relative RMS error against a reference
-// built from *the values the accelerator was handed* -- the activations as
-// they went in, the stored weight codes at their exact scaled values --
-// multiplied in double precision on the host.  The rounding of the stored
-// operands is then identical on both sides and cancels; what a row reports
-// is the arithmetic and the width the answer was kept in.
+// The reference is built from *the values the accelerator was handed* -- the
+// activations as they went in, the stored weight codes at their exact scaled
+// values -- multiplied in double precision on the host.  The rounding of the
+// stored operands then cancels; what a row reports is the arithmetic and the
+// width the answer was kept in.
 //
 // One exception is deliberate.  On the CPU, XNNPACK runs the weight-only
 // formats (int8_weight, int4_weight) by quantizing the float activations to
 // int8 on the fly, inside the kernel, where no reference can see the codes.
-// That rounding is therefore counted for those rows, and it is the right
-// thing to count: it is what the format costs on that accelerator.  The
-// GPU's row for the same format, whose kernel unpacks the weights to half and
-// multiplies in float, reads what its running total costs instead.  Each row
-// says which its kernel did (LitertPeak::weightOnlyKernel), and one that
-// multiplied in float is named for its total, as the block's prompt is.
+// That rounding is counted for those rows, since it is what the format costs on
+// that accelerator.  Each row says whether its kernel did that or multiplied in
+// float (LitertPeak::weightOnlyKernel), and one that multiplied in float is
+// named for its running total, as the block's prompt is.
 //
-// The fp32 row doubles as a precision detector: the GPU accelerator computes
-// an fp32 graph in fp16 unless told otherwise, and its fp32 row is the check
-// that asking worked.  The fp16 rows read what their running total costs, and
-// are named for the type it is kept in, as the rate rows are (`acc`,
-// proof.cpp).  The int8_qdq row stays on an accelerator that has no int8 rate
-// row, because its answer was not int8 arithmetic: it says what the format
-// costs there.
+// The fp32 row doubles as a precision detector: the GPU accelerator computes an
+// fp32 graph in fp16 unless told otherwise, and its fp32 row is the check that
+// asking worked.  The fp16 rows are named for the type their running total is
+// kept in, as the rate rows are (`acc`, proof.cpp).  The int8_qdq row stays on
+// an accelerator that has no int8 rate row, because its answer was not int8
+// arithmetic: it says what the format costs there.
 
 #include "litert_peak.h"
 #include "litert_bench.h"
@@ -342,15 +337,14 @@ bool makeActivations(const LitertPlan &plan, std::string &raw, std::vector<doubl
   return true;
 }
 
-// A kernel that declines the type at its first inference ("failed to
-// prepare") is a capability, as in every rate row.  The sentence that
-// says so is TFLite's, on stderr, and the console capture gets none of
-// LiteRT's on Windows: all that is left there is "inference failed:
-// LiteRT status 3".  So where the text does not say, this graph in fp32
-// does.  The CPU prepares its kernels in the first inference, and the
-// two graphs differ in the type alone: if fp32's runs, with elements as
-// wide or wider, what failed is the type.  Only on the CPU: a GPU or an
-// NPU refuses at compile time, and one that fails a run may be lost.
+// A kernel that declines the type at its first inference ("failed to prepare")
+// is a capability, as in every rate row.  The sentence that says so is
+// TFLite's, on stderr, and on Windows the console capture gets only "inference
+// failed: LiteRT status 3".  So where the text does not say, this graph in fp32
+// does: the two differ in the type alone, so if fp32's runs, with elements as
+// wide or wider, what failed is the type.  Only on the CPU, which prepares its
+// kernels in the first inference: a GPU or an NPU refuses at compile time, and
+// one that fails a run may be lost.
 void judgeRunFailure(LitertPeak &peak, const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                      const std::string &err, LitertPeak::AnswerCheck &c)
 {
@@ -496,19 +490,18 @@ ResultStatus LitertPeak::runFailure(const LitertRuntime &rt, const litert_device
   return ResultStatus::Unsupported;
 }
 
-// ML Drift builds a quantized model's GPU graph on float staging tensors
-// (TFLite's quant_conversion_map_).  The Metal and WebGPU accelerators'
-// Invoke dequantizes the int8 inputs into them and quantizes the outputs
-// back (DequantizeInputs / QuantizeOutputs); the OpenCL one
-// (ml_drift_delegate/delegate/delegate_opencl.cc, LiteRT 2.2.0 and 2.3.0)
-// calls neither.  So with int8 inputs and outputs that GPU computes from a
-// staging tensor nothing wrote, and the output keeps whatever its buffer
-// held.  The one sign LiteRT gives, "Failed to get buffer requirements for
-// tensor" for each int8 input and output (compiled_model.cc), Metal prints
-// too and answers right, so only the answer decides.  The int8 form is
-// checked first everywhere, so a release whose OpenCL Invoke converts gets
-// int8 back with no change here.  Not raced: the boundary is a scalar and
-// one reduced row, so it moves no rate.
+// ML Drift builds a quantized model's GPU graph on float staging tensors.  The
+// Metal and WebGPU accelerators' Invoke dequantizes the int8 inputs into them
+// and quantizes the outputs back; the OpenCL one
+// (ml_drift_delegate/delegate/delegate_opencl.cc, LiteRT 2.2.0 and 2.3.0) does
+// neither, so with int8 inputs and outputs that GPU computes from a staging
+// tensor nothing wrote, and the output keeps whatever its buffer held.
+// LiteRT's one sign, "Failed to get buffer requirements for tensor", Metal
+// prints too and answers right, so only the answer decides.
+//
+// The int8 form is checked first everywhere, so a release whose OpenCL Invoke
+// converts gets int8 back with no change here.  Not raced: the boundary is a
+// scalar and one reduced row, so it moves no rate.
 LitertForm LitertPeak::resolveIo(const LitertRuntime &rt, const litert_device_info_t &dev, LitertFormat f,
                                  LitertForm form)
 {

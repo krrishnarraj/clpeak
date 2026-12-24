@@ -171,12 +171,11 @@ void litertResetEnvironment(const LitertRuntime &rt, LitertAccel accel);
 
 // The least time a session on this accelerator has taken to create, in
 // microseconds (0 before the first): what creating one costs whatever its
-// graph, which a ladder sets apart before scaling the rest with the size.
-// On a Dimensity 7300 every NPU session took 15 s, from a 64-value
-// multiply up: LiteRT 2.3.0's MediaTek compiler plugin loads the
-// NeuronAdapter three times a compile, and each load first spends 5 s
-// failing to ask NeuroPilot's service its version
-// (GetNeuroPilotMagicNumber; the "Magic number" line never comes).
+// graph, which a ladder sets apart before scaling the rest with the size.  On a
+// Dimensity 7300 every NPU session took 15 s, from a 64-value multiply up:
+// LiteRT 2.3.0's MediaTek compiler plugin loads the NeuronAdapter three times a
+// compile, and each load first spends 5 s failing to ask NeuroPilot's service
+// its version.
 double litertCreateFloorUs(LitertAccel accel);
 
 // Whether a profile on this accelerator can still name a kernel: false once

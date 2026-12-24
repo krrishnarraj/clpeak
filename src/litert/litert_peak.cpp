@@ -32,14 +32,12 @@
 // LiteRT does not enumerate hardware.  It has three accelerator slots -- CPU,
 // GPU, NPU -- and each is present when its library loads and its first model
 // compiles with nothing handed back to the CPU.  So a device here is an
-// accelerator that has proved itself on one tiny graph, named for the
-// hardware as far as the runtime says what it is: the NPU by whose dispatch
-// library is beside the runtime, the GPU by the adapter the WebGPU
-// accelerator logs, and otherwise by the plain word for its kind
-// (include/common/hardware_names.h).  The GPU's API is the backend reported
-// in its compiled model's tensor buffer requirements (Metal, WebGPU, Vulkan,
-// OpenCL, OpenGL).  Accelerators
-// first, CPU last, like every other backend.
+// accelerator that has proved itself on one tiny graph, named for the hardware
+// as far as the runtime says what it is (include/common/hardware_names.h): the
+// NPU by whose dispatch library is beside the runtime, the GPU by the adapter
+// the WebGPU accelerator logs.  The GPU's API is the backend reported in its
+// compiled model's tensor buffer requirements.  Accelerators first, CPU last,
+// like every other backend.
 
 namespace
 {
@@ -126,16 +124,14 @@ bool nameCarriesTag(const std::string &name, const std::string &tag)
 }
 
 #if defined(__ANDROID__)
-// Why one vendor's shims in `dir` would not load, or empty.  LiteRT does
-// say, but as the cause of an error several layers up, beside whatever
-// failed after it; the linker's own sentence is the reason a person needs
-// -- a shim missing a library it is linked against reads `dlopen failed:
-// library "libQnnIr.so" not found` (LiteRT 2.2.0's Qualcomm plugin, packaged
-// without that QNN library) -- so each is opened here first, with the flags LiteRT opens it with on
-// Android (litert_dispatch.cc, compiler_plugin.cc).  The handles stay open:
-// LiteRT opens the same files next and is handed them.  Android only:
-// elsewhere LiteRT opens a compiler plugin RTLD_DEEPBIND, which only the
-// first load of a library decides.
+// Why one vendor's shims in `dir` would not load, or empty.  LiteRT says so
+// only as the cause of an error several layers up, and the linker's own
+// sentence is the reason a person needs (`dlopen failed: library "libQnnIr.so"
+// not found`), so each is opened here first, with the flags LiteRT opens it
+// with on Android (litert_dispatch.cc, compiler_plugin.cc).  The handles stay
+// open: LiteRT opens the same files next and is handed them.  Android only:
+// elsewhere LiteRT opens a compiler plugin RTLD_DEEPBIND, which only the first
+// load of a library decides.
 std::string npuShimLoadFailure(const std::string &dir, const NpuVendor &v)
 {
   std::error_code ec;
@@ -191,23 +187,20 @@ const NpuVendor *vendorOfThisSoc(std::string *socModel)
 #endif
 }
 
-// One vendor's shims in a directory of their own (Android).  LiteRT loads
-// the first libLiteRtDispatch_* it lists in the dispatch directory, so an
-// app that packages every vendor's shims -- the one APK that serves a
-// Pixel and a Snapdragon alike -- has to hand it a directory holding one
-// vendor's, and the app's lib dir is not that.  With a stage directory
-// given (litertSetNpuStageDir: the app's support directory) and more than
-// one vendor beside the runtime, the SoC's vendor gets `<stage>/<tag>/`
-// holding links to its packaged files.  Links, not copies: the lib dir
-// moves with every install, so the links are remade at every launch, and
-// nothing is duplicated.  With one vendor or none, nothing changes.
+// One vendor's shims in a directory of their own (Android).  LiteRT loads the
+// first libLiteRtDispatch_* it lists in the dispatch directory, so an app that
+// packages every vendor's shims has to hand it a directory holding one
+// vendor's.  With a stage directory given (litertSetNpuStageDir: the app's
+// support directory) and more than one vendor beside the runtime, the SoC's
+// vendor gets `<stage>/<tag>/` holding links to its packaged files.  Links, not
+// copies, and remade at every launch, since the lib dir moves with every
+// install.  With one vendor or none, nothing changes.
 //
-// The Qualcomm runtime's Hexagon-side libraries (libQnnHtpV*Skel.so) stay
-// in the lib dir, and the DSP's loader finds them through
-// ADSP_LIBRARY_PATH: LiteRT points that at the dispatch directory unless it
-// is already set, in which case it prepends -- so it is set here first, to
-// the lib dir, and the ONNX QNN plugin honours an existing value the same
-// way.
+// The Qualcomm runtime's Hexagon-side libraries (libQnnHtpV*Skel.so) stay in
+// the lib dir, and the DSP's loader finds them through ADSP_LIBRARY_PATH.
+// LiteRT points that at the dispatch directory unless it is already set, in
+// which case it prepends -- so it is set here first, to the lib dir, and the
+// ONNX QNN plugin honours an existing value the same way.
 void litertStageNpuVendor(const LitertRuntime &rt, std::string *socModel)
 {
   litertSetNpuResolvedDir("");
@@ -430,14 +423,11 @@ void litertAdapterByMemory(const LitertRuntime &rt, litert_device_info_t &dev)
     dev.displayName = gpu.name;
 }
 
-// The usable-device list, probed once per runtime and NPU directory.  The
-// runtime is identified by its library handle, not by the address of the
-// record litertRuntime() returns: that record is the loader's one static,
-// so its address is the same whichever library is loaded into it, while a
-// handle is unique per mapped file and never unmapped (common/dynlib.h).
-// Both can change between GUI runs (Settings: library, NPU directory), and
-// each change means a fresh probe -- the accelerators a runtime brings are
-// that runtime's.
+// The usable-device list, probed once per runtime and NPU directory, since the
+// accelerators a runtime brings are that runtime's.  The runtime is identified
+// by its library handle, which is unique per mapped file and never unmapped
+// (common/dynlib.h), and not by the address of the record litertRuntime()
+// returns: that is the loader's one static.
 std::mutex g_devMutex;
 bool g_devProbed = false;
 const void *g_devRuntime = nullptr;   // LitertRuntime::lib
@@ -516,14 +506,12 @@ std::vector<litert_device_info_t> litertUsableDevices(
     g_skipped.clear();
 
     // NPU: only when a vendor dispatch library is there to be loaded; LiteRT
-    // otherwise logs a request for DispatchLibraryDir and takes the graph
-    // on the CPU, which the fallback guard would catch one step later.
-    // LiteRT itself picks the library: it lists the directory and loads the
-    // first libLiteRtDispatch_* it finds (litert_dispatch.cc, with a warning
-    // when there are several), once per process.  So the device is whatever
-    // it loaded -- its log names the path -- and a directory holding one
-    // vendor's shim is the way to choose, which litertStageNpuVendor
-    // arranges on a phone carrying several.
+    // otherwise logs a request for DispatchLibraryDir and takes the graph on
+    // the CPU.  LiteRT itself picks the library, once per process: the first
+    // libLiteRtDispatch_* it finds in the directory (litert_dispatch.cc).  So
+    // the device is whatever it loaded -- its log names the path -- and a
+    // directory holding one vendor's shim is the way to choose, which
+    // litertStageNpuVendor arranges on a phone carrying several.
     {
       litert_device_info_t dev;
       dev.accel = LitertAccel::Npu;
@@ -581,10 +569,10 @@ std::vector<litert_device_info_t> litertUsableDevices(
     // built on.  The environment comes up first, on its own: LiteRT 2.2.0's
     // OpenCL accelerator dereferences a null (strlen inside
     // libLiteRtClGlAccelerator) when it compiles a model on a machine with no
-    // OpenCL library at all rather than declining.  So when that library is
-    // loaded in an ABI 1.0.0 runtime, an OpenCL library has to be loadable
-    // before a model is sent to it.  After probing, the compiled session's
-    // tensor buffer requirements identify the concrete GPU API.
+    // OpenCL library, rather than declining.  So when that library is loaded in
+    // an ABI 1.0.0 runtime, an OpenCL library has to be loadable before a model
+    // is sent to it (NOTES.md).  After probing, the compiled session's tensor
+    // buffer requirements identify the concrete GPU API.
     {
       litert_device_info_t dev;
       dev.accel = LitertAccel::Gpu;
@@ -710,21 +698,19 @@ static const char *litertNativeApi(const std::string &backend)
 // An accelerator as the listing and a run both describe it
 // (include/common/AGENTS.md § What a backend describes at beginDevice()).
 //
-// Who it is (include/common/hardware_link.h).  LiteRT's C API names no
-// adapter, so it is what the accelerator is for: the NPU is the SoC's, a GPU
-// delegate on Android the SoC's GPU, and elsewhere -- Metal on Apple, WebGPU
-// on a desktop -- the platform's default GPU, which joins the run's only GPU
-// and never one of several.  The WebGPU accelerator's log says which adapter
-// it selected (litertSelectedAdapter), and that adapter's vendor joins the
-// device to the one GPU of that vendor, however many GPUs the run has.  The
-// CPU is the host.  The NPU's vendor is whose dispatch library LiteRT loaded.
+// Who it is (include/common/hardware_link.h).  LiteRT's C API names no adapter,
+// so it is what the accelerator is for: the NPU is the SoC's, a GPU delegate on
+// Android the SoC's GPU, and elsewhere the platform's default GPU, which joins
+// the run's only GPU and never one of several.  The adapter the WebGPU
+// accelerator logs (litertSelectedAdapter) joins the device to the one GPU of
+// that vendor, however many GPUs the run has.  The CPU is the host.  The NPU's
+// vendor is whose dispatch library LiteRT loaded.
 //
-// How it is reached: the accelerator, and for the GPU the API its
-// accelerator library runs on.  No driver: LiteRT reports no version of its
-// own, and the vendor's NPU runtime none through it.  The properties are the
-// C API's version (what the library exports says which LiteRT it is, and
-// which of its faults stay fenced) and the NPU's SoC model, where Android
-// gives one.
+// How it is reached: the accelerator, and for the GPU the API its accelerator
+// library runs on.  No driver: LiteRT reports no version of its own, and the
+// vendor's NPU runtime none through it.  The properties are the C API's
+// version, which says which LiteRT it is and which of its faults stay fenced,
+// and the NPU's SoC model, where Android gives one.
 static DeviceDescription litertDescribe(const LitertRuntime &rt, const litert_device_info_t &dev,
                                         int index)
 {
@@ -830,15 +816,13 @@ int LitertPeak::runAll()
     xpupeak::MlBuildDevice buildDevice(dev.displayName);
 
     // LiteRT's accelerator delegates narrate on stderr from their own worker
-    // threads, asynchronously -- weight-upload and kernel-compile threads
-    // print between and after the calls that spawned them, so no per-call mute
-    // can bracket it, and the desktop wheels export no sink logger to divert
-    // it either.  One stderr-only scope over the device's whole benchmark
-    // silences that noise (the result table is on stdout and stays visible)
-    // and watches for the phrases a lost accelerator prints.  A WebGPU device
-    // that exhausts Vulkan's file descriptors is the reason this matters: it
-    // is lost, keeps returning success from invokes that compute nothing, and
-    // would otherwise publish an impossible rate under a clean-looking table.
+    // threads, asynchronously, so no per-call mute can bracket it, and the
+    // desktop wheels export no sink logger to divert it either.  One
+    // stderr-only scope over the device's whole benchmark silences that noise
+    // (the result table is on stdout and stays visible) and watches for the
+    // phrases a lost accelerator prints.  A lost WebGPU device keeps returning
+    // success from invokes that compute nothing, and would otherwise publish an
+    // impossible rate under a clean-looking table.
     static const std::vector<std::string> kLossMarkers = {
         "is lost", "Failed to invoke", "failed to invoke",
         "OUT_OF_HOST_MEMORY", "Ran out of file descriptors",
@@ -886,17 +870,14 @@ int LitertPeak::runAll()
       phase(Benchmark::KernelLatency, &LitertPeak::runDispatchLatency);
     }
 
-    // The accelerator's environment goes with its device.  Nothing needs it
-    // once the device's tests are done -- a later run rebuilds it -- and
-    // while it lives it holds the accelerator: the GPU's memory, the Dawn or
-    // OpenCL device, and on Linux the file descriptors those keep.  A WebGPU
-    // device that died by exhausting the process's descriptors ("Ran out of
-    // file descriptors", VK_ERROR_OUT_OF_HOST_MEMORY) had, when its
-    // environment lived on, taken every ONNX GPU provider that ran after it
-    // in the same process down with it.  Tearing the environment down is
-    // the one thing that can hand any of that back, so it happens here for
-    // a lost device and a healthy one alike, and the descriptor count says
-    // how much came back.
+    // The accelerator's environment goes with its device, a lost one and a
+    // healthy one alike.  While it lives it holds the accelerator: the GPU's
+    // memory, the Dawn or OpenCL device, and on Linux the file descriptors
+    // those keep.  One that lived on after its WebGPU device had exhausted the
+    // process's descriptors ("Ran out of file descriptors",
+    // VK_ERROR_OUT_OF_HOST_MEMORY) took every ONNX GPU provider that ran after
+    // it in the same process down with it.  A later run rebuilds it, and the
+    // descriptor count says how much came back.
     unsigned long fdsBefore = 0, fdsAfter = 0, fdLimit = 0;
     const bool fdsKnown = xpupeak::openFileDescriptors(fdsBefore, fdLimit);
     {

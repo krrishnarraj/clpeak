@@ -2,19 +2,18 @@
 #define XPUPEAK_TFLITE_MODEL_H
 
 // .tflite models emitted as FlatBuffer bytes, without flatc, the FlatBuffers
-// library or the 1.1 MB schema_generated.h -- the same choice the ONNX and
-// Core ML backends make with protobuf.  A model is a handful of tables
+// library or the 1.1 MB schema_generated.h.  A model is a handful of tables
 // (Model, SubGraph, Tensor, Buffer, OperatorCode, Operator, a few options
 // tables) and a minimal back-to-front builder writes them exactly as the
 // reference implementation would: vtables, forward uoffsets, 16-byte-aligned
 // weight buffers, the "TFL3" file identifier.
 //
-// Field ids and enum values are transcribed from tflite/converter/schema/
-// schema.fbs at the LiteRT release pinned in third_party/runtimes.properties.
-// A FlatBuffer reader tolerates a *missing* field (it reads the default),
-// so a table written here with fewer fields than the schema has is valid;
-// what must be exact is the id of every field written and the position of
-// every union member, and each is commented with its schema source below.
+// Field ids and enum values are transcribed from
+// tflite/converter/schema/schema.fbs at the LiteRT release pinned in
+// third_party/runtimes.properties.  A FlatBuffer reader tolerates a *missing*
+// field (it reads the default); what must be exact is the id of every field
+// written and the position of every union member, and each is commented with
+// its schema source below.
 
 #include <cstddef>
 #include <cstdint>

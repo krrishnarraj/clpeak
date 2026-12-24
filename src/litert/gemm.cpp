@@ -1,63 +1,35 @@
-// gemm: matrix-multiply peak through LiteRT, on whichever of the NPU,
-// the GPU and the CPU this device row names.
-//
-// The shape is the ONNX and Core ML backends' (src/onnx/gemm.cpp): sixteen
-// distinct square FULLY_CONNECTED layers chained in one dispatch, each one's
-// product the next one's input, swept over layer width.  The weights are
-// model constants and the last product is reduced to one row, so nothing
-// large crosses the host boundary per run, and the chain starts from a
-// 64-wide seed that takes a runtime scalar and one more FULLY_CONNECTED, not
-// counted, widens into the first layer's input -- so every multiply has a
-// live operand and the scaling pass is a sliver of the work.  Widths double
-// from 1024 until the rate stops improving, and the peak is reported with
-// the width that produced it.
-//
-// One multiply per dispatch measured what surrounds the multiply as much as
-// the multiply.  On QNN's HTP, through the ONNX backend, a single int8
-// 8192-cube read 13 TOPS where the chain reads 35, and the Neural Engine
-// gained 25% through Core ML -- the vendor runtimes this backend reaches on
-// Android are where the difference lives.  On an M1 Pro, XNNPACK read 4-13%
-// more in a back-to-back pair, inside its run-to-run spread, and the Metal
-// accelerator up to 8% more in fp32 and the same elsewhere, where a single
-// multiply already ran near the GPU's peak.
+// gemm: matrix-multiply peak through LiteRT, on whichever of the NPU, the GPU
+// and the CPU this device row names.  The graph is the three ML backends'
+// chain, its layers FULLY_CONNECTED, and why it is one is in
+// include/common/ml/ml_gemm.h.
 //
 // One test, `gemm`: the same chain in every arithmetic type a LiteRT model
-// computes in -- fp32, fp16 (and on the GPU fp16 with fp32 accumulation),
-// bf16, int8 and int16x8.  Each accelerator runs a format as it can and the
-// row says which kernel that was: XNNPACK names its GEMM by the types it
-// packed, the GPU accelerator names the shader
-// ("convolution1x1(conv_wave_matrix)" is a simdgroup-matrix kernel).  What it
-// multiplied in is not for a name to say: the int8 and int16x8 rows are there
-// only where the accelerator's answer is exactly that arithmetic's, and an
-// fp16 row is named for the type its answer shows the products added up in
-// (proof.cpp).  On an M1 Pro the GPU takes the int8 chain at 4.7 TOPS and its
-// answer is not int8's.
-// The weight-only formats have no row: a compute-bound chain spends its
-// time on the multiply whatever the weights are stored in, and where their
-// bytes matter is the transformer block's decode, which measures them.
+// computes in -- fp32, fp16 (and on the GPU fp16 with fp32 accumulation), bf16,
+// int8 and int16x8.  The row says which kernel ran, by the accelerator's own
+// name for it.  What that multiplied in is not for a name to say: the int8 and
+// int16x8 rows are there only where the accelerator's answer is exactly that
+// arithmetic's, and an fp16 row is named for the type its answer shows the
+// products added up in (proof.cpp).  The weight-only formats have no row: a
+// compute-bound chain spends its time on the multiply whatever the weights are
+// stored in, and where their bytes matter is the transformer block's decode.
 //
-// The int8 row races two spellings of its layers (xpupeak::MultiFormRace):
-// FULLY_CONNECTED, and a 1x1 CONV_2D over a grid of as many positions as
-// the layer is wide -- the same arithmetic in the operator NPU compilers
-// were first built for, and on some of them the faster int8 path.  Through
-// the ONNX backend (src/onnx/gemm_setup.cpp, kIntVariants) QNN's HTP ran
-// the convolutions at 38 TOPS against 35, ONNX Runtime 1.24.4's built-in
-// QNN at 36 against 5, and TensorRT at 142 against 135, while fp16 lost or
-// tied on every provider tried -- so only int8 races.  On a GPU the int8
-// row also races the accelerator's 8-bit FULLY_CONNECTED and convolution
-// kernels, which it uses only when allowed: allowed, a Pixel 7a's Mali ran the
-// int8_qdq chain at 1.24 TOPS against 702 GOPS, as int8 multiplies
-// (`convolution_int8(conv_generic)`) rather than a float kernel between
-// quantize and dequantize passes, and the Metal accelerator has none.  So
-// int8_qdq is four forms there -- eight on a LiteRT that also has the
-// IrModel pipeline, which every GPU row races against the GraphFloat32 one
-// (litertWithPipelines).  The row reports the fastest and names it.
+// The int8 row races its forms (xpupeak::MultiFormRace) and names the fastest:
+//
+// - FULLY_CONNECTED, and a 1x1 CONV_2D over a grid of as many positions as the
+//   layer is wide, the same arithmetic in the operator NPU compilers were first
+//   built for (kIntVariants, src/onnx/gemm_setup.cpp).  fp16 lost or tied so on
+//   every provider tried there, so only int8 races.
+// - On a GPU, each with the accelerator's 8-bit kernels allowed too, which it
+//   uses only then: a Pixel 7a's Mali ran the chain at 1.24 TOPS so, against
+//   702 GOPS.
+//
+// A LiteRT that also has the IrModel pipeline races it against the GraphFloat32
+// one in every GPU row, which doubles the forms (litertWithPipelines).
 //
 // LiteRT's own answer is the guard.  The runtime keeps the CPU as a fallback
-// for any operation an accelerator declines and says nothing about it in
-// the result; LiteRtCompiledModelIsFullyAccelerated says whether that
-// happened, and a row it happened to reports unsupported rather than a CPU
-// number under the accelerator's name.
+// for any operation an accelerator declines and says nothing about it in the
+// result; LiteRtCompiledModelIsFullyAccelerated says whether that happened, and
+// a row it happened to reports unsupported.
 
 #include <common/form_race.h>
 #include "litert_peak.h"

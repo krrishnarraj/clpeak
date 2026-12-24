@@ -1,18 +1,12 @@
-// convolution: 2-D convolution peak through LiteRT.
+// convolution: 2-D convolution peak through LiteRT.  One row per format, fp32,
+// fp16 and full-integer int8, each a race of the two shapes of the three ML
+// backends' recipe (include/common/ml/ml_conv.h, whose kShapes says why the
+// 3x3's stride is 2: at 1, the GPU accelerator runs it as
+// `convolution_winograd_3x3`).
 //
-// Mobile accelerators were built for convolution before they were asked to
-// do anything else -- every NPU's headline TOPS figure is an int8
-// convolution -- and the gap between this and gemm is an
-// architectural number in its own right.  One row per format, fp32, fp16
-// and full-integer int8, at a fixed 256 channels: a 3x3 at stride 2 raced
-// against a 1x1 (arithmetically a matmul per pixel) at every feature-map
-// size, each swept until its rate stops improving, the faster reported and
-// named in `form`.  The recipe is the three ML backends'
-// (include/common/ml/ml_conv.h, whose kShapes says why the 3x3's stride is 2:
-// at 1, the GPU accelerator runs it as `convolution_winograd_3x3`); the int8
-// row is this backend's own, because TFLite is where int8 convolution ships,
-// and is there only for a shape whose answer is exact int8 arithmetic
-// (proof.cpp).
+// The int8 row is this backend's own, because TFLite is where int8 convolution
+// ships and every NPU's headline TOPS figure is one.  It is there only for a
+// shape whose answer is exact int8 arithmetic (proof.cpp).
 
 #include "litert_peak.h"
 #include "litert_bench.h"
