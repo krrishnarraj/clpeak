@@ -1,9 +1,8 @@
 part of 'compare_screen.dart';
 
 // One machine several times: each processor's headlines in each run, then
-// every reading two or more runs took, backend by backend and device by
-// device.  No processors strip -- every processor is its own partner.  The
-// readings, the best one marked with how far it leads the next.
+// every reading, backend by backend and device by device.  No processors
+// strip -- every processor is its own partner.
 
 const _sameHeadNote = "Each processor's peaks in each run. Where they came "
     'from different tests, they are not like for like.';
@@ -37,13 +36,12 @@ extension _Same on _CompareScreenState {
     final c = _c;
     final whens = sideLabels(c.runs);
     final items = <_Item>[];
-    final inAll = _n == 2 ? 'in both runs' : 'in two or more runs';
 
     Widget card(Lane l) => _HeadCard(
           kind: kindLabel(l.base.kind),
           title: l.base.name,
           labels: whens,
-          headlines: l.headlines,
+          headlines: l.table.headlines,
           runs: _n,
           sameMode: true,
           wide: wide,
@@ -66,14 +64,14 @@ extension _Same on _CompareScreenState {
     }
 
     final byBackend = _sameDevices();
-    final total = [
+    final counts = sharedText([
       for (final list in byBackend.values)
-        for (final d in list) d.device.readings.length,
-    ].fold(0, (a, b) => a + b);
+        for (final d in list) ...d.device.readings,
+    ], 'reading', _n);
     items.addAll(_detailHead(
       title: 'Reading by reading',
-      note: '${plural(total, 'reading')} $inAll, by backend and device',
-      phoneNote: '${plural(total, 'reading')} $inAll',
+      note: '$counts, by backend and device',
+      phoneNote: counts,
       wide: wide,
       cross: false,
     ));
@@ -174,7 +172,7 @@ extension _Same on _CompareScreenState {
                   if (device.deviceOf(i) case final d?
                       when d.device != device.name)
                     '${d.device} in the ${whens[i]} run',
-                '${plural(device.readings.length, 'reading')} $inAll',
+                sharedText(device.readings, 'reading', _n),
               ].join(' · '),
               level: 3,
             ),
@@ -182,7 +180,7 @@ extension _Same on _CompareScreenState {
 
     final scope = 'S:${device.base.key}';
     if (device.readings.isNotEmpty) {
-      items.add(_columns('READING', whens, rowsWide: rowsWide, chevron: false));
+      items.add(_columns(whens, rowsWide: rowsWide, chevron: false));
       // The readings, test by test, in one card: a head per test, then its
       // readings, each a slice of the card so the list stays lazy.
       final tests = <List<ManyReading>>[];
@@ -212,52 +210,29 @@ extension _Same on _CompareScreenState {
                     rule: false,
                     last: end && gi == tests.length - 1,
                     child: _ReadingRow(
-                        reading: r, wide: rowsWide, end: end),
+                      reading: r,
+                      cells: _cells(r,
+                          wide: rowsWide,
+                          size: rowsWide ? 16 : 15,
+                          stars: (run, v) => [
+                                for (final h in lane.table.headlinesAt(run, v))
+                                  if (_likeForLike(h)) h,
+                              ]),
+                      wide: rowsWide,
+                      end: end,
+                    ),
                   ),
               key: ValueKey('$scope:${r.testKey}:${r.readingId}')));
         }
       }
     }
 
-    // Per test, how many readings only one run took.
-    List<(String, int)> byTest(List<CompareValue> values) {
-      final out = <(String, int)>[];
-      String? last;
-      for (final v in values) {
-        if (v.test.key != last) {
-          last = v.test.key;
-          out.add((v.test.title.isNotEmpty ? v.test.title : v.test.key, 0));
-        }
-        out.last = (out.last.$1, out.last.$2 + 1);
-      }
-      return out;
-    }
-
-    List<Widget> rowsOf(List<CompareValue> values) => [
-          for (final (title, n) in byTest(values))
-            _OnlyRow(
-              label: title,
-              words: '',
-              value: '$n',
-              unit: n == 1 ? 'reading' : 'readings',
-              caption: '',
-              wide: rowsWide,
-            ),
-        ];
-    items.addAll(_folds(
-      _n,
-      scope: scope,
-      label: (i) => 'Only in the ${whens[i]} run',
-      count: (i) => plural(device.only[i].length, 'reading'),
-      has: (i) => device.only[i].isNotEmpty,
-      rows: (i) => rowsOf(device.only[i]),
-    ));
     return items;
   }
 }
 
 /// A test's head in the reading-by-reading card: its title and how many
-/// readings both runs took of it.
+/// readings there are of it.
 class _TestHead extends StatelessWidget {
   const _TestHead(
       {required this.title, required this.count, required this.wide});
@@ -289,13 +264,16 @@ class _TestHead extends StatelessWidget {
   }
 }
 
-/// One reading two or more runs took: its id and each run's value, the
-/// best one marked -- or, measured two ways, none.
+/// One reading: its id and each run's value ([cells]).
 class _ReadingRow extends StatelessWidget {
   const _ReadingRow(
-      {required this.reading, required this.wide, required this.end});
+      {required this.reading,
+      required this.cells,
+      required this.wide,
+      required this.end});
 
   final ManyReading reading;
+  final Widget cells;
   final bool wide;
 
   /// The last of its test's, with the test's bottom margin under it.
@@ -305,34 +283,6 @@ class _ReadingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final r = reading;
-    final marks = _Marks.of(r.standing);
-    Widget cell(CompareValue? v, int run) {
-      if (v == null) {
-        return Text('—',
-            style: t.figure(wide ? 16 : 15,
-                weight: FontWeight.w500, color: t.muted));
-      }
-      final text = valueText(v);
-      // Loose, so the tint hugs the number rather than filling the column.
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: _withLead(
-          CValue(
-            value: text.value,
-            unit: text.unit,
-            size: wide ? 16 : 15,
-            weight: marks.weight(run),
-            unitColor: t.ink,
-            highlight: marks.on(run) ? t.run(runLetter(run)).tint : null,
-            padded: true,
-          ),
-          marks.leadOn(run),
-          run,
-          small: true,
-        ),
-      );
-    }
-
     final label = Wrap(
       spacing: wide ? 10 : 8,
       runSpacing: 2,
@@ -346,11 +296,6 @@ class _ReadingRow extends StatelessWidget {
               style: t.caption.copyWith(
                   fontSize: wide ? 12.5 : 12, fontStyle: FontStyle.italic)),
       ],
-    );
-    final cells = _Cells(
-      wide: wide,
-      column: _valueColumn(r.values.length),
-      cells: [for (final (i, v) in r.values.indexed) cell(v, i)],
     );
     if (wide) {
       return Padding(

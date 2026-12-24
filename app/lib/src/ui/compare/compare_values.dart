@@ -100,71 +100,91 @@ Widget _withLead(Widget number, String? lead, int run, {bool small = false}) =>
             children: [number, _Lead(lead, run: run, small: small)],
           );
 
-/// Each run's cell of a row: in value columns of [column] on a wide row; on
-/// a narrow one, two side by side, or more one under the other, each behind
-/// its run's badge, a null one left out.
-class _Cells extends StatelessWidget {
-  const _Cells(
-      {required this.cells, required this.wide, required this.column});
-
-  final List<Widget?> cells;
-  final bool wide;
-  final double column;
-
-  @override
-  Widget build(BuildContext context) {
-    if (wide) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (i, c) in cells.indexed) ...[
-            if (i > 0) const SizedBox(width: 16),
-            SizedBox(width: column, child: c),
-          ],
-        ],
-      );
-    }
-    if (cells.length <= 2) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final (i, c) in cells.indexed) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Expanded(child: c ?? const SizedBox()),
-          ],
-        ],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 4,
+/// [r]'s values, each in its run's place: in value columns on a wide row; on
+/// a narrow one two side by side, or more one under the other behind their
+/// runs' badges, there only those there are.  [stars] says which headlines
+/// a value is, [caption] what stands under it.
+Widget _cells(ManyValues r,
+    {required bool wide,
+    required double size,
+    required List<ManyHeadline> Function(int run, CompareValue v) stars,
+    String Function(int run, CompareValue v)? caption}) {
+  final marks = _Marks.of(r.standing);
+  final cells = [
+    for (final (i, v) in r.values.indexed)
+      _ValueCell(
+        value: v,
+        run: i,
+        marks: marks,
+        caption: v == null ? '' : caption?.call(i, v) ?? '',
+        star: v == null
+            ? ''
+            : [
+                for (final h in stars(i, v))
+                  '${headlineLabel(h.headline)} headline',
+              ].join(', '),
+        size: size,
+      ),
+  ];
+  if (wide) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 16,
       children: [
-        for (final (i, c) in cells.indexed)
-          if (c != null)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: CLetterBadge(runLetter(i), size: CBadgeSize.xs),
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: c),
-              ],
-            ),
+        for (final c in cells)
+          SizedBox(width: _valueColumn(cells.length), child: c),
       ],
     );
   }
+  if (cells.length <= 2) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 10,
+      children: [for (final c in cells) Expanded(child: c)],
+    );
+  }
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 4,
+    children: [
+      for (final c in cells)
+        if (c.value != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: CLetterBadge(runLetter(c.run), size: CBadgeSize.xs),
+              ),
+              Expanded(child: c),
+            ],
+          ),
+    ],
+  );
 }
 
-/// Tiles of each run's value, [perRow] side by side, each under its run's
-/// badge and [labels] where given.
-Widget _tileSet(List<Widget> tiles,
-    {List<String>? labels,
+/// [h] by name over each run's tile, [perRow] side by side, each under its
+/// run's badge and [labels] where given.
+Widget _headTiles(ManyHeadline h,
+    {required _Marks marks,
+    required String Function(CompareValue v) caption,
+    required double size,
     required bool wide,
+    List<String>? labels,
     TextStyle? labelStyle,
     int perRow = 2}) {
   final gap = wide ? 10.0 : 8.0;
+  final tiles = [
+    for (final (i, v) in h.values.indexed)
+      _Tile(
+        value: v,
+        run: i,
+        marks: marks,
+        caption: v == null ? 'Not measured' : caption(v),
+        size: size,
+      ),
+  ];
   Widget slot(int i) => labels == null
       ? tiles[i]
       : Column(
@@ -190,7 +210,14 @@ Widget _tileSet(List<Widget> tiles,
       ],
     ));
   }
-  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _TileLabel(headlineLabel(h.headline), small: !wide),
+      const SizedBox(height: 6),
+      ...rows,
+    ],
+  );
 }
 
 /// One run's value in a row: the number, on its run's tint and with its
@@ -200,9 +227,9 @@ class _ValueCell extends StatelessWidget {
     required this.value,
     required this.run,
     required this.marks,
-    this.caption = '',
-    this.peak = '',
-    this.size = 17,
+    required this.caption,
+    required this.star,
+    required this.size,
   });
 
   final CompareValue? value;
@@ -210,8 +237,8 @@ class _ValueCell extends StatelessWidget {
   final _Marks marks;
   final String caption;
 
-  /// The headline the value is, for its star; empty where it is none.
-  final String peak;
+  /// The headline the value is ([_Star]); empty where it is none.
+  final String star;
   final double size;
 
   @override
@@ -238,7 +265,7 @@ class _ValueCell extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _withLead(
-          peak.isEmpty
+          star.isEmpty
               ? number
               : Row(
                   mainAxisSize: MainAxisSize.min,
@@ -246,7 +273,7 @@ class _ValueCell extends StatelessWidget {
                     Flexible(child: number),
                     // Into the room the number keeps for its highlight.
                     Transform.translate(
-                        offset: const Offset(-7, 0), child: _Star(peak)),
+                        offset: const Offset(-7, 0), child: _Star(star)),
                   ],
                 ),
           marks.leadOn(run),
@@ -335,9 +362,13 @@ class _TileLabel extends StatelessWidget {
   }
 }
 
+/// Whether runs of one machine have [h] of one measure, so that its values
+/// are compared at all.
+bool _likeForLike(ManyHeadline h) => !h.shared || h.oneKey;
+
 /// A card of headlines, each run's value side by side: a lane's, or one
 /// processor's in runs of one machine ([sameMode]), whose values are marked
-/// only where they are readings of one measure ([ManyHeadline.oneKey]).
+/// only where they are readings of one measure ([_likeForLike]).
 class _HeadCard extends StatelessWidget {
   const _HeadCard({
     required this.headlines,
@@ -422,8 +453,8 @@ class _HeadCard extends StatelessWidget {
         ),
     ];
     Widget row(int i, ManyHeadline h) {
-      final present = [for (final v in h.values) ?v];
-      final like = !sameMode || present.length < 2 || h.oneKey;
+      final present = [...h.values.nonNulls];
+      final like = !sameMode || _likeForLike(h);
       final marks = _Marks.of(h.standing, comparable: like);
       return Container(
         padding: const EdgeInsets.only(top: 10),
@@ -434,23 +465,15 @@ class _HeadCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _TileLabel(headlineLabel(h.headline), small: !wide),
-            const SizedBox(height: 6),
-            _tileSet(
-              [
-                for (final (r, v) in h.values.indexed)
-                  _Tile(
-                    value: v,
-                    run: r,
-                    marks: marks,
-                    caption: v == null ? 'Not measured' : caption(v),
-                    size: two ? tile : tile - 3,
-                  ),
-              ],
-              labels: across ? null : labels,
-              perRow: across ? runs : 2,
-              labelStyle: columnStyle,
+            _headTiles(
+              h,
+              marks: marks,
+              caption: caption,
+              size: two ? tile : tile - 3,
               wide: wide,
+              labels: across ? null : labels,
+              labelStyle: columnStyle,
+              perRow: across ? runs : 2,
             ),
             if (!like) ...[
               const SizedBox(height: 6),

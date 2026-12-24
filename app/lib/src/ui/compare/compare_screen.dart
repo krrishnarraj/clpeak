@@ -2,11 +2,14 @@
 /// opens them: the runs, what kind of compare it is, then
 ///
 /// - for different machines: the processors paired, each lane's headlines,
-///   and every measure two or more runs have -- by processor (each run's
+///   and every measure of theirs -- by processor (each run's
 ///   best from any backend) or backend by backend (each run's best through
 ///   one backend);
 /// - for one machine several times: each processor's headlines, and every
-///   reading two or more runs took, backend by backend and device by device.
+///   reading, backend by backend and device by device.
+///
+/// What one run alone has stands among the rest, a gap where another has
+/// none: a headline can be such a value.  A star marks each headline's best.
 ///
 /// Run A is the base: every other run's processors pair with A's
 /// ([ManyCompare]).  Which value is best, which read the same and which were
@@ -16,7 +19,8 @@
 /// run can hold hundreds of readings.
 ///
 /// And one run's backends against each other, a device at a time
-/// ([BackendCompareScreen], compare_backends.dart), out of the same parts.
+/// ([BackendCompareScreen], compare_backends.dart), on the same page and table
+/// ([_ComparePage]).
 library;
 
 import 'dart:math' as math;
@@ -78,7 +82,8 @@ class CompareScreen extends StatefulWidget {
   State<CompareScreen> createState() => _CompareScreenState();
 }
 
-class _CompareScreenState extends State<CompareScreen> {
+class _CompareScreenState extends State<CompareScreen>
+    with _ComparePage {
   late ManyCompare _c = widget.compare;
 
   /// Different machines: backend by backend rather than by processor.
@@ -93,12 +98,10 @@ class _CompareScreenState extends State<CompareScreen> {
   /// Per backend, the lane or device chip on show.
   final _sub = <String, int>{};
 
-  /// The rows tapped open, by key.
-  final _open = <String>{};
-
   /// For the parts of this library, which build the screen's sections.
   void _set(VoidCallback change) => setState(change);
 
+  @override
   int get _n => _c.length;
 
   Lane? get _currentLane =>
@@ -139,10 +142,6 @@ class _CompareScreenState extends State<CompareScreen> {
 
   void _add() =>
       Navigator.of(context).pop(CompareChange(keep: _summaries));
-
-  void _toggle(String key) => setState(() {
-        if (!_open.remove(key)) _open.add(key);
-      });
 
   /// Re-pair [g], one of [run]'s processors: one of A's with a processor of
   /// any other run, or another run's with one of A's -- or with none.
@@ -205,34 +204,20 @@ class _CompareScreenState extends State<CompareScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final wide = cIsWide(context);
+  List<_Item> _items({required bool wide, required bool rowsWide}) {
     final same = allSameHardware(_c);
-    final pad = wide ? 34.0 : 16.0;
-    return Scaffold(
-      backgroundColor: t.ground,
-      body: SafeArea(
-        child: LayoutBuilder(builder: (context, box) {
-          // Measure rows set their values in columns of their own where the
-          // content has room for them.
-          final rowsWide = box.maxWidth - 2 * pad >= _rowsWideAt(_n);
-          final items = <_Item>[
-            _Item((c) => _head(c, same, wide), inset: false),
-            _Item((c) => _cards(c, same, wide), top: wide ? 14 : 4),
-            if (_n < maxCompareRuns)
-              _Item((c) => _addRun(wide), top: wide ? 10 : 8),
-            _Item((c) => _Banner.runs(same: same, wide: wide, runs: _n),
-                top: wide ? 22 : 14),
-            if (same)
-              ..._sameItems(wide: wide, rowsWide: rowsWide)
-            else
-              ..._crossItems(wide: wide, rowsWide: rowsWide),
-          ];
-          return _itemList(items, pad);
-        }),
-      ),
-    );
+    return [
+      _Item((c) => _head(c, same, wide), inset: false),
+      _Item((c) => _cards(c, same, wide), top: wide ? 14 : 4),
+      if (_n < maxCompareRuns)
+        _Item((c) => _addRun(wide), top: wide ? 10 : 8),
+      _Item((c) => _Banner.runs(same: same, wide: wide, runs: _n),
+          top: wide ? 22 : 14),
+      if (same)
+        ..._sameItems(wide: wide, rowsWide: rowsWide)
+      else
+        ..._crossItems(wide: wide, rowsWide: rowsWide),
+    ];
   }
 
   Widget _head(BuildContext context, bool same, bool wide) {
@@ -392,17 +377,4 @@ class _CompareScreenState extends State<CompareScreen> {
       if (cross) _Item((c) => views(), top: 12),
     ];
   }
-
-  /// The value columns' heads above a list of rows.
-  _Item _columns(String label, List<String> labels,
-          {required bool rowsWide, required bool chevron}) =>
-      _Item(
-          (c) => _ColumnHead(
-                label: label,
-                labels: labels,
-                wide: rowsWide,
-                chevron: chevron,
-                column: _valueColumn(_n),
-              ),
-          top: 16);
 }

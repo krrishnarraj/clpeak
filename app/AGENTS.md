@@ -85,7 +85,7 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   (`lib/src/model/compare_many.dart`), read from History by `compareRuns`
   (`lib/src/services/compare_loading.dart`)
 - One run's backends against each other, a device at a time? → `BackendCompare`
-  (`compare.dart`) over a `BackendView` per device of the processor;
+  (`compare_many.dart`) over a `BackendView` per device of the processor;
   `BackendCompareScreen` and the results header's `CompareBackendsButton`
   (`lib/src/ui/compare/compare_backends.dart`), History's row menu
   (`compareBackendsOf`); what tells two views of one backend apart:
@@ -96,8 +96,10 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   - `compare_cross.dart`: different machines, by processor or by backend
   - `compare_backends.dart`: one run's backends
   - `compare_runs.dart`: the run cards, the swap button, the banner
-  - `compare_rows.dart`: the lazy list, its rows, the folds
-  - `compare_values.dart`: a value's cell and tile, and the mark on the best
+  - `compare_rows.dart`: what both compares share: the page and its table of
+    measures (`_ComparePage`, over a `CompareTable`), and their pieces
+  - `compare_values.dart`: a value's cell and tile, the mark on the best, and
+    the star on a headline's
   - `compare_pairing.dart`: the dialog that pairs a processor by hand
   - `compare_words.dart` (a library of its own): run names, captions;
     `allSameHardware`, `sideLabels`
@@ -155,6 +157,9 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   (`compare_words.dart`).  Several runs reach a compare only through
   History; one run's backends compare from its results or its row there, and
   never across two devices.
+- A compare hides no value: what one column alone has is a row among the
+  rest, since a headline can be one.  Each headline has one star, on its best
+  value.
 
 ## Design language
 
@@ -187,7 +192,7 @@ Build screens from the kit, not from `Card` / `Chip` / `Switch` / `AppBar` /
 - `buttons.dart`: `CButton`, `CIconButton`, `CBackButton`
 - `controls.dart`: `CSwitch`, `CChip`, `CDeviceChip`, `CSearchField`
 - `tabs.dart`: `CTabStrip`, `CSegmented`
-- `rows.dart`: `CRow`, `CFold`, `CExpander`
+- `rows.dart`: `CRow`, `CExpander`
 - `page.dart`: `CHeader`, `CFormPage`, `CFormSection`, `CEmpty`, `CEmptyBox`, `CDialog`
 
 The kit is built on raw `GestureDetector` +

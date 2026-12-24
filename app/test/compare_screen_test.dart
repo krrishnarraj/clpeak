@@ -19,6 +19,7 @@ import 'package:xpupeak/src/model/headlines.dart';
 import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/model/run_summary.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
+import 'package:xpupeak/src/ui/common/format.dart';
 import 'package:xpupeak/src/ui/common/kit.dart';
 import 'package:xpupeak/src/ui/compare/compare_screen.dart';
 import 'package:xpupeak/src/ui/compare/compare_words.dart';
@@ -92,7 +93,16 @@ void main() {
     // The Neural Engine has nothing to pair with on the Threadripper.
     expect(find.text('Nothing in B to pair with'), findsOneWidget);
     expect(find.text('unpaired'), findsOneWidget);
-    expect(find.text('Measured on both'), findsOneWidget);
+    expect(find.text('Measures'), findsOneWidget);
+    // One table: what one run alone measured is in it, and one star a
+    // headline of the processor on show.
+    final lane = c.lanes.first;
+    expect(find.textContaining(sharedText(lane.table.keys, 'measure', 2)),
+        findsOneWidget);
+    for (final h in lane.table.headlines) {
+      expect(byTooltip('${headlineLabel(h.headline)} headline'),
+          findsOneWidget);
+    }
 
     // By backend: a tab per backend both runs have, and what one alone has.
     await tester.tap(find.text('By backend'));
@@ -175,6 +185,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a reading one run alone took is a row, with no fold',
+      (tester) async {
+    final less = _moved(laptop, 1);
+    final test = ((less['devices'] as List).first as Map)['tests'] as List;
+    final gone = ((test.firstWhere((t) =>
+            ((t as Map)['metrics'] as List? ?? const []).length > 1)
+        as Map)['metrics'] as List).removeLast() as Map;
+    final c = _many([laptop, less]);
+    expect(allSameHardware(c), isTrue);
+    await _pump(tester, c);
+    final all = [
+      for (final l in c.lanes)
+        for (final d in l.devices) ...d.readings,
+    ];
+    expect(all.where((r) => !r.shared).single.readingId, gone['id']);
+    expect(find.textContaining(sharedText(all, 'reading', 2)), findsOneWidget);
+    expect(find.text('—'), findsOneWidget);
+    expect(find.textContaining('Only in the'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a phone lays out both modes without overflowing',
       (tester) async {
     for (final c in [
@@ -206,7 +237,7 @@ void main() {
     expect(find.byKey(const ValueKey('compare-make-base:A')), findsNothing);
     expect(byTooltip('Swap A and B'), findsNothing);
     expect(find.byKey(const ValueKey('compare-add-run')), findsOneWidget);
-    expect(find.text('Measured on two or more'), findsOneWidget);
+    expect(find.text('Measures'), findsOneWidget);
     // sf1-ub has no Neural Engine: nothing of its pairs with A's.
     await tester.tap(find.byKey(const ValueKey('compare-pair:2')));
     await tester.pump();

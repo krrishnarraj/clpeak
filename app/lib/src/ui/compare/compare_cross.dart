@@ -1,8 +1,8 @@
 part of 'compare_screen.dart';
 
 // Different machines (or one with a processor another run did not see): the
-// processors paired with A's, each lane's headlines, then every measure two
-// or more runs have, by processor or backend by backend.
+// processors paired with A's, each lane's headlines, then every measure of
+// theirs, by processor or backend by backend.
 
 const _crossHeadNote = "Each processor's peaks, which can be at different "
     'data types. The measures below compare like with like.';
@@ -70,7 +70,7 @@ extension _Cross on _CompareScreenState {
                     _HeadCard(
                       kind: _laneKind(l),
                       labels: names(l),
-                      headlines: l.headlines,
+                      headlines: l.table.headlines,
                       runs: _n,
                       sameMode: false,
                       wide: true,
@@ -101,7 +101,7 @@ extension _Cross on _CompareScreenState {
               (ctx) => _HeadCard(
                     caps: 'HEADLINES',
                     labels: _n == 2 ? null : names(lane),
-                    headlines: lane.headlines,
+                    headlines: lane.table.headlines,
                     runs: _n,
                     sameMode: false,
                     wide: false,
@@ -123,26 +123,22 @@ extension _Cross on _CompareScreenState {
       }
     }
 
-    final measures = lane == null ? 0 : lane.keys.shared.length;
-    final inAll = _n == 2 ? 'in both runs' : 'in two or more runs';
+    final counts = sharedText(lane?.table.keys ?? const [], 'measure', _n);
     items.addAll(_detailHead(
-      title: _byBackend
-          ? 'Backend by backend'
-          : (_n == 2 ? 'Measured on both' : 'Measured on two or more'),
+      title: _byBackend ? 'Backend by backend' : 'Measures',
       note: _byBackend
           ? (_n == 2
               ? "Each side's best through one backend, for the backends both "
                   'runs have'
               : "Each run's best through one backend, for the backends A "
                   'shares with another run')
-          : '${plural(measures, 'measure')} $inAll · each '
-              '${_n == 2 ? 'side' : 'run'}\'s best, from whichever backend '
-              'reached it',
+          : '$counts · each ${_n == 2 ? 'side' : 'run'}\'s best, from '
+              'whichever backend reached it',
       phoneNote: _byBackend
           ? (_n == 2
               ? 'The backends both runs have'
               : 'The backends A shares with another run')
-          : '${plural(measures, 'measure')} $inAll',
+          : counts,
       wide: wide,
       cross: true,
     ));
@@ -163,7 +159,7 @@ extension _Cross on _CompareScreenState {
         tabs: [
           for (final (i, l) in _c.lanes.indexed)
             CTab(_laneTab(_c, l),
-                count: '${l.keys.shared.length}',
+                count: '${l.table.keys.length}',
                 key: ValueKey('compare-pair:$i')),
         ],
       );
@@ -214,24 +210,6 @@ extension _Cross on _CompareScreenState {
     );
   }
 
-  /// A row of a measure two or more runs have, opened by [key].
-  Widget _keyRow(ManyKey r, String key, bool rowsWide,
-      String Function(CompareValue v) caption) {
-    return _MeasureRow(
-      label: familyTitle(r.key.family),
-      words: r.label.join(' · '),
-      values: [for (var i = 0; i < _n; i++) r.value(i)],
-      standing: r.standing,
-      captions: [
-        for (var i = 0; i < _n; i++)
-          if (r.value(i) case final v?) caption(v) else '',
-      ],
-      open: _open.contains(key),
-      onToggle: () => _toggle(key),
-      wide: rowsWide,
-    );
-  }
-
   List<String> get _names => [for (final r in _c.runs) sideName(r)];
 
   List<_Item> _crossByProcessor({required bool wide, required bool rowsWide}) {
@@ -252,43 +230,19 @@ extension _Cross on _CompareScreenState {
           top: 16));
       return items;
     }
-    final names = _names;
-    final scope = 'P:${[
-      for (var i = 0; i < _n; i++) lane.partner(i)?.id ?? '-'
-    ].join(':')}';
-    if (lane.keys.shared.isEmpty) {
-      items.add(_Item(
-          (ctx) => CEmptyBox(
-              text: _n == 2
-                  ? 'Nothing both processors measured.'
-                  : 'Nothing two of these processors measured.'),
-          top: 16));
-    } else {
-      items.add(_columns('MEASURE', names, rowsWide: rowsWide, chevron: true));
-      for (final g in keysByCategory(lane.keys.shared)) {
-        items.addAll(_category<ManyKey>(
-          g,
-          'measure',
-          (r) => _keyRow(r, '$scope:${r.key.id}', rowsWide,
-              (v) => backendTitle(v.backend)),
-          (r) => '$scope:${r.key.id}',
-        ));
-      }
-    }
-    final only = lane.keys.only;
-    items.addAll(_folds(
-      _n,
-      scope: scope,
-      label: (i) => 'Only on ${names[i]}',
-      count: (i) => '${only[i].length}',
-      has: (i) => only[i].isNotEmpty,
-      rows: (i) => [
-        for (final r in only[i])
-          _onlyMeasure(r, rowsWide, backendTitle(r.best.backend)),
-      ],
+    items.addAll(_measures(
+      lane.table,
+      scope: 'P:${_partners(lane)}',
+      names: _names,
+      rowsWide: rowsWide,
+      caption: (v) => backendTitle(v.backend),
     ));
     return items;
   }
+
+  /// [l]'s processors by id, which tell its rows from another lane's.
+  String _partners(Lane l) =>
+      [for (var i = 0; i < _n; i++) l.partner(i)?.id ?? '-'].join(':');
 
   List<_Item> _crossByBackend({required bool wide, required bool rowsWide}) {
     final c = _c;
@@ -326,7 +280,7 @@ extension _Cross on _CompareScreenState {
     int countOf(String name) => [
           for (final l in c.lanes)
             for (final x in l.backends)
-              if (x.backend == name) x.keys.shared.length,
+              if (x.backend == name) x.table.keys.length,
         ].fold(0, (a, b) => a + b);
 
     items.add(_Item(
@@ -362,7 +316,7 @@ extension _Cross on _CompareScreenState {
                           if (d.isNotEmpty) _devicesText(d)
                       ].join(' and ')}',
                       kind: _laneKind(l).contains(' · ') ? null : l.base.kind,
-                      count: '${x.keys.shared.length}',
+                      count: '${x.table.keys.length}',
                       selected: i == si,
                       onTap: () => _set(() {
                         _sub[be] = i;
@@ -383,9 +337,6 @@ extension _Cross on _CompareScreenState {
           top: 14));
     } else {
       final (lane, x) = shared[si];
-      final scope = 'B:$be:${[
-        for (var i = 0; i < _n; i++) lane.partner(i)?.id ?? '-'
-      ].join(':')}';
       items.add(_Item(
           (ctx) => _BackendPeaks(
                 backend: be,
@@ -394,30 +345,17 @@ extension _Cross on _CompareScreenState {
                   for (final d in x.devices)
                     d.isEmpty ? 'Not through ${backendTitle(be)}' : _devicesText(d),
                 ],
-                headlines: x.headlines,
+                headlines: x.table.headlines,
                 wide: wide,
               ),
           top: 14));
-      if (x.keys.shared.isEmpty) {
-        items.add(_Item(
-            (ctx) => CEmptyBox(
-                text: _n == 2
-                    ? 'Nothing both measured through ${backendTitle(be)}.'
-                    : 'Nothing two runs measured through ${backendTitle(be)}.'),
-            top: 16));
-      } else {
-        items.add(
-            _columns('MEASURE', names, rowsWide: rowsWide, chevron: true));
-        for (final g in keysByCategory(x.keys.shared)) {
-          items.addAll(_category<ManyKey>(
-            g,
-            'measure',
-            (r) => _keyRow(
-                r, '$scope:${r.key.id}', rowsWide, (v) => v.metric.id),
-            (r) => '$scope:${r.key.id}',
-          ));
-        }
-      }
+      items.addAll(_measures(
+        x.table,
+        scope: 'B:$be:${_partners(lane)}',
+        names: names,
+        rowsWide: rowsWide,
+        caption: (v) => v.metric.id,
+      ));
       // A shared backend's devices no lane sets side by side through it.
       String alone(String name, CompareRun run, List<DeviceRun> devices) {
         final titles = deviceTitles([for (final d in devices) d.description]);
@@ -444,18 +382,6 @@ extension _Cross on _CompareScreenState {
                 ]),
             top: 14));
       }
-      final through = ', through ${backendTitle(be)}';
-      final only = x.keys.only;
-      items.addAll(_folds(
-        _n,
-        scope: scope,
-        label: (i) => 'Only on ${names[i]}$through',
-        count: (i) => '${only[i].length}',
-        has: (i) => only[i].isNotEmpty,
-        rows: (i) => [
-          for (final r in only[i]) _onlyMeasure(r, rowsWide, r.best.metric.id),
-        ],
-      ));
     }
     return items;
   }
@@ -853,31 +779,14 @@ class _BackendPeaks extends StatelessWidget {
               ],
             ],
           );
-    Widget column(ManyHeadline h) {
-      final marks = _Marks.of(h.standing);
-      String cap(CompareValue? v) => v == null ? 'Not measured' : wordsOf(v);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _TileLabel(headlineLabel(h.headline), small: !wide),
-          const SizedBox(height: 6),
-          _tileSet(
-            [
-              for (final (i, v) in h.values.indexed)
-                _Tile(
-                  value: v,
-                  run: i,
-                  marks: marks,
-                  caption: cap(v),
-                  size: wide ? 23 : 20,
-                ),
-            ],
-            labels: n == 2 ? null : [for (var i = 0; i < n; i++) ''],
-            wide: wide,
-          ),
-        ],
-      );
-    }
+    Widget column(ManyHeadline h) => _headTiles(
+          h,
+          marks: _Marks.of(h.standing),
+          caption: wordsOf,
+          size: wide ? 23 : 20,
+          labels: n == 2 ? null : [for (var i = 0; i < n; i++) ''],
+          wide: wide,
+        );
 
     return CPanel(
       radius: wide ? CP.rCardLarge : 22,

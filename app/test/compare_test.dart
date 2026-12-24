@@ -92,6 +92,21 @@ void _expectEveryDeviceOnce(RunCompare c) {
   }
 }
 
+/// Each headline of [t] is one value of its rows: the best, tied or not.
+void _expectHeadlinesOnce(CompareTable t) {
+  expect(t.headlines, isNotEmpty);
+  for (final h in t.headlines) {
+    final at = [
+      for (final r in t.keys)
+        for (final (i, v) in r.values.indexed)
+          if (v != null && t.headlinesAt(i, v).contains(h)) v,
+    ];
+    expect(at, hasLength(1), reason: h.headline.id);
+    expect(at.single.value,
+        [for (final v in h.values.nonNulls) v.value].reduce(math.max));
+  }
+}
+
 /// Every verdict a compare holds: headlines, keys and readings, by
 /// processor and through each backend.
 Iterable<Verdict> _verdicts(RunCompare c) sync* {
@@ -855,7 +870,7 @@ void main() {
     BackendView view(BackendCompare c, String backend) =>
         c.views.firstWhere((v) => v.backend == backend);
     ManyKey row(BackendCompare c, String key) =>
-        c.keys.firstWhere((r) => r.key.id == key);
+        c.table.keys.firstWhere((r) => r.key.id == key);
     List<String> picked(BackendCompare c) =>
         [for (final v in c.picked) v.backend];
 
@@ -865,42 +880,33 @@ void main() {
           ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT', 'ONNX']);
       expect(picked(c), ['CUDA', 'Vulkan', 'OpenCL', 'LiteRT']);
 
-      final float = c.headlines.first;
+      final float = c.table.headlines.first;
       expect(float.headline.id, 'peak-float');
       expect([for (final v in float.values) v!.value],
           [6.33e14, 9.38e13, 1.88e13, 2.9e13]);
       expect(float.standing.winner, 0);
 
       final sp = row(c, 'single-precision-compute|flops');
-      expect([for (var i = 0; i < 4; i++) sp.value(i)?.backend],
+      expect([for (final v in sp.values) v?.backend],
           ['CUDA', 'Vulkan', 'OpenCL', null]);
       expect(sp.standing.winner, 0);
 
       // A key one backend alone measured has its row too, and no winner --
       // CUDA's float headline is one.
       final nvfp4 = row(c, 'matrix-compute|flops|dtype=nvfp4|sparsity=2:4');
-      expect([for (var i = 0; i < 4; i++) nvfp4.value(i)?.value],
+      expect([for (final v in nvfp4.values) v?.value],
           [6.33e14, null, null, null]);
       expect(nvfp4.standing.winner, isNull);
-      expect([for (final h in c.headlinesAt(nvfp4, 0)) h.id], ['peak-float']);
-      expect(c.headlinesAt(nvfp4, 1), isEmpty);
+      expect([
+        for (final h in c.table.headlinesAt(0, nvfp4.values[0]!)) h.headline.id,
+      ], ['peak-float']);
     });
 
     test('each headline is at one place of the table, its best value', () {
       for (final run in [_run(_laptop), _run(_desktop)]) {
         for (final g in BackendCompare.comparable(run)) {
-          final c = BackendCompare.of(run, g, catalog: _catalog);
-          for (final h in c.headlines) {
-            final at = [
-              for (final r in c.keys)
-                for (var i = 0; i < c.picked.length; i++)
-                  if (c.headlinesAt(r, i).contains(h.headline)) r.value(i)!,
-            ];
-            // One, tied or not, and no value of the headline is above it.
-            expect(at, hasLength(1));
-            expect(at.single.value,
-                [for (final v in h.values) ?v?.value].reduce(math.max));
-          }
+          _expectHeadlinesOnce(
+              BackendCompare.of(run, g, catalog: _catalog).table);
         }
       }
     });
@@ -914,7 +920,7 @@ void main() {
       c = c.toggled(view(c, 'ONNX'));
       expect(picked(c), ['CUDA', 'OpenCL', 'LiteRT', 'ONNX']);
       final gemm = row(c, 'gemm|flops|dtype=fp16');
-      expect([for (var i = 0; i < 4; i++) gemm.value(i)?.value],
+      expect([for (final v in gemm.values) v?.value],
           [4.41e13, null, 2.9e13, 4.2e13]);
 
       // What one not picked shares is counted against the picks alone.
@@ -929,8 +935,8 @@ void main() {
         c = c.toggled(v);
       }
       expect(c.picked, isEmpty);
-      expect(c.headlines, isEmpty);
-      expect(c.keys, isEmpty);
+      expect(c.table.headlines, isEmpty);
+      expect(c.table.keys, isEmpty);
     });
 
     test('over every view, each value is the measure engine\'s', () {
@@ -1620,27 +1626,41 @@ void main() {
       for (final (i, l) in m.lanes.indexed) {
         final p = c.pairs[i];
         expect(identical(l.base, p.a), isTrue);
-        expect([for (final r in l.keys.shared) r.key.id],
+        List<String> alone(CompareTable t, int run) => [
+              for (final r in t.keys)
+                if (!r.shared && r.values[run] != null) r.key.id,
+            ];
+        final both = [for (final r in l.table.keys) if (r.shared) r];
+        expect([for (final r in both) r.key.id],
             [for (final r in p.both) r.key.id]);
-        expect([for (final r in l.keys.only[0]) r.key.id],
-            [for (final r in p.onlyA) r.key.id]);
-        expect([for (final r in l.keys.only[1]) r.key.id],
-            [for (final r in p.onlyB) r.key.id]);
-        for (final (j, r) in l.keys.shared.indexed) {
+        expect(alone(l.table, 0), [for (final r in p.onlyA) r.key.id]);
+        expect(alone(l.table, 1), [for (final r in p.onlyB) r.key.id]);
+        for (final (j, r) in both.indexed) {
           final v = p.both[j].verdict;
           expect(r.standing.winner, winnerOf(v), reason: r.key.id);
           expect(r.standing.methodChanged, v.methodChanged);
           if (r.standing.winner != null) expect(r.standing.lead, v.factor);
         }
-        for (final h in l.headlines) {
+        for (final h in l.table.headlines) {
           final x = p.headlines.firstWhere((y) => identical(y.headline, h.headline));
-          expect(h.values, [x.a, x.b]);
+          expect([for (final v in h.values) v?.metric],
+              [x.a?.metric, x.b?.metric]);
           if (x.verdict != null) expect(h.standing.winner, winnerOf(x.verdict!));
         }
         for (final (k, b) in l.backends.indexed) {
           expect(b.backend, p.backends[k].backend);
-          expect([for (final r in b.keys.shared) r.key.id],
-              [for (final r in p.backends[k].both) r.key.id]);
+          final x = p.backends[k];
+          expect(b.devices, [x.devicesA, x.devicesB]);
+          expect([for (final r in b.table.keys) if (r.shared) r.key.id],
+              [for (final r in x.both) r.key.id]);
+          expect(alone(b.table, 0), [for (final r in x.onlyA) r.key.id]);
+          expect(alone(b.table, 1), [for (final r in x.onlyB) r.key.id]);
+          expect([
+            for (final h in b.table.headlines)
+              [for (final v in h.values) v?.metric],
+          ], [
+            for (final h in x.headlines) [h.a?.metric, h.b?.metric],
+          ]);
         }
       }
     });
@@ -1648,7 +1668,7 @@ void main() {
     test('the best of three leads the next best', () {
       final m = many(
           [_oneLatency(3e-6), _oneLatency(2e-6), _oneLatency(1e-6)]);
-      final r = m.lanes.single.keys.shared.single;
+      final r = m.lanes.single.table.keys.single;
       expect(r.standing.count, 3);
       expect(r.standing.winner, 2);
       expect(r.standing.lead, closeTo(2, 1e-12));
@@ -1657,7 +1677,7 @@ void main() {
         _oneLatency(3e-6, direction: 'higher_is_better'),
         _oneLatency(2e-6, direction: 'higher_is_better'),
         _oneLatency(1e-6, direction: 'higher_is_better'),
-      ]).lanes.single.keys.shared.single.standing;
+      ]).lanes.single.table.keys.single.standing;
       expect(h.winner, 0);
       expect(h.lead, closeTo(1.5, 1e-12));
     });
@@ -1667,7 +1687,7 @@ void main() {
         _oneLatency(2e-6),
         _oneLatency(1e-6),
         _oneLatency(1.004e-6),
-      ]).lanes.single.keys.shared.single.standing;
+      ]).lanes.single.table.keys.single.standing;
       expect(s.winner, isNull);
       expect(s.lead, isNull);
       expect(s.methodChanged, isFalse);
@@ -1677,8 +1697,8 @@ void main() {
       final s = many([_oneLatency(0), _oneLatency(1e-6), _oneLatency(2e-6)])
           .lanes
           .single
+          .table
           .keys
-          .shared
           .single
           .standing;
       expect(s.winner, 0);
@@ -1690,7 +1710,7 @@ void main() {
         _oneLatency(2e-6),
         _oneLatency(1.5e-6),
         _oneLatency(1e-6, revision: 2),
-      ]).lanes.single.keys.shared.single.standing;
+      ]).lanes.single.table.keys.single.standing;
       expect(s.methodChanged, isTrue);
       expect(s.winner, isNull);
       // Each reading by reading too.
@@ -1709,10 +1729,11 @@ void main() {
       expect(npu.partner(1), isNull);
       expect(npu.partner(2), isNotNull);
       expect(m.unpairedBase, isEmpty);
-      for (final r in npu.keys.shared) {
-        expect(r.value(1), isNull);
-        expect(r.value(0), isNotNull);
-        expect(r.value(2), isNotNull);
+      expect(npu.table.keys, isNotEmpty);
+      for (final r in npu.table.keys) {
+        expect(r.values[1], isNull);
+        expect(r.values[0], isNotNull);
+        expect(r.values[2], isNotNull);
       }
       // What the desktop has that pairs with nothing of the laptop's.
       expect([for (final g in m.unpairedOf(1)) g.id],
@@ -1727,7 +1748,6 @@ void main() {
       expect(devices, isNotEmpty);
       for (final d in devices) {
         expect(d.readings.every((r) => r.standing.count == 3), isTrue);
-        expect(d.only.every((o) => o.isEmpty), isTrue);
       }
       // The moved readings rank, each by the direction it reads in.
       final first = devices
@@ -1740,6 +1760,57 @@ void main() {
         expect(r.standing.winner, higher ? 1 : 2);
         expect(r.standing.lead, closeTo(higher ? 1.1 : 1 / 0.9, 1e-9));
       }
+    });
+
+    test('what one run alone has is in the table; each headline once', () {
+      final m = many([_laptop, _desktop, _laptop]);
+      for (final l in m.lanes) {
+        for (final t in [l.table, for (final b in l.backends) b.table]) {
+          _expectHeadlinesOnce(t);
+        }
+        // Every key each run's processor has, and no other.
+        for (final (i, _) in m.runs.indexed) {
+          expect({
+            for (final r in l.table.keys)
+              if (r.values[i] != null) r.key.id,
+          }, {...?l.partner(i)?.byKey.keys});
+        }
+      }
+    });
+
+    test('two revisions: the headline is at no place', () {
+      final json = jsonDecode(_laptop) as Map<String, dynamic>;
+      for (final d in json['devices'] as List) {
+        for (final t in (d as Map)['tests'] as List) {
+          (t as Map)['revision'] = 7;
+        }
+      }
+      final table = many([_laptop, jsonEncode(json)]).lanes.first.table;
+      expect(table.headlines.where((h) => h.standing.methodChanged), isNotEmpty);
+      for (final h in table.headlines) {
+        expect(h.best == null, h.standing.methodChanged);
+      }
+    });
+
+    test('a reading one run alone took is under its test', () {
+      final json = jsonDecode(_laptop) as Map<String, dynamic>;
+      final device = (json['devices'] as List).first as Map;
+      final test = (device['tests'] as List).firstWhere(
+          (t) => ((t as Map)['metrics'] as List? ?? const []).length > 1) as Map;
+      final gone = (test['metrics'] as List).removeAt(0) as Map;
+      // The run without it is the base, so only the other run has it.
+      final d = many([jsonEncode(json), _laptop]).lanes
+          .expand((l) => l.devices)
+          .firstWhere((d) => d.readings.any((r) => !r.shared));
+      final lone = d.readings.singleWhere((r) => !r.shared);
+      expect(lone.readingId, gone['id']);
+      expect([for (final v in lone.values) v != null], [false, true]);
+      // A test's readings stand together.
+      final heads = <String>[];
+      for (final r in d.readings) {
+        if (heads.isEmpty || heads.last != r.testKey) heads.add(r.testKey);
+      }
+      expect(heads.toSet(), hasLength(heads.length));
     });
 
     test('another base: the runs reorder, pairings follow through A', () {

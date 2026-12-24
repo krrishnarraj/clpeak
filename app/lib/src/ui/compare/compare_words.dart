@@ -212,6 +212,18 @@ String kindLabel(String kind) => kind.isEmpty ? 'DEVICE' : kind.toUpperCase();
 String plural(int n, String one, [String? many]) =>
     '$n ${n == 1 ? one : (many ?? '${one}s')}';
 
+/// How many [rows] a table of [columns] has, and how many of them two columns
+/// or more share: `44 measures, 21 in both runs`, or where the columns are
+/// [backends], `21 by both`.
+String sharedText(Iterable<ManyValues> rows, String one, int columns,
+    {bool backends = false}) {
+  final all = rows.length;
+  final shared = rows.where((r) => r.shared).length;
+  final count = shared == 0 ? 'none' : (shared == all ? 'all' : '$shared');
+  final of = columns == 2 ? 'both' : 'two or more';
+  return '${plural(all, one)}, $count ${backends ? 'by $of' : 'in $of runs'}';
+}
+
 /// What a run is, in a run card's second line for two runs of one machine:
 /// how long it took, how much it ran, and whether it was cut short.
 String runNote(RunDocument doc) {

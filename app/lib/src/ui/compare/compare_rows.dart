@@ -1,8 +1,121 @@
 part of 'compare_screen.dart';
 
-// What the page is laid out on -- its lazily built list, cards in columns, a
-// slice of a card per row -- and the rows themselves: a measure's, and the
-// folds of what one run alone has.
+// What both compares are laid out on: the page and its lazily built list, the
+// table of measures ([_ComparePage]), cards in columns, a slice of a card
+// per row.
+
+/// The page of a compare of several columns -- runs, or one run's backends --
+/// and its table of measures, whose rows open on a tap.
+mixin _ComparePage<T extends StatefulWidget> on State<T> {
+  /// The rows tapped open, by key.
+  final _open = <String>{};
+
+  /// How many columns there are.
+  int get _n;
+
+  /// The page, top to bottom; [rowsWide] where its content has room for the
+  /// rows' values in columns of their own.
+  List<_Item> _items({required bool wide, required bool rowsWide});
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = cIsWide(context);
+    final pad = wide ? 34.0 : 16.0;
+    return Scaffold(
+      backgroundColor: CP.of(context).ground,
+      body: SafeArea(
+        child: LayoutBuilder(builder: (context, box) {
+          final items = _items(
+              wide: wide, rowsWide: box.maxWidth - 2 * pad >= _rowsWideAt(_n));
+          return ListView.builder(
+            key: const ValueKey('compare-list'),
+            padding: const EdgeInsets.only(bottom: 48),
+            itemCount: items.length,
+            itemBuilder: (context, i) {
+              final it = items[i];
+              return KeyedSubtree(
+                key: it.key,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      it.inset ? pad : 0, it.top, it.inset ? pad : 0, 0),
+                  child: it.build(context),
+                ),
+              );
+            },
+          );
+        }),
+      ),
+    );
+  }
+
+  /// The value columns' heads above a list of rows.
+  _Item _columns(List<String> names,
+          {required bool rowsWide, bool chevron = true}) =>
+      _Item(
+          (context) => _ColumnHead(
+                labels: names,
+                wide: rowsWide,
+                chevron: chevron,
+                column: _valueColumn(_n),
+              ),
+          top: 16);
+
+  /// Every measure of [table], a card per category, its columns [names].
+  /// [scope] tells its rows from another table's.  [caption] is said under a
+  /// value; without one, values that stand one under the other are named
+  /// there, and need no heads above.
+  List<_Item> _measures(CompareTable table,
+      {required String scope,
+      required List<String> names,
+      required bool rowsWide,
+      String Function(CompareValue v)? caption}) {
+    if (table.keys.isEmpty) {
+      return [
+        _Item((context) => const CEmptyBox(text: 'Nothing measured here.'),
+            top: 16),
+      ];
+    }
+    final named = caption == null && !rowsWide && _n > 2;
+    return [
+      if (!named) _columns(names, rowsWide: rowsWide),
+      for (final rows in table.byCategory) ...[
+        _Item(
+            (context) => CSectionHeader(
+                  title: rows.first.category.label,
+                  note: plural(rows.length, 'measure'),
+                  level: 3,
+                ),
+            top: 18),
+        for (final (i, r) in rows.indexed)
+          _Item(
+            (context) {
+              final key = '$scope:${r.key.id}';
+              return _Slice(
+                first: i == 0,
+                last: i == rows.length - 1,
+                child: _MeasureRow(
+                  row: r,
+                  cells: _cells(r,
+                      wide: rowsWide,
+                      size: rowsWide ? 17 : 16,
+                      stars: table.headlinesAt,
+                      caption: (run, v) =>
+                          named ? names[run] : caption?.call(v) ?? ''),
+                  open: _open.contains(key),
+                  onToggle: () => setState(() {
+                    if (!_open.remove(key)) _open.add(key);
+                  }),
+                  wide: rowsWide,
+                ),
+              );
+            },
+            top: i == 0 ? 8 : 0,
+            key: ValueKey('$scope:${r.key.id}'),
+          ),
+      ],
+    ];
+  }
+}
 
 /// One entry of the screen's lazily built list: [top] above it, the page's
 /// side gutters unless [inset] is false.
@@ -13,8 +126,8 @@ class _Item {
   final double top;
   final bool inset;
 
-  /// Keys a row, so a stateful one (a fold) never takes over another's
-  /// state when a tab changes what sits at its index.
+  /// Keys a row, so it never takes over another's state when a tab changes
+  /// what sits at its index.
   final Key? key;
 }
 
@@ -137,18 +250,15 @@ class _Note extends StatelessWidget {
   }
 }
 
-/// The value columns' heads above a list: what the rows are, then each
-/// run.
+/// The value columns' heads above a list: each run.
 class _ColumnHead extends StatelessWidget {
   const _ColumnHead({
-    required this.label,
     required this.labels,
     required this.wide,
     required this.chevron,
     required this.column,
   });
 
-  final String label;
   final List<String> labels;
   final bool wide;
 
@@ -212,7 +322,7 @@ class _ColumnHead extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 19),
       child: Row(
         children: [
-          Expanded(child: Text(label, style: style)),
+          const Spacer(),
           for (final (i, l) in labels.indexed) ...[
             const SizedBox(width: 16),
             SizedBox(width: column, child: side(i, l)),
@@ -287,33 +397,19 @@ class _Grid extends StatelessWidget {
   }
 }
 
-/// A measure two or more runs have: what it is, each run's value, and on
-/// a tap where each came from.
+/// A measure: what it is, each run's value ([cells]), and on a tap where
+/// each came from.
 class _MeasureRow extends StatelessWidget {
   const _MeasureRow({
-    required this.label,
-    required this.words,
-    required this.values,
-    required this.standing,
-    required this.captions,
+    required this.row,
+    required this.cells,
     required this.open,
     required this.onToggle,
     required this.wide,
-    this.peaks,
-    this.gaps = true,
   });
 
-  final String label;
-  final String words;
-
-  /// The headline each value is, starred ([_Star]); empty where it is none.
-  final List<String>? peaks;
-
-  /// Values one under the other say where there is none, too.
-  final bool gaps;
-  final List<CompareValue?> values;
-  final Standing standing;
-  final List<String> captions;
+  final ManyKey row;
+  final Widget cells;
   final bool open;
   final VoidCallback onToggle;
   final bool wide;
@@ -321,41 +417,22 @@ class _MeasureRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final marks = _Marks.of(standing);
-    final size = wide ? 17.0 : 16.0;
+    final small = t.caption.copyWith(fontSize: wide ? 12.5 : 12);
+    final words = row.label.join(' · ');
     final what = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label,
+        Text(familyTitle(row.key.family),
             style: t.label.copyWith(fontSize: wide ? 14.5 : 14, height: 1.3)),
-        if (words.isNotEmpty)
-          Text(words, style: t.caption.copyWith(fontSize: wide ? 12.5 : 12)),
-        if (standing.methodChanged)
+        if (words.isNotEmpty) Text(words, style: small),
+        if (row.standing.methodChanged)
           Text(
             wide
                 ? 'Method changed between the runs: not compared'
                 : 'Method changed: not compared',
-            style: t.caption.copyWith(
-                fontSize: wide ? 12.5 : 12, fontStyle: FontStyle.italic),
+            style: small.copyWith(fontStyle: FontStyle.italic),
           ),
-      ],
-    );
-    final cells = _Cells(
-      wide: wide,
-      column: _valueColumn(values.length),
-      cells: [
-        for (final (i, v) in values.indexed)
-          if (v == null && !gaps && !wide && values.length > 2)
-            null
-          else
-            _ValueCell(
-                value: v,
-                run: i,
-                marks: marks,
-                caption: v == null ? '' : captions[i],
-                peak: peaks?[i] ?? '',
-                size: size),
       ],
     );
     final chevron = Transform.rotate(
@@ -415,228 +492,18 @@ class _MeasureRow extends StatelessWidget {
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 7,
               children: [
-                for (final (i, v) in values.indexed)
-                  if (v != null) ...[
-                    if (i > 0) const SizedBox(height: 7),
+                for (final (i, v) in row.values.indexed)
+                  if (v != null)
                     _Badged(runLetter(i), sourceOf(v),
                         size: CBadgeSize.xs,
                         gap: 10,
                         style: t.body.copyWith(fontSize: wide ? 13 : 12)),
-                  ],
               ],
             ),
           ),
       ],
     );
   }
-}
-
-/// A row of a fold: a measure, or a test, only one side has.
-class _OnlyRow extends StatelessWidget {
-  const _OnlyRow({
-    required this.label,
-    required this.words,
-    required this.value,
-    required this.unit,
-    required this.caption,
-    required this.wide,
-  });
-
-  final String label;
-  final String words;
-  final String value;
-  final String unit;
-  final String caption;
-  final bool wide;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final number = CValue(
-      value: value,
-      unit: unit,
-      size: wide ? 15 : 14,
-      weight: FontWeight.w600,
-      unitColor: t.ink,
-    );
-    final what = [
-      Text(label,
-          style: t.body.copyWith(
-              fontSize: wide ? 14 : 13, fontWeight: FontWeight.w600)),
-      if (words.isNotEmpty)
-        Text(words, style: t.caption.copyWith(fontSize: wide ? 12.5 : 11.5)),
-    ];
-    if (wide) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: what),
-            ),
-            const SizedBox(width: 16),
-            number,
-            const SizedBox(width: 16),
-            SizedBox(
-              width: 110,
-              child: Text(caption,
-                  style: t.caption.copyWith(fontSize: 12.5)),
-            ),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ...what,
-          const SizedBox(height: 2),
-          Row(
-            children: [
-              number,
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(caption,
-                    style: t.caption.copyWith(fontSize: 11.5)),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// What a fold opens on: its rows in a dashed card.
-class _FoldList extends StatelessWidget {
-  const _FoldList({required this.rows});
-
-  final List<Widget> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return CEmptyBox(
-      padding: EdgeInsets.zero,
-      radius: _Slice.radius,
-      center: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final (i, r) in rows.indexed)
-            Container(
-              decoration: i == 0
-                  ? null
-                  : BoxDecoration(
-                      border: Border(top: BorderSide(color: t.line))),
-              child: r,
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A fold for what only one side has: its badge, its label and how many.
-Widget _fold({
-  required Key key,
-  required String letter,
-  required String label,
-  required String count,
-  required List<Widget> rows,
-}) =>
-    CFold(
-      key: key,
-      label: label,
-      count: count,
-      leading: CLetterBadge(letter, size: CBadgeSize.sm),
-      child: _FoldList(rows: rows),
-    );
-
-/// [items] as the screen's lazily built list, [pad] at the page's sides.
-Widget _itemList(List<_Item> items, double pad) => ListView.builder(
-      key: const ValueKey('compare-list'),
-      padding: const EdgeInsets.only(bottom: 48),
-      itemCount: items.length,
-      itemBuilder: (context, i) {
-        final it = items[i];
-        return KeyedSubtree(
-          key: it.key,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-                it.inset ? pad : 0, it.top, it.inset ? pad : 0, 0),
-            child: it.build(context),
-          ),
-        );
-      },
-    );
-
-/// A category's head, then its rows, one card.
-List<_Item> _category<T>(CategoryRows<T> g, String noun,
-    Widget Function(T row) row, String Function(T row) key) {
-  return [
-    _Item(
-        (c) => CSectionHeader(
-              title: g.category.label,
-              note: plural(g.rows.length, noun),
-              level: 3,
-            ),
-        top: 18),
-    for (final (i, r) in g.rows.indexed)
-      _Item(
-        (c) => _Slice(
-          first: i == 0,
-          last: i == g.rows.length - 1,
-          child: row(r),
-        ),
-        top: i == 0 ? 8 : 0,
-        key: ValueKey(key(r)),
-      ),
-  ];
-}
-
-/// A fold per run, or backend, of what it alone has, under a list, each
-/// only where it has any: [label] and [count] name it, [rows] build its
-/// rows when opened.
-List<_Item> _folds(
-  int n, {
-  required String scope,
-  required String Function(int run) label,
-  required String Function(int run) count,
-  required List<Widget> Function(int run) rows,
-  required bool Function(int run) has,
-}) {
-  final out = <_Item>[];
-  for (var i = 0; i < n; i++) {
-    if (!has(i)) continue;
-    final letter = runLetter(i);
-    out.add(_Item(
-        (c) => _fold(
-              key: ValueKey('fold-${letter.toLowerCase()}:$scope'),
-              letter: letter,
-              label: label(i),
-              count: count(i),
-              rows: rows(i),
-            ),
-        top: out.isEmpty ? 22 : 10));
-  }
-  return out;
-}
-
-/// A fold's row for a measure one run, or backend, alone has.
-Widget _onlyMeasure(MeasureRow r, bool rowsWide, String caption) {
-  final v = valueText(r.best);
-  return _OnlyRow(
-    label: familyTitle(r.key.family),
-    words: r.label.join(' · '),
-    value: v.value,
-    unit: v.unit,
-    caption: caption,
-    wide: rowsWide,
-  );
 }

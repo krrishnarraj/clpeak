@@ -95,17 +95,16 @@ class BackendCompareScreen extends StatefulWidget {
   State<BackendCompareScreen> createState() => _BackendCompareScreenState();
 }
 
-class _BackendCompareScreenState extends State<BackendCompareScreen> {
+class _BackendCompareScreenState extends State<BackendCompareScreen>
+    with _ComparePage {
   late final List<ProcessorMeasures> _devices =
       BackendCompare.comparable(widget.run);
   late BackendCompare _c = _of(_devices.first);
 
-  /// The rows tapped open, by key.
-  final _open = <String>{};
-
   BackendCompare _of(ProcessorMeasures g) =>
       BackendCompare.of(widget.run, g, catalog: widget.catalog);
 
+  @override
   int get _n => _c.picked.length;
 
   void _show(ProcessorMeasures g) {
@@ -132,24 +131,6 @@ class _BackendCompareScreenState extends State<BackendCompareScreen> {
       '${kindLabel(g.kind)} · ${g.name.isEmpty ? g.id : g.name}';
 
   @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final wide = cIsWide(context);
-    final pad = wide ? 34.0 : 16.0;
-    return Scaffold(
-      backgroundColor: t.ground,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, box) => _itemList(
-              _items(
-                  wide: wide,
-                  rowsWide: box.maxWidth - 2 * pad >= _rowsWideAt(_n)),
-              pad),
-        ),
-      ),
-    );
-  }
-
   List<_Item> _items({required bool wide, required bool rowsWide}) {
     final c = _c;
     // Named among all of the device's, so a name stays as picks change.
@@ -231,7 +212,7 @@ class _BackendCompareScreenState extends State<BackendCompareScreen> {
     items.add(_Item((ctx) => _Banner.backends(wide: wide, backends: _n),
         top: wide ? 22 : 16));
 
-    if (c.headlines.isNotEmpty) {
+    if (c.table.headlines.isNotEmpty) {
       items
         ..add(_Item(
             (ctx) => const CSectionHeader(
@@ -241,7 +222,7 @@ class _BackendCompareScreenState extends State<BackendCompareScreen> {
             top: wide ? 34 : 26))
         ..add(_Item(
             (ctx) => _HeadCard(
-                  headlines: c.headlines,
+                  headlines: c.table.headlines,
                   labels: names,
                   caption: headWords,
                   runs: _n,
@@ -252,58 +233,16 @@ class _BackendCompareScreenState extends State<BackendCompareScreen> {
             top: 12));
     }
 
-    final shared = c.keys.where((r) => r.standing.count > 1).length;
-    items.add(_Item(
-        (ctx) => CSectionHeader(
-              title: 'Measures',
-              note: '${plural(c.keys.length, 'measure')}, $shared by '
-                  '${_n == 2 ? 'both' : 'two or more'} · each backend\'s '
-                  'best',
-            ),
-        top: wide ? 34 : 26));
-    final scope =
-        'B:${c.processor.id}:${c.picked.map((v) => v.device.key).join(',')}';
-    // Three or more on a narrow row stand one under the other, each with
-    // its own name.
-    final named = !rowsWide && _n > 2;
-    if (!named) {
-      items.add(_Item(
-          (ctx) => _ColumnHead(
-                label: '', // the section's title says it
-                labels: names,
-                wide: rowsWide,
-                chevron: true,
-                column: _valueColumn(_n),
+    items
+      ..add(_Item(
+          (ctx) => CSectionHeader(
+                title: 'Measures',
+                note: '${sharedText(c.table.keys, 'measure', _n, backends: true)}'
+                    ' · each backend\'s best',
               ),
-          top: 16));
-    }
-    for (final g in keysByCategory(c.keys)) {
-      items.addAll(_category<ManyKey>(
-        g,
-        'measure',
-        (r) => _MeasureRow(
-          label: familyTitle(r.key.family),
-          words: r.label.join(' · '),
-          peaks: [
-            for (var i = 0; i < _n; i++)
-              c
-                  .headlinesAt(r, i)
-                  .map((h) => '${headlineLabel(h)} headline')
-                  .join(', '),
-          ],
-          values: [for (var i = 0; i < _n; i++) r.value(i)],
-          standing: r.standing,
-          captions: [for (final name in names) named ? name : ''],
-          gaps: false,
-          open: _open.contains(r.key.id),
-          onToggle: () => setState(() {
-            if (!_open.remove(r.key.id)) _open.add(r.key.id);
-          }),
-          wide: rowsWide,
-        ),
-        (r) => '$scope:${r.key.id}',
-      ));
-    }
+          top: wide ? 34 : 26))
+      ..addAll(_measures(c.table,
+          scope: c.processor.id, names: names, rowsWide: rowsWide));
     return items;
   }
 }
