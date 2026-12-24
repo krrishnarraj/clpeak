@@ -26,10 +26,9 @@ constexpr int64_t kSmallMatMul  = 256;   // 34 MFLOP: arithmetic is negligible
 // full-size constant rather than a scalar on purpose -- see there.
 
 // In whichever width the provider streams faster (onnxStreamDtype): the
-// arithmetic is meant to be negligible, and on a provider without native
-// fp16 kernels a fp16 matmul is not -- ONNX Runtime's CPU EP took 1.1 ms for
-// this graph in fp16 on a Threadripper, twenty times its fp32 time, all of it
-// arithmetic rather than the overhead the row is named for.
+// arithmetic is meant to be negligible, and on a provider without native fp16
+// kernels a fp16 matmul is not -- ONNX Runtime's CPU EP took 1.1 ms for this
+// graph in fp16 on a Threadripper, twenty times its fp32 time.
 std::string smallMatMulModel(int64_t d, int dtype)
 {
   std::string w;
@@ -154,9 +153,8 @@ int OnnxPeak::runDispatchLatency(const OrtRuntime &rt, const onnx_ep_info_t &ep,
   if (!xpupeak::cancelRequested())
     timed[1] = timeMatMul(mmDtype);
   // The streaming width is a preference, not a verdict: where neither width
-  // gave the probe a reading it keeps fp16, and oneDNN's provider, which has
-  // no fp16 kernels and whose fp32 product the probe's floor swallowed on a
-  // Threadripper, refused the fp16 matmul.  A refused width tries the other.
+  // gave the probe a reading it keeps fp16, which a provider without fp16
+  // kernels, as oneDNN's, refuses.  A refused width tries the other.
   if (timed[1].perRunUs <= 0.0 && timed[1].status == ResultStatus::Unsupported &&
       !xpupeak::cancelRequested())
   {

@@ -1,29 +1,17 @@
 #ifndef XPUPEAK_ML_LADDER_H
 #define XPUPEAK_ML_LADDER_H
 
-// How the ML runtimes bound a rung: the cap on a timed batch's iterations,
-// the caps on building a session, and the prediction of the next size's
-// build -- the numbers the ONNX Runtime, Core ML and LiteRT backends share --
-// with a rung's time budget and the cap on one pass of its work, the warm-up
-// before its probe (warmAndProbe), when a falling ladder stops
-// (ladderDropEnds) and one that no longer gains (LadderPlateau), the best of a
-// climb and whether it goes on (LadderPeak), the reason a form gives for
-// having no reading (LadderFailure), the cap on one run on a GPU
-// (gpuRunCapUs) and whether a matmul ladder times a scout first
-// (mlLadderScouts).
+// How the ML runtimes bound a rung: the numbers the ONNX Runtime, Core ML and
+// LiteRT backends share, with a rung's warm-up and probe, the best of a climb
+// and when it ends.
 //
-// Session creation -- writing, compiling and loading a model -- is capped,
-// not budgeted.  On a CPU or a GPU it is milliseconds of packing and shader
-// compilation; on an NPU it is a vendor compiler run, an axis apart from the
-// per-iteration gates: on QNN's HTP a single 8192-cube matmul compiles for
-// 16-71 s while running in milliseconds.  A ladder skips a size whose
-// compile the earlier sizes predict past its cap (mlPredictCreateUs), and
-// stops after a size whose compile went past it anyway -- keeping that
-// size's reading.  The first size is predicted from the ladder's scout
-// where it has one, and is otherwise a first build, whose time seeds the
-// prediction.  Both checks are the build guard's (ml_build.h), which also
-// predicts any size from an overrun of a graph it covers on the same
-// device, another format's or another test's.
+// Session creation -- writing, compiling and loading a model -- is capped, not
+// budgeted.  On a CPU or a GPU it is milliseconds of packing and shader
+// compilation; on an NPU it is a vendor compiler run, an axis apart from what a
+// run costs: on QNN's HTP a single 8192-cube matmul compiles for 16-71 s while
+// running in milliseconds.  The build guard (ml_build.h) checks the cap before
+// a build, from what the earlier sizes predict (mlPredictCreateUs), and after
+// it.
 
 #include <common/benchmark_enums.h>
 #include <common/calibration.h>
@@ -34,39 +22,23 @@
 namespace xpupeak
 {
 
-// Ceiling on the iteration count of a timed batch, for every throughput test
-// in these backends.  It is not a time budget -- each test keeps its own of
-// those -- it is the point past which more samples stop buying anything.
-//
-// Without it the budget alone sizes the batch, and at the small end of a
-// sweep that runs away: a 1x1 convolution over a 32x32 feature map takes
-// 166 us on an M1 Pro's Neural Engine, so a 2 s budget asks for twelve
-// thousand repetitions of it.  The mean stopped moving after a few hundred,
-// and the extra eleven thousand are the difference between measuring the
-// device and waiting for it.  The effect grows with the hardware: the faster
-// the provider, the more of the ladder lands in this regime, so an RTX 5060
-// under TensorRT spends more of its run here than a phone does.
-//
-// It binds only where a run takes under a 500th of the budget; slow rungs
-// never reach it and are governed by the budget.  At the capped sizes that
-// win a convolution row on an M1 Pro -- on its Neural Engine, GPU and CPU, at
-// 1.3 to 2.7 ms a run -- 500 runs read within 1.2% of about two seconds.
+// Ceiling on the iteration count of a timed batch, for every throughput test in
+// these backends.  It is not a time budget, which each test has of its own: it
+// is the point past which more samples stop buying anything.  It binds only
+// where a run takes under a 500th of the budget.  At the sizes that win a
+// convolution row on an M1 Pro, 1.3 to 2.7 ms a run, 500 runs read within 1.2%
+// of about two seconds.
 //
 // Where a short rung does not repeat, the cap is not why.  LiteRT's CPU
-// accelerator leaves its threads where the system puts them, and on a
-// Threadripper PRO 3955WX the rate of a map that fits the caches follows how
-// many of the sixteen cores they land on.  In 39 sessions the fp32 3x3 over a
-// 32x32 map read 0.68-1.15 TFLOPS for 500 runs and 0.72-1.21 for two seconds,
-// where the 512x512 map reads 1.10-1.15, and one run in three published the
-// small map.  Its high readings are no noise to filter out: with each thread
-// held to a CPU of its own the same program's row reads 1.54-1.61, at the
-// 128x128 map.  Nor can a size be timed again once the ladder has passed it:
-// after a 512x512 map LiteRT's WebGPU accelerator ran the 256x256 one on an
-// RTX 5060 at an eighth of its rate.
+// accelerator leaves its threads where the system puts them, and the rate of a
+// map that fits the caches follows where they land: on a Threadripper PRO
+// 3955WX it spreads as widely over two seconds as over 500 runs.  Nor can a
+// size be timed again once the ladder has passed it: after a 512x512 map
+// LiteRT's WebGPU accelerator ran the 256x256 one on an RTX 5060 at an eighth
+// of its rate.
 //
-// The dispatch-latency tests are the deliberate exception: there the
-// per-submission overhead *is* the measurement, one submission is
-// microseconds, and each passes its own far larger cap.
+// The dispatch-latency tests each pass a far larger cap of their own: there the
+// per-submission overhead *is* the measurement.
 constexpr unsigned int kMlMaxIters = 500;
 
 // The gemm ladder's compile cap, in all three: the ladder is the same
@@ -94,25 +66,19 @@ constexpr double kMlCreateGrowthFactor = 6.0;
 // larger model, and extrapolating that 7x would have cut a ladder short.
 constexpr double kMlCreateGrowthFloor = 2.0e6;
 
-// The next doubling's session creation, predicted from the last two.
-// Doubling a dimension is 4x the weights and up to 8x the work, and a
-// compiler's time lands anywhere in that range and past it.  Once the latest
-// compile is past kMlCreateGrowthFloor, the growth already seen is carried
-// forward -- at least 4x, bounded at 16x so one noisy pair cannot predict a
-// runaway; before that, 4x.  No steeper while the ladder is still climbing:
-// TensorRT's NVFP4 multiply on an RTX 5060 compiled in 6.1, 20.4 and then
-// 92 s for its best reading (238 TFLOPS at 32768), and squaring the 3.3x
-// step before it would have predicted that size within 5% of the cap.
+// The next doubling's session creation, predicted from the last two.  Doubling
+// a dimension is 4x the weights and up to 8x the work, and a compiler's time
+// lands anywhere in that range and past it.  Once the latest compile is past
+// kMlCreateGrowthFloor, the growth already seen is carried forward: at least
+// 4x, and at most 16x so one noisy pair cannot predict a runaway.  Before that,
+// 4x.
 //
-// `confirming` marks the size after one that failed to gain (a plateau
-// strike) -- the size that decides whether the plateau is real -- and squares
-// the growth instead.  That is where compiles ran away.  QNN's HTP grew chains
-// 7.3x and then 49x (to 1262 s), 11.8x and then 67x, 5.3x and then 32x, and
-// 3.65x and then 18x, each time on the size after one that had not gained.
-// All four were predicted under the cap unsquared, for over an hour of
-// compiles in one run and no better reading.  The sizes that did beat a flat
-// step, on QNN, TensorRT, CUDA and CPU providers alike, gained 0-7%, and the
-// square predicted none of them past 71 s.
+// `confirming` marks the size after one that failed to gain (a plateau strike)
+// and squares the growth.  That is where compiles ran away: QNN's HTP grew
+// chains 7.3x and then 49x, to 1262 s, which unsquared was predicted under the
+// cap.  While the ladder still climbs nothing is squared: TensorRT's best NVFP4
+// size on an RTX 5060 (6.1, 20.4, then 92 s) would have been predicted within
+// 5% of the cap.
 inline double mlPredictCreateUs(double prevUs, double prevPrevUs, bool confirming)
 {
   double growth = 4.0;
@@ -128,13 +94,9 @@ inline double mlPredictCreateUs(double prevUs, double prevPrevUs, bool confirmin
 
 // A build whose graph grows only in its rows -- the activations, never the
 // weights -- predicted from a build of the same graph `rowsFactor` times
-// shorter: in step with the rows, as a run would be.  It is the rule for
-// ONNX Runtime's tall gemm rungs (each doubles the rows of the one before,
-// the first does the best square rung's work) and for the transformer
-// block's 512-token prompt, eight times its 64-token build.  Where it has
-// been measured it is the low side of the truth: QNN's HTP built the fp16
-// block's 64-token prompt in 3.3 s and its 512-token prompt in 33.9, 10.3x
-// for 8x the rows -- a prediction that errs toward building.
+// shorter, in step with the rows: ONNX Runtime's tall gemm rungs, and the
+// transformer block's 512-token prompt from its 64-token one.  It errs toward
+// building: QNN's HTP took 10.3x as long for 8x the rows.
 inline double mlPredictRowsCreateUs(double prevUs, double rowsFactor)
 {
   return prevUs * rowsFactor;
@@ -148,27 +110,23 @@ constexpr unsigned int kLadderSizeBudgetUs = 2000000;
 
 // The longest one pass of a size's work may be predicted to take, from the rate
 // of the size before; a size that measures longer ends the ladder outright.  So
-// a slow device stops early instead of spending minutes on one size, and the
-// bound scales itself: hardware fast enough to make a bigger size cheap is
-// exactly the hardware that should try it.
+// a slow device stops early, and faster hardware climbs further under the same
+// bound.
 //
-// A pass is one convolution, or one multiply of a gemm chain and not its run.
-// A run holds sixteen, and bounding their sum stopped slow devices four times
-// narrower than one multiply would have: ONNX Runtime's CPU provider on a Zen 2
-// Threadripper, whose kernels are fastest at 8192, stopped at 2048 and read
-// int4_weight 0.79 TFLOPS against the single multiply's 1.18.  Held to one
-// multiply it climbs to 4096-8192 and reads 1.37, int8 1.80 TOPS against 1.47
-// -- at the price of iterations of up to half a minute there.  What one run may
-// hold a GPU for is bounded apart (gpuRunCapUs).
+// A pass is one convolution, or one multiply of a gemm chain and not its run of
+// sixteen.  Bounding their sum stops ONNX Runtime's CPU provider on a Zen 2
+// Threadripper at 2048, whose kernels are fastest at 8192: int4_weight reads
+// 0.79 TFLOPS so, and 1.37 held to one multiply, at the price of iterations of
+// up to half a minute.  What one run may hold a GPU for is bounded apart
+// (gpuRunCapUs).
 constexpr double kLadderMaxPassUs = 2.0e6;
 
-// A run this long is its own warm-up.  An ML runtime's rung warms its graph
-// before the probe that sizes the timed batch: one run for the runtime's
-// lazy compilation, then --warmup more for clocks and caches.  At the top of
-// a ladder one run is seconds of unbroken load -- a Galaxy S24's CPU takes
-// 28 s per run of a 4096-wide fp32 chain, and four such runs for one reading
-// heat the phone until the reading falls -- where a clock ramp takes
-// milliseconds.
+// A run this long is its own warm-up.  A rung warms its graph before the probe
+// that sizes the timed batch: one run for the runtime's lazy compilation, then
+// --warmup more for clocks and caches.  At the top of a ladder one run is
+// seconds of unbroken load, where a clock ramp takes milliseconds, and more of
+// them heat a phone until the reading falls: a Galaxy S24's CPU takes 28 s per
+// run of a 4096-wide fp32 chain.
 constexpr double kSelfWarmingRunUs = 1.0e6;
 
 // Warm a graph and return its probe: one timed run, in microseconds, <= 0 if
@@ -197,15 +155,12 @@ double warmAndProbe(RunN &&run, unsigned int warmup)
 }
 
 // When an ML runtime's ladder stops climbing at a size that fell: below
-// kLadderDropShare of the row's best, with one run of the next size
-// predicted at kLadderDropRunUs or more.  A ladder grants one size without
-// gain past the best, because a dip the next size recovers from is
-// ordinary -- QNN's int8 matmul reads 3.98, 3.66, 13.2 TOPS across
-// 2048..8192; Core ML's CPU depthwise convolution 28, 19, 35.  Where the
-// next size is cheap it keeps that chance.  Where one run of it is seconds
-// of every core, as on a phone, it is heat spent on a falling ladder: on a
-// Galaxy S24's CPU two such sizes, predicted at 12.6 and 12.8 s a run, read
-// 0.32x and 0.40x of their rows' best.
+// kLadderDropShare of the row's best, with one run of the next size predicted
+// at kLadderDropRunUs or more.  A dip the next size recovers from is ordinary
+// (kLadderStrikes), so where that size is cheap it keeps its chance.  Where one
+// run of it is seconds of every core, as on a phone, it is heat spent on a
+// falling ladder: on a Galaxy S24's CPU two such sizes, predicted at over 12 s
+// a run, read 0.32x and 0.40x of their rows' best.
 constexpr double kLadderDropShare = 0.90;
 constexpr double kLadderDropRunUs = 8.0e6;
 
@@ -223,28 +178,23 @@ constexpr double kLadderGain = 1.03;
 // How many sizes in a row without one end a climb, on all three.  The grace of
 // one is not optional: a size that lands badly and the next that recovers is
 // ordinary -- QNN's unsigned int8 matmul read 3.98, 3.66, 13.2 TOPS across
-// 2048..8192, and ONNX Runtime's CPU EP 1.01, 1.02, 1.27, 1.49 across
-// 1024..8192 -- and a ladder stopped at the first flat step reports a third of
+// 2048..8192 -- and a ladder stopped at the first flat step reports a third of
 // the device.
 constexpr int kLadderStrikes = 2;
 
-// When an ML runtime's ladder stops climbing at sizes that do not gain:
-// after `strikes` of them in a row, not counting one that was cheap -- run in
-// under kLadderShortRunUs and built in under kMlCreateGrowthFloor.  A flat
-// size is weak evidence of a peak: XNNPACK's int8 3x3 convolution on a
-// Threadripper PRO 3955WX read 1.29, 1.22 and 1.32 TOPS over its first three
-// maps, then 1.50, 1.56 and 1.60, and two flat sizes ended that row 10-18%
-// low in four sweeps of eight.  Where the next size is cheap, climbing on
-// costs less than being wrong.
+// When an ML runtime's ladder stops climbing at sizes that do not gain: after
+// `strikes` of them in a row, not counting one that was cheap -- run in under
+// kLadderShortRunUs and built in under kMlCreateGrowthFloor.  A flat size is
+// weak evidence of a peak: XNNPACK's int8 3x3 convolution on a Threadripper PRO
+// 3955WX read 1.29, 1.22 and 1.32 TOPS over its first three maps, then 1.50,
+// 1.56 and 1.60.
 //
 // The line is a cost, not a noise level, so it is the same on every device.
 // The next size runs four (convolution) or eight times (gemm) as long as this
 // one, and is run four times before its timed batch: from a size under 100 ms
-// that is at most 1.6 or 3.2 s, about what the batch itself takes.  The line
-// must not be drawn where one machine's readings settle.  Full sweeps of an
-// M1 Pro, the 3955WX and an RTX 5060 have no reading more than 3% low from a
-// 5 ms line up, but the same sweeps replayed 2.5x slower have them again at
-// 10 ms; at 100 ms they have none from 20x faster to 40x slower.
+// that is about what the batch itself takes.  Never draw it where one machine's
+// readings settle: 5 ms was enough for three test machines, and the same sweeps
+// replayed 2.5x slower read low again at 10 ms.
 constexpr double kLadderShortRunUs = 100.0e3;
 
 // One form's sizes in a row without a gain.
@@ -332,30 +282,28 @@ LadderFailure ladderFailure(const Lanes &lanes)
   return said ? *said : LadderFailure();
 }
 
-// The longest one run of an ML runtime's graph -- an ONNX Runtime Run, a
-// LiteRT invoke, a Core ML prediction -- may be predicted to take on a device
-// of `type`, in microseconds, or 0 where nothing bounds it.  A runtime can
-// hand a GPU a whole graph as one submission, and a driver resets a GPU one
-// submission holds too long: ONNX Runtime's WebGPU provider submits every
-// sixteen dispatches, so a 4096-wide fp32 chain goes to a Galaxy S24's
-// Adreno 750 as 7.4 s of work and the device is reset 2.8 s in.  On a GPU
-// the bound is --max-time-ml-gpu (DEFAULT_ML_GPU_TARGET_TIME_US), which the
-// ML backends carry in cfg.targetTimeUs -- nothing else there reads it.
-// Only on a GPU: those watchdogs guard a device that also drives a display,
-// and an NPU drives none.
+// The longest one run of an ML runtime's graph -- an ONNX Runtime Run, a LiteRT
+// invoke, a Core ML prediction -- may be predicted to take on a device of
+// `type`, in microseconds, or 0 where nothing bounds it.  A runtime can hand a
+// GPU a whole graph as one submission, and a driver resets a GPU one submission
+// holds too long: ONNX Runtime's WebGPU provider gives a Galaxy S24's Adreno
+// 750 a 4096-wide fp32 chain as 7.4 s of work, and the device is reset 2.8 s
+// in.  The bound is --max-time-ml-gpu (DEFAULT_ML_GPU_TARGET_TIME_US), which
+// the ML backends carry in cfg.targetTimeUs -- nothing else there reads it.
+// Only on a GPU: those watchdogs guard a device that also drives a display, and
+// an NPU drives none.
 inline double gpuRunCapUs(DeviceType type, const benchmark_config_t &cfg)
 {
   return type == DeviceType::Gpu ? (double)cfg.targetTimeUs : 0.0;
 }
 
-// Whether an ML runtime's matmul ladder on a device of `type` times a scout
-// -- a chain an eighth of its first size's work -- before that size.  The
-// scout's rate predicts the first size for the caps on one run and one
-// multiply, and a row too slow for the first size starts at the scout's
-// instead: on a mid-range phone's CPU LiteRT's int16x8 runs a 1024-wide
-// chain at 38 s a run, five times for one reading without a scout.  Not on
-// an NPU, where a scout is one more compile and no format has come near the
-// caps at the first size.
+// Whether an ML runtime's matmul ladder on a device of `type` times a scout --
+// a chain an eighth of its first size's work (kScoutDim, ml_gemm.h) -- before
+// that size.  The scout's rate predicts the first size for the caps on one run
+// and one multiply: on a mid-range phone's CPU LiteRT's int16x8 runs a
+// 1024-wide chain at 38 s a run, five times for one reading without a scout.
+// Not on an NPU, where a scout is one more compile and no format has come near
+// the caps at the first size.
 inline bool mlLadderScouts(DeviceType type)
 {
   return type != DeviceType::Accelerator && type != DeviceType::Npu;

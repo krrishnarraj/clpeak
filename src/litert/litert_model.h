@@ -4,24 +4,18 @@
 // The models the LiteRT tests run, as recipes over tflite_model.h, and the
 // formats they come in.
 //
-// A format here is what a shipped model *is* -- the storage type of its
-// weights and activations and the quantization scheme -- and each
-// accelerator runs it as it can: XNNPACK executes a 4-bit-weight graph as
-// int8 arithmetic on dynamically quantized activations (its QD8/QB4W
-// kernel), the GPU accelerator unpacks the same weights to fp16 and
-// multiplies in float, an NPU compiler does whatever its silicon has.  The
-// rate row says how fast, the numeric-error row says how accurately, and an
-// answer over operands made for it says which of those it was (proof.cpp):
-// a full-integer format has a rate row only where that answer is integer
-// arithmetic's.  That is the point of keeping one graph per format rather
-// than one per accelerator.
+// A format here is what a shipped model *is* -- the storage type of its weights
+// and activations and the quantization scheme -- and each accelerator runs it
+// as it can: a 4-bit-weight graph is int8 arithmetic on dynamically quantized
+// activations to XNNPACK, and fp16 to a GPU that unpacks the weights.  So there
+// is one graph per format rather than one per accelerator, and an answer over
+// operands made for it says which of those it was (proof.cpp): a full-integer
+// format has a rate row only where that answer is integer arithmetic's.
 //
-// Every activation tensor carries a leading batch dimension of one
-// ([1, M, K] rather than [M, K]).  The GPU accelerator maps a 2-D tensor's
-// first dimension onto its batch axis and reduces over that axis wrongly
-// (a REDUCE_MAX over axis 0 of a [D, D] tensor returned one row of the
-// input on an M1 Pro); with the batch axis explicit every accelerator
-// agrees with the CPU to the last bit.
+// Every activation tensor carries a leading batch dimension of one ([1, M, K]
+// rather than [M, K]).  The GPU accelerator maps a 2-D tensor's first dimension
+// onto its batch axis and reduces over that axis wrongly: a REDUCE_MAX over
+// axis 0 of a [D, D] tensor returned one row of the input on an M1 Pro.
 
 #include "tflite_model.h"
 
@@ -110,14 +104,13 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel);
 
 // The same format in the vocabulary's words, for a reading's dims
 // (docs/format-v4.md), as `p` -- the format's plan on one accelerator --
-// expresses it: the type the graph computes in -- a weight-only format's is
-// fp16 on the GPU, whose fp16 policy it asks for -- the stored weights' where
-// they are narrower, and how those are scaled (one scale per output column,
-// per block of 32, or a full-integer graph's quantized activations).  The
-// accumulator of the GPU's two fp16 policies is the one asked for, until the
-// row's answer says which it got (litertNameTotal, litert_bench.h).
-// Every test that walks formats takes its readings' dims from here, so a
-// gemm row and its numeric-error row carry the same coordinates.
+// expresses it: the type the graph computes in (a weight-only format's is fp16
+// on the GPU, whose fp16 policy it asks for), the stored weights' where they
+// are narrower, and how those are scaled.  The accumulator of the GPU's two
+// fp16 policies is the one asked for, until the row's answer says which it got
+// (litertNameTotal, litert_bench.h).  Every test that walks formats takes its
+// readings' dims from here, so a gemm row and its numeric-error row carry the
+// same coordinates.
 Dims litertFormatDims(LitertFormat f, const LitertPlan &p);
 
 // The type a plan's activation-shaped constants are stored in: fp16 under
@@ -166,22 +159,18 @@ float litertWeightScale(int bits);                    // symmetric weights in [-
 xpupeak_tflite::TfliteBytes litertMatMulModel(const LitertPlan &p, int64_t M, int64_t K, int64_t N,
                                               uint32_t seedA = 0x243f6a88u, uint32_t seedW = 0x85a308d3u);
 
-// The throughput chain, the ONNX backend's gemm graph (onnxResidentMatMulModel
-// with its chain and OnnxLiveSeed): `layers` distinct D x D FULLY_CONNECTEDs
-// in the plan's format, each one's product the next one's input, the last
-// reduced to one row.  The runtime scalar `s` scales a [1, D, seedWidth]
-// seed, and one more FULLY_CONNECTED in the same format, not counted, widens
-// it into the first layer's input -- so every multiply has a live operand
-// while the scaling pass stays a sliver of the work.  Layer 0's weights span
+// The throughput chain (include/common/ml/ml_gemm.h): `layers` distinct D x D
+// FULLY_CONNECTEDs in the plan's format, each one's product the next one's
+// input, the last reduced to one row.  The runtime scalar `s` scales a [1, D,
+// seedWidth] seed, and one more FULLY_CONNECTED in the same format, not
+// counted, widens it into the first layer's input.  Layer 0's weights span
 // [-0.5, 0.5); later layers' are shrunk by sqrt(12 / D), so a D-deep product
 // returns the magnitude it was handed, an fp16 chain never grows toward
 // overflow, and one output scale serves every integer layer.
 //
-// `conv1x1` writes every layer as a 1x1 CONV_2D over a [1, H, W, D] grid of
-// D positions instead: the same multiply-accumulates in the operator NPU
-// compilers were first built for (src/litert/gemm.cpp races the two).  For
-// the float and full-integer int8 plans; a blockwise weight has no
-// convolution form.
+// `conv1x1` writes every layer as a 1x1 CONV_2D over a [1, H, W, D] grid of D
+// positions instead (src/litert/gemm.cpp races the two).  For the float and
+// full-integer int8 plans; a blockwise weight has no convolution form.
 xpupeak_tflite::TfliteBytes litertMatMulChainModel(const LitertPlan &p, int64_t D, int layers,
                                                    int64_t seedWidth, bool conv1x1 = false);
 

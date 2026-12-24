@@ -2,10 +2,25 @@
 #define XPUPEAK_ML_GEMM_H
 
 // The chain the ONNX Runtime, Core ML and LiteRT backends' gemm rows time, and
-// the ladder it climbs (namespace ml_gemm): one copy, so the rows divide.
-// What the scout says of the first size, what predicts a size's run and its
-// build, and whether a compiler folded the chain away are here too.  What a
-// ladder stops at is ml_ladder.h's.
+// the ladder it climbs (namespace ml_gemm): one copy, so the rows divide.  What
+// a ladder stops at is ml_ladder.h's.
+//
+// Three things about the graph make its time the multiply's:
+//
+// - **Its operands stay on the device.**  The weights are constants and the
+//   last product is reduced to one row.  With an operand and the product
+//   crossing the host boundary an RTX 5060 read 15 TFLOPS for fp16, where a
+//   whole transformer block reached 28: the test was measuring PCIe.
+// - **It is a chain**, kChainLayers distinct square layers, each one's product
+//   the next one's activations.  One multiply per dispatch measures what
+//   surrounds the multiply as much as the multiply: on QNN's HTP a single int8
+//   8192-cube read 13 TOPS where the chain reads 35.
+// - **It is live.**  A graph of constants is a constant expression, which a
+//   vendor's compiler may evaluate as it builds: QNN's and OpenVINO's both did,
+//   and their timed runs measured dispatch.  So a runtime scalar scales a seed
+//   kSeedWidth wide, which one more multiply, not counted, widens into the
+//   first layer's activations.  Scaling a full-width operand instead was 13% of
+//   the chain on that HTP, 29.4 TOPS.
 
 #include <common/host_resources.h>
 #include <common/ml/ml_build.h>
@@ -21,23 +36,12 @@ namespace ml_gemm
 {
 
 // The ladder doubles the layer width from kMinDim until the rate plateaus, and
-// the peak is reported along with the width that produced it.
-//
-// Reporting a peak rather than "the rate at 4096" is what keeps this number
-// comparable over time.  A fixed size has to be raised as hardware grows --
-// today's largest rung will one day be too small to saturate anything -- and
-// the moment it is raised, every result recorded before becomes a different
-// measurement wearing the same name.  An extending search has no such horizon:
-// faster hardware simply climbs further, and "the best this device can do at
-// any size" means the same thing in ten years as it does now.
-//
-// Nor is the size chosen from a timing probe.  A probe is unstable -- the size
-// comes out of a cube root and is then bucketed, so a couple of percent of
-// timing noise can push the estimate across a bucket edge and change the
-// answer: on an M1 Pro it made the fp16 row alternate between 5.8 and 6.2
-// TFLOPS depending on nothing else.  And no single size is right anyway: fp32
-// there peaks at 4096 while fp16 peaks at 2048, because different engines serve
-// them.
+// the peak is reported along with the width that produced it.  Not the rate at
+// a fixed size: that has to be raised as hardware grows, and then every result
+// recorded before is a different measurement wearing the same name.  Nor a size
+// chosen from a timing probe: a couple of percent of noise moves it, and no
+// single size is right -- on an M1 Pro fp32 peaks at 4096 and fp16 at 2048,
+// because different engines serve them.
 constexpr int64_t kMinDim = 1024;
 constexpr int64_t kMaxDim = 32768;
 
@@ -135,13 +139,11 @@ struct ChainBuilds
 // A rung has to do at least this much work, as a share of what the runtime
 // charges to accept the submission, before it counts as having computed
 // anything: a compiler that folds a multiply of constants leaves a graph that
-// takes no longer than an empty one.  The two populations are far apart: across
-// an RTX 5060 on DirectML, CUDA and TensorRT under three ONNX Runtimes, the
-// most dispatch-bound *real* rung is Windows TensorRT's nvfp4 at 1024, which
-// does 43% of its submission cost, while every folded rung measured does under
-// 4% or comes out negative.  0.15 sits in that gap with room on both sides --
-// room the threshold needs, because the charge is estimated from a tiny multiply
-// whose graph carries a small reduction, which slightly overstates it.
+// takes no longer than an empty one.  Every folded rung measured does under 4%
+// or comes out negative, and the most dispatch-bound *real* one, Windows
+// TensorRT's nvfp4 at 1024 on an RTX 5060, does 43%.  The line needs room on
+// both sides, because the charge is estimated from a tiny multiply whose graph
+// carries a small reduction, which slightly overstates it.
 constexpr double kFoldWorkFloor = 0.15;
 
 // Whether a ladder's timings are those of multiplies, or of a graph a compiler
@@ -155,24 +157,18 @@ struct FoldCheck
   double prevUs = 0.0;   // the last size that passed
   int64_t prevDim = 0;
 
-  // Takes a size's mean run.  Two questions, and the first needs only one
-  // rung.  A rung whose work disappears into the cost of submitting it
-  // computed nothing: DirectML spent 153.6 us on a 1024-cube it charges 156 us
-  // merely to accept.  Catching it here rather than by comparing rungs is what
-  // lets a provider whose compile budget affords a single size still be
-  // judged.  And then: did the work grow with the size?  Eight times the
-  // arithmetic has to cost at least twice the time however much the rate
-  // improves -- a folded graph's residue is the reduction, which grows with D
-  // rather than D cubed.
+  // Takes a size's mean run, and asks two things.  Did the rung cost more than
+  // submitting it?  That needs only one rung, so a provider whose compile
+  // budget affords a single size is still judged.  And did the work grow with
+  // the size?  Eight times the arithmetic has to cost at least twice the time
+  // however much the rate improves: a folded graph's residue is the reduction,
+  // which grows with D rather than D cubed.
   //
   // Both are asked of the *work*: the time left once `chargeUs` is taken off,
   // what the runtime charges per submission, 0 where it is not known.  Raw
-  // times will not do.  Windows TensorRT charges 114 us to accept anything, so
-  // its nvfp4 rungs read 163.5 and 325.9 us: 1.99x, a hair under the 2x a raw
-  // test demands, and the row was refused as folded on a card that measures 215
-  // TFLOPS there.  Net of dispatch those rungs are 49.5 and 211.9 us -- 4.3x
-  // for 8x the work, exactly the climb of a provider approaching its peak.  A
-  // rate test is worse still for the same reason.
+  // times refuse real rows: Windows TensorRT charges 114 us to accept anything,
+  // so its nvfp4 rungs read 163.5 and 325.9 us, 1.99x, on a card that measures
+  // 215 TFLOPS there.  Net of dispatch they are 4.3x apart.
   enum class Says { Multiplied, ComputedNothing, WorkFlat };
   Says take(int64_t dim, double us, double chargeUs)
   {
@@ -194,12 +190,11 @@ struct FoldCheck
   }
 
   // The backstop, over the whole ladder: real work grows with the cube of the
-  // size -- 64x across a 1024-to-8192 ladder -- so anything close to flat means
-  // nothing was computed.  The tolerance has to clear what a legitimately
-  // improving rate does to the time: TensorRT's int8 improves 9.4x between 1024
-  // and 16384, so its time grows 433x where the work grew 4096x, and a factor
-  // of 8 once threw away a correct 124 TOPS reading.  A rate improving 64x
-  // across one ladder has never been observed.
+  // size, so anything close to flat means nothing was computed.  The tolerance
+  // has to clear what a legitimately improving rate does to the time:
+  // TensorRT's int8 improves 9.4x between 1024 and 16384, and a factor of 8
+  // once threw away a correct 124 TOPS reading.  A rate improving 64x across
+  // one ladder has never been observed.
   bool ladderFlat() const
   {
     double expectedGrowth = 1.0;
@@ -212,14 +207,12 @@ struct FoldCheck
 // ── What a size may hold ───────────────────────────────────────────────────
 
 // Everything a rung holds at once -- the operands and every layer's output, by
-// the backend's *HeldBytes helper -- capped at a quarter of physical memory (a
-// fixed ceiling would be a crash on a phone and a needless limit on a
-// workstation) and at 8 GB, which still admits the 8192-wide integer and 4-bit
-// chains CPUs peak at and an 8192-wide fp16 one, for a GPU that runs it inside
-// --max-time-ml-gpu.  On a Threadripper's CPU provider the 4096-wide fp32
-// chain, 1 GB of weights, peaked 3.2 GB above them, and a count of the operands
-// alone admitted it on the 15.8 GB phone the same rung through LiteRT had
-// killed.
+// the backend's *HeldBytes helper -- capped at a quarter of physical memory and
+// at 8 GB, which still admits the 8192-wide integer and 4-bit chains CPUs peak
+// at and an 8192-wide fp16 one, for a GPU that runs it inside
+// --max-time-ml-gpu.  A count of the operands alone is not enough: a CPU
+// provider's 4096-wide fp32 chain, 1 GB of weights, peaked 3.2 GB above them,
+// and that rung through LiteRT was killed on a 15.8 GB phone.
 inline uint64_t maxRungBytes() { return memoryBudget(8ull << 30); }
 
 } // namespace ml_gemm

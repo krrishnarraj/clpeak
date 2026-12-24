@@ -373,27 +373,21 @@ std::string delegationWords(const LitertRuntime &rt, LiteRtCompiledModel compile
 // ---------------------------------------------------------------------------
 // Environments
 // ---------------------------------------------------------------------------
-// One LiteRtEnvironment per accelerator for the life of the process.  An
-// environment is where LiteRT loads and initialises accelerators (the GPU
-// accelerator's OpenCL/Metal context, an NPU's dispatch library), which is
-// expensive and, for the GPU, keeps a context alive that later sessions
-// share.  Each is created with only its own accelerator registered, so the
-// CPU device's runs never touch the GPU library and the GPU device's
-// fallback path is the CPU built into the runtime rather than a delegate.
+// One LiteRtEnvironment per accelerator.  An environment is where LiteRT loads
+// and initialises accelerators (the GPU accelerator's OpenCL/Metal context, an
+// NPU's dispatch library), which is expensive and shared by later sessions.
+// Each is created with only its own accelerator registered, so the CPU device's
+// runs never touch the GPU library and the GPU device's fallback path is the
+// CPU built into the runtime rather than a delegate.
 //
-// Each belongs to the runtime that created it.  The GUI can point the
-// backend at a different libLiteRt between runs (Settings), and an
-// environment is an object of the library that made it -- handing it to
-// another library's LiteRtCreateCompiledModel would run one build's code
-// over another build's object, and would measure the old library's
-// accelerator under the new one's name even when the builds happen to
-// match.  So a record whose owner is not the current runtime is torn down
-// with its owner's own entry points and rebuilt, and a remembered creation
-// failure goes with it: the library that had no GPU accelerator beside it
-// was the old one.  The owner is the library handle, unique per mapped file
-// and never unmapped (common/dynlib.h), so the same path picked again keeps
-// its environment.  Sessions are never alive across a switch -- the FFI
-// refuses a library change during a run -- but the record checks anyway.
+// Each belongs to the runtime that created it, and handing it to another
+// library's LiteRtCreateCompiledModel would run one build's code over another
+// build's object.  So a record whose owner is not the current runtime is torn
+// down with its owner's own entry points and rebuilt, and a remembered creation
+// failure goes with it.  The owner is the library handle, unique per mapped
+// file and never unmapped (common/dynlib.h).  Sessions are never alive across a
+// switch -- the FFI refuses a library change during a run -- but the record
+// checks anyway.
 struct EnvRecord
 {
   const void *owner = nullptr;   // LitertRuntime::lib of the runtime that created it
@@ -407,18 +401,15 @@ struct EnvRecord
 std::mutex g_envMutex;
 std::map<int, EnvRecord> g_envs;   // by accelerator
 
-// The Metal accelerator of LiteRT 2.2.0 adds a residency set to its
-// command queue for every compiled model and never removes one, and
+// The Metal accelerator of LiteRT 2.2.0 adds a residency set to its command
+// queue for every compiled model and never removes one, and
 // IOGPUMetalCommandQueue asserts -- an abort -- on the 33rd ("command queue
-// residency set limit of 32 exceeded").  Disabling the sets through the GPU
-// options does not stop it, and neither does draining an autorelease pool;
-// only a new command queue does, which means a new environment.  So on
-// Apple the GPU environment of such a runtime is torn down and rebuilt
-// after this many models, between sessions, at the cost of ~300 ms of Metal
-// initialisation each time.  A doubling ladder over nine formats compiles
-// that many models before its second test.  2.3.0 (ABI 1.1.0) reworked its
-// residency and compiled 125 models in one environment on an M1 Pro, so its
-// environment is kept (LitertRuntime::abi11).
+// residency set limit of 32 exceeded").  Only a new command queue stops it,
+// which means a new environment.  So on Apple the GPU environment of such a
+// runtime is torn down and rebuilt after this many models, between sessions, at
+// the cost of ~300 ms of Metal initialisation each time.  2.3.0 (ABI 1.1.0)
+// reworked its residency, so its environment is kept (LitertRuntime::abi11;
+// NOTES.md).
 #ifdef __APPLE__
 constexpr int kGpuModelsPerEnvironment = 24;
 #else
@@ -577,19 +568,16 @@ bool addOpaque(const LitertRuntime &rt, LiteRtOptions options, const char *ident
   return true;
 }
 
-// The most runs a timed batch leaves in flight on the WebGPU accelerator
-// before it reads one back.  Dawn takes a fence for every queue submission
-// and recycles them only when the device is next polled, which LiteRT's
-// WebGPU accelerator does when an output is read; NVIDIA's Linux driver
-// holds a file descriptor (/dev/nvidia0) for every fence.  A batch of 500
-// runs read once at its end took ~950 descriptors on an RTX 5060 (LiteRT
-// 2.3.0, driver 610.57), about two a run, reached the process's limit of
-// 1024 and lost the device in the gemm test's first 1024-wide rung
-// ("Ran out of file descriptors": vkCreateFence failed with
-// VK_ERROR_OUT_OF_HOST_MEMORY).  The pool stays at its high-water mark; with
-// this bound the device's every test ran in under 270 descriptors.  Each
-// read drains the queue: it added ~4 us a run to the 50 us of a batched
-// dispatch there, under half a percent of a millisecond's run.
+// The most runs a timed batch leaves in flight on the WebGPU accelerator before
+// it reads one back.  Dawn takes a fence for every queue submission and
+// recycles them only when the device is next polled, which LiteRT's WebGPU
+// accelerator does when an output is read; NVIDIA's Linux driver holds a file
+// descriptor (/dev/nvidia0) for every fence.  A batch of 500 runs read once at
+// its end took ~950 descriptors on an RTX 5060 (LiteRT 2.3.0, driver 610.57),
+// reached the process's limit of 1024 and lost the device ("Ran out of file
+// descriptors": vkCreateFence failed with VK_ERROR_OUT_OF_HOST_MEMORY).  With
+// this bound the device's every test ran in under 270.  Each read drains the
+// queue, under half a percent of a millisecond's run.
 constexpr unsigned kWebGpuRunsPerRead = 64;
 
 // Map a compiled GPU model's tensor buffer requirements to its concrete GPU
@@ -731,25 +719,22 @@ std::string gpuOptions(const LitertSessionConfig &cfg, bool webGpu)
   return toml;
 }
 
-// Peak clocks, the way the ONNX backend asks QNN for "burst": every
-// vendor's default performance mode is a power policy for an app, and
-// the difference on sustained work is a large multiple.  The payload is
-// the vendor's own TOML (the identifiers and keys of the
-// litert/c/options/*.cc parsers; the values are the enums in the
-// vendored headers), and only the vendor whose dispatch library came up
-// gets one -- an identifier no plugin consumes would be ignored, but
-// there is no reason to send it.  Returns that vendor's identifier, null for
-// one with none.
+// Peak clocks, the way the ONNX backend asks QNN for "burst": every vendor's
+// default performance mode is a power policy for an app, and the difference on
+// sustained work is a large multiple.  The payload is the vendor's own TOML
+// (the identifiers and keys of the litert/c/options/*.cc parsers; the values
+// are the enums in the vendored headers), and only the vendor whose dispatch
+// library came up gets one.  Returns that vendor's identifier, null for one
+// with none.
 const char *npuOptions(const std::string &vendor, std::string &toml)
 {
   if (vendor == "Qualcomm")
   {
-    // QNN's own log at warnings, not LiteRT's default of INFO: at INFO the
-    // HTP narrates every tensor and node it is handed (QnnDsp <I>
-    // QnnTensor_createGraphTensor, QnnBackend_validateOpConfig, ...), some
-    // 25 KB per session, which on a Galaxy S24 was two thirds of the run
-    // log's debug text by the time LiteRT's NPU tests were half done.  ONNX
-    // Runtime's QNN provider never lets that level through either.
+    // QNN's own log at warnings, not LiteRT's default of INFO: at INFO the HTP
+    // narrates every tensor and node it is handed (QnnDsp <I>
+    // QnnTensor_createGraphTensor, QnnBackend_validateOpConfig, ...), some 25
+    // KB per session.  ONNX Runtime's QNN provider never lets that level
+    // through either.
     toml = "log_level = " + std::to_string((int)kLiteRtQualcommLogLevelWarn) + "\n" +
            "htp_performance_mode = " +
            std::to_string((int)kLiteRtQualcommHtpPerformanceModeBurst) + "\n" +

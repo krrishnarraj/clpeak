@@ -26,16 +26,13 @@ using namespace onnxgemm;
 namespace
 {
 
-// Which provider a memo here answers for.  Its name is not enough, twice
-// over.  OpenVINO serves its NPU, GPU and CPU targets under one name, and
-// they compile and fuse independently.  And a plugin (--onnx-ep) serves its
-// devices under the name of the provider it is a build of, which can be one
-// the runtime has built in, on the same device: on an Arc A380 the built-in
-// OpenVINO GPU reused every probe the OpenVINO plugin's GPU, listed first,
-// had made.  So the target is part of it, and for a plugin so is the library
-// -- its registration name and the file registered under it, which is what
-// onnx_plugin.cpp counts as one library.  A built-in provider is its name and
-// target alone.
+// Which provider a memo here answers for.  Its name is not enough, twice over.
+// OpenVINO serves its NPU, GPU and CPU targets under one name, and they compile
+// and fuse independently.  And a plugin (--onnx-ep) serves its devices under
+// the name of the provider it is a build of, which can be one the runtime has
+// built in, on the same device.  So the target is part of it, and for a plugin
+// so is the library -- its registration name and the file registered under it,
+// which is what onnx_plugin.cpp counts as one library.
 std::string epIdentity(const onnx_ep_info_t &ep)
 {
   std::string id = ep.providerKey + '\x1f' + ep.epDevice;
@@ -97,15 +94,14 @@ Build probeBuild(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     return b;
   }
   b.built = true;
-  // What the provider charges to accept a submission of this graph: at 32^3
-  // the arithmetic is 65 kFLOP, so the time is all overhead.  The ladder
-  // subtracts this, so over-measuring it is not harmless -- a first rung
-  // then looks like it computed nothing and the row is called folded.
+  // What the provider charges to accept a submission of this graph: at 32^3 the
+  // arithmetic is 65 kFLOP, so the time is all overhead.  The ladder subtracts
+  // this, so over-measuring it is not harmless -- a first rung then looks like
+  // it computed nothing and the row is called folded.
   //
   // Two warmups and the best of two batches, because a single run after a
-  // single warmup catches whatever the provider defers to first use.  On
-  // CUDA that read 199 us against a 17 us dispatch, which condemned four
-  // rows that were working perfectly.
+  // single warmup catches whatever the provider defers to first use: CUDA read
+  // 199 us so against a 17 us dispatch.
   timeRuns(rt, s, 2);
   const double a = timeRuns(rt, s, 5);
   const double b2 = timeRuns(rt, s, 5);
@@ -128,27 +124,23 @@ Build probeBuild(const OrtRuntime &rt, const onnx_ep_info_t &ep,
 }
 
 // One variant's probe.  Per scheme, it tries each candidate shape in preference
-// order (result-scaled first) and keeps every one that builds, fuses where
-// the row needs it, and runs the multiply at the row's own width.  The
-// ladder walks the kept list, using the first and dropping to the next only
-// when it catches that one folding -- so a non-folding provider measures the
-// fast result-scaled shape and a folder falls through to a live one.
+// order (result-scaled first) and keeps every one that builds, fuses where the
+// row needs it, and runs the multiply at the row's own width.  The ladder walks
+// the kept list and drops to the next only when it catches one folding.
 //
-// The width check is a *preference*, not a veto.  It exists to stop a live
-// operand being chosen after ORT quietly widened the multiply behind it --
-// Apple's CPU EP keeps fp16 in the result-scaled shape and promotes it in
-// the operand-scaled one, and picking the wrong one there reports the fp32
-// rate under the fp16 label.  But where *no* shape keeps the width the
-// cause is the provider rather than the shape: ONNX Runtime 1.17's x86 CPU
-// EP has no fp16 MatMul at all and casts in every shape.  gemm has no fp16
-// rate there (onnxWidenedReason), but refusing here would say the graph does
-// not run, which the accuracy row, the convolutions and the transformer
-// block ask this cache too.  So widening shapes are kept as a second choice,
-// and the width they ran at with them.
+// The width check is a *preference*, not a veto.  It stops a live operand being
+// chosen after ORT quietly widened the multiply behind it: Apple's CPU EP keeps
+// fp16 in the result-scaled shape and promotes it in the operand-scaled one.
+// But where *no* shape keeps the width the cause is the provider rather than
+// the shape: ONNX Runtime 1.17's x86 CPU EP has no fp16 MatMul at all and casts
+// in every shape.  gemm has no fp16 rate there (onnxWidenedReason), but
+// refusing here would say the graph does not run, which the accuracy row, the
+// convolutions and the transformer block ask this cache too.  So widening
+// shapes are kept as a second choice, and the width they ran at with them.
 //
-// The plain-float rows have a bare MatMul to read the type from; the
-// quantized ones dequantize to float by design and the weight-only ones
-// fuse to MatMulNBits, so neither is checked.
+// The plain-float rows have a bare MatMul to read the type from; the quantized
+// ones dequantize to float by design and the weight-only ones fuse to
+// MatMulNBits, so neither is checked.
 struct VariantProbe
 {
   const OrtRuntime &rt;
@@ -594,33 +586,28 @@ constexpr double kMinNetShare = 0.25;
 constexpr int kSameShapeRounds = 3;
 
 // The sweep: what each width streams, and whether fp32 is held at half width.
-//
 // Whether it is, is the rule the ML backends share (xpupeak::fp32HeldNarrow,
 // answer_check.h); this probe measures its inputs.
-// The rate ratio sets fp16's product beside an fp32 one of half its columns,
-// so where fp32 is held at 16 bits it compares two shapes doing different
-// amounts of work -- and on an OpenVINO GPU (Arc A380) the two did not scale
-// together: fp32 read 1.28x fp16's rate while moving half its credited bytes,
-// because per byte it actually moved the narrower product streamed 56 GB/s
-// against fp16's 87, where products timed for a second each read 102 to 127
-// on the same card.  So fp16 is also timed at the fp32 product's own shape,
-// the same-shape time ratio, which does not rest on time scaling with work.
+//
+// The rate ratio sets fp16's product beside an fp32 one of half its columns, so
+// where fp32 is held at 16 bits it compares two shapes doing different amounts
+// of work, and the two need not scale together: on an Arc A380's OpenVINO GPU
+// fp32 read 1.28x fp16's rate while moving half its credited bytes.  So fp16 is
+// also timed at the fp32 product's own shape, the same-shape time ratio, which
+// does not rest on time scaling with work.
 struct StreamSweep
 {
   const OrtRuntime &rt;
   const onnx_ep_info_t &ep;
 
   // The working set has to be large enough that the transfer outweighs the
-  // dispatch, and eight megabytes is not.  A fast card moves them in about
-  // five microseconds against thirty of dispatch, so the remainder is the
-  // difference of two nearly equal numbers: CUDA read 2511 GB/s from a 3 us
-  // net, and TensorRT's two widths came out 561 and 965 on noise alone.
-  // Sixty-four megabytes is four times the dispatch on the fastest provider
-  // here and still one session per width, plus fp16 at fp32's shape where
-  // fp32 comes back rounded (the same-shape time ratio) -- but the fp32 product is
-  // held while that one builds, 96 MB of weights counted as every gate counts
-  // them (onnxHeldBytes), so a small device falls back to eight and reports
-  // whatever it can.
+  // dispatch, and eight megabytes is not.  A fast card moves them in about five
+  // microseconds against thirty of dispatch, and CUDA read 2511 GB/s from the
+  // difference.  Sixty-four megabytes is four times the dispatch on the fastest
+  // provider here and still one session per width, plus fp16 at fp32's shape
+  // where fp32 comes back rounded.  The fp32 product is held while that one
+  // builds, 96 MB of weights counted as every gate counts them (onnxHeldBytes),
+  // so a small device falls back to eight and reports whatever it can.
   const uint64_t bytes = (xpupeak::memoryBudget(1ull << 30) > onnxHeldBytes(ep, 96ull << 20, 0))
                              ? (64ull << 20)
                              : (8ull << 20);
@@ -717,15 +704,13 @@ void StreamSweep::raceSameShape()
   double us32 = -1.0, us16 = -1.0;
   const bool read = racePair(g32, n, us32, us16);
   g32.release();
-  // Held at half width, the fp32 product moves half the bytes it streamed
-  // for its own reading, and the pair can sink back into the floor its
-  // readings cleared: on an Arc A380 OpenVINO's GPU charged 650-830 us a
-  // submission, and fp16 at the 64 MB fp32 product's shape moved its 32 MB
-  // in about 210 us beyond that -- a fifth of its time, no reading, on both
-  // targets.  So a pair the floors swallow is raced once more at four
-  // times the columns, where 128 MB of 16-bit traffic outweighs the floor,
-  // if both products fit -- 256 and 128 MB of weights, counted as every
-  // gate counts them.
+  // Held at half width, the fp32 product moves half the bytes it streamed for
+  // its own reading, and the pair can sink back into the floor its readings
+  // cleared: an Arc A380's OpenVINO GPU charged 650-830 us a submission, and
+  // fp16 at the 64 MB fp32 product's shape about 210 us beyond that.  So a pair
+  // the floors swallow is raced once more at four times the columns, if both
+  // products fit -- 256 and 128 MB of weights, counted as every gate counts
+  // them.
   const int64_t n4 = 4 * n;
   const uint64_t pairBytes = (uint64_t)kStreamDepth * (uint64_t)n4 * 6ull;
   if (!read && us32 > 0.0 && us16 > 0.0 && !xpupeak::cancelRequested() &&
@@ -1099,35 +1084,29 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
   }
 
-  // Tier 0 -- attach, no model and no session.  A target the provider
-  // cannot serve fails here, fast, with nothing compiled (OpenVINO NPU
-  // with no NPU, a QNN backend_path with no library behind it).  Session
-  // creation runs the same append first, so an attach failure means every
-  // later attempt would fail identically: record it and stop.
+  // Tier 0 -- attach, no model and no session.  A target the provider cannot
+  // serve fails here, fast, with nothing compiled (OpenVINO NPU with no NPU, a
+  // QNN backend_path with no library behind it).  Session creation runs the
+  // same append first, so every later attempt would fail identically: record it
+  // and stop.
   //
   // Tier 1 -- the trivial graph: one Mul over 64 fp16 values, the cheapest
-  // session every ahead-of-time compiler here can build (the
-  // dispatch-latency test's graph, shared via onnxTrivialMulModel).  A
-  // live EP answers here and never pays for a matmul it was only ever
-  // going to pass.  The output depends on a runtime input, so there is
-  // nothing to fold and default session options match the latency test's
-  // own session exactly.
+  // session every ahead-of-time compiler here can build (the dispatch-latency
+  // test's graph, onnxTrivialMulModel).  A live EP answers here and never pays
+  // for a matmul it was only ever going to pass.
   //
-  // Tier 2 -- matmul legs: fp32 and fp16 plain plus int8 QDQ in both
-  // spellings.  No known EP needs these to prove viable, but an
-  // integer-only NPU with no float path would decline the trivial Mul
-  // while fusing int8 QDQ, and only these legs catch that.  All three
-  // spell at opset 17, so no runtime gate applies.
+  // Tier 2 -- matmul legs: fp32 and fp16 plain plus int8 QDQ in both spellings.
+  // An integer-only NPU with no float path would decline the trivial Mul while
+  // fusing int8 QDQ, and only these legs catch that.  All spell at opset 17, so
+  // no runtime gate applies.
   //
-  // Creation only, no runs: the failures this filters all happen at
-  // creation -- an absent device or a graph no EP backend takes under the
-  // fallback guard -- fast, with nothing compiled on the failure paths.
+  // Creation only, no runs: the failures this filters all happen at creation.
   //
   // The refusals are expected, but ORT reports some at ERROR severity
   // (OpenVINO's missing NPU target), which with no LogSink installed
-  // (--list-devices, the GUI catalog) would reach the terminal past the
-  // console mute.  Demote the relay while probing; the reason is kept
-  // from the returned statuses and the verbose lines below.
+  // (--list-devices, the GUI catalog) would reach the terminal past the console
+  // mute.  Demote the relay while probing; the reason is kept from the returned
+  // statuses and the verbose lines below.
   const OnnxOrtRelayGuard relayGuard;
   const OnnxPlacementLogGuard placementLog;
   const std::string tag =

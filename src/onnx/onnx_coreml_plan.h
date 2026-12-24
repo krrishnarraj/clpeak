@@ -1,22 +1,17 @@
 #ifndef XPUPEAK_ONNX_COREML_PLAN_H
 #define XPUPEAK_ONNX_COREML_PLAN_H
 
-// The Core ML compute plan behind a CoreML-provider session: which compute
-// unit Core ML gave each operation, read from the lines the provider logs
-// when asked for it.
+// The Core ML compute plan behind a CoreML-provider session: which compute unit
+// Core ML gave each operation, read from the lines the provider logs when asked
+// for it.
 //
 // ORT's fallback guard (session.disable_cpu_ep_fallback) proves the CoreML
-// provider took every node.  It cannot prove Core ML *ran* them where the
-// row says: there is no Neural-Engine-only configuration, CPUAndNeuralEngine
-// is the strictest request, and Core ML moves an operation the ANE cannot
-// take -- or one its planner judges too small to send -- onto the CPU
-// without a word.  On an M1 Pro that CPU path (BNNS on the AMX units) is
-// faster than ORT's own CPU provider at everything, so "the accelerator row
-// is far above the CPU-EP row" holds for a CPU number too, and the fp32
-// matmul, every fp32 convolution and block row, the small resident-tensor
-// rungs, the dispatch rows and a 64-token prefill were all published under
-// the Neural Engine's name (2.37 TFLOPS fp32 matmul: the Core ML CPU unit's
-// 2.36 to the digit).
+// provider took every node.  It cannot prove Core ML *ran* them where the row
+// says: CPUAndNeuralEngine is the strictest request there is, and Core ML moves
+// an operation the ANE cannot take -- or one its planner judges too small to
+// send -- onto the CPU without a word.  The speed does not give it away: on an
+// M1 Pro that CPU path is faster than ORT's own CPU provider at everything, so
+// its 2.36 TFLOPS of fp32 matmul pass for the Neural Engine's.
 //
 // The provider option ProfileComputePlan=1 (ONNX Runtime 1.20+) makes the
 // CoreML EP load MLComputePlan for the compiled model and NSLog one line per
@@ -24,20 +19,17 @@
 //
 //   Operation: ios18.matmul, Device Usage: <MLNeuralEngineComputeDevice: 0x…>, Estimated Cost: 0.049300
 //
-// NSLog writes to stderr, so a console capture around session creation
-// holds the plan.  This header parses that text and judges it the way the
-// native Core ML backend judges its own plan (src/coreml/coreml_session.mm,
-// onDevice()): a session is on its unit when the operations placed
-// elsewhere carry under 5% of the estimated cost.  The share matters
-// because the tail of every result-scaled graph -- a reduce and a scalar
-// multiply over one row -- may stay on the CPU beside a 2048-cube matmul
-// on the ANE, and refusing the multiply over that would be absurd.
+// NSLog writes to stderr, so a console capture around session creation holds
+// the plan.  This header parses that text and judges it as the native Core ML
+// backend judges its own (onDevice(), src/coreml/coreml_session.mm): a session
+// is on its unit when the operations placed elsewhere carry under
+// kCoremlOffDeviceShare of the estimated cost
+// (include/common/ml/coreml_plan.h).
 //
-// The plan does not say whether the unit *could* have taken an operation
-// (the native backend reads supportedComputeDevices; the provider logs only
-// the preferred one), so a refusal here names the placement and nothing
-// more, and a ladder that meets one at its smallest size climbs on: too
-// small for the planner is not too big for the unit.
+// The plan does not say whether the unit *could* have taken an operation (the
+// provider logs only the preferred one), so a refusal here names the placement
+// and nothing more, and a ladder that meets one at its smallest size climbs on:
+// too small for the planner is not too big for the unit.
 //
 // Pure string handling, no Apple headers: it builds everywhere and the
 // judgement can be read without a Mac.

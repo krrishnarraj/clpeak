@@ -1,17 +1,15 @@
 // What an accelerator's answer shows of the arithmetic it ran: the probes of
-// include/common/arith_proof.h on the rate rows' own operators, each built
-// and run once and memoised beside the answer checks (numeric_error.cpp).
+// include/common/arith_proof.h on the rate rows' own operators, each built and
+// run once and memoised beside the answer checks (numeric_error.cpp).
 //
-// LiteRT says where a graph ran, and through the profiler what its kernels
-// are called, and neither is the arithmetic.  On an M1 Pro XNNPACK's int8
-// product is exact in all 1048576 outputs, while the Metal accelerator's is
-// wrong in 99.9% of them, as it is for the same values sent as fp16 -- and
-// the kernel an accelerator calls `fully_connected_int8` multiplies in fp16
-// there and on an RTX 5060.  The verdict moves with the form, too: with its
-// 8-bit kernels allowed the WebGPU accelerator is exact as FULLY_CONNECTED
-// and as a 1x1 convolution, and a float kernel as a 3x3 or without them.  So
-// an int8 or int16x8 rate is published only where the answer proves it, asked
-// of the form it was timed in.
+// LiteRT says where a graph ran, and through the profiler what its kernels are
+// called, and neither is the arithmetic: the kernel an accelerator calls
+// `fully_connected_int8` multiplies in fp16 on an M1 Pro's Metal, where 99.9%
+// of the int8 product's outputs are wrong.  The verdict moves with the form,
+// too: with its 8-bit kernels allowed the WebGPU accelerator is exact as
+// FULLY_CONNECTED and as a 1x1 convolution, and a float kernel as a 3x3 or
+// without them.  So an int8 or int16x8 rate is published only where the answer
+// proves it, asked of the form it was timed in.
 //
 // An fp16 row claims its operands and the type its products are added up in,
 // which is all an answer can show.  A weight-only row of the transformer block

@@ -1,15 +1,12 @@
 #ifndef XPUPEAK_COREML_BENCH_H
 #define XPUPEAK_COREML_BENCH_H
 
-// The measurement shape every timed test in this backend follows -- the one
-// the GPU backends use and the three ML-runtime backends share
-// (include/common/ml/AGENTS.md):
+// The measurement shape every timed test in this backend follows, which the
+// three ML-runtime backends share (include/common/ml/AGENTS.md):
 //
-//   1. warmup   1 + warmupCount untimed predictions.  The extra one is not a
-//               spare: the Neural Engine finishes specialising on the first
-//               prediction, so run one is a different event from run two.
-//               A prediction of a second or more is its own warm-up
-//               (warmAndProbe, include/common/ml/ml_ladder.h).
+//   1. warmup   1 + warmupCount untimed predictions (warmAndProbe,
+//               ml_ladder.h).  The extra one is not a spare: the Neural
+//               Engine finishes specialising on the first prediction.
 //   2. probe    exactly one timed prediction, to size the batch.
 //   3. timed    pickIters(probe, budget, forced, kMlMaxIters) predictions;
 //               when the budget affords only one, the probe already is the
@@ -135,18 +132,16 @@ inline const char *coremlLayoutName(bool transposed)
   return transposed ? "[out, in]" : "[in, out]";
 }
 
-// Which of the two a compute unit runs faster depends on the unit, the
-// format and the shape, in ways no rule written here would carry to the
-// next chip.  On an M1 Pro the CPU runs blockwise int4 at 5.0 TFLOPS
-// stored [out, in] and at 0.74 stored [in, out]; the GPU runs per-channel
-// int8 at 4.7 stored [in, out] and at 0.4 stored [out, in], yet decodes a
-// blockwise int4 block at 48 GB/s stored [out, in] against 20; the Neural
-// Engine runs the two at one rate, and compiles [in, out] ten times
-// slower, rearranging every weight first.  So the gemm chain races the two
-// at every width and the block at every point, each row reporting the
-// faster and saying which, and the accuracy matmul reads the faster one --
-// `false` is [in, out], `true` [out, in], and xpupeak::FormRace has the rule
-// that closes a race.
+// Which of the two a compute unit runs faster depends on the unit, the format
+// and the shape, in ways no rule written here would carry to the next chip: an
+// M1 Pro's CPU runs blockwise int4 at 5.0 TFLOPS stored [out, in] and at 0.74
+// stored [in, out], and its GPU per-channel int8 at 0.4 and at 4.7.  Its Neural
+// Engine runs the two at one rate, and compiles [in, out] ten times slower.
+//
+// So the gemm chain races the two at every width and the block at every point,
+// each row reporting the faster and saying which, and the accuracy matmul reads
+// the faster one -- `false` is [in, out], `true` [out, in], and
+// xpupeak::FormRace has the rule that closes a race.
 using CoremlLayoutRace = xpupeak::FormRace;
 
 // What the timed runs computed, read once they are over: the row `output`

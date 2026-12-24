@@ -673,13 +673,12 @@ float storedScale(float s, int dtype)
   return dtype == CML_FP32 ? s : xpupeak::halfToFloat(xpupeak::floatToHalf(s));
 }
 
-// The value a decompressed weight takes for the accuracy reference: the
-// exact product of the stored scale and the code.  Rounding it to fp16
-// first -- on the theory that a unit decompresses into fp16 before it
-// multiplies -- made the Neural Engine's int8 row read *worse* (348 ppm
-// against 294 on the M1 Pro): the ANE keeps the codes and applies the scale
-// after the accumulation, so the exact product is what it computes.  A unit
-// that does round to fp16 first reads a little above its fp16 row instead.
+// The value a decompressed weight takes for the accuracy reference: the exact
+// product of the stored scale and the code, never rounded to fp16 first.  The
+// Neural Engine keeps the codes and applies the scale after the accumulation:
+// on an M1 Pro its int8 row reads 294 ppm so and 348 against a rounded
+// reference.  A unit that does round to fp16 first reads a little above its
+// fp16 row instead.
 float dequantizedTo(float scale, float code, int dtype)
 {
   (void)dtype;
@@ -1266,15 +1265,12 @@ CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh)
   const float mag = 0.5f;
 
   // The activations are a constant scaled by a runtime scalar, and the result
-  // leaves as one reduced row (see onnxBlockModel for why).  A long prompt
-  // scales a [S, seedWidth] seed rather than its whole input, and one more
-  // multiply widens the seed into the [S, d] activations -- the ONNX block's
-  // way in, for the reason given there.  The widening is seedWidth / d of one
-  // projection, a quarter of a percent of the layer, and is not counted.  Its
-  // weights spread over [-a, a), a = sqrt(3 / seedWidth), so seedWidth
-  // products of the seed's [-0.25, 0.25) values sum to the plain input's rms
-  // of 0.144; the input is rank seedWidth all the same, which is what moves
-  // the magnitudes quoted above.
+  // leaves as one reduced row.  A long prompt scales a [S, seedWidth] seed
+  // rather than its whole input, and one more multiply, not counted, widens the
+  // seed into the [S, d] activations.  This is the ONNX block's way in:
+  // onnxBlockModel (src/onnx/onnx_model.cpp) has the reasons and the widening
+  // weights' spread, and the rank-seedWidth input moves the magnitudes quoted
+  // above.
   p.input("s", ioDtype, {1});
   if (sh.seedWidth > 0)
   {
@@ -1314,14 +1310,12 @@ CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh)
   // Decode reads a constant cache, stored in `act`; prefill builds K/V from
   // this pass.
   //
-  // The key's layout follows the attention spelling.  The fused op takes
-  // keys as [H, ctx, Dh] and that is how a converted model stores its
-  // cache.  The explicit spelling stores the key already transposed,
-  // [H, Dh, ctx], so the score matmul needs no transpose at run time --
-  // the ONNX backend's layout, and what an author spelling attention out
-  // would do: transposing the cache per token is a pass over it, and on
-  // the M1 Pro's Neural Engine that pass was the whole difference between
-  // the two backends' decode rows (4.5 against 3.4 ms at 8192 of context).
+  // The key's layout follows the attention spelling.  The fused op takes keys
+  // as [H, ctx, Dh] and that is how a converted model stores its cache.  The
+  // explicit spelling stores the key already transposed, [H, Dh, ctx], as the
+  // ONNX backend does, so the score matmul needs no transpose at run time: a
+  // pass over the cache per token, a quarter of an M1 Pro's Neural Engine's
+  // decode time at 8192 of context.
   const bool keyTransposed = !sh.fusedAttention;
   std::string Kh, Vh;
   if (decode)

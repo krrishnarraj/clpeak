@@ -55,12 +55,11 @@ struct OnnxProbeResult
 
 using OnnxProbeCache = std::unordered_map<std::string, OnnxProbeResult>;
 
-// The guard one variant's probe builds are taken under (Peak::riskyStep),
-// given the variant's label: a provider can end the process compiling a
-// 32^3 graph instead of declining it -- Windows ML's Compute Graph provider
-// on fp8_e4m3 on an NVIDIA GPU and an Adreno X1-45, where on a UHD 630 it
-// declines the same graph -- and a worker started after one did passes over
-// that variant, its rows refused.
+// The guard one variant's probe builds are taken under (Peak::riskyStep), given
+// the variant's label: a provider can end the process compiling a 32^3 graph
+// instead of declining it -- Windows ML's Compute Graph provider does on
+// fp8_e4m3, on some GPUs -- and a worker started after one did passes over that
+// variant, its rows refused.
 using OnnxProbeStep = std::function<Peak::RiskyStep(const char *label)>;
 
 // Probe every gemm variant once at 32^3 (tiny) and cache result.
@@ -98,16 +97,14 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                   std::string &reason);
 
 // The floating-point width this provider streams a resident tensor through
-// fastest: ONNX_DT_FLOAT16 or ONNX_DT_FLOAT.  One [1, K] x [K, N] matrix-
-// vector product over 64 MB of weights (eight on a device too small to hold
-// that), timed in each, and the faster kept (fp16 on a tie).  The launch-
-// latency test's matmul takes its element type from this rather than assuming
-// fp16: a provider without a native fp16 kernel for the operation -- ONNX
-// Runtime's CPU EP converts every fp16 tensor on the way in, and streams 2 GB/s
-// on a Threadripper whose fp32 rows stream 38 -- would otherwise time its
-// conversion.  fp32 is not a candidate on a provider that narrows it
-// (onnxFp32Narrowed): there it wins every time by moving half the bytes it is
-// credited with.  Memoized per runtime and provider.
+// fastest: ONNX_DT_FLOAT16 or ONNX_DT_FLOAT.  One [1, K] x [K, N] matrix-vector
+// product over 64 MB of weights (eight on a device too small to hold that),
+// timed in each, and the faster kept (fp16 on a tie).  The launch-latency
+// test's matmul takes its element type from this rather than assuming fp16,
+// since a provider without a native fp16 kernel would time its conversion
+// (memory_bandwidth.cpp).  fp32 is not a candidate on a provider that narrows
+// it (onnxFp32Narrowed): there it wins every time by moving half the bytes it
+// is credited with.  Memoized per runtime and provider.
 int onnxStreamDtype(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
 // The bandwidth that probe measured in the width it chose, in bytes/second,
@@ -150,15 +147,14 @@ OnnxReduceView onnxGemmReduceView(const OrtRuntime &rt, const onnx_ep_info_t &ep
 // gemm and numeric-error are a rate/accuracy pair over their overlapping
 // labels: every gemm row but nvfp4 has an accuracy row, and the weight-only
 // accuracy rows have no gemm row.  When gemm's ladder proves the provider
-// folded the resident operands at compile time, its rate is suppressed as an
-// error -- and the accuracy row for the same label is suppressed with it, even
-// though its non-resident graph did run.  That graph cannot fold (its
-// activations are a runtime input), so without this its number would stand
-// alone beside a rate that was refused as meaningless.
-// runGemm records each folded label here; runNumericError consults it.
-// Keyed by provider like the probe cache above, though not by runtime: it
-// only lives for a run.  Cleared per EP in runAll, so a stale run cannot
-// suppress a later one.
+// folded the resident operands at compile time its rate is refused, and the
+// accuracy row is suppressed with it rather than stand alone, though its own
+// graph, whose activations are a runtime input, cannot fold.
+//
+// runGemm records each folded label here; runNumericError consults it.  Keyed
+// by provider like the probe cache above, though not by runtime: it only lives
+// for a run.  Cleared per EP in runAll, so a stale run cannot suppress a later
+// one.
 void onnxNoteGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 bool onnxGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 void onnxClearGemmFolded(const onnx_ep_info_t &ep);

@@ -2,22 +2,22 @@
 #define XPUPEAK_LITERT_RUNTIME_H
 
 // Load-on-demand LiteRT.  libLiteRt is dlopen'd so XpuPeak ships with no hard
-// dependency, exactly as the ONNX backend treats onnxruntime: a machine
-// without it gets a one-line "library not found" and no rows, the shape a
-// missing GPU driver produces.  Unlike ONNX Runtime there is no single entry
-// point returning a function table, so every C function the backend calls
-// is resolved by name into `LitertApi`; the list is one X-macro so a missing
-// symbol is reported with its name rather than as a crash.
+// dependency: a machine without it gets a one-line "library not found" and no
+// rows.  There is no single entry point returning a function table, so every C
+// function the backend calls is resolved by name into `LitertApi`; the list is
+// one X-macro so a missing symbol is reported with its name rather than as a
+// crash.
 //
 // Where the runtime is found: `--litert-lib PATH` / the FFI setter, then the
 // platform's conventional names (the bare soname on Android, where the app
 // packages the AAR's .so; the app bundle's Frameworks directory on iOS, where
 // the Runner embeds Google's dylib; the pip wheel's dylib/so/dll paths on
 // desktops).
-// The directory the library loaded from is remembered: LiteRT looks for its
-// GPU accelerator (libLiteRtOpenClAccelerator / libLiteRtMetalAccelerator /
-// libLiteRtWebGpuAccelerator) and the NPU dispatch libraries next to it
-// unless told otherwise, and `--litert-npu-dir` is that telling.
+//
+// The directory the library loaded from is remembered: LiteRT looks for its GPU
+// accelerator (libLiteRtOpenClAccelerator / libLiteRtMetalAccelerator /
+// libLiteRtWebGpuAccelerator) and the NPU dispatch libraries next to it, unless
+// `--litert-npu-dir` says otherwise.
 
 #include <cstdio>
 #include <string>
@@ -159,15 +159,13 @@ struct LitertRuntime
 
 // Point the loader at a specific library, ahead of the platform's conventional
 // names; empty clears the choice.  Backs `--litert-lib` and the FFI's
-// xpupeak_set_litert_library().  The first library that loads is the one
-// for the process: until one has, a choice takes effect on the next
-// litertRuntime() call (a library that fails to load sets nothing up); from
-// then on it is kept, reported by litertPendingLibrary(), and loads the next
-// time the process starts.  One process never holds a second LiteRT -- it
-// starts worker threads and accelerator contexts that are not safe to
-// unload, and the ONNX Runtime backend showed what two runtimes in one
-// process cost (src/onnx/AGENTS.md).  The CLI sets it once, before
-// anything loads.  Call it between runs only.
+// xpupeak_set_litert_library().  The first library that loads is the one for
+// the process: until one has, a choice takes effect on the next litertRuntime()
+// call (a library that fails to load sets nothing up); from then on it is kept,
+// reported by litertPendingLibrary(), and loads the next time the process
+// starts.  One process never holds a second LiteRT, whose worker threads and
+// accelerator contexts are not safe to unload (src/onnx/AGENTS.md).  Call it
+// between runs only.
 void litertSetLibraryOverride(const std::string &path);
 
 // A library chosen after the runtime loaded, which loads at the next start

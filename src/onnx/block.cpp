@@ -1,32 +1,14 @@
-// transformer-block: one fixed transformer decoder block, run in the two regimes
-// that bound all LLM inference, at each precision a language model actually
-// ships in.  This is the rung above a raw GEMM peak and below tokens/second:
-// an intermediate number that is meaningful, comparable across completely
-// different hardware, and needs no model download.
+// transformer-block: one fixed transformer decoder block through an ONNX
+// Runtime execution provider, at each precision a language model ships in.
+// What the block is, its two points and what a row counts are the three ML
+// backends' (include/common/ml/ml_block.h).
 //
-//   prefill (a 512-token prompt at once)   compute-bound -> effective FLOPS
-//   decode  (1 token, 2048 of context)     memory-bound  -> effective B/s
-//
-// Both numbers come out of the whole stack -- graph scheduling, layout
-// conversions, softmax, the lot -- not just the matmuls, so they are what a
-// real pipeline can actually reach rather than what the silicon could do in
-// principle.
-//
-// Two timings per precision, one row each, and nothing restated: the prompt
-// is transformer-block.prefill (flops, or ops where the projections multiply
-// integers) and the token transformer-block.decode (bps of the bytes the
-// model stores, which divides by the main-memory reading).  A pass is fixed
-// work -- its description states the FLOPs and the bytes -- so a duration is
-// a division, not a row of its own.  One point each: a prompt ladder and a
-// context sweep cost a session per point, which on an ahead-of-time provider
-// is a compile, and 512 and 2048 are the points anyone quotes.
-//
-// A prompt's row is published for the arithmetic its projections' answer
-// shows (proof.cpp): int8_qdq and fp8 only where a check product proves
-// theirs, fp16 and bf16 not where the provider multiplies wider, and those two
-// and the weight-only formats named for the type their products are added up
-// in.  A token's row counts the bytes the format stores and speaks of nothing
-// else, so it stays whatever multiplied them.
+// A prompt's row is published for the arithmetic its projections' answer shows
+// (proof.cpp): int8_qdq and fp8 only where a check product proves theirs, fp16
+// and bf16 not where the provider multiplies wider, and those two and the
+// weight-only formats named for the type their products are added up in.  A
+// token's row counts the bytes the format stores and speaks of nothing else, so
+// it stays whatever multiplied them.
 
 #include "onnx_peak.h"
 #include "onnx_model.h"
@@ -57,19 +39,13 @@ namespace
   // verdict on those formats.
   constexpr int64_t kWeightBlock = 32;
 
-  // The precisions the block is run in.
+  // The precisions the block is run in.  Each is a pair, how the weights are
+  // stored and the arithmetic width, because that is what models ship as:
+  // W16A16, W8A8, W4A16.
   //
-  // A datatype is the wrong axis for a layer, and it is why the fp16-only
-  // version of this test could not say what its TFLOPS figure was a figure
-  // *of*.  A GEMM has one operand pair, so "dtype" is one word; a layer has
-  // weights and an arithmetic width and real deployments vary them
-  // independently.  What models ship as are pairs -- W16A16, W8A8, W4A16 -- and
-  // those are the rows.
-  //
-  // Labels are the gemm table's (gemm_setup.cpp), deliberately: `int8_qdq`
-  // there and `int8_qdq` here are the same format under the same name, so where
-  // gemm has a row for the format the block reading divides by it, and the
-  // quotient is how much of the raw matmul rate a complete layer retains.
+  // Labels are the gemm table's (gemm_setup.cpp), deliberately: where gemm has
+  // a row for the format the block reading divides by it, and the quotient is
+  // how much of the raw matmul rate a complete layer retains.
   struct Variant
   {
     const char *label;
@@ -144,42 +120,23 @@ namespace
     return pointDims(v.dims, phase, context, /*fusedAttention=*/false);
   }
 
-  // Why a variant cannot be sent to this provider at all, or empty.
-  //
-  // Not a statement about the format -- `onnxProviderFenceReason` is where
-  // those live, and it is consulted through the gemm probe by every test
-  // here.  This is for a fault only this test's graph provokes, where
-  // fencing the format everywhere would withhold rows that demonstrably
-  // run.
+  // Why a variant cannot be sent to this provider at all, or empty.  This is
+  // for a fault only this test's graph provokes: a fault of the format is
+  // `onnxProviderFenceReason`'s, which every test inherits.
   //
   // DirectML on this block's blocked int8 weights: session creation ends the
-  // process with an integer divide by zero (exit 0xC0000094), after ORT's
-  // own transformers have finished with the graph -- the last line logged is
-  // the attention scale being folded away -- and before the allocation
-  // planner speaks, which is where the DML provider compiles its fused
-  // partitions.  Seven DequantizeLinear(int8, one fp16 scale per 32 rows:
-  // opset 21, block_size=32, axis=0) feeding 2048-wide MatMuls.  ONNX
-  // Runtime 1.24.4, an Intel Arc A380, 2026-09-21, after the same block's
-  // fp16 and int4_weight forms had built and run; nothing after it ran.
+  // process with an integer divide by zero (exit 0xC0000094), on ONNX Runtime
+  // 1.24.4 and an Intel Arc A380.  The graph is seven DequantizeLinear(int8,
+  // one fp16 scale per 32 rows: opset 21, block_size=32, axis=0) feeding
+  // 2048-wide MatMuls.  int4 escapes because ORT rewrites it to MatMulNBits
+  // first, which takes 4-bit weights only.  NOTES.md has the rest.
   //
-  // int4 escapes because ORT rewrites it first: DQMatMulToMatMulNBits takes
-  // 4-bit weights only (Is4BitIntType, qdq_selectors.cc), so the int4 block
-  // reaches DirectML as MatMulNBits and the int8 one as a raw opset-21
-  // DequantizeLinear, which the DML provider registers with no support query
-  // and hands to DML_DEQUANTIZE_OPERATOR_DESC (DmlOperatorQuantization21).
-  //
-  // The same format at matmul sizes is fine on the same card, and other
-  // DirectML devices (an RTX 4060, a UHD 630, an Adreno X1-45, the DirectML
-  // CPU) run this block, so the fault wants that provider *and* this graph
-  // *and* -- as far as anyone has seen -- that GPU.  The GPU is known where
-  // the device is pinned to its adapter or the runtime pairs it with one
-  // (onnxSplitByAdapter, onnxAttachBuiltinHardware: ONNX Runtime 1.22+), and
-  // there only the A380 is fenced -- vendor alone would not do, the UHD 630
-  // is Intel and runs the graph.  A DirectML device with no hardware known
-  // picks its adapter inside the runtime, and a guess that is wrong on a
-  // two-GPU box takes the run down, so it is withheld there too.  The
-  // accuracy row, which is where the format is otherwise measured, is
-  // untouched.
+  // Other DirectML devices run this block, a UHD 630 among them, so the fence
+  // is on the A380 and not on Intel, where the device is pinned to its adapter
+  // or the runtime pairs it with one (onnxSplitByAdapter,
+  // onnxAttachBuiltinHardware: ONNX Runtime 1.22+).  A DirectML device with no
+  // hardware known picks its adapter inside the runtime, and a guess that is
+  // wrong on a two-GPU box takes the run down, so it is withheld there too.
   constexpr uint32_t kIntelVendorId = 0x8086;
   constexpr uint32_t kArcA380DeviceId = 0x56a5;
   std::string variantFence(const Variant &v, const onnx_ep_info_t &ep)
@@ -242,26 +199,21 @@ namespace
   constexpr size_t kProjections = 7;
 
   // How many of the graph's `expected` quantized matmuls ran as quantized
-  // kernels, rather than as floating-point multiplies over weights the
-  // provider unpacked -- all of them when it compiled the graph into kernels
-  // of its own, where there is nothing to count.
+  // kernels, rather than as floating-point multiplies over weights the provider
+  // unpacked -- all of them when it compiled the graph into kernels of its own,
+  // where there is nothing to count.
   //
   // onnx_session.cpp's onnxOpsRanQuantizedMatMul cannot answer this one.  It
-  // reads a failed fusion as "a plain MatMul beside the dequantize nodes", and a
-  // transformer block has two plain MatMuls that are *supposed* to be there --
-  // attention is not quantized in any variant here -- so that test would reject
-  // every block unconditionally.
+  // reads a failed fusion as "a plain MatMul beside the dequantize nodes", and
+  // a block's attention has two plain MatMuls that are *supposed* to be there,
+  // so it would reject every block.
   //
   // So this counts.  A provider that fused names a quantized kernel for every
   // quantized matmul (QLinearMatMul, MatMulNBits), or swallowed the subgraph
   // into one kernel of its own, in which case no DequantizeLinear kernel runs
-  // at all.  A matmul it did not fuse has no choice but to execute its
-  // DequantizeLinear as a real kernel -- a full pass over its weights on every
-  // run -- and multiply in floating point, which is not a rate any quantized
-  // deployment would ever see.  Counting is what catches the partial case: on
-  // a Zen 2 without VNNI, signed int8 activations fused two of the seven
-  // projections and multiplied the other five in floating point, and asking
-  // only whether any quantized kernel ran passed that row as int8.
+  // at all.  Asking only whether any quantized kernel ran misses the partial
+  // case: on a Zen 2 without VNNI, signed int8 activations fuse two of the
+  // seven projections and multiply the other five in floating point.
   size_t quantizedMatmulsFused(const std::vector<std::string> &ops,
                                size_t expected)
   {
@@ -324,32 +276,26 @@ namespace
       // ones that need it: a weight DequantizeLinear has nothing but constants
       // on its inputs, so folding it would bake fp16 weights into the model at
       // load time and every timed run would measure the fp16 row under another
-      // name.  The floating-point variants have nothing foldable -- the runtime
-      // scalar makes everything downstream of it non-constant -- so disabling it
-      // uniformly costs them nothing and keeps all the rows under one optimizer
-      // setting, which is what makes them comparable.
-      // Hold the QDQ selector off for a float8 graph, and only for one.  It
-      // rewrites DequantizeLinear/MatMul/QuantizeLinear into QLinearMatMul,
-      // which is an 8-bit *integer* operator with no float8 type constraint, so
-      // on a float8 graph the rewrite turns a valid model into one that fails
-      // its own type check.  Hardware with real float8 matmul consumes the QDQ
-      // nodes itself and never wanted the rewrite; int8 does want it, and still
-      // gets it.
+      // name.  The floating-point variants have nothing foldable, so it costs
+      // them nothing.
+      //
+      // The QDQ selector is held off for a float8 graph, and only for one: it
+      // would rewrite a valid model into one that fails its own type check
+      // (onnxQdqFusionIsLegal).  int8 wants the rewrite, and still gets it.
       const bool keepQdqUnfused = v.qdq && (!onnxQdqFusionIsLegal(qActDtype) ||
                                             !onnxQdqFusionIsLegal(v.wDtype));
       // A profiled run is the fusion probe at the 64-token scout, which asks
       // what the provider fused and not where it ran: Core ML keeps the
       // 64-token layer on the CPU and sends the 512-token one to the Neural
-      // Engine, and verifying the probe would refuse the point it vouches
-      // for (onnx_session.h).  The timed points verify.
+      // Engine, and verifying the probe would refuse the point it vouches for
+      // (onnx_session.h).  The timed points verify.
+      //
       // QDQ propagation stays off for every variant, and it is the int8 prompt
-      // with fp32 float parts that needs it.  There, nothing but a Reshape and
-      // a Transpose separates a projection's closing dequantize from
-      // attention, the propagation copies it across both, and ONNX Runtime's
-      // CPU provider then fused the scores matmul into MatMulIntegerToFloat --
-      // int8 attention, in a row that says attention stays floating point.
-      // The fp16 form's casts stop it on their own, and no other variant has a
-      // quantize or dequantize beside a node it crosses.
+      // with fp32 float parts that needs it.  There the propagation copies a
+      // projection's closing dequantize across the Reshape and the Transpose
+      // before attention, and ONNX Runtime's CPU provider then fuses the scores
+      // matmul into MatMulIntegerToFloat -- int8 attention, in a row that says
+      // attention stays floating point.
       auto ses = onnxCreateSession(rt, ep, model, /*keepConstantsUnfolded=*/true,
                                    profile, keepQdqUnfused,
                                    /*verifyPlacement=*/!profile,
@@ -549,17 +495,13 @@ namespace
     std::string prefillProv;
   };
 
-  // Quantization schemes for the QDQ form, tried in order until one fuses.
+  // Quantization schemes for the QDQ form, tried in order until one fuses every
+  // projection.
   //
   // int8 has two spellings and no provider takes both: x86 MLAS without VNNI
-  // implements unsigned activations against signed weights and fuses the
-  // signed form only in part -- two of the seven projections on a Zen 2 --
-  // while TensorRT rejects uint8 outright.  Trying is the only way to know,
-  // exactly as in gemm.cpp -- the fusion check is the selector, and it asks
-  // for every projection.
-  // The float8 formats have one spelling: activations and weights share the
-  // type, and there is no signed/unsigned question because they are signed
-  // floats.
+  // fuses the signed form only in part -- two of the seven projections on a Zen
+  // 2 -- while TensorRT rejects uint8 outright.  The float8 formats have one
+  // spelling: activations and weights share the type.
   struct Scheme
   {
     int actDtype;
@@ -1002,17 +944,13 @@ namespace
       refPrefillRate = flops / pt.us;
   }
 
-  // The layer's floating-point parts again, in fp32.  On a GPU an int8
-  // layer ships as int8 projections inside fp16 attention, and there that
-  // is the faster form: TensorRT on an RTX 5060 read 93 TOPS against 79
-  // with the float parts in fp32.  On a CPU, where W8A8 models ship with
-  // fp32 float parts, it is the other way round: ONNX Runtime's CPU
-  // provider read 0.73 TOPS against 0.33 on a Zen 2 Threadripper and 1.25
-  // against 1.18 on an M1 Pro.  No single width is right, so the prompt
-  // takes whichever this provider runs faster, and says which.  Both
-  // forms keep attention in floating point, the fp32 one because
-  // `create` holds QDQ propagation off.  Decode stays fp16: it is
-  // memory-bound, and its row counts the bytes the cache declares.
+  // The layer's floating-point parts again, in fp32.  No single width is right,
+  // so the prompt takes whichever this provider runs faster, and says which:
+  // TensorRT on an RTX 5060 reads 93 TOPS with fp16 parts and 79 with fp32
+  // ones, and ONNX Runtime's CPU provider on a Zen 2 Threadripper 0.33 and
+  // 0.73.  Both forms keep attention in floating point, the fp32 one because
+  // `create` holds QDQ propagation off.  Decode stays fp16: it is memory-bound,
+  // and its row counts the bytes the cache declares.
   void BlockRows::raceFp32Floats(const Variant &v, VariantResult &vr)
   {
     if (!v.qdq || v.wDtype != ONNX_DT_INT8 || v.actDtype == ONNX_DT_FLOAT ||
@@ -1101,13 +1039,11 @@ namespace
         if (ops)
           raceFp32Floats(v, vr);
         // Seed the decode affordability gate from the prefill rate, so the
-        // first decode point of the run is not measured blind.  It has to be
-        // a *rate* -- flops per microsecond -- and both regimes report one,
-        // which is what makes the seed transferable.  Dividing decode's flops
-        // by prefill's duration instead yields a "rate" that predicts every
-        // decode token will take as long as a whole 512-token prompt, and a
-        // provider whose prefill overran the budget then had its
-        // millisecond-scale decode rows skipped as too slow to measure.
+        // first decode point of the run is not measured blind.  It has to be a
+        // *rate* -- flops per microsecond -- which both regimes report.
+        // Dividing decode's flops by prefill's duration instead predicts that
+        // every decode token takes as long as a whole 512-token prompt, and
+        // skips millisecond-scale rows as too slow to measure.
         else if (vr.prefill.us > 0.0)
           refDecodeRate = blockFlops(kPrefillSeq, kPrefillSeq) / vr.prefill.us;
       }
@@ -1135,10 +1071,9 @@ namespace
     {
       // A weight-only format's graph is fp16 arithmetic over narrow weights,
       // counted in flops -- unless the provider's kernel quantizes the
-      // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits
-      // does at the accuracy level its DQ-MatMul fusion defaults to (4: 3760
-      // ppm against fp16's 207, at twice the fp16 rate on an M1 Pro), and then
-      // it counts ops.
+      // activations and multiplies int8, as ONNX Runtime's CPU MatMulNBits does
+      // at the accuracy level its DQ-MatMul fusion defaults to (4), and then it
+      // counts ops.
       std::string says;
       const bool integer = nameKernel(v, vr.qActDtype, o.dims, says);
       if (!says.empty())
@@ -1255,21 +1190,15 @@ namespace
       return "; above the " + std::to_string((long long)(streamBps / 1.0e9)) +
              " GB/s this provider streams, so stored narrower";
 
-    // The cheaper and far more sensitive version of the same question,
-    // and it needs no second measurement: this row and the fp16
-    // reference ran the identical layer and differ only in the width
-    // they declare.  If one declares half again as many bytes as the
-    // other and takes the same time to move them, the byte count is not
-    // describing the traffic -- and which of the two is wrong depends on
-    // the provider, so the row says what was seen rather than guessing.
-    //
-    // OpenVINO's GPU serves an fp32 graph at 16 bits, so its fp32 row
-    // declares 235 MB against fp16's 117 and reads 104 GB/s against
-    // 52.6 -- off the same 2.2 ms.  ONNX Runtime's x86 CPU EP has the
-    // opposite fault, converting fp16 up, and lands in exactly the same
-    // place from the other side.  The absolute check above misses both:
-    // 104 GB/s is comfortably under what that device streams.  A row
-    // the absolute check already caught says only that.
+    // The cheaper and far more sensitive version of the same question, and it
+    // needs no second measurement: this row and the fp16 reference ran the
+    // identical layer and differ only in the width they declare.  If one
+    // declares half again as many bytes as the other and takes the same time to
+    // move them, the byte count is not describing the traffic.  Which of the
+    // two is wrong depends on the provider, so the row says what was seen
+    // rather than guessing: OpenVINO's GPU serves an fp32 graph at 16 bits, and
+    // ONNX Runtime's x86 CPU EP converts fp16 up.  The absolute check above
+    // misses both.  A row it already caught says only that.
     if (refDecodeUs > 0.0 && refDecodeBytes > 0.0 && !isRef)
     {
       const double byteRatio = bytes / refDecodeBytes;

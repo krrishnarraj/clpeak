@@ -98,33 +98,26 @@ std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
                                     bool qdq, int64_t blockSize)
 {
   // The Windows ML Compute Graph provider on any float4 graph: it claims the
-  // whole graph, and its compile ends the process with nothing logged after
-  // the import began.  Its compiler has no float4 type at all -- the fp8
-  // graphs just before it fail cleanly with the list of element types its
-  // ONNX import takes ("'onnx.Blob' op result #0 must be ranked tensor of
-  // bfloat16 ... or 8-bit unsigned integer values, but got
-  // 'tensor<32x32xf8E4M3FN>'"), which names no 8-bit or 4-bit float -- so a
-  // float4 graph only ever ends in that failure or this crash, and nvfp4,
-  // whose weights are the same float4 initializers, is withheld with the
-  // per-tensor row.  WinMLCGEp 0.4.0 (CGC 0.8.0) from Windows ML 2.9.42,
-  // ONNX Runtime 1.30.1: the fp4_e2m1 32-cube probe on an Intel UHD 630 and
-  // on an Adreno X1-45, 2026-12-10 (issue 238).
+  // whole graph, and its compile ends the process with nothing logged after the
+  // import began.  Its compiler has no float4 type at all, by the list of
+  // element types its ONNX import prints when it declines an fp8 graph, so
+  // nvfp4, whose weights are the same float4 initializers, is withheld with the
+  // per-tensor row.  WinMLCGEp 0.4.0 (CGC 0.8.0) from Windows ML 2.9.42, ONNX
+  // Runtime 1.30.1 (NOTES.md; issue 238).
   if (ep.providerKey == "WinMLCGExecutionProvider" && dtype == ONNX_DT_FLOAT4E2M1)
     return "not run: Windows ML's Compute Graph provider has no float4 type "
            "(its compiler lists the types it takes, and float4 is not one), and "
            "given a float4 graph it ends the process instead of declining, so "
            "XpuPeak does not send it one";
 
-  // TensorRT for RTX on a per-tensor float4 QDQ matmul: GetCapability takes
-  // the whole graph and the engine build that follows dies with an access
-  // violation (exit 0xC0000005 -- NvTensorRTRTX EP 0.3.0 from the Windows ML
-  // package 2.30.43, ONNX Runtime 1.27.1, RTX 5060), after the fp32, fp16,
-  // bf16 and fp8_e4m3 rows had built and run on the same provider.  It is
-  // the graph classic TensorRT *declines*, with "CHECK(output_quantize_axis_
-  // .has_value()) failed": a float4 path that wants a quantization axis,
-  // which only block scaling has.  The RTX library does not survive its own
-  // check.  The block-scaled float4 row (nvfp4) is a different graph -- the
-  // one that check asks for -- and is still put to it.
+  // TensorRT for RTX on a per-tensor float4 QDQ matmul: GetCapability takes the
+  // whole graph and the engine build that follows dies with an access violation
+  // (exit 0xC0000005 -- NvTensorRTRTX EP 0.3.0 from the Windows ML package
+  // 2.30.43, ONNX Runtime 1.27.1, RTX 5060; NOTES.md).  It is the graph classic
+  // TensorRT *declines*, with "CHECK(output_quantize_axis_.has_value())
+  // failed": a float4 path that wants a quantization axis, which only block
+  // scaling has.  The block-scaled float4 row (nvfp4) is a different graph --
+  // the one that check asks for -- and is still put to it.
   if (ep.providerKey == "NvTensorRTRTXExecutionProvider" &&
       dtype == ONNX_DT_FLOAT4E2M1 && qdq)
     return "TensorRT for RTX takes the process down (an access violation in "
@@ -137,19 +130,13 @@ std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
   // documents block dequantize for FP4, FP8 and INT4 inputs only, and given
   // INT8 it does not decline: the build folds the dequantize as a plain
   // broadcast multiply, reading the [K/32, N] scales as though they were the
-  // [K, N] weights, so 31 of every 32 scale reads land past the end of the
-  // buffer.  Whatever lies there becomes the weights: every width from 128
-  // comes back all NaN -- against the CPU provider, and through trtexec with
-  // no ONNX Runtime at all -- and 64 comes back NaN, Inf and garbage that
-  // changes from run to run, while 32, the probe's size, has a single scale
-  // row that broadcasts correctly by accident, so the probe passes.  When the
-  // memory past the buffer is unmapped, the fold segfaults inside the engine
-  // build: a Debug build died at the 8192-wide chain after 1024..4096 had
-  // timed NaN at 47-72 TFLOPS, and a Release build ran the same ladder to the
-  // end.  TensorRT 11.2.1, ONNX Runtime 1.30.0, RTX 5060.  The int4 block,
-  // which TensorRT does implement, comes back right (0.15% from the CPU
-  // provider at 1024); int8_qdq, one scale per tensor, is another graph and
-  // runs.
+  // [K, N] weights, past the end of the buffer.  Whatever lies there becomes
+  // the weights, so wider matmuls come back NaN, and where that memory is
+  // unmapped the fold segfaults inside the engine build.  At 32, the probe's
+  // size, a single scale row broadcasts correctly by accident, so the probe
+  // passes.  TensorRT 11.2.1, ONNX Runtime 1.30.0, RTX 5060 (NOTES.md).  The
+  // int4 block, which TensorRT does implement, comes back right; int8_qdq, one
+  // scale per tensor, is another graph and runs.
   if (ep.providerKey == "TensorrtExecutionProvider" &&
       dtype == ONNX_DT_INT8 && !qdq && blockSize > 0)
     return "TensorRT has no blocked int8 dequantize -- it documents block "
@@ -208,13 +195,12 @@ bool onnxReasonIsOutOfMemory(const std::string &reason)
 // Has this provider built a session since the latch was last cleared?
 static std::atomic<bool> g_deviceOpened{false};
 
-// A device the provider opened before and can no longer open.  QNN's HTP,
-// after a 128 MB activation graph failed to finalize with
-// QNN_COMMON_ERROR_SYSTEM on a Snapdragon X, answered every later session with
-// "Failed to create device ... QNN_DEVICE_ERROR_INVALID_CONFIG" -- each after
-// 182 s, sixteen times, 49 minutes of a run that measured nothing more on it.
-// Only after a session has been built: a provider that never opens its device
-// is declining the hardware, which is an unsupported row, not a lost device.
+// A device the provider opened before and can no longer open.  QNN's HTP, after
+// one graph failed to finalize with QNN_COMMON_ERROR_SYSTEM on a Snapdragon X,
+// answered every later session with "Failed to create device ...
+// QNN_DEVICE_ERROR_INVALID_CONFIG", each after 182 s.  Only after a session has
+// been built: a provider that never opens its device is declining the hardware,
+// which is an unsupported row, not a lost device.
 static bool reasonIsDeviceWedged(const std::string &reason)
 {
   return g_deviceOpened.load(std::memory_order_relaxed) &&
@@ -344,18 +330,14 @@ void ORT_API_CALL ortLogMessage(void *, OrtLoggingLevel severity,
     level = xpupeak::LogLevel::Debug;
   if (level == xpupeak::LogLevel::Debug && !xpupeak::verboseEnabled())
     return;
-  // The optimizer narrates every pass over every session -- forty
-  // "GraphTransformer X modified: 0" lines per session, none of them about
-  // the device -- and XpuPeak creates sessions by the hundred.  The TensorRT
-  // for RTX plugin's pool allocator does the same per *run*: a
-  // "CudaMempoolAllocator::DoAlloc" and a "::DoFree" at INFO for every
-  // Run(), which over a ladder is tens of thousands of lines saying the
-  // output buffer came and went.  The CPU provider's arena does it too: a
-  // "Reserving memory in BFCArena" per allocation per Run() was 44,373 of a
-  // Galaxy S24's verbose lines, 3.3 MB of the 4 MiB the log was capped at
-  // then, and pushed the run's last 8,452 entries out.  Everything else INFO says (provider
-  // registration, partitioning, the session options, the pool's creation
-  // and the arena's growth) is kept.
+  // What the runtime says at INFO once per pass or per run, none of it about
+  // the device.  The optimizer narrates every pass over every session, and the
+  // TensorRT for RTX plugin's pool allocator logs a
+  // "CudaMempoolAllocator::DoAlloc" and a "::DoFree" for every Run().  The CPU
+  // provider's arena does it too: a "Reserving memory in BFCArena" per
+  // allocation per Run() was 3.3 MB of a Galaxy S24's verbose log.  Everything
+  // else INFO says (provider registration, partitioning, the session options,
+  // the pool's creation and the arena's growth) is kept.
   if (level == xpupeak::LogLevel::Debug && message &&
       (std::strncmp(message, "GraphTransformer ", 17) == 0 ||
        std::strncmp(message, "Running graph optimizations", 27) == 0 ||
@@ -390,17 +372,12 @@ static std::string g_envError;
 // The process's one OrtEnv, created on first use and never released.  One
 // runtime per process (onnx_runtime.h) means nothing ever needs a second
 // environment, and releasing one is where runtimes have crashed on their own
-// teardown: before 1.25 the WebGPU provider's device-lost callback logs
-// through the logger the environment has just destroyed (ReleaseEnv ->
-// WebGpuContextFactory::Cleanup -> the Dawn device's DeviceLostEvent ->
-// LOGS_DEFAULT, "Attempt to use DefaultLogger but none has been
-// registered", thrown out of a destructor, so std::terminate; ORT 1.24.4
-// for macOS, reproduced; microsoft/onnxruntime#27569), and before 1.29 a
-// plugin provider's allocators held references teardown could outlive (an
-// access violation AppVerifier caught; microsoft/onnxruntime#29770) -- the
-// likeliest reading of the GUI dying as it left DirectML's 1.24.4 with
-// Windows ML providers registered.  A change of plugin libraries is synced
-// onto the live environment instead (onnxSyncEpLibraries).
+// teardown.  Before 1.25 the WebGPU provider's device-lost callback logs
+// through the logger the environment has just destroyed, which throws out of a
+// destructor, so std::terminate (microsoft/onnxruntime#27569).  Before 1.29 a
+// plugin provider's allocators held references teardown could outlive, an
+// access violation (microsoft/onnxruntime#29770).  A change of plugin libraries
+// is synced onto the live environment instead (onnxSyncEpLibraries).
 static std::mutex g_envLock;
 static OrtEnv *g_env = nullptr;
 static const OrtApiBase *g_envBase = nullptr;   // the runtime it belongs to
@@ -719,19 +696,13 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
     if (OrtStatus *st = api->CreateTensorRTProviderOptions(&trt))
       return onnxStatusText(rt, st);
 
-    // Stop the partitioner bisecting a graph it cannot take.
-    //
-    // When TensorRT fails to parse a graph it does not give up: it splits it
-    // and retries, up to trt_max_partition_iterations (1000 by default),
-    // hunting for the largest subgraph it can claim.  Every attempt logs the
-    // same import failure, which is where the flood of "cannot be imported
-    // into TensorRT" lines comes from -- four seconds and dozens of identical
-    // errors for one float8 E5M2 graph it was never going to accept.
-    //
-    // None of that search can help here.  Every session in this backend runs
-    // with CPU fallback disabled, so a partition TensorRT only partly claims
-    // fails the session exactly as a rejected one does.  One attempt answers
-    // the only question XpuPeak asks: all of it, or none.
+    // Stop the partitioner bisecting a graph it cannot take.  When TensorRT
+    // fails to parse a graph it splits it and retries, up to
+    // trt_max_partition_iterations (1000 by default), hunting for the largest
+    // subgraph it can claim, and logs the same import failure each time.  None
+    // of that search can help here: every session in this backend runs with CPU
+    // fallback disabled, so a partition TensorRT only partly claims fails the
+    // session exactly as a rejected one does.
     {
       const char *keys[] = {"trt_max_partition_iterations"};
       const char *vals[] = {"1"};
@@ -860,16 +831,15 @@ static std::string uniqueProfilePrefixPath()
          std::to_string(serial.fetch_add(1, std::memory_order_relaxed));
 }
 
-// SessionEndProfiling gives us the exact path on success. A provider can
-// reject the model while creating the session, though, after ORT has already
-// opened a profile file and before there is a session to end. The unique
-// prefix above gives that failure path a safe cleanup target.
+// SessionEndProfiling gives us the exact path on success. A provider can reject
+// the model while creating the session, though, after ORT has already opened a
+// profile file and before there is a session to end. The unique prefix above
+// gives that failure path a safe cleanup target.
 //
 // Names are compared in the platform's own encoding.  The walk crosses every
-// file in the temp directory, and on Windows path::string() converts to the
-// ANSI code page and *throws* on a name that has no spelling there -- one
-// such file in %TEMP% then killed the run at the first refused session,
-// whatever the runtime or provider.
+// file in the temp directory, and on Windows path::string() *throws* on a name
+// the ANSI code page cannot spell: one such file in %TEMP% would end the run at
+// the first refused session, whatever the runtime or provider.
 static void removeProfileArtifacts(const std::string &prefix)
 {
   if (prefix.empty())
@@ -969,15 +939,12 @@ const char *onnxProfileTypeName(int dtype)
 //
 //   {"cat" : "Node", ..., "name" :"n0_kernel_time","args" : {...}},
 //
-// and a kernel's event carries its op_name and input_type_shape together in
-// its args -- in no fixed order, which differs from one event to the next, so
-// either can come first.  A search that strays past the event's own braces
-// reads a neighbour's field instead, and which neighbour depends on how long
-// the lines in between happened to be: the fp16 probe's MatMul read as
-// float16 on one run and float on the next, the float16 being the input of
-// the Cast that runs before it.  So the events are delimited first, by
-// matching braces outside strings, and every field is read from inside the
-// one it belongs to.  That is all the structure needed; no JSON library.
+// and a kernel's event carries its op_name and input_type_shape together in its
+// args, in no fixed order.  A search that strays past the event's own braces
+// reads a neighbour's field instead: the fp16 probe's MatMul reads as the type
+// of the Cast that runs before it.  So the events are delimited first, by
+// matching braces outside strings, and every field is read from inside the one
+// it belongs to.  That is all the structure needed; no JSON library.
 
 static size_t profileSkipSpace(const std::string &s, size_t i)
 {
@@ -1227,21 +1194,18 @@ static void setOptimizers(const OrtRuntime &rt, OrtSessionOptions *so, const onn
                           bool keepConstantsUnfolded, bool keepQdqUnfused, bool keepQdqInPlace)
 {
   const OrtApi *api = rt.api;
-  // Optimizers this backend turns off, set once: ORT keeps one value per
-  // config key, so a second AddSessionConfigEntry for the same key silently
-  // replaces the first and warns about it.
+  // Optimizers this backend turns off, set once: ORT keeps one value per config
+  // key, so a second AddSessionConfigEntry for the same key replaces the first.
   //
-  // MatMulAddFusion rewrites `MatMul` + `Add` into a single `Gemm`, and
-  // several NPU providers implement MatMul but not Gemm -- the CoreML EP
-  // accepts 20 of the transformer block's 22 nodes and refuses exactly the
-  // two fused ones, failing the whole session under the fallback guard
-  // (addProvider).  It is disabled for every provider, the CPU one included: the
-  // point is that each runs the graph as authored, and a provider running a
-  // differently-optimised graph is not being compared with the others.
+  // MatMulAddFusion rewrites `MatMul` + `Add` into a single `Gemm`, and several
+  // NPU providers implement MatMul but not Gemm: the CoreML EP refuses the
+  // transformer block's two fused nodes, failing the whole session under the
+  // fallback guard (addProvider).  It is disabled for every provider, the CPU
+  // one included, so that each runs the graph as authored.
   //
   // ConstantFolding is disabled only for the throughput models, whose two
-  // operands are both constants and would otherwise be multiplied once at
-  // load time.
+  // operands are both constants and would otherwise be multiplied once at load
+  // time.
   std::string disabled = "MatMulAddFusion";
   if (keepConstantsUnfolded)
     disabled += ";ConstantFolding";

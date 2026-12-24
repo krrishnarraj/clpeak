@@ -2,17 +2,16 @@
 #define XPUPEAK_COREML_MODEL_H
 
 // In-memory Core ML model construction.  The graphs XpuPeak benchmarks are a
-// handful of operations, so it emits the ML Program (MIL) protobuf wire
-// format and the weight blob directly -- no protobuf library, no coremltools,
-// no .mlpackage shipped as an asset, and byte-identical models on every
-// machine, the compute units' differing at most in the order a weight is
-// stored in, which each test races (CoremlLayoutRace) -- the same
-// arithmetic everywhere, which is what makes the
-// Neural-Engine-vs-GPU-vs-CPU comparison mean anything.  The layout it
-// produces is exactly what coremltools writes:
-// Model.proto wrapping a MILSpec.Program, weights in the MIL storage-format
-// blob file, packaged as an .mlpackage directory (coreml_session.mm writes
-// that directory; this file only produces its two byte strings).
+// handful of operations, so it emits the ML Program (MIL) protobuf wire format
+// and the weight blob directly -- no protobuf library, no coremltools, no
+// .mlpackage shipped as an asset.  Models are byte-identical on every machine
+// and unit, but for the order a weight is stored in, which each test races
+// (CoremlLayoutRace).
+//
+// The layout is exactly what coremltools writes: Model.proto wrapping a
+// MILSpec.Program, weights in the MIL storage-format blob file, packaged as an
+// .mlpackage directory (coreml_session.mm writes that directory; this file only
+// produces its two byte strings).
 
 #include <common/float_formats.h>
 #include <common/run_document.h>   // Dims
@@ -174,13 +173,11 @@ private:
 // Weight formats and the projection recipe shared by every test
 // ---------------------------------------------------------------------------
 
-// How a matrix multiply's weight operand is stored.  A graph's `matmul` is
-// fp16 or fp32 and nothing else; every narrow format is *storage*, unpacked
-// on the way into it by the compression ops above -- except the
-// quantized-activation form, which a compute unit may take as one int8
-// multiply.  On an M1 Pro the Neural Engine's answer is exact int8 arithmetic
-// and the GPU's and the CPU's are not, so a row asks the unit it runs on
-// (CoreMLPeak::proof).
+// How a matrix multiply's weight operand is stored.  A graph's `matmul` is fp16
+// or fp32 and nothing else; every narrow format is *storage*, unpacked on the
+// way into it by the compression ops above -- except the quantized-activation
+// form, which a compute unit may take as one int8 multiply, so a row asks the
+// unit it runs on (CoreMLPeak::proof).
 enum class CoremlWeight
 {
   Fp32,        // plain fp32 constant
@@ -212,13 +209,12 @@ uint64_t coremlWeightBytes(CoremlWeight w, int64_t K, int64_t N);
 // The specification version a format needs, and what it is called.
 int coremlSpecForWeight(CoremlWeight w);
 
-// The specification version a model should *declare*: the lowest that
-// expresses its weight format (and fused attention, which is iOS 18), never
-// the OS's newest.  A newer opset changes which operation versions a model
-// carries, and the compute units do not keep up uniformly: at the macOS 26
-// opset the M1's GPU has no `mul`, `quantize` or `dequantize`, and a graph
-// that ran entirely on the GPU at the iOS 18 opset lands on the CPU.  This
-// is also what coremltools does with its minimum deployment target.
+// The specification version a model should *declare*: the lowest that expresses
+// its weight format (and fused attention, which is iOS 18), never the OS's
+// newest.  A newer opset changes which operation versions a model carries, and
+// the compute units do not keep up uniformly: at the macOS 26 opset the M1's
+// GPU has no `mul`, `quantize` or `dequantize`, and a graph that ran entirely
+// on the GPU at the iOS 18 opset lands on the CPU.
 int coremlSpecNeeded(CoremlWeight w, bool fusedAttention = false);
 const char *coremlWeightLabel(CoremlWeight w);
 
@@ -277,23 +273,19 @@ void coremlEmitProjection(CoremlProgram &p, const std::string &out,
 // number to gate on, but declares only the version it needs (see
 // coremlSpecNeeded).
 
-// Throughput-shaped GEMM chain, the ONNX backend's (onnxResidentMatMulModel's
-// chain and OnnxLiveSeed): `layers` distinct D x D multiplies in one
-// prediction, each layer's product the next one's activations, the last
-// reduced to one row so nothing large crosses the host boundary.  The
-// runtime scalar `s` scales a [D, seedWidth] seed, and one more multiply --
-// in the format's own weights, and not counted -- widens it into the first
-// layer's activations, so every multiply has a live operand and no compiler
-// can evaluate the chain at build time, while the scaling pass stays a
-// sliver of the work.
+// Throughput-shaped GEMM chain (include/common/ml/ml_gemm.h): `layers` distinct
+// D x D multiplies in one prediction, each layer's product the next one's
+// activations, the last reduced to one row.  The runtime scalar `s` scales a
+// [D, seedWidth] seed, and one more multiply -- in the format's own weights,
+// and not counted -- widens it into the first layer's activations.
 //
-// Layer 0's weights span [-0.5, 0.5) like the activations; every later
-// layer's are shrunk by sqrt(12 / D), so a D-deep product returns the
-// magnitude it was given and an fp16 chain never grows toward overflow.  In
-// the W8A8 form each layer is one quantized node unit -- dequantize, matmul,
-// quantize -- reading the previous layer's codes, and that magnitude is
-// what lets one output scale serve every layer.  `transposed` stores every
-// weight as [N, K] (coremlEmitWeight).
+// Layer 0's weights span [-0.5, 0.5) like the activations; every later layer's
+// are shrunk by sqrt(12 / D), so a D-deep product returns the magnitude it was
+// given and an fp16 chain never grows toward overflow.  In the W8A8 form each
+// layer is one quantized node unit -- dequantize, matmul, quantize -- reading
+// the previous layer's codes, and that magnitude is what lets one output scale
+// serve every layer.  `transposed` stores every weight as [N, K]
+// (coremlEmitWeight).
 CoremlProgram coremlMatMulChainModel(int spec, int64_t D, int layers, int64_t seedWidth,
                                      CoremlWeight w, bool transposed);
 

@@ -1,15 +1,13 @@
 #ifndef XPUPEAK_LITERT_BENCH_H
 #define XPUPEAK_LITERT_BENCH_H
 
-// The measurement shape every timed test in this backend follows -- the one
-// the GPU backends use and the three ML-runtime backends share
-// (include/common/ml/AGENTS.md):
+// The measurement shape every timed test in this backend follows, which the
+// three ML-runtime backends share (include/common/ml/AGENTS.md):
 //
-//   1. warmup   1 + warmupCount untimed inferences.  The extra one is not a
-//               spare: XNNPACK packs weights and the GPU accelerator finishes
-//               compiling and uploading on the first run, so run one is a
-//               different event from run two.  A run of a second or more
-//               is its own warm-up (warmAndProbe, include/common/ml/ml_ladder.h).
+//   1. warmup   1 + warmupCount untimed inferences (warmAndProbe,
+//               ml_ladder.h).  The extra one is not a spare: XNNPACK packs
+//               weights and the GPU accelerator finishes compiling and
+//               uploading on the first run.
 //   2. probe    exactly one timed inference, to size the batch.
 //   3. timed    pickIters(probe, budget, forced, kMlMaxIters) inferences;
 //               when the budget affords only one, the probe already is the
@@ -17,10 +15,10 @@
 //
 // Every batch, the probe included, ends with a wait for the accelerator: the
 // GPU accelerator's OpenCL path returns from a run as soon as the work is
-// submitted, and a probe that timed a submission would size the batch for
-// a run a hundred times shorter than the real one -- on a phone that turned
-// a one-second budget into ten.  `syncEach` waits after every run instead,
-// for the launch-latency row, where a result read back is the unit of work.
+// submitted, and a probe that timed a submission would size the batch for a run
+// a hundred times shorter than the real one.  `syncEach` waits after every run
+// instead, for the launch-latency row, where a result read back is the unit of
+// work.
 
 #include <common/ml/answer_check.h>
 #include <common/arith_proof.h>
@@ -47,20 +45,19 @@ struct LitertHeld
 // What one session of such a graph holds at once, for a test's memory gate;
 // every intermediate tensor, since XNNPACK keeps each one.
 //
-// Off the GPU, three copies of the constants in their stored types: the
-// model's bytes, which a session keeps because LiteRT runs a model in place,
-// the accelerator's own (XNNPACK's packed weights), and one of headroom.
+// Off the GPU, three copies of the constants in their stored types: the model's
+// bytes, which a session keeps because LiteRT runs a model in place, the
+// accelerator's own (XNNPACK's packed weights), and one of headroom.
 //
 // The GPU accelerator unpacks them: whatever a constant is stored in, the
-// host-side graph it compiles from holds it as fp32, more than once, beside
-// the GPU's buffer, which on a phone is the same memory.  On an M1 Pro
-// (LiteRT 2.4.1's Metal accelerator) a feature map or a memory-read weight
-// added 12 bytes a value to the model's own in fp32, fp16 and int8 alike,
-// and a gemm chain's narrow weights less, 5.3 bytes in int8 and 2.5 in
-// int4.  Its activations are in the type the GPU computes in, fp16 for an
-// int8 graph.  A 1024x1024 int8 map, 256 MB in the model, came to 4355 MB;
-// counted in stored types it was let onto a 5.7 GB phone as 1280 MB, on
-// which the system killed the process.
+// host-side graph it compiles from holds it as fp32, more than once, beside the
+// GPU's buffer, which on a phone is the same memory.  On an M1 Pro (LiteRT
+// 2.4.1's Metal accelerator) a feature map or a memory-read weight added 12
+// bytes a value to the model's own in fp32, fp16 and int8 alike, and a gemm
+// chain's narrow weights less, 5.3 bytes in int8 and 2.5 in int4.  Its
+// activations are in the type the GPU computes in, fp16 for an int8 graph.  A
+// 1024x1024 int8 map came to 4355 MB so; counted in stored types, as 1280 MB,
+// it was let onto a 5.7 GB phone, and the system killed the process.
 inline uint64_t litertHeldBytes(const LitertPlan &p, LitertAccel accel, const LitertHeld &h)
 {
   const uint64_t grid = litertElemBytes(litertConstantType(p), (int64_t)h.grid);
@@ -183,15 +180,14 @@ inline std::string litertMatMulKernel(const std::vector<std::string> &ops)
   return best;
 }
 
-// The kernel a graph's multiplies ran as, from one profiled run in a session
-// of its own -- profiling costs enough on the GPU (every kernel waited on)
-// that it never touches a timed session.  `model` builds the graph, only if
-// it is to be profiled; `bind` is the plan its inputs are filled as.  Empty
-// when the session could not be made, ran off the device or failed to run;
-// and from the first profile that ran and named no kernel on, none is taken
-// on this accelerator (litertProfilesNameKernels): on a MediaTek APU each
-// was another 15 s compile, for nothing.  Its build is guarded like any
-// other (xpupeak::MlBuild), as `site` under `plan`.
+// The kernel a graph's multiplies ran as, from one profiled run in a session of
+// its own -- profiling costs enough on the GPU (every kernel waited on) that it
+// never touches a timed session.  `model` builds the graph, only if it is to be
+// profiled; `bind` is the plan its inputs are filled as.  Empty when the
+// session could not be made, ran off the device or failed to run.  From the
+// first profile that ran and named no kernel on, none is taken on this
+// accelerator (litertProfilesNameKernels), since each is another compile.  Its
+// build is guarded like any other (xpupeak::MlBuild), as `site` under `plan`.
 template <typename BuildModel>
 std::string litertProfiledKernel(const LitertRuntime &rt, const litert_device_info_t &dev, BuildModel &&model,
                                  const LitertSessionConfig &cfg, const LitertPlan &bind,
@@ -307,10 +303,9 @@ inline LitertSessionConfig litertConfigFor(const LitertPlan &p, const LitertForm
 
 // Every form again through the GPU accelerator's IrModel pipeline, where the
 // plan races the two (LitertPlan::gpuPipelineChoice), after the GraphFloat32
-// ones, so those carry on through a tie.  On an M1 Pro's Metal the two tie
-// -- within 1% on the matmul chain and the convolutions at every size --
-// and the IrModel one refuses the int8 convolutions (LiteRT 2.3.0).  The
-// race is what shows whether an Adreno or a Mali differs.
+// ones, so those carry on through a tie.  On an M1 Pro's Metal the two tie, and
+// the IrModel one refuses the int8 convolutions (LiteRT 2.3.0).  The race is
+// what shows whether an Adreno or a Mali differs.
 inline std::vector<LitertForm> litertWithPipelines(std::vector<LitertForm> forms, const LitertPlan &p)
 {
   if (!p.gpuPipelineChoice)

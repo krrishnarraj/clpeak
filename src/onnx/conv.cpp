@@ -1,20 +1,7 @@
 // convolution: 2-D convolution peak through an ONNX Runtime execution provider.
-//
-// Worth measuring separately from the matmul rows because neural accelerators
-// were built for convolution first, and many still reach a higher fraction of
-// their arithmetic peak on it than on a plain matrix multiply -- their fixed
-// dataflow was designed around sliding a small kernel over a feature map.
-// The gap between this and gemm is itself a comparable architectural
-// number: a device that convolves far faster than it multiplies is telling
-// you what its hardware was shaped for.
-//
-// One row per data type (fp32, fp16; see kDTypes for why bf16 is not here).
-// Each races the two dense shapes real networks are made of, a 3x3 at
-// stride 2 and a 1x1 (pointwise) one -- arithmetically a matmul over pixels --
-// at every feature-map size, and reports the faster at its best, naming it in
-// `form`: the three ML backends' recipe (include/common/ml/ml_conv.h).  Neither
-// shape wins everywhere: through Core ML the Neural Engine reads 4.66 TFLOPS as
-// a 1x1 against 4.24 as the 3x3, and the CPU 1.32 against 2.00.
+// One row per data type (fp32, fp16; see kDTypes for why bf16 is not here),
+// each a race of the two shapes of the three ML backends' recipe
+// (include/common/ml/ml_conv.h).
 
 #include "onnx_peak.h"
 #include "gemm_setup.h"
@@ -51,14 +38,11 @@ namespace
     const char *note;
   };
 
-  // bf16 is deliberately absent, unlike the gemm rows: Conv is still at
-  // opset 11 and constrains its operands to fp16, fp32 and fp64, so a bf16
+  // bf16 is deliberately absent, unlike the gemm rows: Conv is still at opset
+  // 11 and constrains its operands to fp16, fp32 and fp64, so a bf16
   // convolution fails the schema check identically on every provider, long
-  // before any provider sees it -- "Type 'tensor(bfloat16)' of input
-  // parameter (X) of operator (Conv) is invalid".  A row declined by the
-  // standard itself could only ever be a refusal, and that is the same
-  // reason the symmetric int4 GEMM row does not exist.  MatMul gained
-  // bfloat16 among its types at opset 14, which is why gemm keeps its row.
+  // before any provider sees it.  MatMul gained bfloat16 at opset 14, which is
+  // why gemm keeps its row.
   const DType kDTypes[] = {
       {ONNX_DT_FLOAT, "fp32", xpupeak::DType::Fp32, "Full 32-bit precision."},
       {ONNX_DT_FLOAT16, "fp16", xpupeak::DType::Fp16, "fp16 operands."},

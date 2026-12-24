@@ -72,14 +72,11 @@ Dims litertFormatDims(LitertFormat f, const LitertPlan &p)
 LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
 {
   LitertPlan p;
-  // The GPU accelerator's graph reader accepts fp32, fp16, int8, uint8,
-  // int4, int2, bool and int32 tensors and, in LiteRT 2.2.0, CHECK-failed on
-  // anything else -- an abort, not a refusal (object_reader.cc: "Tensor
-  // type(INT16) is not supported" followed by the process dying).  A
-  // benchmark that takes the whole run down with it to prove that would be
-  // proving the wrong thing, so those formats never reach such a GPU.
-  // 2.3.0 (ABI 1.1.0) declines bfloat16 and returns, and its refusal is
-  // the row's reason; int16 aborts it still (below).
+  // The GPU accelerator's graph reader accepts fp32, fp16, int8, uint8, int4,
+  // int2, bool and int32 tensors and, in LiteRT 2.2.0, CHECK-failed on anything
+  // else -- an abort, not a refusal (object_reader.cc) -- so those formats
+  // never reach such a GPU.  2.3.0 (ABI 1.1.0) declines bfloat16 and returns,
+  // and its refusal is the row's reason; int16 aborts it still (below).
   const LitertRuntime *rt = litertRuntime();
   const bool gpuDeclinesTypes = rt && rt->abi11;
   p.gpuPipelineChoice = accel == LitertAccel::Gpu && rt && rt->abi11;
@@ -142,15 +139,15 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
     p.gpuInt8KernelChoice = accel == LitertAccel::Gpu;
     break;
   case LitertFormat::Int16x8:
-    // int16 still aborts 2.3.0 and 2.4.1, both ways.  Its GraphFloat32 pipeline
-    // declines a FULLY_CONNECTED with an int16 input, but in the sixteen-layer
-    // chain it took another operator whose input is int16 and CHECK-failed
-    // reading it (object_reader.cc); its IrModel pipeline CHECK-fails on the
-    // QUANTIZE that writes int16 in the float-boundary form ("Type invalid
-    // for quantized tensor", ir_model_builder_helper.cc).  XNNPACK has no
-    // int16x8 kernel either: the CPU row is the runtime's reference kernel,
-    // orders of magnitude slower, which is the honest number for a format
-    // only an NPU implements.
+    // int16 still aborts 2.3.0 and 2.4.1, both ways: their GraphFloat32
+    // pipeline CHECK-fails in the sixteen-layer chain, reading an operator
+    // whose input is int16 (object_reader.cc), and their IrModel pipeline on
+    // the QUANTIZE that writes int16 in the float-boundary form
+    // (ir_model_builder_helper.cc; NOTES.md).
+    //
+    // XNNPACK has no int16x8 kernel either: the CPU row is the runtime's
+    // reference kernel, orders of magnitude slower, which is the honest number
+    // for a format only an NPU implements.
     if (accel == LitertAccel::Gpu)
     {
       p.applies = false;
@@ -176,18 +173,16 @@ LitertPlan litertPlanFor(LitertFormat f, LitertAccel accel)
       p.gpuPrecision = kLiteRtDelegatePrecisionFp16;
     break;
   case LitertFormat::Int4Weight:
-    // Blockwise int4 is the one format the GPU accelerator gets memory-
-    // unsafely wrong: its weight conversion transposes the packed nibbles
-    // with an 8-bit 16x16 transpose microkernel (xnn_x8_transposec_ukernel)
-    // that runs past the buffer, which guard malloc catches on the first
-    // model and a normal run pays for as a heap corruption some rungs later
-    // (4096-cubed on an M1 Pro).  Still so in 2.3.0, through both of its
-    // graph pipelines (RearrangeWeightsInt8AsUint4).  Per-row int4 goes through a different
-    // path and is safe, but it is not the format language models ship in,
-    // and a row that measures a different format under the same label
-    // would mislead more than a refusal does.  LiteRT 2.4.1 (ABI 1.7.0)
-    // runs it clean under guard malloc, numeric-error and both block points
-    // through both pipelines (M1 Pro): the fence stands for older runtimes.
+    // Blockwise int4 is the one format a GPU accelerator before LiteRT 2.4.1
+    // (ABI 1.7.0) gets memory-unsafely wrong: its weight conversion transposes
+    // the packed nibbles with an 8-bit 16x16 transpose microkernel that runs
+    // past the buffer, through both of 2.3.0's graph pipelines.  Guard malloc
+    // catches it on the first model; a normal run pays for it as a heap
+    // corruption some rungs later (NOTES.md).
+    //
+    // Per-row int4 goes through a different path and is safe, but it is not the
+    // format language models ship in, and a row that measures a different
+    // format under the same label would mislead more than a refusal does.
     if (accel == LitertAccel::Gpu && !(rt && rt->abiAtLeast(1, 7)))
     {
       p.applies = false;
@@ -654,14 +649,13 @@ int addWeight(Recipe &r, const LitertPlan &p, int64_t N, int64_t K, uint32_t see
   return storedWeight(r, p, weightShape(N, K, filter), N, K, buf, scale);
 }
 
-// Whether a plan's FULLY_CONNECTED carries a bias: the full-integer int8
-// graphs do, because a converted model always has one and an accelerator's
-// int8 kernel is written for that form (Mali's int8 path returned a wrong
-// answer for the bias-less form on a Pixel 7a; whether the bias is what it
-// wanted is what the next run there says).  So does a plan that asks
-// (LitertPlan::floatBias): a compiler that writes in the bias a layer left
-// out can get its type wrong.  The int16 plan stays bias-less: its reference
-// kernel wants an int64 bias and nothing else runs it.
+// Whether a plan's FULLY_CONNECTED carries a bias: the full-integer int8 graphs
+// do, because a converted model always has one and an accelerator's int8 kernel
+// is written for that form (a Pixel 7a's Mali returned a wrong answer for the
+// bias-less one, whether or not for that reason).  So does a plan that asks
+// (LitertPlan::floatBias): a compiler that writes in the bias a layer left out
+// can get its type wrong.  The int16 plan stays bias-less: its reference kernel
+// wants an int64 bias and nothing else runs it.
 bool fcHasBias(const LitertPlan &p) { return (p.act == TfType::I8 && p.weight == TfType::I8) || p.floatBias; }
 
 // The int32 zero bias of an integer FULLY_CONNECTED: one per output row,
@@ -807,15 +801,13 @@ std::vector<int32_t> convGrid(int64_t M, int64_t channels)
 }
 
 // A flat [1, elems] tensor maps to BHWC(1, 1, 1, elems) in LiteRT's GPU
-// delegates, putting millions of elements along the channel/Z axis.  At 8M+
-// elements that dispatches 131072+ Z workgroups, exceeding WebGPU and Vulkan's
-// 65535 per-dimension limit (WebGPU validation errors and OpenCL
-// CL_INVALID_WORK_GROUP_SIZE).  Shaping the same bytes as [1, H, W, C] with
-// C <= 4 (a single 4-channel slice) and balanced H vs W keeps every dispatch
-// dimension and 2-D texture extent at most 4096 through 64M elements while
-// keeping BHWC/PHWC4 layout conversion coalesced (larger C strides across W in
-// the linear buffer and lowers transfer bandwidth).  Assumes a power-of-two
-// elems (as transfer.cpp uses): odd factors stay in W.
+// delegates, which at 8M+ elements dispatches 131072+ Z workgroups, past
+// WebGPU's and Vulkan's 65535 per dimension (WebGPU validation errors and
+// OpenCL CL_INVALID_WORK_GROUP_SIZE).  Shaping the same bytes as [1, H, W, C]
+// with C <= 4 (a single 4-channel slice) and balanced H vs W keeps every
+// dispatch dimension and 2-D texture extent at most 4096 through 64M elements.
+// Larger C strides across W in the linear buffer and lowers transfer bandwidth.
+// Assumes a power-of-two elems (as transfer.cpp uses): odd factors stay in W.
 std::vector<int32_t> transferShape(int64_t elems)
 {
   if (elems <= 0)
@@ -1292,17 +1284,14 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
   };
   const std::vector<int32_t> xShape = {1, (int32_t)S, (int32_t)d};
 
-  // The activations are a resident constant scaled by the runtime scalar,
-  // and the result leaves as one reduced row (see onnxBlockModel for why).
-  // A long prompt scales a [1, S, seedWidth] seed rather than its whole
-  // input, and one more FULLY_CONNECTED widens the seed into the [1, S, d]
-  // activations -- the ONNX block's way in, for the reason given there.  The
-  // widening is seedWidth / d of one projection, a quarter of a percent of
-  // the layer, and is not counted; it stays in the float parts' type in every
-  // format.  Its weights spread over [-a, a), a = sqrt(3 / seedWidth), so
-  // seedWidth products of the seed's [-0.25, 0.25) values sum to the plain
-  // input's rms of 0.144; the input is rank seedWidth all the same, which is
-  // what moves the magnitudes quoted above and at blockActScale.
+  // The activations are a resident constant scaled by the runtime scalar, and
+  // the result leaves as one reduced row.  A long prompt scales a [1, S,
+  // seedWidth] seed rather than its whole input, and one more FULLY_CONNECTED,
+  // not counted and in the float parts' type in every format, widens the seed
+  // into the [1, S, d] activations.  This is the ONNX block's way in:
+  // onnxBlockModel (src/onnx/onnx_model.cpp) has the reasons and the widening
+  // weights' spread, and the rank-seedWidth input moves the magnitudes quoted
+  // above and at blockActScale.
   int s, sIn, x;
   if (sw > 0)
   {
@@ -1402,13 +1391,12 @@ TfliteBytes litertBlockModel(const LitertPlan &p, const LitertBlockShape &sh)
     return h;
   };
   // ---- Attention ---------------------------------------------------------
-  // Heads go to the front ([1, H, S, Dh]) for the explicit form.  The
-  // composite form keeps AI Edge Torch's boundary layout, [1, S, H, Dh]
-  // (batch, tokens, heads, head size), and does the transposes inside the
-  // decomposition, the way its exporter does; an accelerator that fuses
-  // the composite expects that layout (with heads leading, the Metal
-  // accelerator silently computed something else).  Decode reads a resident cache in
-  // whichever layout the form wants; prefill builds K/V from this pass.
+  // Heads go to the front ([1, H, S, Dh]) for the explicit form.  The composite
+  // form keeps AI Edge Torch's boundary layout, [1, S, H, Dh] (batch, tokens,
+  // heads, head size), and does the transposes inside the decomposition, the
+  // way its exporter does: with heads leading, the Metal accelerator silently
+  // computed something else.  Decode reads a resident cache in whichever layout
+  // the form wants; prefill builds K/V from this pass.
   const std::vector<int32_t> hsdCache = {1, (int32_t)H, (int32_t)ctx, (int32_t)Dh};
   const std::vector<int32_t> shdCache = {1, (int32_t)ctx, (int32_t)H, (int32_t)Dh};
   const std::vector<int32_t> &cacheShape = sh.composite ? shdCache : hsdCache;

@@ -1,18 +1,13 @@
 // transfer-bandwidth through LiteRT: what it costs to get a tensor to this
-// accelerator and a result back.
+// accelerator and a result back.  What an application pays per inference is
+// what is timed: the host copy into LiteRT's tensor buffer (a lock, a memcpy,
+// an unlock that uploads), the run, and for the round trip the copy back out.
+// On unified-memory devices the rows read close to memory speed, which is
+// itself the answer.
 //
-// Every other test here keeps its tensors resident, because a model input
-// has to be presented to the accelerator in memory it can read -- a Metal or
-// OpenCL buffer, an NPU's DMA region -- and that presentation would land in
-// every throughput figure.  This test measures it head-on.  What an
-// application pays per inference is what is timed: the host copy into
-// LiteRT's tensor buffer (a lock, a memcpy, an unlock that uploads), the
-// run, and for the round trip the copy back out.  On unified-memory devices
-// the rows read close to memory speed, which is itself the answer.
-//
-// The graphs are the ONNX backend's (src/onnx/transfer.cpp): everything
-// arrives and one element comes back, so that on an accelerator with no real
-// transfer the row does not become its reduction rate; the round trip
+// The graphs follow the ONNX backend's (onnxTransferModel): everything arrives
+// and one element is sliced off to come back, so that on an accelerator with no
+// real transfer the row does not become its reduction rate; the round trip
 // returns the whole tensor squared.
 
 #include "litert_peak.h"

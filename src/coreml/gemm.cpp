@@ -1,58 +1,26 @@
-// gemm: matrix-multiply peak through Core ML, on whichever of the
-// Neural Engine, the GPU and the CPU this device row names.
+// gemm: matrix-multiply peak through Core ML, on whichever of the Neural
+// Engine, the GPU and the CPU this device row names.  The graph is the three ML
+// backends' chain, and why it is one is in include/common/ml/ml_gemm.h.
 //
-// The shape is the ONNX backend's (src/onnx/gemm.cpp): sixteen distinct
-// square layers chained in one prediction, each layer's product the next
-// one's activations, swept over layer width.  The weights are model
-// constants and the last product is reduced to one row, so nothing large
-// crosses the host boundary per run, and the chain starts from a 64-wide seed
-// that takes a runtime scalar and one more multiply, not counted, widens into
-// the first layer's activations -- so every multiply has a live operand and
-// no compiler can evaluate the chain at build time.  Widths double from 1024
-// until the rate stops improving, and the peak is reported with the width
-// that produced it.
+// Each width is timed with the weights stored both ways, [in, out] and [out,
+// in], until the readings settle which one this unit runs faster
+// (CoremlLayoutRace), and the row takes the faster and names it.
 //
-// One multiply per prediction measured what surrounds the multiply as much
-// as the multiply.  On an M1 Pro's Neural Engine a single 2048-cube read 8.3
-// TFLOPS fp16 and sixteen chained 2048-wide layers read 10.5 -- int8_weight
-// 8.4 against 11.0, int4_lut 8.4 against 11.4, int8_qdq 9.6 against 11.5
-// TOPS -- the figure the ONNX backend's CoreML provider reads for its own
-// chain (10.5).  A chain is also how a model runs, with live activations,
-// and two readings the single multiply made were its constant activations'
-// doing.  Blockwise int4, which they let through, is unsupported on that
-// Neural Engine here, as it is in the transformer block.  And the CPU read
-// fp16 at 5.0-5.2 TFLOPS with both operands constant, against 4.2 for the
-// same multiply with a live input and 4.5-5.0 for the chain over three runs:
-// its float rows read up to a tenth lower than before, and the chain is
-// still the faster form.
-//
-// Each width is timed with the weights stored both ways, [in, out] and
-// [out, in], until the readings settle which one this unit runs faster
-// (CoremlLayoutRace), and the row takes the faster and names it.  On an M1
-// Pro every row's race settles at the first width or the second, so the
-// race costs about one more model per row; and on the Neural Engine, which
-// runs the two at one rate, the climb goes on in the [out, in] layout its
-// compiler takes as it is: 2048-wide layers compile in about a second there
-// instead of fifteen.
-//
-// One test, `gemm`: the same chain in every arithmetic type Core ML has --
-// fp16 and fp32, bf16 where the OS takes it, and int8_qdq, which counts ops
-// and is a row only where the unit's answer proves int8 arithmetic
-// (CoreMLPeak::proof, proof.cpp): on an M1 Pro the Neural Engine's does, and
-// the GPU's and the CPU's, which take the same graph at 4.7 and 3.8 TOPS, do
-// not.  An fp16 row is named for the type its products are added up in
+// One test, `gemm`: the same chain in every arithmetic type Core ML has -- fp16
+// and fp32, bf16 where the OS takes it, and int8_qdq, which counts ops and is a
+// row only where the unit's answer proves int8 arithmetic (CoreMLPeak::proof,
+// proof.cpp): on an M1 Pro the Neural Engine's does, and the GPU's and the
+// CPU's do not.  An fp16 row is named for the type its products are added up in
 // (`acc`), by the same kind of probe.  The weight-only formats have no row:
-// their weights are unpacked into an fp16 multiply, and a compute-bound
-// chain read them within a few percent of fp16 (the Neural Engine's
-// int8_weight 11.0 and int4_lut 11.4 against 10.5 above).  Where their bytes
-// matter is the transformer block's decode.
+// their weights are unpacked into an fp16 multiply, and a compute-bound chain
+// reads them within a few percent of fp16.  Where their bytes matter is the
+// transformer block's decode.
 //
-// The compute plan is the guard.  Core ML never refuses a model for lack of
-// a Neural Engine kernel; it moves the operation to another compute unit and
-// says nothing.  Every session here reads its plan, and a row whose matmuls
-// landed anywhere but the device named reports unsupported with the
-// operations that moved, rather than a CPU number under an accelerator's
-// name.
+// The compute plan is the guard.  Core ML never refuses a model for lack of a
+// Neural Engine kernel; it moves the operation to another compute unit and says
+// nothing.  Every session here reads its plan, and a row whose matmuls landed
+// anywhere but the device named reports unsupported with the operations that
+// moved.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"

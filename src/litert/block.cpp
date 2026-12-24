@@ -1,33 +1,20 @@
-// transformer-block: one fixed transformer decoder block through LiteRT, run in
-// the two regimes that bound all LLM inference, at each format a language
-// model ships in -- the rung above a raw matmul peak and below tokens per
-// second, on the accelerator this device row names.
+// transformer-block: one fixed transformer decoder block through LiteRT, at
+// each format a language model ships in, on the accelerator this device row
+// names.  What the block is, its two points and what a row counts are the three
+// ML backends' (include/common/ml/ml_block.h).
 //
-//   prefill (a 512-token prompt at once)   compute-bound -> effective FLOPS
-//   decode  (1 token, 2048 of context)     memory-bound  -> effective B/s
+// Attention is explicit batched matmul / softmax / matmul, the primitive
+// spelling every runtime accepts.  The fp16 block also spells it as the
+// odml.scaled_dot_product_attention composite AI Edge Torch and LiteRT-LM ship,
+// and what each accelerator makes of that -- fused, read into its own graph, or
+// run as the decomposition -- races the explicit form, the row naming the
+// faster (`form`: explicit or sdpa).
 //
-// Geometry, points and reporting are the three ML backends'
-// (include/common/ml/ml_block.h), so a LiteRT row divides by an ONNX or Core
-// ML one: one prompt and one context, one row each per format.  Attention is
-// explicit batched matmul /
-// softmax / matmul, the primitive spelling every runtime accepts; the fp16
-// block also spells it as the odml.scaled_dot_product_attention composite AI
-// Edge Torch and LiteRT-LM ship, and what each accelerator makes of that --
-// fused, read into its own graph, or run as the decomposition -- races the
-// explicit form, the row naming the faster (`form`: explicit or sdpa).
-//
-// A prompt's row is published for the arithmetic its projections' answer
-// shows (proof.cpp): int8_qdq only in a form proven exact, fp16 not on a CPU
-// without fp16 arithmetic, and fp16 and the weight-only formats named for the
-// type their products are added up in.  A token's row counts the bytes the
-// format stores and speaks of nothing else, so it stays whatever multiplied
-// them.
-//
-// The block is where a format's real answer lives.  A single matmul with
-// resident activations can be packed once and run at its kernel's rate; a
-// layer's activations are live and its seven projections interleave with
-// attention, the softmax and the SwiGLU, and whether an accelerator keeps
-// its matmul rate through all of that is what a model would meet.
+// A prompt's row is published for the arithmetic its projections' answer shows
+// (proof.cpp): int8_qdq only in a form proven exact, fp16 not on a CPU without
+// fp16 arithmetic, and fp16 and the weight-only formats named for the type
+// their products are added up in.  A token's row counts the bytes the format
+// stores and speaks of nothing else, so it stays whatever multiplied them.
 
 #include <common/form_race.h>
 #include "litert_peak.h"
@@ -163,13 +150,10 @@ std::string decodeFence(const BlockForm &form, LitertAccel accel)
 }
 
 // Why a form cannot be sent to this device at all, or empty.  The WebGPU
-// accelerator segfaults compiling any graph with the composite in it,
-// prefill's too: marking the decomposition subgraph as one to skip
-// (Subgraph::MarkSubgraphAsDelegationSkippable, in the accelerator's own
-// copy of TFLite), it reads the runtime's subgraph list 24 bytes before
-// where libLiteRt keeps it (offset 0x230 against 0x248 in the ai-edge-litert
-// 2.3.0 Linux wheel; 2.2.0's and 2.4.1's die on the same graph) and dereferences the
-// null it finds there.  The explicit form still runs both points.
+// accelerator segfaults compiling any graph with the composite in it, prefill's
+// too: its own copy of TFLite reads the runtime's subgraph list at the wrong
+// offset and dereferences a null (the ai-edge-litert 2.2.0, 2.3.0 and 2.4.1
+// Linux wheels; NOTES.md).  The explicit form still runs both points.
 std::string variantFence(const BlockForm &form, const litert_device_info_t &dev)
 {
   if (form.composite && dev.accel == LitertAccel::Gpu && dev.vendor == "WebGPU")
@@ -414,15 +398,14 @@ void BlockRows::timeForm(const Variant &v, const VariantResult &vr, const BlockF
   pt.status = ResultStatus::Ok;
 }
 
-// One point in every form `race` still runs: the faster one's time -- a
-// tie keeps the first unless the other was ready to run twice as fast,
-// FormRace's rule.  A form that cannot run the point leaves `race`; the
-// point fails only when no form runs it.  A form the accelerator refused
-// (not one that ran and failed) also leaves `carry`, the token's race,
-// where the prompt is timed: it needs the same operations.  No point
-// settles a race for the next: the GPU uses its 8-bit kernels on large
-// layers only, so a 64-token scout says nothing of the 512-token pass, and
-// each regime has one point anyway.
+// One point in every form `race` still runs: the faster one's time, by
+// FormRace's rule for a tie.  A form that cannot run the point leaves `race`;
+// the point fails only when no form runs it.  A form the accelerator refused
+// (not one that ran and failed) also leaves `carry`, the token's race, where
+// the prompt is timed: it needs the same operations.  No point settles a race
+// for the next: the GPU uses its 8-bit kernels on large layers only, so a
+// 64-token scout says nothing of the 512-token pass, and each regime has one
+// point anyway.
 void BlockRows::raceForms(const Variant &v, const VariantResult &vr, bool decode, int64_t prefillSeq,
                           xpupeak::MultiFormRace &race, xpupeak::MultiFormRace *carry, Point &pt)
 {

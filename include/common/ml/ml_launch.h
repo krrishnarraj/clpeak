@@ -1,25 +1,20 @@
 #ifndef XPUPEAK_ML_LAUNCH_H
 #define XPUPEAK_ML_LAUNCH_H
 
-// kernel-launch-latency through an ML runtime: the race, the row and the
-// skip, which the ONNX Runtime, Core ML and LiteRT backends share.  The graphs
-// and their timing are each backend's own (its dispatch_latency.cpp).
+// kernel-launch-latency through an ML runtime: the race, the row and the skip,
+// which the ONNX Runtime, Core ML and LiteRT backends share.  The graphs and
+// their timing are each backend's own (its dispatch_latency.cpp).
 //
-// An accelerator is reached through a runtime, a driver and often an
-// ahead-of-time compiled graph, and every one of those layers charges a toll
-// per submission.  That toll is why a device advertising tens of TOPS can
-// still lose to a CPU on small work, and it is invisible in every throughput
-// row.  It is one reading, `{op: roundtrip}`: submit, and wait for the result,
-// which is what the native GPU backends' round trip times, so they share a
-// key.
+// The reading is what the runtime, the driver and the compiled graph charge per
+// submission: `{op: roundtrip}`, submit and wait for the result, which is what
+// the native GPU backends' round trip times, so they share a key.
 //
 // Two workloads stand for "one piece of work", and they race (FormRace): the
 // smallest graph that can be expressed, one multiply over 64 values, and a
 // 256-cube matmul -- 34 MFLOP, which any accelerator finishes in well under a
-// millisecond, so its time too is overhead rather than arithmetic.  Neither is
-// always the shorter: a runtime can take a matmul down a tuned kernel and an
-// elementwise operator down a generic one.  The row is the shorter, and `form`
-// names it.
+// millisecond, so its time too is overhead.  Neither is always the shorter: a
+// runtime can take a matmul down a tuned kernel and an elementwise operator
+// down a generic one.  The row is the shorter, and `form` names it.
 
 #include <common/form_race.h>
 #include <common/logger.h>

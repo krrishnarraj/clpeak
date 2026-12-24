@@ -1,18 +1,17 @@
 // What a compute unit's answer shows of the arithmetic it ran: the probes of
-// include/common/arith_proof.h on the rate rows' own operators, each built
-// and run once and memoised beside the answer checks (numeric_error.cpp).
+// include/common/arith_proof.h on the rate rows' own operators, each built and
+// run once and memoised beside the answer checks (numeric_error.cpp).
 //
 // Core ML names no kernel.  Its W8A8 graph is quantize / dequantize around a
 // 16-bit `matmul`, and the compute plan says which unit ran it, never whether
-// the unit took the pattern as one int8 multiply or did as written.  On an
-// M1 Pro the Neural Engine's product is exact in all 1048576 outputs, and on
-// the GPU and the CPU 99.9% and 99.6% of them are wrong, as they are for the
-// same values sent as fp16.  So gemm's int8 row is published only where the
-// answer proves it, in the weight layout it was timed in.
+// the unit took the pattern as one int8 multiply or did as written.  On an M1
+// Pro the Neural Engine's product is exact in all 1048576 outputs, and 99.9% of
+// the GPU's are wrong.  So gemm's int8 row is published only where the answer
+// proves it, in the weight layout it was timed in.
 //
 // fp16 and bf16 rates are not published on a CPU with no arithmetic in them,
-// which an Intel Mac's is without fp16: it multiplies them in a wider type,
-// and no answer can show that.
+// which an Intel Mac's is without fp16: it multiplies them in a wider type, and
+// no answer can show that.
 //
 // An fp16 row claims its operands and the type its products are added up in,
 // which is all an answer can show.  A weight-only row of the transformer block

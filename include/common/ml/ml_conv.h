@@ -6,6 +6,12 @@
 // over feature-map sizes (namespace ml_conv).  One copy, so the rows divide.
 // What each backend keeps is how it runs a size, and the most a size may hold
 // (its maxRungBytes()), which the copies its runtime makes decide.
+//
+// Worth measuring beside gemm because neural accelerators were built for
+// convolution first: the gap between the two says what a device's hardware was
+// shaped for.  The shapes race because neither wins everywhere: through Core ML
+// the Neural Engine reads 4.66 TFLOPS as the 1x1 against 4.24 as the 3x3, and
+// the CPU 1.32 against 2.00.
 
 #include <common/form_race.h>
 #include <common/logger.h>
@@ -34,14 +40,13 @@ constexpr int64_t kMinSpatial = 32;
 constexpr int64_t kMaxSpatial = 4096;
 
 // A row's forms race only on feature maps large enough to be work, not
-// dispatch: a size may drop a form once each took this many times as long a
-// run there as at its first size (Climb::doesWork).  At 32 by 32 a run is the
-// cost of asking -- some 0.6 ms on the Neural Engine, against tens of
-// microseconds of arithmetic -- so both shapes take about the same time, and
-// the 3x3, which counts 2.25 times the arithmetic of a 1x1 on the same map,
-// reads 2.25 times the rate.  A GPU's 8-bit kernels need it too: they are used
-// for large layers only, and on an M1 Pro both forms of every LiteRT int8 row
-// tied at 64 by 64.
+// dispatch: a size may drop a form once each took this many times as long a run
+// there as at its first size (Climb::doesWork).  At 32 by 32 a run is the cost
+// of asking -- some 0.6 ms on the Neural Engine, against tens of microseconds
+// of arithmetic -- so both shapes take about the same time, and the 3x3, which
+// counts 2.25 times the arithmetic of a 1x1 on the same map, reads 2.25 times
+// the rate.  A GPU's 8-bit kernels need it too: they are used for large layers
+// only.
 constexpr double kRaceWorkFactor = 8.0;
 
 // A spelling of the row's work: the shape, its `form` word, and what the row's
@@ -56,18 +61,17 @@ struct Shape
 
 // The dense 3x3 runs at stride 2 because a FLOPS row has to count arithmetic
 // the device did.  At stride 1 a runtime may run a 3x3 as Winograd, which does
-// a fraction of the multiplies a direct count assumes -- a quarter in the
-// 4x4-tile form LiteRT's GPU accelerator runs -- and neither Core ML nor ONNX
-// Runtime says which algorithm ran.  On an M1 Pro, whose GPU peaks at 5.3
-// TFLOPS, LiteRT's GPU read 12.6 TFLOPS that way and Core ML's 6.0.  The
-// Winograd and FFT kernels runtimes ship need a stride of 1, so at stride 2 the
-// direct count is what ran: LiteRT's GPU names a direct `convolution3x3` kernel
-// there, at 4.1 TFLOPS.  It costs the units built around stride 1 -- the Neural
-// Engine reads 4.2 here and 9.4 at stride 1 -- but that figure no runtime can
-// show to be direct arithmetic either.  A depthwise 3x3 is not raced: it reads
-// two orders of magnitude under the dense shapes (ONNX Runtime's CUDA
-// provider's fp16: 234 GFLOPS against 16.8 TFLOPS), so it is never the peak.
-// The first listed is the race's first form.
+// a fraction of the multiplies a direct count assumes, and neither Core ML nor
+// ONNX Runtime says which algorithm ran: on an M1 Pro, whose GPU peaks at 5.3
+// TFLOPS, LiteRT's GPU read 12.6 that way.  The Winograd and FFT kernels
+// runtimes ship need a stride of 1, so at stride 2 the direct count is what
+// ran.  It costs the units built around stride 1 -- the Neural Engine reads 4.2
+// here and 9.4 at stride 1 -- but that figure no runtime can show to be direct
+// arithmetic either.
+//
+// A depthwise 3x3 is not raced: it reads far under the dense shapes (ONNX
+// Runtime's CUDA provider's fp16: 234 GFLOPS against 16.8 TFLOPS), so it is
+// never the peak.  The first listed is the race's first form.
 constexpr Shape kShapes[] = {
     {3, 2, "conv3x3s2", "the stride-2 3x3"},
     {1, 1, "conv1x1", "the 1x1"},

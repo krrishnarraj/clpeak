@@ -8,13 +8,26 @@
 // formats too, which only the block runs.  One copy, so that a row reads the
 // same from all three and divides by another's.
 //
+// It is the rung between a raw matmul peak and tokens per second, in the two
+// regimes that bound all LLM inference:
+//
+//   prefill (a 512-token prompt at once)   compute-bound -> FLOPS, or OPS
+//   decode  (1 token, 2048 of context)     memory-bound  -> bytes a second
+//
+// A single matmul with resident operands can be unpacked once and then run at
+// its kernel's rate.  A layer's activations are live and its projections
+// interleave with attention, the softmax and the SwiGLU, so the block says
+// whether a unit takes a format, and keeps its rate, where a model would ask.
+// One point each: a ladder costs a session per point, which on an ahead-of-time
+// compiler is a compile.
+//
 // Only a prompt's row speaks of arithmetic.  A token's counts the bytes its
 // format stores, and is named for those, whatever multiplied them.
 //
 // A weight-only graph asks for floating-point arithmetic over narrow weights,
 // and a kernel may run it so or quantize the activations as it goes and
-// multiply integers.  Either way the row stands: the verdict decides whether
-// it counts flops or ops.
+// multiply integers.  Either way the row stands: the verdict decides whether it
+// counts flops or ops.
 
 #include <common/arith_proof.h>
 #include <common/diagnostics.h>
@@ -139,10 +152,9 @@ constexpr int64_t kScoutSeq = 64;
 // chains'.  A prompt no longer than the seed, and decode's one row, gain
 // nothing from one: the seed's widening weights would be as large as the input
 // they replace.  The 64-token scout keeps the plain input for its magnitudes
-// too: seeded, its largest value would grow by a third to two thirds (ONNX
-// Runtime's from 1954 to 2962, Core ML's from 2059 to 2716, LiteRT's from 2073
-// to 3389).  The seed's pass and its widening multiply stay inside a prompt's
-// figure, about a quarter of a percent of the layer's arithmetic.
+// too: seeded, its largest value would grow by a third to two thirds.  The
+// seed's pass and its widening multiply stay inside a prompt's figure, about a
+// quarter of a percent of the layer's arithmetic.
 using ml_gemm::kSeedWidth;
 
 // The layer at one point, into a backend's own shape struct.

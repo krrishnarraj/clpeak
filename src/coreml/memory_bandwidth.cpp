@@ -1,25 +1,17 @@
-// global-memory-bandwidth through Core ML: the rate this compute unit reads
-// a resident weight out of main memory.
+// global-memory-bandwidth through Core ML: the rate this compute unit reads a
+// resident weight out of main memory.  What is timed and what is reported is
+// the rule the three ML backends share (include/common/ml/ml_stream.h).
 //
-// One matrix-vector product, y = x * W, against a resident fp16 weight --
-// the operation generating a token performs and the one every runtime tunes
-// hardest.  W is a model constant, so it sits wherever Core ML keeps weights
-// after the model loads; the vector is one row, so nothing large comes back;
-// at two operations per weight the arithmetic cannot be the limit.  What is
-// timed and what is reported is the rule the three ML backends share
-// (include/common/ml/ml_stream.h): the weight doubles from 64 MB, each rung
-// times one whole prediction, and the reading is the slope of time over
-// bytes once two marginal rates agree.  A prediction's own cost -- the
-// Neural Engine's launch rows read 0.6-0.8 ms -- cancels in the difference,
-// on whichever unit it was paid, where a floor graph small enough to cost
-// nothing else is one the planner keeps off the Neural Engine.
+// One matrix-vector product, y = x * W, against a resident fp16 weight.  W is a
+// model constant, so it sits wherever Core ML keeps weights after the model
+// loads.
 //
-// Under cpuAndGPU the planner has given the GPU no matrix-vector product at
-// any size (M1 Pro) -- nor the fp16 block's decode, whose projections are
-// the same shape -- so there the matmul forms report its refusal: a Core ML
-// app decoding fp16 weights on a Mac GPU decodes on the CPU.  The 1x1
-// convolution is the same product in the operator the units were first
-// built for, and it races the matmul's two layouts.
+// Under cpuAndGPU the planner has given the GPU no matrix-vector product at any
+// size (M1 Pro) -- nor the fp16 block's decode, whose projections are the same
+// shape -- so there the matmul forms report its refusal: a Core ML app decoding
+// fp16 weights on a Mac GPU decodes on the CPU.  The 1x1 convolution is the
+// same product in the operator the units were first built for, and it races the
+// matmul's two layouts.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
@@ -36,18 +28,16 @@
 namespace
 {
 
-// The spellings raced (ml_stream.h): the matmul with its weight in either
-// order a model can store it (CoremlLayoutRace has why neither wins
-// everywhere), and the 1x1 convolution, whose weight has one order.  A tie
-// keeps the first listed unless a later one built twice as fast, so [out, in]
-// comes first: every Core ML compiler on an M1 Pro rearranges an [in, out]
-// weight into it before anything runs -- the Neural Engine's some ten times
-// slower to build, the GPU's and the CPU's on the CPU, at a cost that grows
-// far faster than the weight -- and then runs the [out, in] program at its
-// rate.  From 2 GB the [in, out] build is a compile cliff, which ends its
-// ladder there (kMlStreamCreateGrowthMax, ml_stream.h has the timings), where
-// its 4 GB build would not return in an hour; a tie that kept it ended the
-// row at 2 GB with no plateau.
+// The spellings raced (ml_stream.h): the matmul with its weight in either order
+// a model can store it (CoremlLayoutRace has why neither wins everywhere), and
+// the 1x1 convolution, whose weight has one order.
+//
+// A tie keeps the first listed unless a later one built twice as fast, and
+// [out, in] comes first.  Every Core ML compiler on an M1 Pro rearranges an
+// [in, out] weight into it before anything runs, and from 2 GB that build is a
+// compile cliff, which ends its ladder there (kMlStreamCreateGrowthMax,
+// ml_stream.h).  A tie that kept [in, out] would end the row at 2 GB with no
+// plateau.
 struct Form
 {
   bool conv1x1;

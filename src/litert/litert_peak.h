@@ -105,14 +105,11 @@ public:
 
   logger::DeviceScope *currentDeviceScope = nullptr;
 
-  // numeric-error's measurement for one format on one device,
-  // memoised: the relative RMS error of the accelerator's 1024-cubed matmul
-  // against the host's double-precision reference, in ppm, or the status
-  // and reason when it could not be measured.  The rate tests ask before
-  // publishing a format's rate -- a kernel that returns a wrong answer
-  // (Mali's int8 path on a Pixel 7a was 250% off) is not a capability, and
-  // its speed is not a number anyone should divide by.  The line and the
-  // words are the three ML backends' (include/common/ml/answer_check.h).
+  // numeric-error's measurement for one format on one device, memoised: the
+  // relative RMS error of the accelerator's 1024-cubed matmul against the
+  // host's double-precision reference, in ppm, or the status and reason when it
+  // could not be measured.  The rate tests ask before publishing a format's
+  // rate (include/common/ml/answer_check.h).
   struct AnswerCheck : xpupeak::AnswerCheck
   {
     // The output is filled with a marker before the run.  The share of its

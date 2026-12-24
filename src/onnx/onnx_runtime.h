@@ -28,26 +28,22 @@ struct OrtRuntime
                                      // when found by name, empty only when static
 };
 
-// The runtime setup -- which library, and whether (and from where) the
-// Windows ML catalog adds its providers -- is fixed for the process by the
-// first runtime that loads.  Until one has, a change applies at the next
-// ortRuntime() call, however many attempts that takes (a library that fails
-// to load sets nothing up).  From then on a change is kept, reported by
-// onnxPendingSetup(), and applies the next time the process starts: one
-// process never holds a second runtime.  Two did not coexist safely --
-// provider libraries stay bound to the runtime that loaded them, and
-// releasing a runtime's environment is where runtimes crashed
-// (src/onnx/AGENTS.md, "One runtime setup per process").  The CLI sets its
-// options once, before anything loads, and is unaffected.
+// The runtime setup -- which library, and whether (and from where) the Windows
+// ML catalog adds its providers -- is fixed for the process by the first
+// runtime that loads.  Until one has, a change applies at the next ortRuntime()
+// call (a library that fails to load sets nothing up).  From then on a change
+// is kept, reported by onnxPendingSetup(), and applies the next time the
+// process starts: one process never holds a second runtime (src/onnx/AGENTS.md,
+// "One runtime setup per process").  Provider libraries stay bound to the
+// runtime that loaded them, and releasing a runtime's environment is where
+// runtimes crashed.
 //
-// Point the loader at a specific library, ahead of the platform's
-// conventional names.  Backs `--onnx-lib` and the FFI's
-// xpupeak_set_onnx_library(), which is how the GUI's settings screen chooses
-// between installed runtimes.  An empty path clears the override.  A handle
-// is never dlclosed -- ONNX Runtime keeps worker threads alive past the last
-// session, and unloading a file that turned out not to be an ONNX Runtime
-// is no safer (common/dynlib.h has the crash that proved it).  No-op when
-// statically linked.
+// Point the loader at a specific library, ahead of the platform's conventional
+// names: `--onnx-lib`, and the FFI's xpupeak_set_onnx_library() for the GUI's
+// settings.  An empty path clears the override.  A handle is never dlclosed --
+// ONNX Runtime keeps worker threads alive past the last session, and unloading
+// a file that turned out not to be an ONNX Runtime is no safer (common/dynlib.h
+// has the crash that proved it).  No-op when statically linked.
 void onnxSetLibraryOverride(const std::string &path);
 
 // Windows ML's execution-provider catalog (`--onnx-winml [PATH]`), part of

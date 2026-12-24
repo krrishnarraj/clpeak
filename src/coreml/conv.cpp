@@ -1,15 +1,6 @@
-// convolution: 2-D convolution peak through Core ML.
-//
-// Accelerators were built for convolution before they were asked to do
-// anything else, and the gap between this and gemm is an
-// architectural number in its own right.  One row per data type, fp16 and
-// fp32, at a fixed 256 channels: a 3x3 at stride 2 raced against a 1x1
-// (arithmetically a matmul per pixel) at every feature-map size, each
-// swept until its rate stops improving, the faster reported and named in
-// `form`.  Neither wins everywhere: the Neural Engine reads 4.66 TFLOPS as a
-// 1x1 against 4.24 as the 3x3, the CPU 1.32 against 2.00.  The recipe is the
-// three ML backends' (include/common/ml/ml_conv.h, whose kShapes says why the
-// 3x3's stride is 2).
+// convolution: 2-D convolution peak through Core ML.  One row per data type,
+// fp16 and fp32, each a race of the two shapes of the three ML backends' recipe
+// (include/common/ml/ml_conv.h, whose kShapes says why the 3x3's stride is 2).
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"

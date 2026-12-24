@@ -1,18 +1,10 @@
 // global-memory-bandwidth through LiteRT: the rate this accelerator reads a
-// resident weight out of main memory.
+// resident weight out of main memory.  What is timed and what is reported is
+// the rule the three ML backends share (include/common/ml/ml_stream.h).
 //
-// One matrix-vector product, y = x * W, against a resident fp16 weight --
-// the operation generating a token performs and the one every runtime tunes
-// hardest.  W is a model constant, so it sits wherever the accelerator keeps
-// weights after the model compiles (XNNPACK's packed copy, the GPU's
-// buffer); the vector is one row, so nothing large comes back; at two
-// operations per weight the arithmetic cannot be the limit.  What is timed
-// and what is reported is the rule the three ML backends share
-// (include/common/ml/ml_stream.h): the weight doubles from 64 MB, each rung
-// times one whole invoke, and the reading is the slope of time over bytes
-// once two marginal rates agree.  The cost of an invoke cancels in the
-// difference: a floor graph subtracted from 8 MB on the WebGPU accelerator
-// had left a 13.5 TB/s "rate".
+// One matrix-vector product, y = x * W, against a resident fp16 weight.  W is a
+// model constant, so it sits wherever the accelerator keeps weights after the
+// model compiles (XNNPACK's packed copy, the GPU's buffer).
 
 #include "litert_peak.h"
 #include "litert_bench.h"

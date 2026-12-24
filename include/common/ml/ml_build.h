@@ -1,47 +1,38 @@
 #ifndef XPUPEAK_ML_BUILD_H
 #define XPUPEAK_ML_BUILD_H
 
-// The one way the ML runtimes build a session: ONNX Runtime, Core ML and
-// LiteRT alike, every rung, fixed point, scout and probe.
+// The one way the ML runtimes build a session: ONNX Runtime, Core ML and LiteRT
+// alike, every rung, fixed point, scout and probe.
 //
-// Building -- writing, compiling and loading a model -- is capped, not
-// budgeted (ml_ladder.h says why), and on an NPU it cannot be stopped once
-// it starts: QNN's compiler ran one transformer-block prompt for 2716 s and
-// only then returned to be told it was past its cap.  So the cap is checked
-// twice, before and after:
+// Building -- writing, compiling and loading a model -- is capped, not budgeted
+// (ml_ladder.h says why), and on an NPU it cannot be stopped once it starts:
+// QNN's compiler ran one transformer-block prompt for 2716 s.  So the cap is
+// checked twice:
 //
 //   before  every build states what predicts it (MlBuildPlan::predicted) or
 //           declares that nothing can (MlBuildPlan::first) -- there is no
 //           third way to make a plan -- and one predicted past its cap is
-//           refused unbuilt, with the same status and words in all three
-//           backends
+//           refused unbuilt
 //   after   the build is timed, and one that went past its cap anyway is
 //           marked `overran`: a ladder keeps that size's reading and stops,
 //           a fixed point is refused
 //
 // Every build, refused or made, is recorded in the device's history
-// (MlBuildHistory), which lives for one device's run and which later rules
-// read: what a build cost, what it was predicted at, whether it overran.
+// (MlBuildHistory), which lives for one device's run.
 //
-// One rule reads it inside the guard itself: an overrun is remembered
-// across a test's formats.  A build that states its graph's size
-// (MlGraphSize) is predicted at no less than the slowest overrun of the
-// same test on this device of a graph it covers -- the same arithmetic, and
-// at least as large in every measure -- whatever plan its call site made,
-// so a first build is refused unbuilt too.  QNN's HTP built a 2048-wide
-// fp32 chain in 247 s against a 240 s cap and then, the fp16 ladder having
-// no build of its own at that size, the fp16 chain of the same shapes in
-// 308 s.  A graph smaller in any measure is still built, so a format
-// keeps every size below what overran, and an overrun informs nothing of
-// another arithmetic's.  Nor of another test's: the sizes are no measure
-// of how a compiler takes another kind of graph.  On the same HTP, after
-// that fp32 chain's 247 s, a 256-channel 3x3 convolution over a 1024-square
-// map -- larger than the chain in every measure -- built in 40 s.
+// An overrun is remembered across a test's formats: a build that states its
+// graph's size (MlGraphSize) is predicted at no less than the slowest overrun,
+// in the same test on this device, of a graph it covers, whatever plan its call
+// site made.  So a first build is refused unbuilt too: QNN's HTP built a
+// 2048-wide fp32 chain in 247 s against a 240 s cap, and then the fp16 chain of
+// the same shapes in 308 s.  An overrun informs nothing of another test's
+// graphs: on the same HTP a convolution larger than that chain in every measure
+// built in 40 s.
 //
-// A build happens only inside MlBuild::run(): each backend's single session
-// constructor -- onnxCreateSession(), CoremlSession::create(),
-// LitertSession::create() -- asks mlBuildUnguarded() first and refuses to
-// build without a guard, so a new call site cannot skip the plan.
+// Each backend's single session constructor -- onnxCreateSession(),
+// CoremlSession::create(), LitertSession::create() -- asks mlBuildUnguarded()
+// first and refuses to build outside MlBuild::run(), so a new call site cannot
+// skip the plan.
 
 #include <common/diagnostics.h>
 #include <common/ml/ml_ladder.h>
@@ -94,31 +85,26 @@ private:
 };
 
 // How large a graph is, so that a build of one format can be set against
-// another's of the same test on the same device (the overrun rule above).  Three
-// measures, each in elements:
+// another's of the same test on the same device (the overrun rule above).
+// Three measures, each in elements:
 //
 //   largest    the largest tensor, constant or computed
 //   constants  every constant together: weights, resident operands, a cache
 //   macs       the multiply-accumulates of its matmuls and convolutions
 //
-// Elements, not bytes: a runtime stores a float at a width of its own --
-// QNN's HTP keeps fp32 as fp16, the Neural Engine computes in fp16 -- so the
-// width a graph is written at says little of what its compiler handles;
-// its shapes do.  The arithmetic is the other half: every plain
-// float width is one ("float"), and every other format -- a quantized or
-// weight-only one -- only itself, since its compiler takes another path:
-// QNN built an int8 chain of 4096-wide layers in 42 s, where the fp16 one
-// of 2048-wide layers took 308 s.  So is every spelling a test races at the
-// same size -- a weight layout, a matmul written as 1x1 convolutions, an
-// attention form, a GPU pipeline, a transfer's direction -- which the call
-// site appends to the format's word: the Neural Engine builds a weight
-// stored [in, out] some ten times slower than [out, in], and an overrun of
-// one must not cost the other its reading.  A graph covers
-// another only in the same arithmetic and at least as large in all three, so
-// a graph of more work but smaller tensors, or more tensors but less work,
-// is never taken for the larger.  The helpers below are the shapes the three
-// backends share; a graph they do not describe states its measures itself,
-// or no size, and then the rule neither reads nor feeds it.
+// Elements, not bytes, because a runtime stores a float at a width of its own:
+// QNN's HTP keeps fp32 as fp16.  The arithmetic is the other half: every plain
+// float width is one ("float"), and every other format only itself, since its
+// compiler takes another path.  So is every spelling a test races at the same
+// size -- a weight layout, 1x1 convolutions, an attention form, a GPU pipeline,
+// a transfer's direction -- which the call site appends to the format's word:
+// the Neural Engine builds a weight stored [in, out] some ten times slower than
+// [out, in], and an overrun of one must not cost the other its reading.
+//
+// A graph covers another only in the same arithmetic and at least as large in
+// all three.  The helpers below are the shapes the three backends share; a
+// graph they do not describe states its measures itself, or no size, and then
+// the rule neither reads nor feeds it.
 struct MlGraphSize
 {
   std::string arith;       // mlGraphArith(); empty: no size stated

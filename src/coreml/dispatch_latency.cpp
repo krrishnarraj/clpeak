@@ -2,16 +2,12 @@
 // unit one prediction and wait for its answer.  What is measured, and why two
 // workloads race for it, is include/common/ml/ml_launch.h.
 //
-// There is a complication the ONNX and LiteRT backends' versions of this test
-// do not have: Core ML's planner will not send trivial work to an
-// accelerator.  A 64-element multiply, a 256-cube matmul, an 8 MB
-// matrix-vector product are all kept on the CPU under a cpuAndNeuralEngine
-// configuration, and the compute plan says so.  So each workload climbs a
-// ladder of sizes to the *smallest* the planner actually sends to this unit,
-// and the two ladders' results race -- on the Neural Engine the smallest
-// multiply it takes moves 8 MB each way, which a matmul the planner sends at
-// 256 cubed can beat.  The row names the size it ran at.  On the CPU the
-// ladders end at their first rung.
+// Core ML's planner will not send trivial work to an accelerator: a 64-element
+// multiply, a 256-cube matmul and an 8 MB matrix-vector product are all kept on
+// the CPU under a cpuAndNeuralEngine configuration, and the compute plan says
+// so.  So each workload climbs a ladder of sizes to the *smallest* the planner
+// actually sends to this unit, the two ladders' results race, and the row names
+// the size it ran at.  On the CPU the ladders end at their first rung.
 
 #include "coreml_peak.h"
 #include "coreml_bench.h"
