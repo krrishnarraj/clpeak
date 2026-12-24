@@ -53,6 +53,8 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
     Dims dims;
     const uint32_t *altSpirv;
     size_t altSpirvSize;
+    const uint32_t *noSatSpirv = nullptr;
+    size_t noSatSpirvSize = 0;
   };
   // A row's id is its own dims' words: a vector width or a chain count
   // (`x4`), a coopmat row's data type and unusual accumulator (`fp16
@@ -69,7 +71,8 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
       variants.push_back({idOf(d.variants[i].dims), d.variants[i].spirv,
                           d.variants[i].spirvSize, d.variants[i].description,
                           d.variants[i].dims,
-                          d.variants[i].altSpirv, d.variants[i].altSpirvSize});
+                          d.variants[i].altSpirv, d.variants[i].altSpirvSize,
+                          d.variants[i].noSatSpirv, d.variants[i].noSatSpirvSize});
   }
   else
   {
@@ -339,6 +342,11 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   if (!halfSubgroup)
     widthRace.drop(true);
 
+  // The dot without its saturation, against the best saturating reading.  What
+  // the driver makes of the saturation is the same at every chain count, so the
+  // first row where dropping it gains nothing ends this race.
+  bool raceNoSat = true;
+
   for (const auto &v : variants)
   {
     bool built = false;
@@ -422,6 +430,23 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
                        widthRace.runs(true) ? altValue[1] / altValue[0]
                                             : altValue[0] / altValue[1]);
       }
+    }
+
+    if (raceNoSat && v.noSatSpirv)
+    {
+      bool plainBuilt = false;
+      const float plainTimed = timeShape(v.label.c_str(), v.noSatSpirv, v.noSatSpirvSize,
+                                         subgroup, &plainBuilt);
+      const float plain = (plainBuilt && plainTimed > 0.0f) ? toValue(plainTimed) : 0.0f;
+      XPUPEAK_VLOG("%s %s: without saturation %.1f %s, with it %.1f\n",
+                   openFamily(), v.label.c_str(), plain, d.unit, value);
+      raceNoSat = plain > value * xpupeak::kFormRaceTie;
+      if (plain > value * MAX_ALT_CHAIN_RATIO)
+        XPUPEAK_VLOG("%s %s: %.1fx faster without saturation -- rejecting it as "
+                     "a compiler fold\n",
+                     openFamily(), v.label.c_str(), plain / value);
+      else if (plain > value)
+        value = plain;
     }
 
     if (d.reading)

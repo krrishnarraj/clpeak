@@ -142,6 +142,9 @@ Every race reports the fastest.
 - **Vulkan, OpenCL and WebGPU race a second shape, four accumulators in a
   cycle.**  It is there for Alchemist's register banks:
   `src/vulkan/shaders/dp4a_chain.glsl`.
+- **Vulkan races the pair without saturation too**, for a driver that lowers
+  the saturating dot to several instructions while calling it accelerated.
+  CUDA's dot and WebGPU's never saturate.
 - **A matrix-unit chain keeps every tile live and distinct.**  Why, and how,
   is beside each: `src/vulkan/shaders/coopmat_chain.glsl` for cooperative
   matrix, the WMMA, MFMA and joint_matrix kernels for theirs.

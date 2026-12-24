@@ -92,6 +92,9 @@ function(compile_shaders)
 // where it has none, so a variant table entry reads the same either way.
 #define VK_ALT_SHADER(name) VK_ALT_##name
 
+// The same for a dot-product shader's third build, <name>_nosat.
+#define VK_NO_SAT_SHADER(name) VK_NO_SAT_##name
+
 namespace vk_shaders {
 
 ")
@@ -204,6 +207,17 @@ namespace vk_shaders {
       endif()
     endif()
     string(APPEND H_CONTENT "#define VK_ALT_${SHADER_NAME} ${_CS_ALT_PAIR}\n\n")
+
+    # A dot-product shader's third build, without the saturation
+    # (dp4a_chain.glsl), embedded as <name>_nosat.
+    if(_CS_ALT_DEFINE STREQUAL "-DDP4A_CHAIN_ALT")
+      set(_CS_NO_SAT_PAIR "nullptr, 0")
+      _cs_embed("${SHADER}" "${SHADER_NAME}_nosat" "-DDP4A_NO_SAT")
+      if(_CS_OK)
+        set(_CS_NO_SAT_PAIR "vk_shaders::${SHADER_NAME}_nosat, vk_shaders::${SHADER_NAME}_nosat_size")
+      endif()
+      string(APPEND H_CONTENT "#define VK_NO_SAT_${SHADER_NAME} ${_CS_NO_SAT_PAIR}\n\n")
+    endif()
   endforeach()
 
   string(APPEND CPP_CONTENT "} // namespace vk_shaders\n")

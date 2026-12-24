@@ -1,8 +1,9 @@
 // dp4a_chain.glsl -- the dot-product chains every int8_dp shader runs.
 //
-// Each .comp that includes this is compiled twice, plain and with
-// -DDP4A_CHAIN_ALT, and runComputeKernel races the two -- the alt build at two
-// subgroup widths too -- and reports the fastest.  The includer calls
+// Each .comp that includes this is compiled three times, plain, with
+// -DDP4A_CHAIN_ALT and with -DDP4A_NO_SAT, and runComputeKernel races them --
+// the alt build at two subgroup widths too -- and reports the fastest.  The
+// includer calls
 //
 //   DP_DECL_X(A)          once, with the push constant
 //   DP_CHAIN_DECL(k, s)   for each independent chain k, seeded at s; chain
@@ -31,11 +32,25 @@
 // cleanly.  It also has two dots in flight per chain where the pair has one.
 // An Arc A380 read 13.0 TOPS with the pair pinned to SIMD32 and 17.1 with the
 // cycle pinned to 16.
+//
+// The no-sat build is the pair with the dot and the accumulate as two
+// operations, which a compiler folds into one instruction that does not
+// saturate: `__dp4a`, and what WebGPU's dot4I8Packed becomes.  It is there for
+// a driver that lowers the saturating form to several.  An RTX 4060 on Windows
+// (621.24) read 8.4 TOPS here, where CUDA read 35.4 and WebGPU 30.2, and its
+// driver calls both forms accelerated; that it helps there is not measured yet.
+// It cannot read high: the pair has no
+// closed form with or without the clamp, and an add left unfolded is one more
+// operation that nobody counts.
 
 #ifndef DP4A_CHAIN_GLSL
 #define DP4A_CHAIN_GLSL
 
-#define DP(p, q, acc)  dotPacked4x8AccSatEXT(p, q, acc)
+#ifdef DP4A_NO_SAT
+  #define DP(p, q, acc)  (dotPacked4x8EXT(p, q) + (acc))
+#else
+  #define DP(p, q, acc)  dotPacked4x8AccSatEXT(p, q, acc)
+#endif
 
 #ifdef DP4A_CHAIN_ALT
 
