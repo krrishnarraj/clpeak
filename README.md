@@ -18,12 +18,14 @@ the numbers from one machine can be compared side by side.
 - **CPU:** native kernels, picked per instruction set at run time (x86-64, AArch64)
 
 The same engine ships as a command-line tool and as an app for Windows, macOS,
-Linux and Android.
+Linux and Android. The app sums up each processor's peaks, compares up to four
+saved runs, or one device through each of its backends, and can pause a run or
+continue one that stopped.
 
 <a href="https://krrishnarraj.github.io/xpupeak/">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/img/results-npu-dark.png">
-  <img alt="XpuPeak app showing Apple M1 Pro results: eleven devices across seven backends, with the Neural Engine selected and its matmul and convolution rates per weight format." src="docs/assets/img/results-npu-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/img/summary-dark.png">
+  <img alt="XpuPeak app showing the summary of a run on a MacBook Pro: the peak floating-point rate, integer rate and memory bandwidth of its CPU, GPU and Neural Engine, each with the backend that reached it." src="docs/assets/img/summary-light.png">
 </picture>
 </a>
 
@@ -92,8 +94,9 @@ cmake --build build -j
 
 A backend is built when its SDK is found, and `-DXPUPEAK_ENABLE_<BACKEND>=OFF`
 leaves it out. The WebGPU, ONNX Runtime and LiteRT backends need no SDK: their
-runtimes are loaded when XpuPeak runs. The desktop app is built alongside the
-CLI when the Flutter SDK is on `PATH`, into `build/xpupeak-gui/`. The
+[runtimes](#ai-runtimes-and-webgpu) are loaded when XpuPeak runs. The desktop
+app is built alongside the CLI when the Flutter SDK is on `PATH`, into
+`build/xpupeak-gui/`. The
 [project page](https://krrishnarraj.github.io/xpupeak/#build) lists every
 option; Android and iOS builds are in [`app/AGENTS.md`](app/AGENTS.md).
 
@@ -111,11 +114,29 @@ xpupeak --describe                  # what each test and each reading measures
 xpupeak -o run.xpupeak.json         # save the run as JSON
 xpupeak --summary                   # each processor's peaks, once the run is done
 xpupeak --compare run.xpupeak.json  # run again and compare with a saved run
+xpupeak --resume run.xpupeak.json   # finish a run that stopped part-way
 ```
 
-`xpupeak --help` lists every flag. `--webgpu-lib`, `--onnx-lib` and
-`--litert-lib` choose which WebGPU, ONNX Runtime or LiteRT library to load.
+`xpupeak --help` lists every flag. Each backend runs in a process of its own,
+so a driver or runtime that crashes costs only that backend's results.
 `clpeak` still works too: the same command under its 3.x name.
+
+### AI runtimes and WebGPU
+
+The Android app carries these runtimes. The desktop downloads don't, so install
+the ones you want to measure:
+
+- **ONNX Runtime:** a [release](https://github.com/microsoft/onnxruntime/releases)
+  or your package manager's. Its build decides which providers it has;
+  `--onnx-ep` adds one it lacks, and `--onnx-winml` installs the ones Windows
+  offers for the machine.
+- **LiteRT:** the `libLiteRt` library inside the `ai-edge-litert` Python package.
+- **WebGPU:** [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) or
+  Dawn.
+
+XpuPeak looks for each under its usual name in the system's library paths.
+`--onnx-lib`, `--litert-lib` and `--webgpu-lib`, or **Settings** in the app,
+name a file anywhere else. `xpupeak --list-devices` shows what was found.
 
 ## Running the release binaries
 
@@ -153,9 +174,9 @@ Attach a verbose run so the report can be debugged without your machine.
   `report.xpupeak.log` from the same folder instead: it is written as the run
   goes.
 - **App:** turn on **Settings** → **Diagnostics** → **Verbose diagnostics**,
-  run again, then use **Export JSON** on the results page. A run the app did
-  not survive is listed in **History** under "Runs that did not finish", with
-  its own export.
+  run again, then use **Share** on the results page. A run the app did not
+  survive is in **History**, tagged "did not finish", with **Share log** in its
+  menu.
 
 Then [open an issue](https://github.com/krrishnarraj/xpupeak/issues/new/choose)
 and add the file to it.

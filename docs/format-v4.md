@@ -4,13 +4,8 @@ title: Result format v4
 
 # XpuPeak result format v4
 
-> **Work in progress.** Format 4 stays open to change until XpuPeak 4.0.0 is
-> released, and then freezes: from 4.0.0 on it changes only by adding
-> (*Compatibility*). What has changed from v3 so far is listed at the end.
->
-> Marks like *(V3)* name the 4.0 change that fills a field (*(D2)*: a task of
-> the device plan). A field so marked is in the format and read by every
-> reader, but not yet written by every build. The marks go before 4.0.0.
+> From XpuPeak 4.0.0 on, format 4 changes only by adding (*Compatibility*).
+> What changed from v3 is listed at the end.
 
 `xpupeak -o run.xpupeak.json` writes one JSON document describing one run. It
 is the only format XpuPeak writes and the only one it reads back (`--compare`,
@@ -201,7 +196,7 @@ Abbreviated; the values are illustrative.
 objects: `name` (as `devices[].backend` names it), `kind` — `gpu`, `cpu` or
 `ai` (*Vocabulary*) — and `portable: true` for the layers that run on more
 than one vendor's silicon (Vulkan, OpenCL, ONNX Runtime, WebGPU), and `sdk`,
-the SDK the backend was built with *(D2)*, its name and version (`CUDA 13.0`,
+the SDK the backend was built with, its name and version (`CUDA 13.0`,
 `ROCm 6.4.1`, `DPC++ 2026.1`), for one built against an SDK rather than headers
 alone: what a binary was compiled with is a fact of the build, not of any
 device. The first question on a "backend X is missing" report is whether it
@@ -598,10 +593,10 @@ the hardware, in the order a device line reads it (*Showing a device*):
 
 | key | meaning |
 |---|---|
-| `api_version` *(D2)* | the version of the backend's API the device is reached at: Vulkan's `apiVersion` (`1.4.351`), OpenCL's `CL_DEVICE_VERSION` number (`3.0`), CUDA's driver API (`13.0`), the HIP runtime's (`6.4`), the newest Metal GPU family the device supports (`4`) |
+| `api_version` | the version of the backend's API the device is reached at: Vulkan's `apiVersion` (`1.4.351`), OpenCL's `CL_DEVICE_VERSION` number (`3.0`), CUDA's driver API (`13.0`), the HIP runtime's (`6.4`), the newest Metal GPU family the device supports (`4`) |
 | `implementation` | the implementation of the API under the backend, where it names one: WebGPU's `wgpu-native` (absent where the API names none, as `webgpu.h` names Dawn), a Vulkan driver's name (`KosmicKrisp`, `MoltenVK`, `llvmpipe`, `NVIDIA`). Never OpenCL's platform, which `platform` holds |
 | `version` | the implementation's version (wgpu-native's, where its build was stamped with one), or an ML runtime's own where the runtime is the implementation (ONNX Runtime's; LiteRT and Core ML report none) |
-| `native_api` *(D2)* | the API a layered implementation runs on, a word of its list (*Vocabulary*): KosmicKrisp and MoltenVK on `metal`, Dozen on `d3d12`, wgpu-native on `vulkan`, `metal`, `d3d12` or `opengles`, a SYCL device on `level_zero`, `opencl`, `cuda`, `hip` or `native_cpu`, LiteRT's GPU accelerator on `opencl`, `metal` or `webgpu` |
+| `native_api` | the API a layered implementation runs on, a word of its list (*Vocabulary*): KosmicKrisp and MoltenVK on `metal`, Dozen on `d3d12`, wgpu-native on `vulkan`, `metal`, `d3d12` or `opengles`, a SYCL device on `level_zero`, `opencl`, `cuda`, `hip` or `native_cpu`, LiteRT's GPU accelerator on `opencl`, `metal` or `webgpu` |
 | `provider` | ONNX Runtime's execution provider: `CoreMLExecutionProvider` |
 | `accelerator` | where an ML runtime ran it: Core ML's compute device (`neural_engine`, `gpu`, `cpu`), LiteRT's accelerator (`npu`, `gpu`, `cpu`), OpenVINO's `device_type` |
 | `driver` | the vendor software's version, in its own spelling: NVIDIA's `615.71.09`, Mesa's `26.0.8`, PoCL's `6.0+debian`, a plugin provider's own. Absent where the OS is the driver (Metal, Core ML: `system.os` holds the release), for LiteRT, and for a provider ONNX Runtime has built in |
@@ -1909,8 +1904,8 @@ adding, and that the parts most likely to change are not stored at all.
 
 **The promise, from the 4.0.0 release on.** A file any 4.x build wrote stays
 readable by every later 4.x reader — the app, the CLI, a site that collects
-results — and means the same thing. Until 4.0.0 anything may change, and
-files written by development builds are not migrated.
+results — and means the same thing. Files that development builds wrote before
+4.0.0 are not covered, and are not migrated.
 
 **Versioning.**
 
@@ -1999,8 +1994,7 @@ of format 4 validates against the schema of every minor, and each minor
 revises it only by adding. A file that fails it was written wrong, not by a
 newer build. What JSON cannot say stays in this document's words: that a
 device's `processor` is in `processors[]`, what a reading means. It leaves
-`log` and `inventory` unchecked (D). **Golden files** *(V11, from V12's
-runs)*: one real document from each released minor, read by both loaders,
+`log` and `inventory` unchecked (D). **Golden files**: one real document from each released minor, read by both loaders,
 with its expected measure keys and best of backends.
 
 **Rewriting keeps the unknown.** A tool that edits a document — the app
@@ -2056,11 +2050,10 @@ The log is held to the same rule, a vendor runtime's relayed words included
 ## What changed from v3
 
 v4 is v3 under the program's new name, XpuPeak, and the hardware and
-vocabulary that make results comparable. The rest of v4 is still being
-worked out, and this table grows with it until the release.
+vocabulary that make results comparable.
 
 There is no migration path and no compatibility shim: 4.0 reads no file that
-clpeak 3.x wrote. `--compare`, `--resume` and the app's *Open file* refuse one
+clpeak 3.x wrote. `--compare`, `--resume` and the app's *Import run* refuse one
 by its schema, saying it "was written by clpeak 3.x, which this version does
 not read", and the app does not look for 3.x history. Run it again with
 XpuPeak.

@@ -8,7 +8,7 @@ body:
         A verbose run records every diagnostic and the device inventory, which is usually enough to debug a report without access to your machine.
 
         - **CLI:** `xpupeak --verbose -o report.xpupeak.json`, then attach `report.xpupeak.json`. If XpuPeak crashed before finishing, attach `report.xpupeak.log` from the same folder instead.
-        - **App:** Settings → Diagnostics → **Verbose diagnostics** on, run again, then **Export JSON** on the results page. A run the app did not survive is under History → "Runs that did not finish".
+        - **App:** Settings → Diagnostics → **Verbose diagnostics** on, run again, then **Share** on the results page. A run the app did not survive is in History, tagged "did not finish", with **Share log** in its menu.
   - type: textarea
     id: what
     attributes:

@@ -1,12 +1,12 @@
 /* Palette lifted from the app's own theme tokens (app/lib/src/theme/
    xpupeak_theme.dart) so the site and the screenshots agree. */
 :root {
-  --bg: #f6f6f7;
+  --bg: #f6f6f8;
   --panel: #ffffff;
-  --hover: #f0f1f3;
-  --line: #e3e5e9;
-  --text: #111316;
-  --dim: #6b7178;
+  --hover: #ededf1;
+  --line: #e3e3e8;
+  --text: #111114;
+  --dim: #5b5e66;
   --faint: #a8aeb5;
   --accent: #1f63c8;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
@@ -17,12 +17,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0b0c0e;
-    --panel: #121417;
-    --hover: #1a1d21;
-    --line: #24272c;
-    --text: #e9ebed;
-    --dim: #8a9199;
+    --bg: #0f1013;
+    --panel: #1a1b20;
+    --hover: #25262c;
+    --line: #2a2b31;
+    --text: #ecedf1;
+    --dim: #a2a5ae;
     --faint: #565c63;
     --accent: #4fa8ff;
   }
