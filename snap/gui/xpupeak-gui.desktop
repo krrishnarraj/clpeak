@@ -2,7 +2,7 @@
 Type=Application
 Name=XpuPeak
 GenericName=Compute Benchmark
-Comment=Measure peak compute, bandwidth and latency of GPU and CPU devices
+Comment=Measure peak compute, bandwidth and latency of CPUs, GPUs and NPUs
 # snapd only rewrites an Exec line that names one of the snap's commands, so
 # this is the qualified <snap>.<app> form, not a bare xpupeak-gui.  The snap's
 # default command stays the CLI.

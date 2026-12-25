@@ -34,10 +34,10 @@
       device through each of its backends.
     </p>
     <p>
-      The CUDA, ROCm and oneAPI backends, and the ONNX Runtime and LiteRT
-      backends that reach NPUs, are not available in this Flatpak because they
-      need vendor toolkits, drivers or runtimes that cannot be shipped through
-      Flathub; use the upstream binary releases for those.
+      The CUDA, ROCm, oneAPI and WebGPU backends, and the ONNX Runtime and
+      LiteRT backends that reach NPUs, are not available in this Flatpak
+      because they need vendor toolkits, drivers or runtimes that cannot be
+      shipped through Flathub; use the upstream binary releases for those.
     </p>
   </description>
 

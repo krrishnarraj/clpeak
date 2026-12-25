@@ -59,7 +59,7 @@ and how to read it: the info glyph beside it in the app, and
 | CUDA | NVIDIA GPUs |
 | ROCm/HIP | AMD GPUs |
 | Metal | Apple GPUs. The macOS downloads are for Apple silicon; an Intel Mac needs a build from source |
-| oneAPI/SYCL | Intel GPUs |
+| oneAPI/SYCL | Intel GPUs, or the CPU where there is no GPU |
 | Vulkan | any Vulkan 1.2+ GPU, including cooperative-matrix paths |
 | OpenCL | any conformant GPU, CPU or accelerator |
 | WebGPU | any GPU or CPU through a conformant `webgpu.h` runtime |

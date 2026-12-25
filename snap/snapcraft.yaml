@@ -20,12 +20,12 @@ description: |
   - Latency: kernel launch, memory latency per cache level, atomics and
     branch mispredicts
   - AI workloads: matmul, convolution and a transformer block per data
-    type, each with its numeric error against fp32
+    type, and matmul's numeric error in each against fp32
 
   This snap has the Vulkan, OpenCL and native CPU backends, and the WebGPU,
   ONNX Runtime and LiteRT backends, which use a runtime installed on the host
-  (--webgpu-lib, --onnx-lib, --litert-lib). Builds with the CUDA, ROCm and oneAPI backends
-  are on the GitHub releases page.
+  (--webgpu-lib, --onnx-lib, --litert-lib). Builds with the CUDA, ROCm and
+  oneAPI backends are on the GitHub releases page.
 
   It has two front-ends over the same engine: the xpupeak command (xpupeak
   --help) and the desktop app, xpupeak.xpupeak-gui, which is also in the app
