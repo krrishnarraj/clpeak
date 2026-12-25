@@ -3,21 +3,23 @@
 // Run by tools/screenshots.sh, never by the test suite: an integration test
 // runs on the desktop engine, which draws text in the bundled Sora, where
 // flutter_tester would use its test font.  Each shot is the real app shell
-// (XpuPeakShell and the screens under it) fed a saved run document from
-// results/ and a device catalog captured from the machine that produced it
-// (tools/screenshots/m1_pro_catalog.json: the `inventory` of a --verbose run),
-// over stub native bindings, so no native library is needed.  Nothing is
-// captured from the screen: each shot is its widget tree rendered to an image.
+// (XpuPeakShell and the screens under it) fed saved run documents from
+// results/, over stub native bindings, so no native library is needed.  The
+// dashboard's devices are the M1 Pro run's own, so updating results/ is all
+// the shots need.  Nothing is captured from the screen: each shot is its
+// widget tree rendered to an image.
 //
 //   XPUPEAK_SHOTS_OUT      where the raw PNGs go (required)
 //   XPUPEAK_SHOTS_REPO     the repository root (required)
-//   XPUPEAK_SHOTS_VERSION  the version label on the shots (default: 3.0.1)
+//   XPUPEAK_SHOTS_VERSION  the version label on the shots (default: 4.0.0)
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:xpupeak/src/ffi/xpupeak_bindings.dart';
 import 'package:xpupeak/src/model/catalog.dart';
+import 'package:xpupeak/src/model/compare.dart';
+import 'package:xpupeak/src/model/headlines.dart';
 import 'package:xpupeak/src/model/run_config.dart';
 import 'package:xpupeak/src/model/run_document.dart';
 import 'package:xpupeak/src/model/run_summary.dart';
@@ -27,6 +29,7 @@ import 'package:xpupeak/src/services/run_history_store.dart';
 import 'package:xpupeak/src/services/settings_service.dart';
 import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:xpupeak/src/ui/app.dart';
+import 'package:xpupeak/src/ui/compare/compare_screen.dart';
 import 'package:xpupeak/src/ui/run_config/run_config_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -40,7 +43,7 @@ import '../test/harness.dart';
 final _env = Platform.environment;
 final _outDir = _env['XPUPEAK_SHOTS_OUT'] ?? '';
 final _repo = _env['XPUPEAK_SHOTS_REPO'] ?? '';
-final _version = _env['XPUPEAK_SHOTS_VERSION'] ?? '3.0.1';
+final _version = _env['XPUPEAK_SHOTS_VERSION'] ?? '4.0.0';
 
 /// The desktop app's default window (app/AGENTS.md), captured at 2x.
 const _desktop = Size(1280, 860);
@@ -79,22 +82,45 @@ class _ShotService extends BenchmarkService {
 Map<String, dynamic> _readJson(String path) =>
     jsonDecode(File('$_repo/$path').readAsStringSync()) as Map<String, dynamic>;
 
+/// The device catalog of the machine that made the run in [json], as its
+/// dashboard lists it: the run's devices by backend, over its hardware.
+Map<String, dynamic> _catalogOf(Map<String, dynamic> json) {
+  final byBackend = <String, List<Object?>>{};
+  for (final d in json['devices'] as List) {
+    byBackend.putIfAbsent((d as Map)['backend'] as String, () => []).add(d);
+  }
+  return {
+    'backends': [
+      for (final MapEntry(key: name, value: devices) in byBackend.entries)
+        {
+          'name': name,
+          'flag': name.toLowerCase(),
+          'available': true,
+          'devices': devices,
+        },
+    ],
+    'system': json['system'],
+    'packages': json['packages'],
+    'processors': json['processors'],
+  };
+}
+
 /// A saved run as the app holds it once it finishes.  The runs in results/
 /// come from builds between releases, so the document's generator is
 /// relabelled to the release the screenshots ship with.
-({RunDocument document, RunSummary summary}) _run(String path, String id) {
-  final generator = GeneratorInfo(name: 'XpuPeak', version: _version);
-  final json = _readJson(path)..['generator'] = generator.toJson();
+({RunDocument document, RunSummary summary}) _run(String path) {
+  final json = _readJson(path)
+    ..['generator'] = GeneratorInfo(name: 'XpuPeak', version: _version).toJson();
   final doc = RunDocument.fromJson(json);
-  final summary = RunSummary(
+  final at = json['generated_at'] as String; // 2026-12-16T11:31:04Z
+  final id = at.substring(0, 19).replaceAll(RegExp('[-:]'), '').replaceAll('T', '_');
+  final summary = RunSummary.fromDocument(
     id: id,
-    startedAt: DateTime.parse(json['generated_at'] as String),
-    durationMs: (((json['duration_s'] as num?) ?? 0) * 1000).round(),
-    devices: [for (final r in doc.runs) r.device],
-    backends: {for (final r in doc.runs) r.backend}.toList(),
-    cancelled: false,
     fileName: '$id.xpupeak.json',
-    generator: generator,
+    doc: doc,
+    startedAt: DateTime.parse(at),
+    durationMs: (((json['duration_s'] as num?) ?? 0) * 1000).round(),
+    cancelled: false,
   );
   return (document: doc, summary: summary);
 }
@@ -205,7 +231,7 @@ void main() {
     addTearDown(() => tmp.deleteSync(recursive: true));
     final history = RunHistoryStore(directoryOverride: tmp);
 
-    final catalogJson = _readJson('tools/screenshots/m1_pro_catalog.json');
+    final catalogJson = _catalogOf(_readJson('results/Apple/M1_Pro.json'));
     final catalog = BackendCatalog.fromJson(catalogJson);
     final bindings = StubBindings(
         version: _version,
@@ -215,18 +241,21 @@ void main() {
         onnx: const OnnxStatus.unavailable('screenshot'),
         litert: const LitertStatus.unavailable('screenshot'));
 
-    final m1 = _run('results/Apple/M1_Pro.json', '20261004_115444');
-    final rtx =
-        _run('results/Nvidia/GeForce_RTX_5060.json', '20261004_115639');
-    final tr = _run('results/AMD/Ryzen_Threadripper_PRO_3955WX_16_Cores.json',
-        '20261004_124441');
+    final m1 = _run('results/Apple/M1_Pro.json');
+    final rtx = _run('results/Nvidia/GeForce_RTX_5060.json');
+    final tr = _run('results/AMD/Ryzen_Threadripper_PRO_3955WX_16_Cores.json');
+
+    // Read before the first shot: a screen that waits for it settles empty.
+    final headlines = await HeadlineCatalog.bundled();
+    CompareRun side(({RunDocument document, RunSummary summary}) run) =>
+        CompareRun(run.document, summary: run.summary);
 
     BenchmarkService svc(
             [({RunDocument document, RunSummary summary})? run]) =>
         _ShotService(bindings, history, catalog: catalog, run: run);
 
     for (final theme in [ThemeMode.dark, ThemeMode.light]) {
-      // The dashboard: every device the machine exposes, by backend.
+      // The dashboard: every device the machine exposes, by processor.
       await _shoot(tester,
           name: 'dashboard',
           theme: theme,
@@ -244,6 +273,14 @@ void main() {
           home: const RunConfigScreen(), arrange: (tester) async {
         await _scrollTo(tester, 'TEST CATEGORIES', alignment: 0.45);
       });
+
+      // A finished run's Summary, the tab it opens on: each processor's peaks.
+      await _shoot(tester,
+          name: 'summary',
+          theme: theme,
+          service: svc(m1),
+          settings: settings,
+          history: history);
 
       // An NPU: the Neural Engine through Core ML.
       await _shoot(tester,
@@ -275,6 +312,30 @@ void main() {
           history: history, arrange: (tester) async {
         await _selectDevice(tester, 'CPU');
       });
+
+      // Two machines: their processors paired, and each pair's peaks.
+      await _shoot(tester,
+          name: 'compare',
+          theme: theme,
+          service: svc(),
+          settings: settings,
+          history: history,
+          home: CompareScreen(
+              compare: ManyCompare.of([side(m1), side(rtx)],
+                  catalog: headlines)), arrange: (tester) async {
+        // The heading alone, built already: the banner over it has the word too.
+        await Scrollable.ensureVisible(tester.element(find.text('Processors')),
+            alignment: 0.02);
+      });
+
+      // One GPU through each of its backends.
+      await _shoot(tester,
+          name: 'compare-backends',
+          theme: theme,
+          service: svc(),
+          settings: settings,
+          history: history,
+          home: BackendCompareScreen(run: side(rtx), catalog: headlines));
     }
   });
 }

@@ -24,20 +24,22 @@ from PIL import Image, ImageDraw, ImageFilter
 # retina screen, which reads the same as 1600 there, while 1000 is visibly
 # soft.
 OUT_WIDTH = 1280
-HERO = "results-npu"      # the README's screenshot, and the link preview
+HERO = "summary"          # the README's screenshot, and the link preview
 
 # Palette: the window's colours, then black at SHADOW_LEVELS alpha steps of
-# SHADOW_STEP for the shadow (its alpha never reaches 128).  64 window colours
-# keep the text anti-aliasing and every theme tone distinct; 4-step alpha
-# is fine enough that the shadow does not band.
-WINDOW_COLORS = 64
+# SHADOW_STEP for the shadow (its alpha never reaches 128).  The window gets
+# every entry the shadow leaves: with 64, a compare's teal and purple badges
+# come out blue and grey.  4-step alpha is fine enough that the shadow does
+# not band.
+WINDOW_COLORS = 224
 SHADOW_LEVELS = 32
 SHADOW_STEP = 4
 
-# Per theme: page ground (title bar), hairline, and the title-bar dots.
+# Per theme: the side rail's ground (title bar), hairline, and the title-bar
+# dots.
 THEMES = {
-    "dark": {"bar": (11, 12, 14), "line": (48, 52, 58), "dot": (64, 68, 74)},
-    "light": {"bar": (246, 246, 247), "line": (214, 217, 222), "dot": (200, 203, 208)},
+    "dark": {"bar": (20, 21, 25), "line": (42, 43, 49), "dot": (58, 59, 66)},
+    "light": {"bar": (246, 246, 248), "line": (227, 227, 232), "dot": (200, 201, 208)},
 }
 
 # Geometry at capture scale (2x).
