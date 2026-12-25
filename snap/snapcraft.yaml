@@ -22,9 +22,9 @@ description: |
   - AI workloads: matmul, convolution and a transformer block per data
     type, each with its numeric error against fp32
 
-  This snap has the Vulkan, OpenCL and native CPU backends, and the ONNX
-  Runtime and LiteRT backends, which use a runtime installed on the host
-  (--onnx-lib, --litert-lib). Builds with the CUDA, ROCm and oneAPI backends
+  This snap has the Vulkan, OpenCL and native CPU backends, and the WebGPU,
+  ONNX Runtime and LiteRT backends, which use a runtime installed on the host
+  (--webgpu-lib, --onnx-lib, --litert-lib). Builds with the CUDA, ROCm and oneAPI backends
   are on the GitHub releases page.
 
   It has two front-ends over the same engine: the xpupeak command (xpupeak
@@ -39,7 +39,7 @@ description: |
 
 # The store page's links.  The repo is renamed to xpupeak just before 4.0.0,
 # and the site follows it.
-license: Apache-2.0
+license: GPL-3.0
 contact: https://github.com/krrishnarraj/xpupeak/issues
 issues: https://github.com/krrishnarraj/xpupeak/issues
 source-code: https://github.com/krrishnarraj/xpupeak

@@ -10,7 +10,7 @@ class Xpupeak < Formula
   # is renamed just before 4.0.0.
   url "https://github.com/krrishnarraj/xpupeak.git",
       tag: "4.0.0"
-  license "Apache-2.0"
+  license "GPL-3.0-only"
   head "https://github.com/krrishnarraj/xpupeak.git", branch: "master"
 
   livecheck do

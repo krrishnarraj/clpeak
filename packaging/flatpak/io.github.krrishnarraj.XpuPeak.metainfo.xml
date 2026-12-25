@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.krrishnarraj.XpuPeak</id>
   <metadata_license>FSFAP</metadata_license>
-  <project_license>Apache-2.0</project_license>
+  <project_license>GPL-3.0-only</project_license>
   <name>XpuPeak</name>
   <summary>Measure peak compute, bandwidth and latency of GPUs and CPUs</summary>
 
@@ -29,8 +29,9 @@
       Benchmarks include device, local and image memory bandwidth, CPU cache
       and DRAM bandwidth, single, half, double and mixed precision compute,
       integer and dot-product throughput, cooperative-matrix operations, and
-      kernel launch and memory latency. Runs are saved as JSON and can be
-      compared against a saved run.
+      kernel launch and memory latency. Runs are saved as JSON. The app sums up
+      each processor's peaks, and compares up to four saved runs or one
+      device through each of its backends.
     </p>
     <p>
       The CUDA, ROCm and oneAPI backends, and the ONNX Runtime and LiteRT
@@ -53,11 +54,11 @@
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/krrishnarraj/xpupeak/master/docs/assets/img/results-cpu-light.png</image>
-      <caption>Native CPU results: detected ISA and caches, then compute rates per instruction set</caption>
+      <caption>Native CPU results: compute rates per instruction set</caption>
     </screenshot>
     <screenshot environment="gnome:dark">
       <image>https://raw.githubusercontent.com/krrishnarraj/xpupeak/master/docs/assets/img/results-cpu-dark.png</image>
-      <caption>Native CPU results: detected ISA and caches, then compute rates per instruction set</caption>
+      <caption>Native CPU results: compute rates per instruction set</caption>
     </screenshot>
   </screenshots>
 
@@ -91,8 +92,11 @@
     <release version="4.0.0" date="2026-11-09">
       <description>
         <p>
-          The first release named XpuPeak, with a new icon. Runs are saved in
-          result format 4, and files saved by earlier versions are not read.
+          The first release named XpuPeak, with a new icon and a redesigned
+          app. It sums up each processor's peaks, compares up to four runs or
+          one device's backends, and can pause a run or continue one that
+          stopped. Runs are saved in result format 4, and files saved by
+          earlier versions are not read.
         </p>
       </description>
     </release>
