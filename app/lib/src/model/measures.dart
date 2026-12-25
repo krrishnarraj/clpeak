@@ -458,7 +458,6 @@ String _dimWords(String key, String v) => switch (key) {
       'memory' => '$v memory',
       'context' => '$v tokens',
       'in_flight' => '$v in flight',
-      'threads_per_core' => '$v threads per core',
       'contention' => v == 'all' ? 'contended' : v,
       'op' || 'phase' || 'pattern' || 'pixel_format' => v.replaceAll('_', ' '),
       _ => '${key.replaceAll('_', ' ')} $v',

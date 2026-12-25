@@ -823,8 +823,7 @@ a ranking takes the newest.
   that number.
 
 - **`heterogeneous`** — each reading is its own measurement: cuBLASLt's nine
-  datatypes, `memory-latency`'s L1/L2/L3/DRAM, transfer's h2d vs d2h,
-  `smt-scaling`'s two thread counts (where the *comparison* is the result).
+  datatypes, `memory-latency`'s L1/L2/L3/DRAM, transfer's h2d vs d2h.
   There is no single answer, and picking the largest reading invents one.
 
 Nothing else in the document determines it. `attention@MPSGraph` has one
@@ -948,7 +947,6 @@ a 64-bit integer divide.
 | `acc` | identity | a data type | the family's rule (below) | the type the running total is carried in, not one a partial sum was rounded to on the way. Where a library or an ML runtime picks the kernel it is what the answer shows, a total kept in 16 bits being `fp16`, or `bf16` for bf16 operands; one that could not be read stays as it was asked for, and the description says so |
 | `sparsity` | identity | `dense`, `2:4` | `dense` | structured sparsity |
 | `scope` | identity | `core`, `device` | `device` | how much of the processor ran it: one thread on one core, or all of it |
-| `threads_per_core` | identity | a number | — | threads per core, where SMT is what is measured |
 | `level` | identity | `l1`, `l2`, `l3`, `slc`, `dram` | — | where the data lived |
 | `pattern` | identity | `random`, `linear`, `page_stride`, `predictable` | `random` | the access pattern; `page_stride` puts every read on another page, `predictable` is a branch the CPU guesses right |
 | `in_flight` | identity | a number | `1` | independent accesses in flight at once |
@@ -959,7 +957,6 @@ a 64-bit integer divide.
 | `phase` | identity | `prefill`, `decode` | — | a transformer block's phase |
 | `context` | identity | tokens | — | a prefill's sequence length, a decode's KV-cache length |
 | `contention` | identity | `none`, `all` | `none` | whether every other thread competed for the same data |
-| `bound` | identity | `throughput`, `latency` | `throughput` | what limits a compute kernel: enough independent chains to fill every pipe, as in every compute peak, or one chain whose every operation waits on the one before |
 | `precision` | identity | `full`, `reduced` | `full` | whether the arithmetic was as wide as `dtype` says. `reduced`: an ML runtime was given fp32 and multiplied it in a narrower type, which its answer shows (NVIDIA's TF32 through ONNX Runtime, an NPU that runs fp32 in 16 bits). It is no fp32 reading, so it has a key of its own |
 | `quant` | variant | `none`, `qdq`, `lut`, `block`, `channel` | — | how quantized weights are scaled: quantize-dequantize pairs, a lookup table, a scale per block, a scale per output channel. Variant, so a format's readings compare across runtimes that scale it differently, and the best is taken over them |
 | `width` | variant | a number | — | vector width, in elements |
@@ -1029,7 +1026,6 @@ accumulator — except where the table says otherwise.
 | `attention` | Attention | compute | library | — | usual |
 | `convolution` | Convolution | compute | graph | — | usual |
 | `numeric-error` | Numeric error | compute | graph | — | usual |
-| `smt-scaling` | SMT scaling | compute | vector | fp32 | its own type |
 | `global-memory-bandwidth` | Global memory bandwidth | bandwidth | memory | — | — |
 | `local-memory-bandwidth` | Local memory bandwidth | bandwidth | memory | — | — |
 | `image-memory-bandwidth` | Image memory bandwidth | bandwidth | memory | — | — |

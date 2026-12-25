@@ -1,26 +1,15 @@
 #include "cpu_peak.h"
 #include <common/common.h>
 #include <common/run_document.h>
-#include "cpu_kernels.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
-#include <numeric>
 #include <random>
-#include <set>
-#include <string>
-#include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#endif
-
-using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // Microarchitecture probes (Category::Latency): atomic-RMW cost and branch-
 // mispredict penalty.  Both report nanoseconds -- these are per-operation
@@ -183,187 +172,5 @@ int CpuPeak::runBranchPenalty(benchmark_config_t &cfg)
     test.skip("penalty", ResultStatus::Error, "branch benchmark failed", penNote,
               onOneCore({{Dim::Op, dim::Op::Mispredict}}));
   }
-  return 0;
-}
-
-// ---------------------------------------------------------------------------
-// SMT scaling: two fp32 FMA kernels from the widest ISA, each run with ONE
-// thread per physical core and then on every logical thread.
-//
-// The first is the fp32 compute chain itself, whose NACC independent
-// accumulators fill every FMA pipe from one thread.  A second thread can only
-// share those pipes, so ~1.0x is the expected x86 answer, not a failure (a Zen
-// 3 5700X3D reads 1.01 against 1.00 TFLOPS).  Only a core that will not let a
-// lone thread use every pipe (statically partitioned SMT) can read above 1.0x
-// here; below it exposes resource-starved SMT.
-//
-// The second is the same instruction on ONE accumulator (fp32lat), so every
-// FMA waits on the one before it and a lone thread leaves most issue slots
-// idle.  That is the case SMT exists for, and it should read close to 2x.
-//
-// Needs one-thread-per-core placement, so it requires hard affinity (Linux /
-// Windows) plus sibling topology; skipped elsewhere and on CPUs without SMT.
-// ---------------------------------------------------------------------------
-namespace {
-
-// One logical CPU id per physical core (the lowest-numbered sibling), or
-// empty when the topology is unavailable / unpinnable.
-static std::vector<int> primaryCpusPerCore(int logicalCores)
-{
-#if defined(__linux__)
-  std::vector<int> primaries;
-  std::set<std::pair<int, int>> seen;   // (package, core)
-  for (int cpu = 0; cpu < logicalCores; cpu++)
-  {
-    char path[128];
-    int pkg = 0, core = -1;
-    std::snprintf(path, sizeof(path),
-                  "/sys/devices/system/cpu/cpu%d/topology/physical_package_id", cpu);
-    if (FILE *f = std::fopen(path, "r")) { if (std::fscanf(f, "%d", &pkg) != 1) pkg = 0; std::fclose(f); }
-    std::snprintf(path, sizeof(path),
-                  "/sys/devices/system/cpu/cpu%d/topology/core_id", cpu);
-    if (FILE *f = std::fopen(path, "r")) { if (std::fscanf(f, "%d", &core) != 1) core = -1; std::fclose(f); }
-    if (core < 0)
-      return {};
-    if (seen.insert({pkg, core}).second)
-      primaries.push_back(cpu);
-  }
-  return primaries;
-#elif defined(_WIN32)
-  DWORD len = 0;
-  GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
-  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || len == 0)
-    return {};
-  std::vector<char> buf(len);
-  auto *info = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(buf.data());
-  if (!GetLogicalProcessorInformationEx(RelationProcessorCore, info, &len))
-    return {};
-  std::vector<int> primaries;
-  for (char *p = buf.data(); p < buf.data() + len;)
-  {
-    auto *e = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(p);
-    if (e->Relationship == RelationProcessorCore && e->Processor.GroupCount >= 1)
-    {
-      const GROUP_AFFINITY &ga = e->Processor.GroupMask[0];
-      // pinToCore() can only address the first 64 logical CPUs of group 0, so
-      // give up on machines beyond that rather than mis-pin.
-      if (ga.Group != 0)
-        return {};
-      for (int b = 0; b < 64; b++)
-        if (ga.Mask & (1ull << b)) { primaries.push_back(b); break; }
-    }
-    p += e->Size;
-  }
-  std::sort(primaries.begin(), primaries.end());
-  (void)logicalCores;
-  return primaries;
-#else
-  (void)logicalCores;
-  return {};   // macOS: no hard affinity (and Apple Silicon has no SMT)
-#endif
-}
-
-} // anonymous namespace
-
-int CpuPeak::runSmtScaling(benchmark_config_t &cfg)
-{
-  logger::TestSpec spec{"flops",
-                        "What the CPU's extra hardware threads (SMT, or Intel's "
-                        "Hyper-Threading) add, on one long chain of maths where "
-                        "each step waits for the last: run once with one thread "
-                        "per physical core, which leaves each core mostly idle, "
-                        "and again on every thread the chip offers, where the "
-                        "second thread on a core can use that idle time.",
-                        TestShape::Heterogeneous, "threads"};
-
-  // The one-accumulator fp32 chain of the widest non-streaming ISA (skip the
-  // SSVE row: the SME unit is a shared per-cluster resource, which would
-  // measure the wrong thing here), found through the full chain's ISA label.
-  // Chosen before the test opens, which carries its ISA.  The full chain
-  // itself is not run: with every core already filled from one thread, its
-  // all-thread reading is the fp32 test's MT and the second thread adds
-  // nothing on any SMT core.
-  const auto &menu = xpupeak_cpu::kernelMenu();
-  const xpupeak_cpu::IsaVariant *chain = nullptr;
-  for (auto it = menu.fp32.vars.rbegin(); it != menu.fp32.vars.rend(); ++it)
-    if (it->isaDim != dim::Isa::Sme) { chain = &*it; break; }
-  const xpupeak_cpu::IsaVariant *lat = nullptr;
-  if (chain)
-    for (const auto &v : menu.fp32lat.vars)
-      if (std::string(v.isa) == chain->isa) lat = &v;
-
-  spec.dims = {{Dim::Dtype, DType::Fp32}};
-  if (chain)
-  {
-    spec.dims.set({Dim::Isa, chain->isaDim});
-    spec.dims.set({Dim::SimdBits, chain->simdBits});
-  }
-  auto test = currentDeviceScope->beginTest(spec);
-
-  // Each reading names how many threads ran on a core, and that it is
-  // latency-bound: a measure of its own, not a slower way to the fp32 peak.
-  const Dims oneDims{{Dim::ThreadsPerCore, 1}, {Dim::Bound, dim::Bound::Latency}};
-  if (info.logicalCores <= info.physicalCores || info.physicalCores < 1)
-  {
-    test.skip("1T/core 1 chain", ResultStatus::Unsupported, "no SMT on this CPU", "", oneDims);
-    return 0;
-  }
-  const Dims smtDims{{Dim::ThreadsPerCore, info.logicalCores / info.physicalCores},
-                     {Dim::Bound, dim::Bound::Latency}};
-
-  std::vector<int> primaries = primaryCpusPerCore(info.logicalCores);
-  if ((int)primaries.size() != info.physicalCores)
-  {
-    test.skip("1T/core 1 chain", ResultStatus::Unsupported,
-              "SMT sibling topology unavailable (needs Linux sysfs / Windows GLPI + hard affinity)",
-              "", oneDims);
-    return 0;
-  }
-  if (!lat)
-  {
-    test.skip("1T/core 1 chain", ResultStatus::Error,
-              "no single-chain fp32 kernel for this ISA", "", oneDims);
-    return 0;
-  }
-
-  const int nPhys = info.physicalCores;
-  const int nAll  = pool->maxThreads();
-  std::vector<double> sink((size_t)std::max(nPhys, nAll), 0.0);
-  auto bodyOf = [&sink](xpupeak_cpu::ChainFn fn) -> Workload {
-    return [&sink, fn](int tid, uint64_t iters) { sink[(size_t)tid] += fn(iters); };
-  };
-  const Workload body = bodyOf(lat->v.fn);
-  unsigned int forced = forceIters ? specifiedIters : 0;
-
-  // One worker per physical core, pinned to the primary sibling.  The main
-  // pool pins worker i to logical CPU i, which lands sibling pairs on the
-  // same core on most enumerations -- hence the dedicated pool.
-  double ipsPhys;                       // iterations per second, all threads
-  {
-    CpuThreadPool physPool(nPhys, primaries);
-    CpuThreadPool *saved = pool;
-    pool = &physPool;                    // runWorkload dispatches via `pool`
-    ipsPhys = runWorkload(nPhys, body, cfg.targetTimeUs, forced);
-    pool = saved;
-  }
-  double ipsAll = runWorkload(nAll, body, cfg.targetTimeUs, forced);
-
-  volatile double keep = 0.0;
-  for (double s : sink) keep += s;
-  (void)keep;
-
-  auto emitRow = [&](const char *id, double ips, const char *note, const Dims &dims) {
-    if (ips > 0) test.emit(id, (float)(lat->v.opsPerIter * ips), note, dims);
-    else         test.skip(id, ResultStatus::Error, "workload failed", note, dims);
-  };
-  emitRow("1T/core 1 chain", ipsPhys,
-          "One thread per physical core running a single chain, where each step "
-          "waits for the one before it -- so the core's maths units sit idle most "
-          "of the time.", oneDims);
-  emitRow("SMT MT 1 chain", ipsAll,
-          "Every hardware thread running a single chain.  The second thread on "
-          "each core fills the idle time the first leaves, which is the case SMT "
-          "is built for: expect close to twice the one-thread-per-core reading.",
-          smtDims);
   return 0;
 }

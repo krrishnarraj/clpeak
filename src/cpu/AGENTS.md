@@ -23,7 +23,7 @@ running one has.  There is no `-march=native`.
 | `apple_blas.cpp` | `gemm` through Accelerate and BNNS, the one sanctioned route to Apple's AMX |
 | `bandwidth.cpp` | DRAM (`read`, `copy`, `triad`) and cache bandwidth |
 | `latency.cpp` | Memory latency: each level, several loads in flight, page walks |
-| `microarch.cpp` | Atomics, branch misprediction, SMT scaling |
+| `microarch.cpp` | Atomics and branch misprediction |
 
 The kernels and how one is picked:
 
@@ -118,8 +118,7 @@ dotprod are in a Mac's floor, and TUs of their own on every other Arm platform.
 - **One-thread rows run on the fastest core**, which is `info.cores[0]` and not
   always cpu0.  The sizes and the clock a row uses are that core's.
 - **macOS cannot pin a thread.**  Its scheduler gives a lone busy one a fast
-  core; the all-thread cache rows split evenly there, and SMT scaling is
-  skipped.
+  core; the all-thread cache rows split evenly there.
 
 ## Identity and description
 

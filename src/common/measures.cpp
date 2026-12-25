@@ -177,7 +177,6 @@ std::string dimWords(const std::string &key, const std::string &v)
     if (key == "memory") return v + " memory";
     if (key == "context") return v + " tokens";
     if (key == "in_flight") return v + " in flight";
-    if (key == "threads_per_core") return v + " threads per core";
     if (key == "contention") return v == "all" ? "contended" : v;
     if (key == "op" || key == "phase" || key == "pattern" || key == "pixel_format")
         return underscoresAsSpaces(v);

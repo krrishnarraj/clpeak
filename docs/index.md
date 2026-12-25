@@ -44,7 +44,6 @@ can be compared side by side.
   transformer decoder block (prefill and decode) across weight formats from
   fp32 down to int4. A numeric-error test measures each format against an
   fp32 reference, so a faster one shows what it costs in accuracy.
-- **CPU extras:** fp32 scaling from one thread per core to every SMT thread.
 
 Every test and every reading carries a short description of what it measures
 and how to read it: the info glyph beside it in the app, and

@@ -235,9 +235,7 @@ namespace dim = xpupeak::dim;
   logger::TestSpec spec = base;
   // One kernel at one thread and at all of them, a property of this runner.
   // That is homogeneous: the larger reading is the chip's real peak for this
-  // kernel.  smt-scaling is the exception, and opens its own scope: there the
-  // comparison between the two thread counts IS the result, so collapsing to
-  // the larger would delete the finding.
+  // kernel.
   spec.shape = TestShape::Homogeneous;
   if (spec.axis.empty()) spec.axis = "threads";
 

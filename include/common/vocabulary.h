@@ -76,12 +76,11 @@ DType usualAccumulator(DType t);
 // does not know treats it as identity, so it never merges what it does not
 // understand.  What each key means is docs/format-v4.md, Dim keys.
 enum class Dim : unsigned char {
-    Dtype, Weights, Acc, Quant, Sparsity, Scope, ThreadsPerCore, Level,
+    Dtype, Weights, Acc, Quant, Sparsity, Scope, Level,
     Pattern, InFlight, Op, Direction, Memory, PixelFormat,
     Phase, Context, Contention,
     Width, Chains, Isa, SimdBits, Impl, Form, Tile, ProblemSize,
     // Appended after the seed list
-    Bound,              // what limits a compute kernel (SMT scaling's one-chain rows)
     Precision,          // whether the arithmetic was as wide as `dtype` says (an ML runtime's fp32)
     Cluster,            // the kind of core a one-core reading ran on: its place in the CPU's clusters
     COUNT
@@ -155,9 +154,6 @@ enum class Isa : unsigned char {
 enum class Impl : unsigned char {
     Cublaslt, Hipblaslt, Rocblas, Rocwmma, Onemkl, Mps, Mpsgraph, Accelerate, Bnns, COUNT
 };
-// Throughput: enough independent chains to fill every pipe, as every compute
-// peak is.  Latency: one chain, each operation waiting on the one before.
-enum class Bound : unsigned char { Throughput, Latency, COUNT };
 // Full: multiplied at the width of the data type.  Reduced: an fp32 graph the
 // device multiplied in something narrower, by its answer (markFp32Reduced(),
 // ml/answer_check.h).
@@ -178,7 +174,6 @@ template <> struct WordOf<Phase>       { static constexpr Dim key = Dim::Phase; 
 template <> struct WordOf<Contention>  { static constexpr Dim key = Dim::Contention; };
 template <> struct WordOf<Isa>         { static constexpr Dim key = Dim::Isa; };
 template <> struct WordOf<Impl>        { static constexpr Dim key = Dim::Impl; };
-template <> struct WordOf<Bound>       { static constexpr Dim key = Dim::Bound; };
 template <> struct WordOf<Precision>   { static constexpr Dim key = Dim::Precision; };
 
 template <class E, class = void> struct IsWord : std::false_type {};

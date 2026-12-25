@@ -114,8 +114,6 @@ const dimKeys = <String, DimKeyInfo>{
   'scope': DimKeyInfo('scope', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'device', words: ['core', 'device']),
-  'threads_per_core': DimKeyInfo('threads_per_core', DimClass.identity,
-      DimKind.integer, DimDefault.none),
   'level': DimKeyInfo(
       'level', DimClass.identity, DimKind.word, DimDefault.none,
       words: ['l1', 'l2', 'l3', 'slc', 'dram']),
@@ -169,9 +167,6 @@ const dimKeys = <String, DimKeyInfo>{
   'problem_size': DimKeyInfo(
       'problem_size', DimClass.variant, DimKind.integer, DimDefault.none),
   // Appended after the seed list
-  'bound': DimKeyInfo('bound', DimClass.identity, DimKind.word,
-      DimDefault.value,
-      defaultValue: 'throughput', words: ['throughput', 'latency']),
   'precision': DimKeyInfo('precision', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'full', words: ['full', 'reduced']),
@@ -277,8 +272,6 @@ const families = <String, FamilyInfo>{
   'attention': FamilyInfo('attention', 'Attention', 'compute'),
   'convolution': FamilyInfo('convolution', 'Convolution', 'compute'),
   'numeric-error': FamilyInfo('numeric-error', 'Numeric error', 'compute'),
-  'smt-scaling': FamilyInfo('smt-scaling',
-      'SMT scaling', 'compute', dtype: 'fp32', acc: AccRule.sameAsDtype),
   'global-memory-bandwidth': FamilyInfo('global-memory-bandwidth',
       'Global memory bandwidth', 'bandwidth'),
   'local-memory-bandwidth': FamilyInfo('local-memory-bandwidth',

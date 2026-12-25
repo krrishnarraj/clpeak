@@ -134,7 +134,6 @@ static const TestFlag testFlags[] = {
     {Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
     {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
     {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
-    {Benchmark::SmtScaling, "a latency-bound fp32 FMA chain at one thread per core vs every SMT thread"},
 
     {Benchmark::GlobalBW, "device memory; main memory through an ML runtime"},
     {Benchmark::LocalBW, "work-group local / shared memory"},

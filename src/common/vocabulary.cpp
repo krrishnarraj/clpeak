@@ -66,7 +66,6 @@ const char *const kIsa[]         = {"scalar", "sse2", "ssse3", "sse4_2", "avx", 
                                     "avx10", "amx", "neon", "sve", "sve2", "sme", "sme2"};
 const char *const kImpl[]        = {"cublaslt", "hipblaslt", "rocblas", "rocwmma", "onemkl", "mps",
                                     "mpsgraph", "accelerate", "bnns"};
-const char *const kBound[]       = {"throughput", "latency"};
 const char *const kPrecision[]   = {"full", "reduced"};
 XPUPEAK_VOCAB_LIST(dim::Quant, kQuant);
 XPUPEAK_VOCAB_LIST(dim::Sparsity, kSparsity);
@@ -81,7 +80,6 @@ XPUPEAK_VOCAB_LIST(dim::Phase, kPhase);
 XPUPEAK_VOCAB_LIST(dim::Contention, kContention);
 XPUPEAK_VOCAB_LIST(dim::Isa, kIsa);
 XPUPEAK_VOCAB_LIST(dim::Impl, kImpl);
-XPUPEAK_VOCAB_LIST(dim::Bound, kBound);
 XPUPEAK_VOCAB_LIST(dim::Precision, kPrecision);
 
 using DC = DimClass;
@@ -97,7 +95,6 @@ const DimKeyInfo kDims[] = {
     {"quant", DC::Variant, DK::Word, DD::None, ""},
     {"sparsity", DC::Identity, DK::Word, DD::Value, "dense"},
     {"scope", DC::Identity, DK::Word, DD::Value, "device"},
-    {"threads_per_core", DC::Identity, DK::Integer, DD::None, ""},
     {"level", DC::Identity, DK::Word, DD::None, ""},
     {"pattern", DC::Identity, DK::Word, DD::Value, "random"},
     {"in_flight", DC::Identity, DK::Integer, DD::Value, "1"},
@@ -116,7 +113,6 @@ const DimKeyInfo kDims[] = {
     {"form", DC::Variant, DK::Text, DD::None, ""},
     {"tile", DC::Variant, DK::Text, DD::None, ""},
     {"problem_size", DC::Variant, DK::Integer, DD::None, ""},
-    {"bound", DC::Identity, DK::Word, DD::Value, "throughput"},
     {"precision", DC::Identity, DK::Word, DD::Value, "full"},
     {"cluster", DC::Variant, DK::Integer, DD::None, ""},
 };
@@ -150,7 +146,6 @@ WordList wordsOf(Dim d)
     case Dim::Contention:  return words(kContention);
     case Dim::Isa:         return words(kIsa);
     case Dim::Impl:        return words(kImpl);
-    case Dim::Bound:       return words(kBound);
     case Dim::Precision:   return words(kPrecision);
     default:               return {nullptr, 0};
     }
@@ -228,9 +223,6 @@ constexpr FamilyInfo kFamilies[] = {
     {Benchmark::NumericError,     "numeric-error",
         "Numeric error", Category::Compute,
         false, DType::Fp32,   AR::Usual,       DType::Fp32},
-    {Benchmark::SmtScaling,       "smt-scaling",
-        "SMT scaling", Category::Compute,
-        true,  DType::Fp32,   AR::SameAsDtype, DType::Fp32},
     {Benchmark::GlobalBW,         "global-memory-bandwidth",
         "Global memory bandwidth", Category::Bandwidth,
         false, DType::Fp32,   AR::Usual,       DType::Fp32},

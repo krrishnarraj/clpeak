@@ -48,9 +48,6 @@ struct ChainVariant {
 // One feature TU's offered kernels (null entries = not provided by that ISA).
 struct CpuKernelTable {
   ChainVariant fp32, fp64, int32, fp16, bf16, mp, int8dp, mat_int8, mat_fp;
-  // fp32 with ONE accumulator: the latency-bound twin of `fp32` (same
-  // instruction, same TU).  Only the SMT scaling test runs it.
-  ChainVariant fp32lat;
   // Newer x86 matrix/vector dtypes: AMX fp16 (Granite Rapids), AMX fp8 (Diamond
   // Rapids), and native bf16 vector FMA (AVX10.2, full-rate, not a dot).
   ChainVariant mat_fp16, mat_fp8, bf16fma;
@@ -126,9 +123,6 @@ struct MenuSlot {
 // compare instruction sets, rather than only the widest one (see kernels()).
 struct CpuKernelMenu {
   MenuSlot fp32, fp64, int32, fp16, bf16, mp, int8dp, mat_int8, mat_fp;
-  // Pushed beside each non-streaming fp32 entry under the same ISA label, so
-  // the SMT scaling test can pair them by label.
-  MenuSlot fp32lat;
   MenuSlot mat_fp16, mat_fp8, bf16fma;
   MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64, mat_int16, mat_int16_i64;
   MenuSlot int16, int8;

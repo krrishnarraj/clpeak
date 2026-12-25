@@ -153,9 +153,8 @@ const char *cacheSizeGap(const cpu_device_info_t &info, int level);
 class CpuThreadPool {
 public:
   // `cpuIds` pins worker i to logical CPU cpuIds[i] instead of the default
-  // core i -- the main pool passes the fastest core first, and the SMT-scaling
-  // test one worker per physical core.  Must have >= maxThreads entries when
-  // non-empty.
+  // core i -- the main pool passes the fastest core first.  Must have
+  // >= maxThreads entries when non-empty.
   explicit CpuThreadPool(int maxThreads, std::vector<int> cpuIds = {});
   ~CpuThreadPool();
 
@@ -259,7 +258,6 @@ public:
   int runMemoryLatency(benchmark_config_t &cfg);
   int runAtomics(benchmark_config_t &cfg);
   int runBranchPenalty(benchmark_config_t &cfg);
-  int runSmtScaling(benchmark_config_t &cfg);
 
   logger::DeviceScope *currentDeviceScope = nullptr;
   cpu_device_info_t    info;

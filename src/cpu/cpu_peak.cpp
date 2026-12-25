@@ -442,7 +442,6 @@ int CpuPeak::runAll()
 #ifdef __APPLE__
   if (auto run = admit(Benchmark::Gemm))          runAppleBlas(cfg);
 #endif
-  if (auto run = admit(Benchmark::SmtScaling)) runSmtScaling(cfg);
 
   // ---- Bandwidth ----
   // No TransferBW: on a CPU there is no host<->device bus, so a libc memcpy

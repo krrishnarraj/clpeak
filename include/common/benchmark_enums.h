@@ -78,7 +78,6 @@ enum class Benchmark : unsigned int {
     Attention,          // scaled-dot-product attention through the vendor library (MPSGraph)
     Conv,               // 2-D convolution peak through a graph runtime (ONNX / Core ML / LiteRT)
     NumericError,       // accuracy cost of each dtype vs an fp32 reference (ONNX / Core ML / LiteRT)
-    SmtScaling,         // CPU latency-bound fp32 FMA chain at 1 thread/core vs all SMT threads
 
     // ---- Bandwidth --------------------------------------------------------
     GlobalBW,           // device memory; through an ML runtime, main memory (include/common/ml/ml_stream.h)
