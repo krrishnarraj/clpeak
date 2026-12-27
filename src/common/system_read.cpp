@@ -9,11 +9,16 @@
 #include <vector>
 
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <ctime>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__linux__)
+#include <ctime>
 #endif
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -35,6 +40,24 @@ bool readFile(const std::string &path, std::string &text)
     ss << f.rdbuf();
     text = ss.str();
     return true;
+}
+
+double systemUptimeS()
+{
+#if defined(_WIN32)
+    return static_cast<double>(GetTickCount64()) / 1000.0;
+#elif defined(__APPLE__) && !TARGET_OS_IPHONE
+    timeval boot{};
+    size_t size = sizeof(boot);
+    if (sysctlbyname("kern.boottime", &boot, &size, nullptr, 0) != 0 || !boot.tv_sec) return 0.0;
+    return std::max(0.0, std::difftime(std::time(nullptr), boot.tv_sec));
+#elif defined(__linux__)
+    timespec t{};
+    if (clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0.0;
+    return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_nsec) / 1e9;
+#else
+    return 0.0;
+#endif
 }
 
 std::string readFile(const std::string &path)

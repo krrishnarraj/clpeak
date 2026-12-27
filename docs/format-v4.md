@@ -1272,7 +1272,7 @@ part after the first (C):
 |---|---|
 | `at` | ISO-8601 UTC: when the part started |
 | `elapsed_s` | the same moment on the log's clock |
-| `after` | why the part before ended, when that is known: Android's record of the process's end, or `cancelled` |
+| `after` | why the part before ended, when that is known: Android's record of the process's end, or `cancelled`; else that the system restarted before this part, where it did, which may be the cause or not |
 | `from` | the first test the part measured: `backend`, `device`, `device_index`, and `test`, the test's key |
 | `skipped` | `--skip-crashed` only: where the part before died, recorded and not run again |
 
