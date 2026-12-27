@@ -560,6 +560,10 @@ std::vector<litert_device_info_t> litertUsableDevices(
           if (vendors.size() > 1)
             reason += " (several vendors' dispatch libraries are staged in " + litertNpuDir() +
                       " and LiteRT loads the first it lists; stage only the one for this device)";
+          // The library's vendor is not the machine's: an x64 LiteRT on a
+          // Snapdragon has Intel's.
+          reason = "with " + dev.vendor + "'s LiteRT library, " + reason;
+          dev.displayName = xpupeak::kindName(dev.deviceType);
           g_skipped.emplace_back(dev, reason);
         }
       }
