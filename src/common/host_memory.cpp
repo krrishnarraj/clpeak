@@ -181,6 +181,11 @@ MemoryInfo memoryOf(const std::vector<MemoryModule> &modules)
     }
     if (!oneWidth) m.widthBits = 0;
     if (m.modules && named) m.channels = static_cast<unsigned>(channels.size());
+    // No system's memory is one 16-bit channel, which is what a list with one
+    // LPDDR device of 16 bits says of a Snapdragon X's 16 GB: it left the rest
+    // out, so nothing it counts is the memory's.
+    if (m.widthBits && m.modules * m.widthBits < 32)
+        m.modules = m.channels = m.widthBits = 0;
     return m;
 }
 
