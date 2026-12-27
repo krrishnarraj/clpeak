@@ -1088,6 +1088,15 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
     }
   }
 
+  // Before any of the tiers: a device whose work something else would do.
+  reason = onnxEmulatedNpuReason(rt, ep);
+  if (!reason.empty())
+  {
+    std::lock_guard<std::mutex> lk(mtx);
+    memo.emplace(memoKey, std::make_pair(false, reason));
+    return false;
+  }
+
   // Tier 0 -- attach, no model and no session.  A target the provider cannot
   // serve fails here, fast, with nothing compiled (OpenVINO NPU with no NPU, a
   // QNN backend_path with no library behind it).  Session creation runs the
