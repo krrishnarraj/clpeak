@@ -219,6 +219,12 @@ struct OnnxPlacementLogGuard
   OnnxPlacementLogGuard &operator=(const OnnxPlacementLogGuard &) = delete;
 };
 
+// Why QNN's NPU here would not be the NPU, empty where it is.  Qualcomm's x86
+// builds of the HTP library compute the NPU's graphs on the CPU, so its rows
+// would be filed under hardware that did none of their work: under Prism on a
+// Snapdragon X, fp16 read 1.2 GFLOPS where the ARM64 library reads 9200.
+std::string onnxEmulatedNpuReason(const OrtRuntime &rt, const onnx_ep_info_t &ep);
+
 // Attach `ep` to throwaway session options: the provider-registration half
 // of session creation, with no model and no session.  Empty when the
 // provider accepts XpuPeak's options for this target (an OpenVINO target

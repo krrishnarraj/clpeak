@@ -348,7 +348,8 @@ answer is absent, and what would identify the unit or its owner is never read
   `channels` how many channels the modules are on. With both, the bus is as a
   rule `channels` × `width_bits` wide. Each is absent where the firmware does not
   say or its modules do not agree, and all of them where it lists two kinds
-  of memory.
+  of memory. A list that comes to under 32 bits in all is not the whole
+  memory, and gives `type` and `speed_mts` alone.
   - **Windows** has it from the SMBIOS table's memory devices, and so has
     **Linux** as root; any other Linux user from what udev read there at boot
     (systemd 248 and later). **macOS** gives the `type` alone, on Apple
@@ -1271,7 +1272,7 @@ part after the first (C):
 |---|---|
 | `at` | ISO-8601 UTC: when the part started |
 | `elapsed_s` | the same moment on the log's clock |
-| `after` | why the part before ended, when that is known: Android's record of the process's end, or `cancelled` |
+| `after` | why the part before ended, when that is known: Android's record of the process's end, or `cancelled`; else that the system restarted before this part, where it did, which may be the cause or not |
 | `from` | the first test the part measured: `backend`, `device`, `device_index`, and `test`, the test's key |
 | `skipped` | `--skip-crashed` only: where the part before died, recorded and not run again |
 

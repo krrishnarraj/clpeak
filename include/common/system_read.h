@@ -19,6 +19,10 @@ std::string readFile(const std::string &path);
 // A file of one value, trimmed.
 std::string readLine(const std::string &path);
 
+// Seconds since the system started, its sleep included; 0 where it does not
+// say.
+double systemUptimeS();
+
 #if defined(__linux__)
 // One of sysfs' hex numbers ("0x10de"), 0 where there is none.  The kernel
 // keeps a PCI device's from when it found it: reading one does not reach the

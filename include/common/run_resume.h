@@ -43,7 +43,7 @@ struct ResumePlan {
     double      priorRunningS = -1.0; // then: the parts' time, as the document says
     // ... and each backend's, as it says
     std::vector<BackendOutcome> priorBackends;
-    std::string after;                // why the part before ended, when its log says
+    std::string after;                // why the part before ended, or that the system restarted since
     std::string startedAt;            // ISO-8601 UTC: this part's start
     double      clockOffsetS = 0.0;   // the same moment on the run's clock
 };

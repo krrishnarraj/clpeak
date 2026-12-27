@@ -491,6 +491,23 @@ void qnnBackend(const onnx_ep_info_t &ep, const char *type, const char *file,
   out.kv.emplace_back("backend_path", file);
 }
 
+#if defined(_WIN32) && defined(_M_X64)
+// The machine a DLL's file is built for (its PE header), 0 where it cannot
+// be read.
+unsigned dllMachine(const std::string &path)
+{
+  std::ifstream f(path, std::ios::binary);
+  unsigned char at[4] = {}, head[6] = {};
+  if (!f.seekg(0x3c) || !f.read(reinterpret_cast<char *>(at), sizeof(at)))
+    return 0;
+  const uint32_t pe = at[0] | at[1] << 8 | at[2] << 16 | (uint32_t)at[3] << 24;
+  if (!f.seekg(pe) || !f.read(reinterpret_cast<char *>(head), sizeof(head)) ||
+      std::memcmp(head, "PE\0\0", 4) != 0)
+    return 0;
+  return head[4] | head[5] << 8;
+}
+#endif
+
 // The compute units the CoreML provider is asked for.  CoreML has no
 // NPU-only mode; CPUAndNeuralEngine is the strictest available request,
 // and what Core ML then does with each operation is read back from its
@@ -750,6 +767,34 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
 // model behind it.  A target the provider cannot serve (OpenVINO NPU with
 // no NPU, a QNN backend_path pointing at a missing library) fails here,
 // before any graph is built or compiled.
+std::string onnxEmulatedNpuReason(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+{
+  if (ep.providerKey != "QNNExecutionProvider" || ep.deviceType != DeviceType::Npu)
+    return std::string();
+#if defined(_WIN32) && defined(_M_X64)
+  // An ARM64X library serves an x64 process on Windows on Arm with ARM code,
+  // which does drive the NPU, and its file says ARM64.
+  const std::string from = ep.epDevicePtr ? onnxEpLibraryPath(ep.library) : rt.path;
+  const size_t slash = from.find_last_of("/\\");
+  const unsigned machine =
+      slash == std::string::npos ? 0 : dllMachine(from.substr(0, slash + 1) + "QnnHtp.dll");
+  if (machine == 0xaa64)   // IMAGE_FILE_MACHINE_ARM64
+    return std::string();
+  if (!machine)
+    return "there is no QnnHtp.dll beside the provider to tell whether it drives the NPU: the x64 "
+           "one computes on the CPU instead";
+  return "Qualcomm's x64 QNN library computes the NPU's work on the CPU, so its rates are not the "
+         "NPU's; the ARM64 build of XpuPeak, with the ARM64 QNN library, reaches the NPU";
+#elif defined(__x86_64__)
+  (void)rt;
+  return "Qualcomm's x86 QNN library computes the NPU's work on the CPU, so its rates are not the "
+         "NPU's";
+#else
+  (void)rt;
+  return std::string();
+#endif
+}
+
 std::string onnxProviderAttach(const OrtRuntime &rt, const onnx_ep_info_t &ep)
 {
   // The CPU EP is implicit and needs no registration; it always attaches.

@@ -59,7 +59,9 @@ By `onnxDescribe()`.
 `onnxAvailableEps()` is what the runtime contains, and `onnxUsableEps()` what
 can run here: each provider is asked, cheapest question first
 (`onnxEpViable()`), and one that refuses is a verbose note.  The listing and
-the run take the second.  OpenVINO is up to three devices: NPU, GPU, CPU.
+the run take the second.  OpenVINO is up to three devices: NPU, GPU, CPU.  An
+NPU whose vendor library computes on the CPU is not listed
+(`onnxEmulatedNpuReason()`).
 
 ## The runtime
 

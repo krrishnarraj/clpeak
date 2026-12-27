@@ -92,6 +92,16 @@ std::string endOfLatestPart(const ResumePlan &plan)
     return "";
 }
 
+// Whether the system started again after the last thing the parts before
+// logged, `sinceS` seconds ago.  The two seconds are the start time's own
+// rounding to a whole one, on both sides.  Not said to be what ended the run:
+// a restart can also follow a crash.
+bool restartedSince(double sinceS)
+{
+    const double up = xpupeak::systemUptimeS();
+    return up > 0.0 && up + 2.0 < sinceS;
+}
+
 // Where the latest part was when it died: the last line its log scoped to a
 // test.  Its title is its family's, which the row recorded in its place
 // takes again (Peak::recordCrashed).
@@ -266,7 +276,11 @@ bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &erro
     if (parseIsoTimestampUtc(meta.generatedAt, started) &&
         parseIsoTimestampUtc(plan.startedAt, now))
         offset = static_cast<double>(now - started);
-    for (const LogEntry &e : plan.priorLog) offset = std::max(offset, e.elapsedS);
+    double logged = -1.0;
+    for (const LogEntry &e : plan.priorLog) logged = std::max(logged, e.elapsedS);
+    if (plan.after.empty() && logged >= 0.0 && restartedSince(offset - logged))
+        plan.after = "the system restarted in between";
+    offset = std::max(offset, logged);
     for (const ResumeRecord &r : meta.resumed) offset = std::max(offset, r.elapsedS);
     plan.clockOffsetS = offset;
     return true;
