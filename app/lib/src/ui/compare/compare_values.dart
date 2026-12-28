@@ -1,45 +1,43 @@
 part of 'compare_screen.dart';
 
-// Values and how the best is marked: a number in a row's cell or a headline
-// card's tile, on its run's tint with its lead where it is the best.  Here
-// rather than in the kit because only the compare uses them.
-
-/// How a row's values are set ([Standing]): the best one bold on its run's
-/// tint with how far it leads the next best, the others light.  Where the
-/// best two read the same, were measured another way, or are not like for
-/// like ([comparable]), none is marked.
+/// Shared by headline tiles, measure cells and individual readings.
 class _Marks {
-  const _Marks._(this.winner, this.lead);
+  const _Marks.none() : standing = null;
+  const _Marks.of(Standing s, {bool comparable = true})
+      : standing = comparable ? s : null;
 
-  /// One run's value alone: nothing to mark.
-  const _Marks.none()
-      : winner = null,
-        lead = null;
+  final Standing? standing;
 
-  factory _Marks.of(Standing? s, {bool comparable = true}) =>
-      s == null || !comparable || s.winner == null
-          ? const _Marks.none()
-          : _Marks._(s.winner, s.lead);
+  bool on(int run) {
+    final s = standing;
+    if (s == null) return false;
+    return s.deficits.isEmpty ? s.winner == run : s.deficits[run] == 0;
+  }
 
-  final int? winner;
-  final double? lead;
+  FontWeight weight(int run) {
+    if (on(run)) return FontWeight.w800;
+    final s = standing;
+    return s == null || (s.winner == null && s.deficits.isEmpty)
+        ? FontWeight.w600
+        : FontWeight.w500;
+  }
 
-  bool on(int run) => winner == run;
-
-  FontWeight weight(int run) => winner == null
-      ? FontWeight.w600
-      : (winner == run ? FontWeight.w800 : FontWeight.w500);
-
-  /// The pill beside [run]'s value: its lead where it is the best; null
-  /// elsewhere, and where a value is not above zero (no ratio).
-  String? leadOn(int run) =>
-      on(run) && lead != null ? leadText(lead!) : null;
+  String? badge(int run) {
+    final s = standing;
+    if (s == null) return null;
+    if (s.deficits.isNotEmpty) {
+      final gap = s.deficits[run];
+      return gap == null ? null : deficitText(gap);
+    }
+    return on(run) && s.lead != null ? leadText(s.lead!) : null;
+  }
 }
 
-/// How far the best value leads the next best (`+18%`), in a small pill on
-/// its run's colour beside the number.
+/// Keep the column colour for the leaders and the other gaps neutral.
 class _Lead extends StatelessWidget {
-  const _Lead(this.text, {required this.run, this.small = false});
+  const _Lead(this.text, this.marks, {required this.run, this.small = false});
+
+  final _Marks marks;
 
   final String text;
   final int run;
@@ -49,11 +47,12 @@ class _Lead extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CP.of(context);
     final hue = t.run(runLetter(run));
+    final best = marks.on(run);
     return Container(
       key: const ValueKey('compare-lead'),
       padding: EdgeInsets.symmetric(horizontal: small ? 6 : 7, vertical: 2),
       decoration: BoxDecoration(
-        color: hue.fill,
+        color: best ? hue.fill : t.well,
         borderRadius: BorderRadius.circular(CP.rPill),
       ),
       child: Text(text,
@@ -61,7 +60,7 @@ class _Lead extends StatelessWidget {
             fontSize: small ? 10.5 : 11.5,
             fontWeight: FontWeight.w800,
             height: 1.25,
-            color: hue.onFill,
+            color: best ? hue.onFill : t.ink,
             fontFeatures: const [FontFeature.tabularFigures()],
           )),
     );
@@ -88,17 +87,17 @@ class _Star extends StatelessWidget {
       );
 }
 
-/// A number, and beside it its lead where it has one, wrapping under it in
-/// a narrow column.
-Widget _withLead(Widget number, String? lead, int run, {bool small = false}) =>
-    lead == null
-        ? number
-        : Wrap(
-            spacing: 6,
-            runSpacing: 3,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [number, _Lead(lead, run: run, small: small)],
-          );
+/// Wrap the badge below the number when the column is narrow.
+Widget _withBadge(Widget number, _Marks marks, int run, {bool small = false}) {
+  final badge = marks.badge(run);
+  if (badge == null) return number;
+  return Wrap(
+    spacing: 6,
+    runSpacing: 3,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [number, _Lead(badge, marks, run: run, small: small)],
+  );
+}
 
 /// [r]'s values, each in its run's place: in value columns on a wide row; on
 /// a narrow one two side by side, or more one under the other behind their
@@ -264,7 +263,7 @@ class _ValueCell extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _withLead(
+        _withBadge(
           star.isEmpty
               ? number
               : Row(
@@ -276,7 +275,7 @@ class _ValueCell extends StatelessWidget {
                         offset: const Offset(-7, 0), child: _Star(star)),
                   ],
                 ),
-          marks.leadOn(run),
+          marks,
           run,
           small: size < 17,
         ),
@@ -325,7 +324,7 @@ class _Tile extends StatelessWidget {
             Text('—',
                 style: t.figure(size, weight: FontWeight.w600, color: t.muted))
           else
-            _withLead(
+            _withBadge(
               CValue(
                 value: text.value,
                 unit: text.unit,
@@ -333,7 +332,7 @@ class _Tile extends StatelessWidget {
                 weight: marks.weight(run),
                 unitColor: t.ink,
               ),
-              marks.leadOn(run),
+              marks,
               run,
             ),
           if (caption.isNotEmpty) Text(caption, style: t.smallMuted),

@@ -7,8 +7,7 @@ part of 'compare.dart';
 // of one value a column ([ManyValues]).  A row stands whether two columns
 // have it or one.  It adds no rule -- `--compare` and docs/format-v4.md know
 // two runs only -- but one way to read several verdicts at once
-// ([Standing]): the best of a row's values, and by what factor it leads the
-// next best, each judged as two runs' values would be.
+// ([Standing]): each value against the best, judged as two runs would be.
 //
 // Runs pair with the first, the base, by the two-run rules ([RunCompare]),
 // so a processor the base does not have pairs with nothing, even where two
@@ -18,17 +17,17 @@ part of 'compare.dart';
 /// tells apart, and a label column plus four value columns on a window.
 const maxCompareRuns = 4;
 
-/// Two or more runs' values of one measure (a null where a run has none):
-/// which is best, and by how much it leads the next.
-///
-/// Over two values it is [Verdict]'s answer: the better side, and the
-/// factor, with "the same" and "method changed" as there.  Over more, the
-/// best and the next best are the two judged; and where any two of the
-/// values are readings of one backend's test at two revisions, the method
-/// changed and nothing is ranked.
+/// Two columns show the winner's lead. With more columns each value is
+/// compared directly with the best, even when the leaders tie. A change
+/// of method anywhere in the row still prevents ranking the whole row.
 class Standing {
-  const Standing._(
-      {this.winner, this.lead, this.methodChanged = false, this.count = 0});
+  const Standing._({
+    this.winner,
+    this.lead,
+    this.deficits = const [],
+    this.methodChanged = false,
+    this.count = 0,
+  });
 
   factory Standing.of(List<CompareValue?> values) {
     final present = [
@@ -57,8 +56,29 @@ class Standing {
       });
     final best = ranked[0], next = ranked[1];
     final v = Verdict.of(best.$2.value, next.$2.value, direction);
-    if (v.readsSame) return Standing._(count: present.length);
-    return Standing._(winner: best.$1, lead: v.factor, count: present.length);
+    return Standing._(
+      winner: v.readsSame ? null : best.$1,
+      lead: v.readsSame ? null : v.factor,
+      count: present.length,
+      deficits: values.length > 2
+          ? [for (final value in values) _deficit(best.$2, value, direction)]
+          : const [],
+    );
+  }
+
+  /// Fraction of performance lost against the best in each column. Zero
+  /// includes joint winners. Null means absent or no meaningful ratio.
+  /// Empty for two columns and for rows that cannot be ranked.
+  final List<double?> deficits;
+
+  static double? _deficit(
+      CompareValue best, CompareValue? value, Direction direction) {
+    if (value == null) return null;
+    final comparison = Verdict.of(best.value, value.value, direction);
+    if (comparison.readsSame) return 0;
+    // Performance is reciprocal for latency: twice the time is half the rate.
+    final factor = comparison.factor;
+    return factor == null ? null : 1 - 1 / factor;
   }
 
   /// The run whose value is best, by its place in the compare; null where

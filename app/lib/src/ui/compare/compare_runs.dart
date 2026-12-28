@@ -261,9 +261,9 @@ class _Banner extends StatelessWidget {
   static String _legendOf(String what, int n) => n == 2
       ? 'The better value is bold, on its $what’s colour, with how far it '
           'leads the other. Within 0.5% counts as the same, and so is neither.'
-      : 'The best value is bold, on its $what’s colour, with how far it leads '
-          'the next best. Within 0.5% of each other, the best two count as '
-          'the same, and neither is marked.';
+      : 'Values within 0.5% of the best share the Best label. '
+          'Percentages show how far each result trails the best in performance. '
+          'For latency, twice the time means half the performance.';
 
   @override
   Widget build(BuildContext context) {

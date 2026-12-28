@@ -101,6 +101,30 @@ void main() {
     expect(header.hitTestable(), findsOneWidget);
   });
 
+  testWidgets('two tied backends keep the gap to the third visible',
+      (tester) async {
+    final json = _only(_json('desktop_two_packages'), {'CUDA', 'Vulkan', 'OpenCL'});
+    for (final d in json['devices'] as List) {
+      if (d['processor'] != 'gpu0') continue;
+      final test = d['tests'].first;
+      test['metrics'].last['value'] = switch (d['backend']) {
+        'CUDA' => 20e12,
+        'Vulkan' => 19.99e12,
+        _ => 10e12,
+      };
+    }
+    await _pump(tester, json);
+    await tester.tap(find.byKey(const ValueKey('compare-device:gpu0')));
+    await tester.pump();
+    expect(find.text('Best'), findsWidgets);
+    expect(find.text('−50.0%'), findsWidgets);
+
+    await tester.tap(_pick('Vulkan'));
+    await tester.pump();
+    expect(find.text('Best'), findsNothing);
+    expect(find.text('+100%'), findsWidgets);
+  });
+
   testWidgets('one device at a time, its backends picked up to four',
       (tester) async {
     await _pump(tester, _json('desktop_two_packages'));

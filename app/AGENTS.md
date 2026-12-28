@@ -169,7 +169,8 @@ green, NPU violet; deep tints with light text in dark mode; any other kind
 neutral.  A compare's runs -- or, within one run, its backends -- are A
 blue, B orange, C teal and D purple, and there colour is only ever a fill --
 the letter badges, the run cards, a soft tint behind the best value, which is
-also bold, and the pill beside it that says how far it leads the next best --
+also bold, and the pill for the lead or joint best. With three or four
+columns, gaps from the best use neutral pills --
 so numbers stay ink.  One typeface, Sora (bundled in `assets/fonts/sora/`, SIL OFL, listed with the licences),
 numbers in tabular figures, big bold headings.  Rounded geometry (cards
 24–26 px, rows and inner panels 16–22, pills), 1 px hairlines, and no

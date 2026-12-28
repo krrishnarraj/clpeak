@@ -237,6 +237,12 @@ void main() {
     }
   });
 
+  testWidgets('joint leaders keep the gap on the third run', (tester) async {
+    await _pump(tester, _many([laptop, laptop, _moved(laptop, 0.5)]));
+    expect(find.text('Best'), findsWidgets);
+    expect(find.text('−50.0%'), findsWidgets);
+  });
+
   testWidgets('three runs: a column each, Make A and Remove', (tester) async {
     final c = _many([laptop, desktop, _moved(laptop, 1.1)]);
     expect(allSameHardware(c), isFalse);
@@ -273,7 +279,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('four runs of one machine: four columns, the best led',
+  testWidgets('four runs of one machine show each gap from the best',
       (tester) async {
     final c = _many(
         [laptop, _moved(laptop, 1.1), _moved(laptop, 0.9), _moved(laptop, 1.2)]);
@@ -285,9 +291,8 @@ void main() {
     await tester.tap(find.byKey(ValueKey('compare-backend:'
         '${c.base.document.runs.first.backend}')));
     await tester.pump();
-    // The best is D, at 1.2x, ahead of B at 1.1x by 9.1%.
-    expect(_texts(tester).where((t) => t == '+9.1%' || t == '+22%'),
-        isNotEmpty);
+    // D is best at 1.2x. A, B and C are at 1.0x, 1.1x and 0.9x.
+    expect(_texts(tester), containsAll(['Best', '−16.7%', '−8.3%', '−25.0%']));
     expect(tester.takeException(), isNull);
   });
 

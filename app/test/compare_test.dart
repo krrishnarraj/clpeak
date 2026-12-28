@@ -1670,6 +1670,7 @@ void main() {
           [_oneLatency(3e-6), _oneLatency(2e-6), _oneLatency(1e-6)]);
       final r = m.lanes.single.table.keys.single;
       expect(r.standing.count, 3);
+      expect(r.standing.deficits, [closeTo(2 / 3, 1e-12), 0.5, 0]);
       expect(r.standing.winner, 2);
       expect(r.standing.lead, closeTo(2, 1e-12));
       // Higher is better: the first leads.
@@ -1680,9 +1681,10 @@ void main() {
       ]).lanes.single.table.keys.single.standing;
       expect(h.winner, 0);
       expect(h.lead, closeTo(1.5, 1e-12));
+      expect(h.deficits, [0, closeTo(1 / 3, 1e-12), closeTo(2 / 3, 1e-12)]);
     });
 
-    test('the best two reading the same marks none', () {
+    test('joint leaders still show the gap to a slower run', () {
       final s = many([
         _oneLatency(2e-6),
         _oneLatency(1e-6),
@@ -1691,6 +1693,7 @@ void main() {
       expect(s.winner, isNull);
       expect(s.lead, isNull);
       expect(s.methodChanged, isFalse);
+      expect(s.deficits, [0.5, 0, 0]);
     });
 
     test('a value at zero has a winner but no lead', () {
@@ -1703,6 +1706,7 @@ void main() {
           .standing;
       expect(s.winner, 0);
       expect(s.lead, isNull);
+      expect(s.deficits, [0, null, null]);
     });
 
     test('two revisions among any of the values: method changed', () {
@@ -1712,6 +1716,7 @@ void main() {
         _oneLatency(1e-6, revision: 2),
       ]).lanes.single.table.keys.single.standing;
       expect(s.methodChanged, isTrue);
+      expect(s.deficits, isEmpty);
       expect(s.winner, isNull);
       // Each reading by reading too.
       final d = many([

@@ -49,6 +49,13 @@ String leadText(double factor) {
   return pct < 9.95 ? '+${pct.toStringAsFixed(1)}%' : '+${pct.round()}%';
 }
 
+/// Keep a positive reading distinct from a complete loss of performance.
+String deficitText(double gap) {
+  if (gap == 0) return 'Best';
+  if (gap >= 0.9995) return '>99.9% behind';
+  return '−${(100 * gap).toStringAsFixed(1)}%';
+}
+
 /// This machine, as its owner calls it ("this Mac", "this PC"), as the
 /// sidebar's recent runs word it; [capital] for a chip or a tag.
 String thisMachine({bool capital = false}) {
