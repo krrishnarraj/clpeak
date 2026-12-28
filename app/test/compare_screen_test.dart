@@ -81,6 +81,19 @@ void main() {
   final laptop = _json('soc_laptop');
   final desktop = _json('desktop_two_packages');
 
+  testWidgets('column labels stay visible while scrolling the table',
+      (tester) async {
+    await _pump(tester, _many([laptop, desktop]), size: const Size(1280, 300));
+    final list = find.byKey(const ValueKey('compare-list'));
+    final header = find.byKey(const ValueKey('compare-columns'));
+    await tester.dragUntilVisible(header, list, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    await tester.drag(list, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(header).dy, tester.getTopLeft(list).dy);
+    expect(header.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('two machines: processors paired, the NPU alone, by backend',
       (tester) async {
     final c = _many([laptop, desktop]);

@@ -27,21 +27,32 @@ mixin _ComparePage<T extends StatefulWidget> on State<T> {
         child: LayoutBuilder(builder: (context, box) {
           final items = _items(
               wide: wide, rowsWide: box.maxWidth - 2 * pad >= _rowsWideAt(_n));
-          return ListView.builder(
-            key: const ValueKey('compare-list'),
-            padding: const EdgeInsets.only(bottom: 48),
-            itemCount: items.length,
-            itemBuilder: (context, i) {
-              final it = items[i];
-              return KeyedSubtree(
-                key: it.key,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                      it.inset ? pad : 0, it.top, it.inset ? pad : 0, 0),
-                  child: it.build(context),
-                ),
+          // Only the column labels stay in sight. Let Flutter measure them
+          // as they wrap, and keep the lists on either side lazy.
+          final head = items.indexWhere((item) => item.pinned);
+          Widget rows(int start, int end) => SliverList.builder(
+                itemCount: end - start,
+                itemBuilder: (context, i) => items[start + i].row(context, pad),
               );
-            },
+          return CustomScrollView(
+            key: const ValueKey('compare-list'),
+            slivers: [
+              rows(0, head < 0 ? items.length : head),
+              if (head >= 0) ...[
+                PinnedHeaderSliver(
+                  child: ColoredBox(
+                    key: const ValueKey('compare-columns'),
+                    color: CP.of(context).ground,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: items[head].row(context, pad),
+                    ),
+                  ),
+                ),
+                rows(head + 1, items.length),
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: 48)),
+            ],
           );
         }),
       ),
@@ -58,7 +69,8 @@ mixin _ComparePage<T extends StatefulWidget> on State<T> {
                 chevron: chevron,
                 column: _valueColumn(_n),
               ),
-          top: 16);
+          pinned: true,
+          top: 8);
 
   /// Every measure of [table], a card per category, its columns [names].
   /// [scope] tells its rows from another table's.  [caption] is said under a
@@ -120,11 +132,19 @@ mixin _ComparePage<T extends StatefulWidget> on State<T> {
 /// One entry of the screen's lazily built list: [top] above it, the page's
 /// side gutters unless [inset] is false.
 class _Item {
-  _Item(this.build, {this.top = 0, this.inset = true, this.key});
+  _Item(this.build,
+      {this.top = 0, this.inset = true, this.pinned = false, this.key});
 
   final WidgetBuilder build;
   final double top;
   final bool inset;
+  final bool pinned;
+
+  Widget row(BuildContext context, double pad) => Padding(
+        key: key,
+        padding: EdgeInsets.fromLTRB(inset ? pad : 0, top, inset ? pad : 0, 0),
+        child: build(context),
+      );
 
   /// Keys a row, so it never takes over another's state when a tab changes
   /// what sits at its index.
