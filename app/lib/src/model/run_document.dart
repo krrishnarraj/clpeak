@@ -144,6 +144,9 @@ class DeviceRun {
   /// or a newer build's word, as written.  Empty where nothing said.
   String type = '';
 
+  /// Wall-clock seconds this backend spent with the device open.
+  double durationSeconds = 0;
+
   /// The platform's index, for a backend with platforms (OpenCL); -1
   /// where there is none.
   int platformIndex = -1;
@@ -703,6 +706,7 @@ class RunDocument {
         dm['name'] as String? ?? '',
         (dm['device_index'] as num?)?.toInt() ?? -1,
       );
+      run.durationSeconds = (dm['duration_s'] as num?)?.toDouble() ?? 0;
       run.props = propertiesFromJson(dm['properties']);
       run.type = dm['type'] is String ? dm['type'] as String : '';
       run.platformIndex = (dm['platform_index'] as num?)?.toInt() ?? -1;

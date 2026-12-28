@@ -156,7 +156,7 @@ class CKindCard extends StatelessWidget {
     this.trailing,
   });
 
-  /// A control at the head's right edge (the custom run's check box).
+  /// The head's right edge, for a check box or a device duration.
   final Widget? trailing;
 
   /// `cpu`, `gpu`, `npu`, …: picks the hue ([CP.kind]).

@@ -400,6 +400,7 @@ class _ResultsBodyState extends State<ResultsBody> {
       _WidgetRow(_DeviceCard(
         key: ValueKey('device-card:${selected.key}'),
         view: view,
+        duration: _finished ? formatSeconds(selected.durationSeconds) : '',
         wide: wide,
       )),
       for (final (group, tests) in groups) ...[

@@ -87,6 +87,29 @@ void main() {
     expect(find.text('What the wait for one memory read costs.'), findsNothing);
   });
 
+  testWidgets('the card shows the selected device duration', (tester) async {
+    final doc = RunDocument.fromJson({
+      'devices': [
+        {'backend': 'ONNX', 'name': 'CPU', 'duration_s': 68.2},
+        {'backend': 'ONNX', 'name': 'GPU', 'duration_s': 4.2},
+      ],
+    });
+    await tester.pumpWidget(_host(doc));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('results-tab:ONNX')));
+    await tester.pump();
+
+    final card = find.byType(CKindCard);
+    expect(find.descendant(of: card, matching: find.text('1m 8s')),
+        findsOneWidget);
+    expect(find.text('4.2s'), findsNothing);
+    await tester.tap(find.byType(CDeviceChip).last);
+    await tester.pump();
+    expect(find.descendant(of: card, matching: find.text('4.2s')),
+        findsOneWidget);
+    expect(find.text('1m 8s'), findsNothing);
+  });
+
   testWidgets("a saved test's info ends with how long it took", (tester) async {
     final doc = RunDocument.fromJson({
       'devices': [

@@ -138,7 +138,14 @@ class _DeviceView {
 /// device's run carries its type, facts and software, and the processor
 /// comes from the catalog the run was launched on.
 class _DeviceCard extends StatelessWidget {
-  const _DeviceCard({super.key, required this.view, required this.wide});
+  const _DeviceCard({
+    super.key,
+    required this.view,
+    required this.duration,
+    required this.wide,
+  });
+
+  final String duration;
 
   final _DeviceView view;
   final bool wide;
@@ -168,6 +175,17 @@ class _DeviceCard extends StatelessWidget {
       kind: kind,
       label: '$word · ${backendTitle(d.backend).toUpperCase()}',
       title: title,
+      trailing: duration.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Text(
+                duration,
+                semanticsLabel: 'Device duration, $duration',
+                style: t.figure(wide ? 14 : 13,
+                    weight: FontWeight.w600, color: h.tintSub),
+              ),
+            ),
       compact: !wide,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
