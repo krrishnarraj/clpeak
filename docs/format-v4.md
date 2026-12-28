@@ -1013,13 +1013,13 @@ accumulator — except where the table says otherwise.
 | `double-precision-compute` | Double-precision compute | compute | vector | fp64 | its own type |
 | `mixed-precision-compute` | Mixed-precision compute | compute | vector | fp16 | fp32 |
 | `bfloat16-compute` | BF16 compute | compute | vector | bf16 | its own type |
+| `fp8-dot-product-compute` | FP8 dot-product compute | compute | vector | — | usual |
 | `integer-compute` | Integer compute | compute | vector | int32 | its own type |
 | `integer-compute-fast` | 24-bit integer compute | compute | vector | int24 | its own type |
-| `integer-compute-char` | 8-bit integer compute | compute | vector | int8 | its own type |
 | `integer-compute-short` | 16-bit integer compute | compute | vector | int16 | its own type |
-| `int8-dot-product-compute` | INT8 dot-product compute | compute | vector | int8 | usual |
 | `int16-dot-product-compute` | INT16 dot-product compute | compute | vector | int16 | usual |
-| `fp8-dot-product-compute` | FP8 dot-product compute | compute | vector | — | usual |
+| `integer-compute-char` | 8-bit integer compute | compute | vector | int8 | its own type |
+| `int8-dot-product-compute` | INT8 dot-product compute | compute | vector | int8 | usual |
 | `divide-sqrt-compute` | Divide and square-root compute | compute | vector | — | its own type |
 | `integer-divide-compute` | Integer divide compute | compute | vector | uint64 | its own type |
 | `matrix-compute` | Matrix engine | compute | matrix | — | usual |

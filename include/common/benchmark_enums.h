@@ -64,13 +64,13 @@ enum class Benchmark : unsigned int {
     ComputeDP,
     ComputeMP,
     ComputeBF16,
+    ComputeFP8DP,       // fp8 dot product (ARM FEAT_FP8DOT4)
     ComputeInt,
     ComputeIntFast,     // mad24 (OpenCL)
-    ComputeChar,        // 8-bit integer multiply-add (OpenCL vectors; CPU NEON/SVE lanes)
     ComputeShort,       // 16-bit integer multiply-add (OpenCL vectors; CPU lanes)
-    ComputeInt8DP,      // int8 dot product (DP4a / VNNI / SDOT / dot(): packed)
     ComputeInt16DP,     // int16 dot product (x86 PMADDWD / VPDPWSSD / AVX-VNNI-INT16, Arm SVE SDOT)
-    ComputeFP8DP,       // fp8 dot product (ARM FEAT_FP8DOT4)
+    ComputeChar,        // 8-bit integer multiply-add (OpenCL vectors; CPU NEON/SVE lanes)
+    ComputeInt8DP,      // int8 dot product (DP4a / VNNI / SDOT / dot(): packed)
     ComputeDivSqrt,     // fp divide + sqrt throughput (CPU)
     ComputeIntDiv,      // scalar u64 integer divide throughput (CPU)
     MatrixCompute,      // matrix engine via intrinsics: tensor cores, MFMA/WMMA, coopmat, simdgroup_matrix, joint_matrix, AMX/SME
