@@ -308,6 +308,13 @@ static DeviceDescription vulkanDescribe(VkPhysicalDevice pd, int index)
     for (uint32_t i = 0; i < mem.memoryHeapCount; i++)
       if (mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
         facts.memoryBytes = std::max<std::uint64_t>(facts.memoryBytes, mem.memoryHeaps[i].size);
+    if (facts.memoryBytes) facts.memoryBytesFrom = "local_heap";
+  }
+  if (!facts.vendorId.empty() && !facts.deviceId.empty())
+  {
+    if (props.vendorID >= 0x10000 && props.vendorID <= 0x1ffff) facts.idScheme = "khronos";
+    else if (props.vendorID == 0x13b5 && props.deviceID > 0xffff) facts.idScheme = "arm_gpu";
+    else if (!id.pciBus.empty()) xpupeak::qualifyPciPair(facts);
   }
   return desc;
 }

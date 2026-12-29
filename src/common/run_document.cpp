@@ -241,15 +241,19 @@ Dims effectiveDims(const Dims &test, const Dims &reading)
 
 bool CpuFacts::empty() const
 {
-    return isa.empty() && !cores && !threads && !sockets && clusters.empty() &&
+    return isa.empty() && !cores && !threads && !sockets && !coresPerSocket && !threadsAvailable &&
+           clusters.empty() &&
            caches.empty() && cpuidVendor.empty() && cpuidFamily < 0 && cpuidModel < 0 &&
            cpuidStepping < 0 && engines.empty() && features.empty();
 }
 
 bool HardwareFacts::empty() const
 {
-    return vendorId.empty() && deviceId.empty() && revisionId.empty() && vendorName.empty() &&
+    return vendorId.empty() && deviceId.empty() && idScheme.empty() && subsystemVendorId.empty() &&
+           subsystemDeviceId.empty() && revisionId.empty() && vendorName.empty() &&
            arch.empty() &&
+           memoryKind.empty() && memoryBytesFrom.empty() && !dedicatedMemoryBytes &&
+           memoryType.empty() && !memoryBusWidthBits &&
            !computeUnits && computeUnit.empty() && !clockMhz && !memoryBytes && !powerLimitW &&
            integrated < 0 &&
            cpu.empty();

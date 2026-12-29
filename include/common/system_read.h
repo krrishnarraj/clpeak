@@ -30,7 +30,6 @@ double systemUptimeS();
 std::uint32_t readHexNumber(const std::string &path);
 #endif
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 // One structure of the firmware's SMBIOS table (DMTF DSP0134), as a view of
 // it.  The table has the machine's serial numbers and asset tags among its
 // strings, so there is no way to all of them: text() gives the one string a
@@ -51,14 +50,15 @@ struct SmbiosStructure {
     std::string   text(std::size_t at) const;
 };
 
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 // The table's structures in its order, until `visit` returns false.  Windows
 // gives the table to anyone and Linux to root alone: false where there is
 // none to read.
 bool eachSmbiosStructure(const std::function<bool(const SmbiosStructure &)> &visit);
-// The same over a table's bytes.
-void eachSmbiosStructure(const unsigned char *table, std::size_t size,
-                         const std::function<bool(const SmbiosStructure &)> &visit);
 #endif
+// False on a malformed or truncated record, including a partial trailing header.
+bool eachSmbiosStructure(const unsigned char *table, std::size_t size,
+                         const std::function<bool(const SmbiosStructure &)> &visit);
 
 #if defined(__APPLE__)
 // 0 and "" for a name this system does not have.

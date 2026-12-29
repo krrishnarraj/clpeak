@@ -202,6 +202,12 @@ class RunHistoryStore {
           r = r.withResumed(resumed);
           rewrite = true;
         }
+        final system = SystemInfo.fromJson(doc['system']);
+        if (r.formFactor != system.formFactor ||
+            r.formFactorDetail != system.formFactorDetail) {
+          r = r.withForm(system);
+          rewrite = true;
+        }
         kept.add(r);
       }
       if (rewrite) {

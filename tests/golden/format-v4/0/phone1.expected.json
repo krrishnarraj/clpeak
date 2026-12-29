@@ -1,0 +1,10 @@
+{
+  "system": "system|maker=example|model=phone b",
+  "catalog": "2",
+  "package/pkg0": "package|vendor=mediatek|soc=chip a",
+  "0/model": "cpu|vendor=mediatek|soc=chip a",
+  "0/members": "cpu0",
+  "0/views": "0",
+  "0/coverage": "0/0",
+  "socModel": "Chip A"
+}

@@ -50,7 +50,8 @@ The kernels and how one is picked:
   `MT`, the instruction set's dims, `scope: core` on an `ST` reading with the
   `cluster` it ran on, and a race's `form`.  A call site never repeats them.
 - **A row of its own takes its one-core dims from `onOneCore()`**, on each
-  reading and never on the test's spec.
+  reading after its worker finishes. A failed pin prevents further cluster
+  attribution for that worker, even if the next attempt succeeds.
 - **A kernel this host cannot run is a skip**, whose reason names the CPU only
   when the CPU lacks the feature, and otherwise the build, the OS or XpuPeak
   (`unsupportedReason()`).

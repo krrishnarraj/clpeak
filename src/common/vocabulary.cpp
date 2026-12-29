@@ -66,6 +66,7 @@ const char *const kIsa[]         = {"scalar", "sse2", "ssse3", "sse4_2", "avx", 
                                     "avx10", "amx", "neon", "sve", "sve2", "sme", "sme2"};
 const char *const kImpl[]        = {"cublaslt", "hipblaslt", "rocblas", "rocwmma", "onemkl", "mps",
                                     "mpsgraph", "accelerate", "bnns"};
+const char *const kClusterFrom[] = {"pinned", "inferred"};
 const char *const kPrecision[]   = {"full", "reduced"};
 XPUPEAK_VOCAB_LIST(dim::Quant, kQuant);
 XPUPEAK_VOCAB_LIST(dim::Sparsity, kSparsity);
@@ -80,6 +81,7 @@ XPUPEAK_VOCAB_LIST(dim::Phase, kPhase);
 XPUPEAK_VOCAB_LIST(dim::Contention, kContention);
 XPUPEAK_VOCAB_LIST(dim::Isa, kIsa);
 XPUPEAK_VOCAB_LIST(dim::Impl, kImpl);
+XPUPEAK_VOCAB_LIST(dim::ClusterFrom, kClusterFrom);
 XPUPEAK_VOCAB_LIST(dim::Precision, kPrecision);
 
 using DC = DimClass;
@@ -114,6 +116,7 @@ const DimKeyInfo kDims[] = {
     {"tile", DC::Variant, DK::Text, DD::None, ""},
     {"problem_size", DC::Variant, DK::Integer, DD::None, ""},
     {"precision", DC::Identity, DK::Word, DD::Value, "full"},
+    {"cluster_from", DC::Variant, DK::Word, DD::None, ""},
     {"cluster", DC::Variant, DK::Integer, DD::None, ""},
 };
 XPUPEAK_VOCAB_LIST(Dim, kDims);
@@ -146,6 +149,7 @@ WordList wordsOf(Dim d)
     case Dim::Contention:  return words(kContention);
     case Dim::Isa:         return words(kIsa);
     case Dim::Impl:        return words(kImpl);
+    case Dim::ClusterFrom: return words(kClusterFrom);
     case Dim::Precision:   return words(kPrecision);
     default:               return {nullptr, 0};
     }

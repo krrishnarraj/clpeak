@@ -1,0 +1,18 @@
+{
+  "system": "",
+  "catalog": "2",
+  "socFrom": "property",
+  "socManufacturer": "Google",
+  "0/model": "gpu|vendor=google|soc=gs201",
+  "0/members": "gpu0",
+  "0/views": "1",
+  "package/pkg0": "package|vendor=google|soc=gs201",
+  "pkg0/kindFrom": "platform",
+  "pkg0/nameFrom": "system_soc",
+  "gpu0/nameFrom": "backend",
+  "gpu0/nameBackend": "Vulkan",
+  "0/coverage": "0/0",
+  "soc": "Google GS201",
+  "socModel": "GS201",
+  "formFactorFrom": "default"
+}

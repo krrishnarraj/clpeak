@@ -38,9 +38,9 @@ Every key below is marked with its class (*Compatibility*): **C** contract,
 
 ## Example
 
-Abbreviated; the values are illustrative.
+Abbreviated with illustrative values. The conformance suite validates this example.
 
-```jsonc
+```json
 {
   "schema": "xpupeak/run",
   "format_version": 4,
@@ -71,27 +71,30 @@ Abbreviated; the values are illustrative.
   "system": {
     "form_factor": "laptop", "form_factor_from": "battery",
     "manufacturer": "Apple", "model": "MacBookPro18,3",
-    "name": "MacBook Pro (14-inch, 2021)", "soc": "Apple M1 Pro",
+    "name": "MacBook Pro (14-inch, 2021)", "soc": "Apple M1 Pro", "soc_from": "property",
     "os": { "name": "macOS", "version": "27.2" }, "arch": "arm64",
     "memory_bytes": 34359738368
   },
   "conditions": { "power_source": "ac", "low_power_mode": false },
   "annotations": { "cooling": "stock" },
 
-  "packages": [ { "id": "pkg0", "kind": "soc", "vendor": "apple", "name": "Apple M1 Pro" } ],
+  "packages": [ { "id": "pkg0", "kind": "soc", "kind_from": "platform", "vendor": "apple",
+                  "name": "Apple M1 Pro", "name_from": "system_soc" } ],
   "processors": [
     { "id": "cpu0", "kind": "cpu", "package": "pkg0", "vendor": "apple", "name": "Apple M1 Pro",
-      "isa": "arm64", "cores": 10, "threads": 10,
+      "name_from": "host_cpu", "isa": "arm64", "cores": 10, "threads": 10, "sockets": 1, "cores_per_socket": 10,
       "clusters": [ { "kind": "performance", "cores": 8, "max_mhz": 3228 },
                     { "kind": "efficiency", "cores": 2, "max_mhz": 2064 } ],
       "engines": [ {"kind": "matrix", "name": "AMX", "scope": "cluster", "reached_by": "library"} ],
       "features": [ "neon", "fp16", "dotprod", "fhm" ] },
     { "id": "gpu0", "kind": "gpu", "package": "pkg0", "vendor": "apple", "name": "Apple M1 Pro",
+      "name_from": "backend", "name_backend": "Metal", "memory_kind": "shared",
       "arch": "Apple7", "integrated": true, "compute_units": 16, "compute_unit": "core" },
     { "id": "npu0", "kind": "npu", "package": "pkg0", "vendor": "apple",
       "name": "Apple Neural Engine", "compute_units": 16 }
   ],
-  "dim_keys": { "dtype": "identity", "isa": "variant", "scope": "identity", "simd_bits": "variant" },
+  "dim_keys": { "dtype": "identity", "isa": "variant", "scope": "identity", "simd_bits": "variant",
+                "cluster": "variant", "cluster_from": "variant" },
 
   "backends": [
     {"name": "Metal", "status": "ran", "duration_s": 41.07},
@@ -131,9 +134,9 @@ Abbreviated; the values are illustrative.
           "id": "single-precision-compute", "title": "Single-precision compute",
           "variant": "NEON", "benchmark": "single-precision-compute",
           "dims": {"isa": "neon", "simd_bits": 128},
-          "…": "…",
+          "direction": "higher_is_better", "quantity": "flops", "unit": "FLOPS",
           "metrics": [
-            { "id": "ST", "dims": {"scope": "core"}, "value": 1.03e11 },
+            { "id": "ST", "dims": {"scope": "core", "cluster": 0, "cluster_from": "inferred"}, "value": 1.03e11 },
             { "id": "MT", "value": 8.6e11 }
           ]
         }
@@ -260,7 +263,7 @@ answer is absent, and what would identify the unit or its owner is never read
 
 | key | class | meaning |
 |---|---|---|
-| `form_factor` | C | `mobile`, `laptop`, `desktop` or `server`. A reader takes an absent one as `desktop` |
+| `form_factor` | C | `mobile`, `laptop`, `desktop` or `server`. Absent or legacy `form_factor_from: default` means unclassified |
 | `form_factor_detail` | C | finer, when known: `phone` or `tablet` under mobile, `tablet` under laptop (a Windows slate), `embedded` under desktop |
 | `form_factor_from` | C | what it was read from (below): `model`, `os`, `characteristics`, `battery`, `platform_role`, `chassis`, `device_tree`, or `default` when nothing spoke for it |
 | `chassis_type` | C | the chassis type in the firmware's SMBIOS table, its number (below): finer than any form factor, since a mini PC, an all-in-one and a tower are each a `desktop`. On Linux and Windows, whatever the form factor was read from. Absent where the firmware gives none, or `1` (other) or `2` (unknown), which say nothing |
@@ -274,11 +277,13 @@ answer is absent, and what would identify the unit or its owner is never read
 | `family` | C | DMI `product_family` / SMBIOS `SystemFamily`: `XPS`, `ThinkPad X1 Carbon Gen 10` |
 | `board` | C | the board (DMI `board_name`, SMBIOS `BaseBoardProduct`), wherever the firmware names it. Beside `model` it tells a PC built from parts from a product (below) |
 | `soc` | C | the SoC: "Apple M1 Pro", Android's `ro.soc.manufacturer` + `ro.soc.model` ("QTI SM8650"), a device tree's maker and chip (`rockchip rk3588`, below); the CPU brand where there is no SoC name |
+| `soc_manufacturer` | C | Chip maker separately supplied by Android or the device tree, in its own spelling. Independent of the product manufacturer. |
+| `soc_from` | C | Source of `soc` when present. `property` for platform chip properties, `device_tree` for a Linux tree, `cpu_brand` for the fallback and `gpu_name` for the Apple GPU fallback. A maker alone cannot name a chip. |
 | `soc_model` | C | the SoC's model apart from its maker, where the OS gives it so: Android's `ro.soc.model` (`SM8650`, `MT6878`), a device tree's chip (`rk3588`). Absent everywhere else, and where the property is empty or `unknown`: no name is taken apart to find one |
 | `os` | C | `name`: `macOS`, `iOS`, `Android`, `Linux`, `Windows`, `Windows Server`. `version`, the user-visible release: `27.2`, `16`, Linux's `VERSION_ID` (`24.04`), `11 24H2`. `build`: `26B123`, `BP2A.250605.031`, `26100.2314`. `kernel`, the kernel's release where it is not the version (Darwin's, Linux's, Android's). On Linux `distribution`, os-release's `PRETTY_NAME` ("Ubuntu 24.04.1 LTS"), and `distribution_id`, its `ID` (`ubuntu`), which every release of the distribution has: what a reader groups by |
 | `arch` | C | the binary's architecture: `arm64`, `x86_64` |
-| `memory_bytes` | C | physical memory |
-| `memory` | C | how that memory is set up (below): `type`, `speed_mts`, `channels`, `modules`, `width_bits` |
+| `memory_bytes` | C | physical memory reported to the OS, used for resource budgeting |
+| `memory` | C | installed capacity and memory configuration (below), including `installed_bytes`, `installed_from`, `type`, `speed_mts`, `channels`, `modules`, `width_bits` |
 | `ext` | — | experimental fields |
 
 **Where it comes from**, per OS:
@@ -339,6 +344,12 @@ answer is absent, and what would identify the unit or its owner is never read
   its `board` whatever the case of either, as built from parts and names it by
   the board. A laptop's board can have its model's name too, and is a product.
 
+- **Installed RAM** is independent of OS-visible memory. Optional
+  `memory.installed_bytes` totals the system memory devices when every
+  populated slot has a valid size. `memory.installed_from` gives the
+  source, `smbios` or `udev`. Missing slots, ambiguous or incomplete
+  tables suppress both fields. Mixed or unknown RAM types can still give a total.
+  The total never changes resource budgets or matching keys.
 - **`memory`** says what the chip does not: the bandwidth of a CPU, an
   integrated GPU or an NPU is that of the machine's memory, and one chip
   reads twice as fast in one machine as in another. `type` is the kind of
@@ -348,7 +359,7 @@ answer is absent, and what would identify the unit or its owner is never read
   `channels` how many channels the modules are on. With both, the bus is as a
   rule `channels` × `width_bits` wide. Each is absent where the firmware does not
   say or its modules do not agree, and all of them where it lists two kinds
-  of memory. A list that comes to under 32 bits in all is not the whole
+  of memory. This concerns the configuration fields only. A separately verified installed capacity survives. A list that comes to under 32 bits in all is not the whole
   memory, and gives `type` and `speed_mts` alone.
   - **Windows** has it from the SMBIOS table's memory devices, and so has
     **Linux** as root; any other Linux user from what udev read there at boot
@@ -406,12 +417,11 @@ Any other key is allowed; a reader shows what it does not know as written.
 A **package** is one chip or card: an SoC, a CPU package, a discrete GPU. A
 **processor** is one CPU, GPU or NPU in a package. Both are the linker's
 answer (*Linking*), written before the file is saved. Ids are run-local and
-deterministic for one machine: a processor's is its kind and its place among
+deterministic for an unchanged inventory: a processor's is its kind and its place among
 that kind's — `cpu0`, `gpu1`, `npu0`, `accelerator0` — counted over the host
 package's processors first, then the rest; among each, the GPUs the OS lists
 (below) in that list's order, then the others in order of first appearance in
-run order. So `gpu0` is the same GPU on every run there, whichever backends
-and devices it had, wherever the OS lists it. Packages are `pkg0`, the host's,
+run order. A changed inventory can renumber the GPUs. Packages are `pkg0`, the host's,
 then one per processor outside it, in the same order. The host CPU processor
 is always there, and so is each GPU the OS lists, whether or not a device ran
 on it. A device that nothing links to another gets a processor of its own,
@@ -427,6 +437,15 @@ not known, and it names none (*Linking*).
 | `vendor` | a vendor (*Vocabulary*), when known: the host package's from `system.soc`'s first word where that is a vendor or one of its brands, else its CPU's |
 | `name` | "Apple M1 Pro", "NVIDIA GeForce RTX 5060": the host package's is `system.soc` where there is one, else its CPU's; another's, its processor's |
 | `ext` | experimental fields |
+
+Optional provenance fields (C) describe the winning source. A package's
+`kind_from` is `platform` for a known SoC, else `integrated` for inferred
+sharing, `host_cpu` for a standalone host or `discrete` for an explicitly
+separate card. Its `name_from` is `system_soc` (follow `system.soc_from`),
+`host_cpu` or `processor`. A processor's `name_from` is `host_cpu`, `os`,
+`backend`, `unit` or `placeholder`. Only `backend` carries `name_backend`,
+the first backend supplying the winning API name. Omit a source when the
+corresponding value is absent. Unknown sources confer no identity.
 
 `processors[]`, all C. The facts are written on the processor itself, merged
 from the most native backend that ran, in registry order: each field from the
@@ -446,10 +465,19 @@ a consumer can merge them differently.
 | `package` | its package's `id` |
 | `vendor`, `vendor_name` | the vendor (*Vocabulary*), and the vendor's own string |
 | `name` | what its devices call it (below). Absent where nothing names it: a GPU no device reached, on Linux. The host CPU's is the OS's brand string for it, else CPUID's, else the cores its MIDRs name (`4x Cortex-A55 + 4x Cortex-A78`) |
-| GPU and NPU facts | `vendor_id` and `device_id` (the PCI ids, lower-case hex — a model's ids, not a unit's), `revision_id` (the PCI revision, the same way, `0` included: `a1`, `c8`), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `memory_bytes`, `power_limit_w` (below) |
-| CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
+| GPU and NPU facts | `vendor_id` and `device_id` (the API ids, lower-case hex — a model's ids, not a unit's), `revision_id` (the PCI revision, the same way, `0` included: `a1`, `c8`), `arch` (`sm_120`, `gfx1201`, `Apple7`), `integrated`, `compute_units` and `compute_unit` (what one is called: `SM`, `CU`, `Xe-core`, `core`), `clock_mhz`, `power_limit_w`, the ID namespace and subsystem pair, and memory facts including `memory_bytes` (below) |
+| CPU facts | `isa` (`arm64`, `x86_64`), `cores`, `threads`, `sockets`, `cores_per_socket`, `threads_available` (a multi-socket CPU is one processor); `cpuid` (x86: `vendor`, `family`, `model`, `stepping`); `clusters[]` (`kind`, `cores`, `threads_per_core`, `max_mhz`, `microarch`, `midr`, `caches[]`); `caches[]` the whole processor shares (`level` — `l1d`, `l1i`, `l2`, `l3`, `slc` — `size_bytes` of one, `instances`, `line_bytes`); `engines[]`; `features[]`, one normalised list (`neon`, `dotprod`, `i8mm`, `avx512_vnni`, `amx_tile`, …) |
 | `evidence` | a GPU's, where the OS lists it: the listing's identifiers, as a device's `evidence` has them (*Linking*) |
 | `ext` | experimental fields |
+
+**Host CPU scope.** `pkg0` is the logical host container. The CPU spans
+all OS-visible sockets. `cores_per_socket` is the physical core count when
+the observed topology identifies every socket and they agree. Omit it for
+unknown or unequal layouts. `threads_available` counts logical CPUs allowed
+by the observed affinity mask when known. A worker's view may differ from
+the host. Neither count establishes how many workers a test used. A device
+result measures the participating configuration. Never divide it by the
+socket count to infer one socket's speed.
 
 **The GPUs the OS lists** are part of the machine whichever backends ran, so
 every run has them, as it has its CPU: one no device reached is a processor
@@ -468,12 +496,40 @@ server's management controller, a VM's display and a software renderer are
 not, nor is any other GPU on no PCI bus (an ARM board's, on Linux).
 `integrated` is left out where the OS's word does not settle it, as for an older AMD card.
 
+**ID namespaces.** `id_scheme` qualifies the vendor/device pair together.
+`pci` means PCI, `acpi` an ACPI pair, `khronos` a Khronos vendor ID
+with driver-specific device ID, and `arm_gpu` an Arm GPU register ID under
+its vendor. Omit the scheme when the API cannot establish it. Compare
+device IDs only under the same scheme and vendor. Only PCI pairs can
+carry `subsystem_vendor_id` and `subsystem_device_id`, two lower-case
+hex values supplied together by the same adapter. They describe a board
+variant and never identify an occurrence or enter a model key. Keep the
+first selected pair and its scheme together. An exact match from the OS
+can supply a missing scheme, revision and board information.
+
 **`revision_id`** comes from this list alone, since no compute API gives it: a
 GPU the OS does not list has none. AMD sells the cards cut from one chip under
 one device id and a revision each — `744c` is the RX 7900 XTX at `c8`, the XT
 at `cc` and the GRE at `ce` — so with it the three ids name the card, as AMD's
 own table of them does (libdrm's `amdgpu.ids`), and an AMD card's model key
 has it (*Model keys*). For another vendor's GPU it is the chip's stepping.
+
+**GPU memory.** Optional facts on a view or merged processor (C).
+`memory_kind` is `dedicated`, `shared` or `mixed` where the arrangement is
+known. `memory_bytes_from` qualifies the existing `memory_bytes` amount,
+`api_global` for an API's global memory or provider capacity, `local_heap`
+for Vulkan's largest device-local heap or `dedicated` for explicitly
+dedicated bytes. Keep the amount and its source together when merging.
+`dedicated_memory_bytes` is the adapter's explicitly reported dedicated
+capacity (DXCore or discrete AMD VRAM). Shared RAM, heaps, budgets and
+allocation limits cannot supply it. `memory_type` is the reported
+technology, e.g. `lpddr5` for shared Apple silicon memory, `gddr6` or
+`hbm3`. `memory_bus_width_bits` is the external memory interface width
+in bits, independent of a system module's data width. Omit unknown facts.
+Only merge memory facts from compatible views of the same adapter.
+The current writer reports technology from shared Apple silicon memory.
+It leaves discrete VRAM technology absent. A reader cannot infer the
+technology from a model, interface width or clock rate.
 
 **`power_limit_w`** is the power a discrete GPU may draw, in watts, as the
 run finds it. One model is sold at many: a laptop's maker sets it by the
@@ -630,16 +686,21 @@ no backend has, with its identifiers and facts; it is never a device.
   same `MTLDevice`).
 - **SoC.** An ML runtime's NPU (the Neural Engine, Hexagon, XDNA, Intel's
   NPU, LiteRT's vendor dispatch libraries) is the SoC's NPU: all of them are
-  one processor, unless their vendors say otherwise. An Android GPU delegate,
+  one processor unless evidence distinguishes them, including two devices
+  listed through the same backend and native API. An Android GPU delegate,
   and the GPU Qualcomm's QNN provider runs on, is the SoC's GPU: it joins the
-  one integrated GPU another backend sees, or is a processor of its own on the
-  SoC. Android's NNAPI runs somewhere on the SoC and names no one unit: an
+  sole compatible integrated GPU, stays unassigned when multiple candidates
+  exist, or has its own processor when none is seen. If distinguishable
+  delegates both claim the same sole adapter, neither takes it by order.
+  For SoC NPUs and for GPU delegates without an adapter, a view without a
+  universal identifier that could belong to any of several distinguishable
+  peers remains unassigned. Android's NNAPI runs somewhere on the SoC and names no one unit: an
   `accelerator` of its own, on the SoC.
 - **Sole.** The views of one vendor's GPU (NPU, accelerator) that nothing
   else links merge when the run shows only one: neither a backend nor the OS
   lists two of that
   kind and vendor (two of its devices the rules above joined are one), and nothing says two of them are different devices — two
-  vendors, two PCI device ids under one vendor id (one GPU can be numbered
+  vendors, two device IDs under one vendor ID in the same namespace (one GPU can be numbered
   twice: Windows gives an Adreno DXGI's `4d4f4351` ids beside Vulkan's
   `5143` ones), one integrated and one not, two different LUIDs, PCI bus
   addresses or registry IDs, or one backend listing both over one API. A backend that lists a GPU once per API under it (WebGPU's
@@ -656,7 +717,7 @@ no backend has, with its identifiers and facts; it is never a device.
   none — joins the one GPU the run and the OS's list show, on the same terms:
   where the OS lists two, it joins neither though the run reached only one.
   Never one of several.
-- **Nothing else merges.** A device left alone is a processor of its own,
+- **Nothing else merges.** Apart from the ambiguous SoC views above, a device left alone is a processor of its own,
   except a GPU's that is not known to be another GPU: one with no LUID, PCI
   bus address or registry ID, and off the SoC, where some GPU that is better
   identified — by one of those or the OS's list before a vendor alone, and
@@ -968,6 +1029,7 @@ a 64-bit integer divide.
 | `form` | variant | text | — | a spelling of the same work: a race's winner, a layout, a graph form |
 | `tile` | variant | text | — | a matrix tile or instruction shape |
 | `problem_size` | variant | a number | — | a GEMM's edge, where a test sweeps sizes |
+| `cluster_from` | variant | `pinned`, `inferred` | — | With a core reading's cluster only. A successful worker affinity request, or an inference from scheduling on Apple. Missing or inferred evidence cannot verify a core-specific score. After an affinity failure the CPU backend omits placement for that worker for the rest of the pool's lifetime. |
 | `cluster` | variant | a number | — | the kind of core a `scope: core` reading ran on: its place in the CPU's `clusters[]`, from 0, the fastest. Absent on a CPU of one kind of core, and where the OS would not say or not keep the thread there. XpuPeak runs one-core readings on the fastest core it may use, which on a phone need not be the fastest there is. Apple silicon pins no thread, and a lone busy one gets a performance core: `0` |
 
 How today's labels map, for example: a GPU's single-precision `x4` →
@@ -1355,7 +1417,7 @@ and never the units again:
 | kind | facts line |
 |---|---|
 | `cpu` | its clusters as counts and letters -- `X` prime, `P` performance, `E` efficiency, `LP` low power, any other kind its word (`8P + 2E`), when more than one cluster has a kind; `threads` where not `cores`; `sockets` where more than one; the fastest cluster's `max_mhz`, else `clock_mhz`; `isa`; each engine's `name` (`AMX`); `system.memory_bytes` |
-| `gpu` | `integrated` or `discrete`; `arch`; `clock_mhz`; `memory_bytes` of a discrete GPU |
+| `gpu` | `integrated` or `discrete`; `arch`; `clock_mhz`; `dedicated_memory_bytes` when known, else `memory_bytes` of a discrete GPU |
 | any other | `arch`; `clock_mhz` |
 
 then `in <package name>` where the package's name is not the processor's.
@@ -1450,29 +1512,13 @@ it, so better rules reach old files for free (*Compatibility*).
   not measured but is part of the machine: the host CPU, when no device ran on
   it, and a GPU only the OS lists (*Hardware*). Such a GPU has no readings, so
   a list of what a run measured, a compare and a ranking leave it out.
-- **The host package has one GPU and one NPU.** A file can still list several:
-  an API that gives a device no identifier and no vendor leaves the linker
-  nothing to join it by (*Linking*). So a reader takes the `gpu` processors
-  whose `package` is `pkg0` as one processor, and the `npu` ones there as
-  another, unless the file tells any two of that kind apart; then it joins
-  none of them. Two are told apart when both have
-  - a `vendor`, and the two differ;
-  - device ids under one `vendor_id`, and none in common: the processors' own
-    and their devices' `facts`;
-  - a `luid`, a `pci_bus` or a `registry` token, and none of that kind in
-    common: the processors' own `evidence` and their devices';
-  - a device of one `backend` over one `native_api` (absent equals absent):
-    that backend lists both.
+- **Occurrence boundaries.** Each processor ID names a separate observed
+  occurrence, including separate integrated processors. The writer links
+  views before saving. Never join two processors because they have the same
+  package, model, or kind. An ambiguous view can remain unassigned.
+- **Ids are local to one run.** A changed OS inventory can renumber them.
+  Across files pair candidates by kind and model.
 
-  The one processor has all their devices and readings. Its `id`, `name` and
-  facts are those of the first of them an API named; else the first with an
-  NPU's unit name; else the first (*Device*). `accelerator` processors, CPUs
-  and everything outside the host package stay as listed: two cards of one
-  model are two cards.
-- **Ids are the run's.** `gpu0` in two runs of one machine is one GPU where
-  its OS lists GPUs, else when both runs saw the same devices (*Hardware*).
-  Across machines an id is only
-  a label, and processors pair by kind and model (below).
 - **`link` and `evidence`** are the linker's answer and what it saw. A reader
   with rules of its own can re-link a file from them and the devices'
   `facts`; a token means something only beside the tokens of its own file.
@@ -1495,7 +1541,7 @@ direction, effective dims (*Comparing runs*), and value or status.
 
 ### Model keys
 
-Processors of two machines are one part when their **model keys** are equal:
+Equal **model keys** are matching candidates at the specified granularity:
 a site groups runs by the key, and a compare pairs processors by kind and then
 by it. The key is derived from the file and never stored, like a peak, and
 this section fixes it as *Measure keys* fixes a measure's, so that every
@@ -1508,6 +1554,27 @@ value with every run of `|` and ASCII whitespace made one space, none at
 either end, and `A`–`Z` in lower case; nothing else is changed. A number is in
 decimal. A field whose value is absent, or whose text is empty, is left out
 whole.
+
+**Package model keys.** Use the same field normalization. For `pkg0` start
+with `package|vendor=…` using its vendor. Append `soc` for an explicit
+`soc_model`, else the chip name from `property`, `device_tree` or
+`gpu_name` (also an Apple SoC brand). Otherwise use the single host CPU's
+vendor, `cpu` name and `cpuid` only when both family and model are known.
+The CPU fallback needs no system chip label. Exclude placeholders, names
+whose normalized text starts with a decimal count followed by `x `, and
+names equal to a normalized cluster microarchitecture. A phone name alone
+or a missing vendor gives no host key.
+For a discrete package containing exactly one identified processor, prefix
+its own card key with `package|`. Otherwise there is no key. Examples are
+`package|vendor=google|soc=gs201` and `package|gpu|pci=10de:2882`.
+
+Keep enabled CPU clusters and typed GPU counts as variant evidence.
+Missing counts cannot prove an exact bin. A system key can name a board.
+Neither it nor a package key guarantees a configuration or a physical unit.
+For reusable core designs retain the MIDR implementer and part alongside
+microarchitecture. For integrated graphics and NPUs consult their own
+vendor, scoped IDs, name, architecture and typed count independently of
+the package key. A unit name or architecture alone cannot identify a model.
 
 **What names the host package** (`pkg0`) is the first of these that holds, as
 fields:
@@ -1548,7 +1615,7 @@ With no `name` and neither id, it has no key.
 **A GPU, an NPU or any other kind in `pkg0`**: the package's fields, where
 something names it; else, where `system.arch` is `x86_64` or `x86`, the host
 CPU's: its `vendor`, and `cpu`, its `name`, unless that is a placeholder.
-The package has one of each kind (*By processor*), so neither its own name nor
+This key groups host implementations by family. Neither its own name nor
 its ids, which differ from one API to another, are in the key. For a `gpu`
 whose key has `vendor=apple` or `vendor=nvidia`, then `units`, its
 `compute_units`, where known: an M1 Pro's has 14 or 16, a Jetson Orin's 4 to
@@ -1557,7 +1624,7 @@ neither names it, it is keyed as the next.
 
 **Any other processor** — a card, or one on a package nothing names:
 
-1. `pci`, its `vendor_id` and `device_id` joined by `:`, each without leading
+1. Only for `id_scheme: pci` or an absent scheme (legacy heuristic), `pci`, its `vendor_id` and `device_id` joined by `:`, each without leading
    zeros, where both then have one to four hex digits. Wider ids are not PCI's
    but another scheme's (ACPI's `4d4f4351`, an Arm GPU's id register), which
    one OS or API gives and another does not. Where the vendor is `1002` (AMD),
@@ -1791,6 +1858,17 @@ the readings at it alone: the others were measured another way, before a
 kernel fix or under another counting rule, and may be off by a factor. The
 best of a key on one processor can still draw on several tests, each at its
 own revision.
+
+### Coverage
+
+Count inventory by processor occurrence, reach by linked device, attempts
+by recorded tests and successful measurements by numeric readings. Keep
+status-only results separate. Restrict views and eligible revisions before
+selecting winners for a filtered comparison. Preserve the run ID, backend,
+platform and device index, test ID, variant, revision and metric ID for each
+winner. Inventory alone cannot contribute a score. Resolve a core index
+against the linked CPU's saved clusters. Ignore an invalid index for core
+attribution without discarding the processor's measurement.
 
 ### Which runs rank
 

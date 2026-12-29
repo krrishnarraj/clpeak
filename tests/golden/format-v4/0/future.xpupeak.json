@@ -1,0 +1,100 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000001",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "Vulkan",
+      "device_index": 0,
+      "type": "gpu",
+      "processor": "gpu0",
+      "name": "Mali-G710",
+      "tests": [
+        {
+          "id": "fp",
+          "benchmark": "single-precision-compute",
+          "quantity": "flops",
+          "unit": "FLOPS",
+          "direction": "higher_is_better",
+          "dims": {
+            "tile_future": 4
+          },
+          "metrics": [
+            {
+              "id": "x",
+              "value": 9,
+              "dims": {
+                "future_dim": "fast"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "backend": "OpenCL",
+      "device_index": 0,
+      "type": "gpu",
+      "processor": "gpu0",
+      "name": "Mali-G710",
+      "tests": [
+        {
+          "id": "fp",
+          "benchmark": "single-precision-compute",
+          "quantity": "flops",
+          "unit": "FLOPS",
+          "direction": "higher_is_better",
+          "dims": {
+            "tile_future": 4
+          },
+          "metrics": [
+            {
+              "id": "x",
+              "value": 10,
+              "dims": {
+                "future_dim": "fast"
+              }
+            }
+          ],
+          "revision": 3,
+          "variant": "wide"
+        }
+      ],
+      "platform_index": 2
+    }
+  ],
+  "format_minor": 99,
+  "ext": {
+    "opaque": 42
+  },
+  "future": true,
+  "system": {
+    "manufacturer": "Google",
+    "model": "Pixel 7a",
+    "soc_model": "GS201"
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "soc",
+      "vendor": "google"
+    }
+  ],
+  "processors": [
+    {
+      "id": "gpu0",
+      "package": "pkg0",
+      "kind": "gpu",
+      "name": "Mali-G710",
+      "vendor": "arm"
+    }
+  ],
+  "dim_keys": {
+    "tile_future": "variant"
+  }
+}

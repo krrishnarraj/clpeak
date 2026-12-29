@@ -47,6 +47,7 @@ static DeviceDescription rocmDescribe(int index, const hipDeviceProp_t &props)
   HardwareFacts &facts = desc.facts;
   facts.vendorId = xpupeak::pciIdText(0x1002);   // HIP's devices here are AMD's
   facts.deviceId = xpupeak::pciDeviceIdAt(desc.identity.pciBus);   // HIP gives none
+  xpupeak::qualifyPciPair(facts);
   facts.arch = rocmArchBase(props.gcnArchName);
   if (props.multiProcessorCount > 0)
   {
@@ -57,6 +58,9 @@ static DeviceDescription rocmDescribe(int index, const hipDeviceProp_t &props)
   facts.integrated = props.integrated ? 1 : 0;
   // An APU's "device memory" is the system's.
   if (!props.integrated) facts.memoryBytes = props.totalGlobalMem;
+  if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
+  if (!props.integrated && props.memoryBusWidth > 0)
+    facts.memoryBusWidthBits = (unsigned)props.memoryBusWidth;
 
   // The path to it: the HIP runtime's version, and what HIP calls its
   // driver's (on AMD the same HIP version, with its patch).

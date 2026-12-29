@@ -1,0 +1,13 @@
+{
+  "catalog": "2",
+  "system": "",
+  "formFactor": "server",
+  "socFrom": "cpu_brand",
+  "package/pkg0": "package|vendor=intel|cpu=example cpu",
+  "0/model": "cpu|vendor=intel|name=example cpu|cores=16",
+  "0/members": "cpu0",
+  "0/views": "1",
+  "cpu0/threadsAvailable": "6",
+  "0/coverage": "1/0",
+  "soc": "Example CPU"
+}

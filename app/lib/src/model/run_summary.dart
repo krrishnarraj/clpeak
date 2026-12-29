@@ -94,7 +94,10 @@ class RunSummary {
 
   RunSummary withResumed(bool value) => _copy(resumed: value);
 
-  RunSummary _copy({String? name, bool? resumed}) => RunSummary(
+  RunSummary withForm(SystemInfo system) => _copy(system: system);
+
+  RunSummary _copy({String? name, bool? resumed, SystemInfo? system}) =>
+      RunSummary(
         id: id,
         startedAt: startedAt,
         durationMs: durationMs,
@@ -109,8 +112,8 @@ class RunSummary {
         hostOsVersion: hostOsVersion,
         hostArch: hostArch,
         systemName: systemName,
-        formFactor: formFactor,
-        formFactorDetail: formFactorDetail,
+        formFactor: system?.formFactor ?? formFactor,
+        formFactorDetail: system?.formFactorDetail ?? formFactorDetail,
         processors: processors,
       );
 

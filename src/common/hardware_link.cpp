@@ -65,6 +65,17 @@ bool idVendor(const HardwareFacts &f, Vendor &out, bool &driver)
 
 } // namespace
 
+bool qualifyPciPair(HardwareFacts &facts)
+{
+    std::uint32_t vendor = 0, device = 0;
+    if ((!facts.idScheme.empty() && facts.idScheme != "pci") ||
+        !pciIdOf(facts.vendorId, vendor) || !pciIdOf(facts.deviceId, device) ||
+        !vendor || vendor >= 0xffff || !device || device >= 0xffff)
+        return false;
+    facts.idScheme = "pci";
+    return true;
+}
+
 bool vendorOf(const HardwareFacts &f, Vendor &out)
 {
     Vendor byId, byName;
@@ -239,6 +250,7 @@ private:
     std::string  soc;
     std::vector<LinkDevice> osGpus; // the OS's list, as views of no backend
     std::vector<Node>   nodes;      // run order, then the OS's list
+    std::set<size_t> ambiguous;  // SoC delegates with multiple possible adapters
     std::vector<size_t> parent;
     std::vector<std::string> notes; // the --verbose lines for pairs left apart
 
@@ -269,6 +281,7 @@ private:
 
     void ruleHost();
     void ruleStrong();
+    void joinSocPeers(const std::set<size_t> &roots);
     void ruleSocNpu();
     void ruleSole();
     void ruleSocGpu();
@@ -299,7 +312,7 @@ std::map<size_t, Group> Linker::groups()
         }
         if (g.integrated < 0) g.integrated = n.d->facts.integrated;
         if (n.vendorKnown && !n.d->facts.deviceId.empty() && !n.d->facts.vendorId.empty())
-            g.deviceIds[n.d->facts.vendorId].insert(n.d->facts.deviceId);
+            g.deviceIds[n.d->facts.idScheme + "|" + n.d->facts.vendorId].insert(n.d->facts.deviceId);
         for (const char *k : kUniversal)
         {
             auto t = n.d->evidence.tokens.find(k);
@@ -329,7 +342,7 @@ bool Linker::distinct(const Group &a, const Group &b, std::string &why)
         for (const std::string &id : ia.second) shared = shared || ib->second.count(id);
         if (!shared)
         {
-            why = "their PCI device ids differ";
+            why = "their device ids differ";
             return true;
         }
     }
@@ -423,33 +436,46 @@ void Linker::ruleStrong()
     }
 }
 
-// SoC: an ML runtime's NPU is the SoC's NPU -- every one of them, unless
-// their vendors say otherwise -- and a device on the SoC with no one unit
-// (Android NNAPI) is the SoC's, as a processor of its own.
+// A weak view compatible with two distinguishable SoC units cannot
+// select one by enumeration order. Keep its readings unassigned.
+void Linker::joinSocPeers(const std::set<size_t> &roots)
+{
+    if (roots.size() < 2) return;
+    const auto gs = groups();
+    std::string why;
+    std::set<size_t> distinctRoots;
+    for (size_t a : roots)
+        for (size_t b : roots)
+            if (a < b && distinct(gs.at(a), gs.at(b), why))
+            {
+                distinctRoots.insert(a);
+                distinctRoots.insert(b);
+            }
+    if (distinctRoots.empty())
+    {
+        for (size_t r : roots) unite(*roots.begin(), r);
+        return;
+    }
+    for (size_t r : roots)
+        if (!distinctRoots.count(r) && gs.at(r).universal.empty())
+        {
+            ambiguous.insert(r);
+            notes.push_back(tokens(gs.at(r)) + " could be on several SoC processors");
+        }
+}
+
 void Linker::ruleSocNpu()
 {
-    size_t first = nodes.size();
+    std::set<size_t> roots;
     for (size_t i = 0; i < nodes.size(); i++)
     {
         if (nodes[i].soc == "accelerator" && nodes[i].link.empty())
             nodes[i].link = toString(LinkEvidence::Soc);
         if (nodes[i].soc != "npu") continue;
         if (nodes[i].link.empty()) nodes[i].link = toString(LinkEvidence::Soc);
-        if (first == nodes.size())
-        {
-            first = i;
-            continue;
-        }
-        std::map<size_t, Group> gs = groups();
-        std::string why;
-        if (distinct(gs[find(first)], gs[find(i)], why) && why.find("lists both") == std::string::npos)
-        {
-            notes.push_back(tokenOf(*nodes[i].d) + " is an NPU on the SoC, and not " +
-                            tokenOf(*nodes[first].d) + "'s: " + why);
-            continue;
-        }
-        unite(first, i);
+        roots.insert(find(i));
     }
+    joinSocPeers(roots);
 }
 
 // Sole: the views of one vendor's one GPU (NPU, accelerator) merge, when the
@@ -464,7 +490,7 @@ void Linker::ruleSole()
         std::map<Vendor, std::vector<size_t>> byVendor;   // roots
         for (const auto &kv : gs)
             if (!kv.second.host && kv.second.kind == kind && kv.second.vendorKnown &&
-                !kv.second.socGpuOnly)
+                !kv.second.socGpuOnly && !ambiguous.count(kv.first))
                 byVendor[kv.second.vendor].push_back(kv.first);
         for (const auto &bv : byVendor)
         {
@@ -511,12 +537,8 @@ void Linker::ruleSole()
 // processor of its own on the SoC.
 void Linker::ruleSocGpu()
 {
-    std::vector<size_t> seekers;
-    for (size_t i = 0; i < nodes.size(); i++)
-        if (nodes[i].soc == "gpu") seekers.push_back(i);
-    if (seekers.empty()) return;
-    for (size_t i : seekers)
-        if (nodes[i].link.empty()) nodes[i].link = toString(LinkEvidence::Soc);
+    for (auto &n : nodes)
+        if (n.soc == "gpu" && n.link.empty()) n.link = toString(LinkEvidence::Soc);
 
     std::map<size_t, Group> gs = groups();
     std::vector<size_t> candidates;
@@ -524,32 +546,46 @@ void Linker::ruleSocGpu()
         if (!kv.second.host && kv.second.kind == ProcessorKind::Gpu && !kv.second.socGpuOnly &&
             kv.second.integrated == 1)
             candidates.push_back(kv.first);
-    const size_t into = candidates.size() == 1 ? candidates.front() : seekers.front();
-    if (candidates.size() == 1)
-        markUnlinked(gs[into], toString(LinkEvidence::Soc));
-    else if (candidates.size() > 1)
+    // Resolve every delegate against the same snapshot. Two conflicting
+    // views cannot both claim the sole adapter just because one arrived first.
+    std::map<size_t, std::set<size_t>> claims;
+    std::set<size_t> peers;
+    std::string why;
+    for (const auto &kv : gs)
     {
-        std::string all;
-        for (size_t r : candidates) all += (all.empty() ? "" : "; ") + tokens(gs[r]);
-        for (size_t i : seekers)
-            notes.push_back(tokenOf(*nodes[i].d) + " is the SoC's GPU, which is one of " +
-                            std::to_string(candidates.size()) + " integrated GPUs (" + all + ")");
-    }
-    for (size_t i : seekers)
-    {
-        // Its vendor or its ids can say otherwise; a backend listing both
-        // cannot, since two of its providers often reach one GPU.
-        std::map<size_t, Group> now = groups();
-        std::string why;
-        if (find(i) != find(into) && distinct(now[find(into)], now[find(i)], why) &&
-            why.find("lists both") == std::string::npos)
+        const auto &view = kv.second;
+        if (!view.socGpuOnly) continue;
+        std::vector<size_t> compatible;
+        for (size_t r : candidates)
+            if (!distinct(view, gs.at(r), why)) compatible.push_back(r);
+        if (compatible.size() > 1)
         {
-            notes.push_back(tokenOf(*nodes[i].d) + " is a GPU on the SoC, and not " +
-                            tokens(now[find(into)]) + "'s: " + why);
-            continue;
+            ambiguous.insert(kv.first);
+            notes.push_back(tokens(view) + " could be on several integrated GPUs");
         }
-        unite(into, i);
+        else if (compatible.size() == 1)
+            claims[compatible.front()].insert(kv.first);
+        else
+            peers.insert(kv.first);
     }
+    for (const auto &claim : claims)
+    {
+        const auto &roots = claim.second;
+        for (size_t a : roots)
+            for (size_t b : roots)
+                if (a < b && distinct(gs.at(a), gs.at(b), why))
+                {
+                    ambiguous.insert(a);
+                    ambiguous.insert(b);
+                }
+        for (size_t r : roots)
+            if (!ambiguous.count(r))
+            {
+                markUnlinked(gs.at(claim.first), toString(LinkEvidence::Soc));
+                unite(claim.first, r);
+            }
+    }
+    joinSocPeers(peers);
 }
 
 // Sole, for a GPU nothing identifies and whose vendor is unknown -- the
@@ -563,7 +599,7 @@ void Linker::ruleWildcard()
     for (const auto &kv : gs)
     {
         const Group &g = kv.second;
-        if (g.host || g.kind != ProcessorKind::Gpu) continue;
+        if (g.host || g.kind != ProcessorKind::Gpu || ambiguous.count(kv.first)) continue;
         const bool isWild = !g.vendorKnown && g.universal.empty() && !g.soc;
         (isWild ? wild : candidates).push_back(kv.first);
     }
@@ -571,7 +607,7 @@ void Linker::ruleWildcard()
 
     std::map<std::string, int> gpusPerBackend;
     for (const auto &kv : gs)
-        if (!kv.second.host && kv.second.kind == ProcessorKind::Gpu)
+        if (!kv.second.host && kv.second.kind == ProcessorKind::Gpu && !ambiguous.count(kv.first))
             for (const auto &b : kv.second.backends) gpusPerBackend[b.first]++;
     std::string why;
     for (const auto &b : gpusPerBackend)
@@ -605,6 +641,7 @@ std::set<size_t> Linker::unplaced()
 {
     std::set<size_t> out;
     const std::map<size_t, Group> gs = groups();
+    for (size_t i : ambiguous) out.insert(find(i));
     auto known = [](const Group &g) {
         return g.os >= 0 || !g.universal.empty() ? 2 : g.vendorKnown ? 1 : 0;
     };
@@ -614,7 +651,8 @@ std::set<size_t> Linker::unplaced()
         if (g.host || g.soc || g.kind != ProcessorKind::Gpu) continue;
         std::string could, why;
         for (const auto &b : gs)
-            if (!b.second.host && b.second.kind == ProcessorKind::Gpu && known(b.second) > known(g) &&
+            if (!b.second.host && !ambiguous.count(b.first) && b.second.kind == ProcessorKind::Gpu &&
+                known(b.second) > known(g) &&
                 !distinct(g, b.second, why))
                 could += (could.empty() ? "" : "; ") + tokens(b.second);
         if (could.empty()) continue;
@@ -662,13 +700,26 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
     {
         m.vendorId = ids->facts.vendorId;
         m.deviceId = ids->facts.deviceId;
+        m.idScheme = ids->facts.idScheme;
     }
     for (const LinkDevice *d : views)
     {
         const HardwareFacts &f = d->facts;
-        if (m.revisionId.empty() && !m.deviceId.empty() && f.vendorId == m.vendorId &&
-            f.deviceId == m.deviceId)
-            m.revisionId = f.revisionId;
+        if (!m.deviceId.empty() && f.vendorId == m.vendorId && f.deviceId == m.deviceId &&
+            (m.idScheme.empty() || m.idScheme == f.idScheme))
+        {
+            if (m.idScheme.empty()) m.idScheme = f.idScheme;
+            if (m.idScheme == "pci")
+            {
+                if (m.revisionId.empty()) m.revisionId = f.revisionId;
+                if (m.subsystemVendorId.empty() && !f.subsystemVendorId.empty() &&
+                    !f.subsystemDeviceId.empty())
+                {
+                    m.subsystemVendorId = f.subsystemVendorId;
+                    m.subsystemDeviceId = f.subsystemDeviceId;
+                }
+            }
+        }
         if (m.vendorName.empty()) m.vendorName = f.vendorName;
         if (m.arch.empty()) m.arch = f.arch;
         if (!m.computeUnits && f.computeUnits)
@@ -677,7 +728,15 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
             m.computeUnit  = f.computeUnit;
         }
         if (!m.clockMhz) m.clockMhz = f.clockMhz;
-        if (!m.memoryBytes) m.memoryBytes = f.memoryBytes;
+        if (!m.memoryBytes && f.memoryBytes)
+        {
+            m.memoryBytes = f.memoryBytes;
+            m.memoryBytesFrom = f.memoryBytesFrom;
+        }
+        if (m.memoryKind.empty()) m.memoryKind = f.memoryKind;
+        if (!m.dedicatedMemoryBytes) m.dedicatedMemoryBytes = f.dedicatedMemoryBytes;
+        if (m.memoryType.empty()) m.memoryType = f.memoryType;
+        if (!m.memoryBusWidthBits) m.memoryBusWidthBits = f.memoryBusWidthBits;
         if (!m.powerLimitW) m.powerLimitW = f.powerLimitW;
         if (m.integrated < 0) m.integrated = f.integrated;
     }
@@ -690,7 +749,8 @@ HardwareFacts mergedFacts(const std::vector<const LinkDevice *> &views)
 // the first in run order.  The OS's own name for it has no vote, and stands
 // only where no API has one.  A view that says no driver (LiteRT's, over its own
 // WebGPU) has a Mesa driver's name where one of the others has the same.
-std::string viewsName(const std::vector<const LinkDevice *> &views, const std::string &osName)
+std::string viewsName(const std::vector<const LinkDevice *> &views, const std::string &osName,
+                      ProcessorInfo &info)
 {
     std::map<std::string, std::string> plain;   // a Mesa driver's name -> the hardware's
     for (const LinkDevice *d : views)
@@ -718,8 +778,22 @@ std::string viewsName(const std::vector<const LinkDevice *> &views, const std::s
     auto best = std::max_element(names.begin(), names.end(),
                                  [](const std::pair<std::string, int> &a,
                                     const std::pair<std::string, int> &b) { return a.second < b.second; });
-    if (worth < NameWorth::Api && !osName.empty()) return osName;
-    return best == names.end() ? std::string() : best->first;
+    if (worth < NameWorth::Api && !osName.empty())
+    {
+        info.nameFrom = "os";
+        return osName;
+    }
+    if (best == names.end() || best->first.empty()) return {};
+    info.nameFrom = worth == NameWorth::Api ? "backend" :
+                    worth == NameWorth::Unit ? "unit" : "placeholder";
+    if (worth == NameWorth::Api)
+        for (const auto *d : views)
+            if ((plain.count(d->name) ? plain.at(d->name) : d->name) == best->first)
+            {
+                info.nameBackend = d->backend;
+                break;
+            }
+    return best->first;
 }
 
 // A CPU's vendor: CPUID's vendor string, an ARM MIDR's implementer, else the
@@ -819,6 +893,7 @@ HardwareLink Linker::run()
             // CPU driver reports its own vendor (Intel's OpenCL runtime on
             // an AMD CPU) and its own idea of a count.
             info.name             = machine.name;
+            if (!info.name.empty()) info.nameFrom = "host_cpu";
             info.facts.cpu        = machine.cpu;
             info.facts.vendorName = machine.vendorName;
             Vendor v;
@@ -833,7 +908,7 @@ HardwareLink Linker::run()
             std::vector<const LinkDevice *> named;
             for (size_t m : p.group.members)
                 if (nodes[m].os < 0) named.push_back(nodes[m].d);
-            info.name = viewsName(named, os ? os->name : std::string());
+            info.name = viewsName(named, os ? os->name : std::string(), info);
             if (os) info.evidence = os->evidence;
             Vendor v;
             if (vendorOf(info.facts, v)) info.vendor = toString(v);
@@ -853,6 +928,8 @@ HardwareLink Linker::run()
             pkg.kind   = p.group.integrated == 0 ? toString(PackageKind::Discrete) : "";
             pkg.vendor = info.vendor;
             pkg.name   = info.name;
+            if (!pkg.name.empty()) pkg.nameFrom = "processor";
+            if (!pkg.kind.empty()) pkg.kindFrom = "discrete";
             info.package = pkg.id;
             out.packages.push_back(pkg);
         }
@@ -875,11 +952,13 @@ HardwareLink Linker::run()
     // The host package is named for the SoC where the system names one, and
     // otherwise for its CPU.
     PackageInfo &host = out.packages.front();
+    host.kindFrom = machine.soc ? "platform" : host.kind == "soc" ? "integrated" : "host_cpu";
     for (const ProcessorInfo &p : out.processors)
         if (p.package == host.id && p.kind == toString(ProcessorKind::Cpu))
         {
             Vendor v;
             host.name   = soc.empty() ? p.name : soc;
+            if (!host.name.empty()) host.nameFrom = soc.empty() ? "host_cpu" : "system_soc";
             host.vendor = vendorFromName(soc, v) ? toString(v) : p.vendor;
             break;
         }

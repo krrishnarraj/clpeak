@@ -49,7 +49,7 @@ std::string systemFields(const SystemInfo &s)
 
 bool namesHardware(const std::string &name)
 {
-    return nameWorth(trimmed(name)) == NameWorth::Api;
+    return !fieldText(name).empty() && nameWorth(trimmed(name)) == NameWorth::Api;
 }
 
 const char *const kHostPackage = "pkg0";
@@ -129,7 +129,7 @@ std::string clusterCores(const CpuFacts &c)
 std::string ownCpuKey(const std::string &vendor, const std::string &name, const CpuFacts &c)
 {
     std::string ids;
-    if (c.cpuidFamily >= 0)
+    if (c.cpuidFamily >= 0 && c.cpuidModel >= 0)
         ids = field("cpuid", std::to_string(c.cpuidFamily) + ":" + std::to_string(c.cpuidModel));
     else
     {
@@ -152,7 +152,7 @@ std::string ownKey(const std::string &kind, const std::string &vendor, const std
 {
     const std::string vid = pciId(f.vendorId), did = pciId(f.deviceId);
     const std::string named = namesHardware(name) ? field("name", name) : "";
-    if (!vid.empty() && !did.empty())
+    if ((f.idScheme.empty() || f.idScheme == "pci") && !vid.empty() && !did.empty())
     {
         // One AMD device id covers the cards cut from one chip: 1002:744c is
         // the RX 7900 XTX, XT and GRE, which their revisions tell apart.
@@ -169,6 +169,52 @@ std::string systemModelKey(const SystemInfo &system)
 {
     const std::string fields = systemFields(system);
     return fields.empty() ? "" : "system" + fields;
+}
+
+std::string packageModelKey(const RunDocument &doc, const PackageInfo &pkg)
+{
+    const bool host = fieldText(pkg.id) == kHostPackage;
+    if (!host && fieldText(pkg.kind) != "discrete") return {};
+    if (host)
+    {
+        const auto &s = doc.meta.system;
+        const bool chip = s.socFrom == "property" || s.socFrom == "device_tree" ||
+                          s.socFrom == "gpu_name" ||
+                          (fieldText(pkg.vendor) == "apple" && fieldText(pkg.kind) == "soc");
+        std::string soc = field("soc", s.socModel);
+        if (soc.empty() && chip) soc = field("soc", s.soc);
+        if (!soc.empty())
+        {
+            const auto vendor = field("vendor", pkg.vendor);
+            return vendor.empty() ? "" : "package" + vendor + soc;
+        }
+    }
+    const ProcessorInfo *one = nullptr;
+    for (const auto &p : doc.processors)
+        if (fieldText(p.package) == fieldText(pkg.id) && (!host || fieldText(p.kind) == "cpu"))
+        {
+            if (one) return {};
+            one = &p;
+        }
+    if (!one) return {};
+    if (!host)
+    {
+        const auto key = ownKey(fieldText(one->kind), one->vendor, one->name, one->facts);
+        return key.empty() ? "" : "package|" + key;
+    }
+    const auto &c = one->facts.cpu;
+    if (fieldText(one->vendor).empty() || !namesHardware(one->name)) return {};
+    // An ARM fallback such as "4x Cortex-A55 + 4x Cortex-A78" describes
+    // the enabled cores. It cannot identify a package family.
+    const auto name = fieldText(one->name);
+    const auto end = name.find_first_not_of("0123456789");
+    if (end != 0 && end != std::string::npos && name.compare(end, 2, "x ") == 0) return {};
+    for (const auto &cluster : c.clusters)
+        if (fieldText(cluster.microarch) == name) return {};
+    std::string key = "package" + field("vendor", one->vendor) + field("cpu", one->name);
+    if (c.cpuidFamily >= 0 && c.cpuidModel >= 0)
+        key += field("cpuid", std::to_string(c.cpuidFamily) + ":" + std::to_string(c.cpuidModel));
+    return key;
 }
 
 std::string modelKey(const RunDocument &doc, const ProcessorMeasures &g)

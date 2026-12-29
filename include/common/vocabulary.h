@@ -82,6 +82,7 @@ enum class Dim : unsigned char {
     Width, Chains, Isa, SimdBits, Impl, Form, Tile, ProblemSize,
     // Appended after the seed list
     Precision,          // whether the arithmetic was as wide as `dtype` says (an ML runtime's fp32)
+    ClusterFrom,        // placement evidence for a core reading
     Cluster,            // the kind of core a one-core reading ran on: its place in the CPU's clusters
     COUNT
 };
@@ -154,6 +155,7 @@ enum class Isa : unsigned char {
 enum class Impl : unsigned char {
     Cublaslt, Hipblaslt, Rocblas, Rocwmma, Onemkl, Mps, Mpsgraph, Accelerate, Bnns, COUNT
 };
+enum class ClusterFrom : unsigned char { Pinned, Inferred, COUNT };
 // Full: multiplied at the width of the data type.  Reduced: an fp32 graph the
 // device multiplied in something narrower, by its answer (markFp32Reduced(),
 // ml/answer_check.h).
@@ -174,6 +176,7 @@ template <> struct WordOf<Phase>       { static constexpr Dim key = Dim::Phase; 
 template <> struct WordOf<Contention>  { static constexpr Dim key = Dim::Contention; };
 template <> struct WordOf<Isa>         { static constexpr Dim key = Dim::Isa; };
 template <> struct WordOf<Impl>        { static constexpr Dim key = Dim::Impl; };
+template <> struct WordOf<ClusterFrom> { static constexpr Dim key = Dim::ClusterFrom; };
 template <> struct WordOf<Precision>   { static constexpr Dim key = Dim::Precision; };
 
 template <class E, class = void> struct IsWord : std::false_type {};

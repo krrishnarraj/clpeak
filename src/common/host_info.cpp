@@ -114,8 +114,6 @@ void setForm(SystemInfo &s, FormFactor f, FormFactorEvidence from)
 // Linux's /sys/class/dmi/id and Windows' SMBIOS registry copy are the same
 // firmware table, read by the same rules.
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
-
 // What firmware writes where the OEM wrote nothing: never a model, a name or
 // a maker.  Compared trimmed and case-blind; a string with no letter or
 // digit in it at all is one too.
@@ -140,6 +138,8 @@ bool isPlaceholder(const std::string &raw)
         if (s == p) return true;
     return false;
 }
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 
 // A hypervisor's virtual hardware, by the maker and product it reports.
 // Not the CPUID hypervisor bit on Windows: virtualization-based security
@@ -806,6 +806,19 @@ int         g_appLowPowerMode = -1;
 
 } // namespace
 
+void readSocProperties(SystemInfo &s, const std::string &maker, const std::string &model)
+{
+    s.soc.clear();
+    s.socFrom.clear();
+    s.socManufacturer = isPlaceholder(maker) ? "" : trimmed(maker);
+    s.socModel = isPlaceholder(model) ? "" : trimmed(model);
+    if (!s.socModel.empty())
+    {
+        s.soc = trimmed(s.socManufacturer + " " + s.socModel);
+        s.socFrom = "property";
+    }
+}
+
 SystemInfo probeSystem()
 {
     SystemInfo s;
@@ -822,6 +835,7 @@ SystemInfo probeSystem()
     // Mac's has no product node, and its SoC is its CPU.
     s.name = xpupeak::apple::productProperty("product-name");
     s.soc  = xpupeak::apple::productProperty("product-soc-name");
+    if (!s.soc.empty()) s.socFrom = "property";
     const int battery = xpupeak::apple::internalBattery();
     if (battery >= 0)
         setForm(s, battery ? FormFactor::Laptop : FormFactor::Desktop, FormFactorEvidence::Battery);
@@ -877,9 +891,7 @@ SystemInfo probeSystem()
         if (!s.name.empty()) break;
     }
     // Android 12 and later: "QTI" + "SM8650", "Google" + "GS201".
-    s.soc      = trimmed(prop("ro.soc.manufacturer") + " " + prop("ro.soc.model"));
-    s.socModel = trimmed(prop("ro.soc.model"));
-    if (lower(s.socModel) == "unknown") s.socModel.clear();
+    readSocProperties(s, prop("ro.soc.manufacturer"), prop("ro.soc.model"));
     const std::string characteristics = lower(prop("ro.build.characteristics"));
     setForm(s, FormFactor::Mobile, characteristics.empty() ? FormFactorEvidence::Os
                                                            : FormFactorEvidence::Characteristics);
@@ -920,10 +932,13 @@ SystemInfo probeSystem()
     // the chip is one under either OS.
     const std::string soc = socCompatible(boardCompatible());
     s.soc = deviceTreeAppleChip();
+    if (!s.soc.empty()) s.socFrom = "device_tree";
     if (const size_t comma = soc.find(','); s.soc.empty() && comma != std::string::npos)
     {
         s.socModel = soc.substr(comma + 1);
-        s.soc      = soc.substr(0, comma) + " " + s.socModel;
+        s.socManufacturer = soc.substr(0, comma);
+        s.soc = s.socManufacturer + " " + s.socModel;
+        s.socFrom = "device_tree";
     }
     // Its DMI, which the boot loader writes, has the model id alone.
     if (hasDmi && s.name.empty() && deviceTree && startsWith(dtModel.front(), "Apple "))
@@ -954,8 +969,8 @@ SystemInfo probeSystem()
 
     // The SoC's name where the OS gives one, else the CPU's brand: Apple's
     // brand string is the SoC's ("Apple M1 Pro"), and a PC's SoC is its CPU.
-    if (s.soc.empty()) s.soc = xpupeak::hostCpuBrand();
-    if (s.formFactor.empty()) setForm(s, FormFactor::Desktop, FormFactorEvidence::Default);
+    if (s.soc.empty()) s.soc = xpupeak::hostCpuBrand(&s.socFrom);
+    if (s.soc.empty()) s.socFrom.clear();
     return s;
 }
 

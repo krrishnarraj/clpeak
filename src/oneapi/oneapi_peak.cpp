@@ -178,6 +178,7 @@ static DeviceDescription oneapiDescribe(int index, const sycl::device &d)
     if (d.has(sycl::aspect::ext_intel_device_id))
       facts.deviceId = xpupeak::pciIdText(d.get_info<sycl::ext::intel::info::device::device_id>());
     facts.vendorId   = xpupeak::pciIdText(d.get_info<sycl::info::device::vendor_id>());
+    if (!id.pciBus.empty()) xpupeak::qualifyPciPair(facts);
     facts.vendorName = d.get_info<sycl::info::device::vendor>();
     const unsigned cus = (unsigned)d.get_info<sycl::info::device::max_compute_units>();
     if (cus)
@@ -194,6 +195,7 @@ static DeviceDescription oneapiDescribe(int index, const sycl::device &d)
       facts.integrated = d.has(sycl::aspect::ext_oneapi_is_integrated_gpu) ? 1 : 0;
       if (!facts.integrated)
         facts.memoryBytes = d.get_info<sycl::info::device::global_mem_size>();
+      if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
     }
 #endif
   }

@@ -25,14 +25,18 @@ MemoryInfo probeMemory();
 // One memory device as the firmware lists it, a slot with nothing in it left
 // out.
 struct MemoryModule {
+    std::uint64_t bytes = 0;
+    std::string source;
     std::string type;            // MemoryType, "" for a kind that is none
     unsigned    speedMts  = 0;   // configured, 0 unknown
     unsigned    widthBits = 0;   // data, without ECC's
     std::string locator, bank;   // the slot's names: "DIMM_A2", "P0 CHANNEL A"
 };
 
-// The memory `modules` make up: nothing where they are of two kinds, a
-// field only where they agree on it.
+// The system arrays in an SMBIOS table, including slot completeness checks.
+std::vector<MemoryModule> memoryInTable(const unsigned char *data, std::size_t size);
+
+// Mixed types can still give an installed total, independent of their layout.
 MemoryInfo memoryOf(const std::vector<MemoryModule> &modules);
 
 // udev's record of the firmware's table (its database's `+dmi:id`), read by

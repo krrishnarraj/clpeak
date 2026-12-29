@@ -1,0 +1,11 @@
+{
+  "system": "",
+  "catalog": "2",
+  "package/pkg0": "",
+  "0/model": "cpu|vendor=mediatek|soc=example",
+  "0/members": "cpu0",
+  "0/views": "0",
+  "0/coverage": "0/0",
+  "soc": "Example",
+  "socFrom": "cpu_brand"
+}

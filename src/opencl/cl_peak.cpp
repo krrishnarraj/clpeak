@@ -183,6 +183,7 @@ void openclIdentify(const cl::Device &device, const device_info_t &info, logger:
 #endif
   if (facts.integrated == 0)
     facts.memoryBytes = info.maxGlobalSize;   // a discrete part's own
+  if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
 }
 
 // The OpenCL version the device supports, from CL_DEVICE_VERSION, which the

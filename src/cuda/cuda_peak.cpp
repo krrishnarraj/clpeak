@@ -58,6 +58,7 @@ static DeviceDescription cudaDescribe(int index, CUdevice d)
     if (!id.pciBus.empty() && gpu.pciBus == id.pciBus)
     {
       facts.deviceId    = gpu.deviceId;
+      xpupeak::qualifyPciPair(facts);
       facts.powerLimitW = gpu.powerLimitW;
     }
   int major = 0, minor = 0, sms = 0, clockKHz = 0, integrated = 0;
@@ -78,6 +79,10 @@ static DeviceDescription cudaDescribe(int index, CUdevice d)
     size_t mem = 0;
     if (!integrated && cuDeviceTotalMem(&mem, d) == CUDA_SUCCESS)
       facts.memoryBytes = mem;
+    if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
+    int width = 0;
+    if (!integrated && cuDeviceGetAttribute(&width, CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH, d) == CUDA_SUCCESS && width > 0)
+      facts.memoryBusWidthBits = (unsigned)width;
   }
 
   // The path to it: the CUDA version the driver API speaks, and NVIDIA's

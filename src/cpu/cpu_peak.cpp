@@ -287,8 +287,16 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
 Dims CpuPeak::onOneCore(Dims own) const
 {
   own.set({xpupeak::Dim::Scope, xpupeak::dim::Scope::Core});
-  if (info.stCluster >= 0)
+  if (info.stCluster >= 0 && (size_t)info.stCluster < info.facts.clusters.size() &&
+      pool && pool->pinned(0))
+  {
     own.set({xpupeak::Dim::Cluster, info.stCluster});
+#if defined(__linux__) || defined(_WIN32)
+    own.set({xpupeak::Dim::ClusterFrom, xpupeak::dim::ClusterFrom::Pinned});
+#else
+    own.set({xpupeak::Dim::ClusterFrom, xpupeak::dim::ClusterFrom::Inferred});
+#endif
+  }
   return own;
 }
 

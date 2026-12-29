@@ -65,6 +65,10 @@ std::string registryText(std::uint64_t id);
 
 // A PCI vendor or device id as the facts write it: "10de", "10005".
 std::string pciIdText(std::uint32_t id);
+
+// Only call with PCI evidence. Wider API identifiers and missing halves
+// must never acquire a PCI namespace just because a bus address exists.
+bool qualifyPciPair(HardwareFacts &facts);
 // A PCI revision id the same way, where 0 is a revision like any other: "0", "c8".
 std::string pciRevisionText(std::uint32_t revision);
 // The PCI device id of what sits at a bus address in pciBusText()'s form, in
@@ -176,7 +180,7 @@ struct HardwareLink {
 
 // Link `devices` (in any order: run order is taken from the Backend enum
 // and the device index).  Ids follow the OS's list where it has the GPU, so
-// `gpu0` is one GPU whichever devices ran.  `socName` names the host package
+// changing the inventory can change `gpu0`.  `socName` names the host package
 // where the system gives one (SystemInfo::soc).  Every decision, and every plausible pair
 // left apart, is a --verbose line; none holds an identifier.
 HardwareLink linkDevices(const std::vector<LinkDevice> &devices, const LinkHost &host,

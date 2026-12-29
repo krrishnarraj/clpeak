@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include <common/hardware_facts.h>
 
@@ -19,6 +20,10 @@
 // CPUID, a few milliseconds' work on a big machine.
 
 namespace xpupeak {
+
+// One (package, core) per logical CPU. Negative IDs are unknown.
+void readSocketTopology(CpuFacts &facts, const std::vector<std::pair<int, long long>> &ids);
+std::string appleChipOfGpu(const std::string &gpu);
 
 struct HostCpu {
     std::string name;             // never empty: hostCpuBrand(), else the cores MIDR names
@@ -66,7 +71,7 @@ HostCpu probeHostCpu();
 // PRO 3955WX 16-Cores"), the chip Metal names where iOS has none ("Apple A17
 // Pro") and the device tree a Mac's under Linux; empty where nothing says, as
 // on most ARM Linux.
-std::string hostCpuBrand();
+std::string hostCpuBrand(std::string *source = nullptr);
 
 } // namespace xpupeak
 

@@ -56,6 +56,44 @@ String systemModelKey(SystemInfo system) {
   return fields.isEmpty ? '' : 'system$fields';
 }
 
+/// Package family, independent of enabled units and OS-visible RAM.
+String packageModelKey(RunDocument doc, PackageInfo pkg) {
+  final host = _text(pkg.id) == _hostPackage;
+  if (!host && _text(pkg.kind) != 'discrete') return '';
+  final s = doc.meta?.systemInfo ?? const SystemInfo();
+  if (host) {
+    final chip = const {'property', 'device_tree', 'gpu_name'}.contains(s.socFrom) ||
+        (_text(pkg.vendor) == 'apple' && _text(pkg.kind) == 'soc');
+    var soc = _field('soc', s.socModel);
+    if (soc.isEmpty && chip) soc = _field('soc', s.soc);
+    if (soc.isNotEmpty) {
+      final vendor = _field('vendor', pkg.vendor);
+      return vendor.isEmpty ? '' : 'package$vendor$soc';
+    }
+  }
+  final parts = doc.processors.where((p) => _text(p.package) == _text(pkg.id) &&
+      (!host || _text(p.kind) == 'cpu'));
+  if (parts.length != 1) return '';
+  final p = parts.single;
+  if (!host) {
+    final key = _ownKey(_text(p.kind), p.vendor, p.name, p.facts);
+    return key.isEmpty ? '' : 'package|$key';
+  }
+  final c = p.facts.cpu;
+  final name = _text(p.name);
+  if (_text(p.vendor).isEmpty ||
+      !_namesHardware(p.name) ||
+      RegExp(r'^[0-9]+x ').hasMatch(name) ||
+      c.clusters.any((k) => _text(k.microarch) == name)) {
+    return '';
+  }
+  var key = 'package${_field('vendor', p.vendor)}${_field('cpu', p.name)}';
+  if (c.cpuidFamily >= 0 && c.cpuidModel >= 0) {
+    key += _field('cpuid', '${c.cpuidFamily}:${c.cpuidModel}');
+  }
+  return key;
+}
+
 bool sameModelKey(String a, String b) => a.isNotEmpty && a == b;
 
 final _gap = RegExp(r'[|\t-\r ]+');
@@ -83,7 +121,11 @@ String _systemFields(SystemInfo s) {
   return product.isEmpty ? '' : _field('maker', s.manufacturer) + product;
 }
 
-bool _namesHardware(String name) => nameWorth(name) == NameWorth.api;
+final _padding = RegExp(r'^[ \t\r\n]+|[ \t\r\n]+$');
+
+bool _namesHardware(String name) =>
+    _text(name).isNotEmpty &&
+    nameWorth(name.replaceAll(_padding, '')) == NameWorth.api;
 
 const _hostPackage = 'pkg0';
 
@@ -160,7 +202,7 @@ String _clusterCores(CpuFacts c) =>
 /// A CPU by itself: an x86 one, an ARM server's.
 String _ownCpuKey(String vendor, String name, CpuFacts c) {
   final String ids;
-  if (c.cpuidFamily >= 0) {
+  if (c.cpuidFamily >= 0 && c.cpuidModel >= 0) {
     ids = '|cpuid=${c.cpuidFamily}:${c.cpuidModel}';
   } else {
     final parts = {for (final k in c.clusters) _midrPart(k.midr)}
@@ -177,7 +219,7 @@ String _ownCpuKey(String vendor, String name, CpuFacts c) {
 String _ownKey(String kind, String vendor, String name, HardwareFacts f) {
   final vid = _pciId(f.vendorId), did = _pciId(f.deviceId);
   final named = _namesHardware(name) ? _field('name', name) : '';
-  if (vid.isNotEmpty && did.isNotEmpty) {
+  if ((f.idScheme.isEmpty || f.idScheme == 'pci') && vid.isNotEmpty && did.isNotEmpty) {
     // One AMD device id covers the cards cut from one chip: 1002:744c is the
     // RX 7900 XTX, XT and GRE, which their revisions tell apart.
     final rev = _field('rev', _pciRevision(f.revisionId));

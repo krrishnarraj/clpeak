@@ -205,8 +205,19 @@ jobs:
       - name: Configure CMake & Build
         if: ${{ !matrix.oneapi }}
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DXPUPEAK_PACKAGE_SUFFIX=${{ matrix.suffix }}
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DXPUPEAK_BUILD_TESTS=ON -DXPUPEAK_PACKAGE_SUFFIX=${{ matrix.suffix }}
           cmake --build build --config Release -j4
+
+      - name: Check native v4 readers and hardware probes
+        if: ${{ !matrix.oneapi }}
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Validate v4 fixtures and results
+        if: runner.os == 'macOS'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/format-check"
+          "$RUNNER_TEMP/format-check/bin/python" -m pip install 'jsonschema>=4.18,<5'
+          "$RUNNER_TEMP/format-check/bin/python" tests/golden/validate.py
 
       # setup-oneapi already exported what setvars produces into the job
       # environment, so this is plain shell on both platforms and the per-OS

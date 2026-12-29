@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <common/host_cpu.h>
 #include <common/cpu_features.h>
 #include <common/host_info.h>
@@ -29,6 +32,7 @@ std::string gpuName();   // host_info_apple.mm: "Apple A17 Pro GPU" on iOS, "" o
 #elif defined(__linux__)
 #include <climits>
 #include <dirent.h>
+#include <sched.h>
 #include <sys/stat.h>
 #elif defined(_WIN32)
 #ifndef NOMINMAX
@@ -47,6 +51,25 @@ namespace xpupeak {
 // ---------------------------------------------------------------------------
 // Small platform helpers
 // ---------------------------------------------------------------------------
+
+void readSocketTopology(CpuFacts &facts, const std::vector<std::pair<int, long long>> &ids)
+{
+  facts.sockets = facts.coresPerSocket = 0;
+  std::map<int, std::set<long long>> sockets;
+  bool complete = true;
+  for (const auto &[package, core] : ids)
+  {
+    if (package < 0) return;
+    if (core < 0) complete = false;
+    sockets[package].insert(core);
+  }
+  facts.sockets = (unsigned)sockets.size();
+  if (!complete || sockets.empty()) return;
+  const auto count = sockets.begin()->second.size();
+  if (std::all_of(sockets.begin(), sockets.end(),
+                  [count](const auto &entry) { return entry.second.size() == count; }))
+    facts.coresPerSocket = (unsigned)count;
+}
 
 #if defined(__linux__)
 // Parse a sysfs cache size string like "32K" / "1024K" / "36608K" -> bytes.
@@ -1031,7 +1054,8 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
       c.cpus = kv.second.cpus;
     }
     std::vector<TopoCpu> cpus;
-    std::set<int> packages;
+    std::vector<std::pair<int, long long>> socketCores;
+    const bool single = armOneSocket();
     for (size_t i = 0; i < recs.size(); i++)
     {
       const CpuRecord &r = recs[i];
@@ -1046,8 +1070,7 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
       t.cache[1] = x.l1i;
       t.cache[2] = r.key[2];
       t.cache[3] = r.key[3];
-      if (x.package >= 0)
-        packages.insert(x.package);
+      socketCores.emplace_back(single && x.package >= 0 ? 0 : x.package, x.core);
       const bool pCore = std::find(pmuCore.begin(), pmuCore.end(), r.id) != pmuCore.end();
       const bool eCore = std::find(pmuAtom.begin(), pmuAtom.end(), r.id) != pmuAtom.end();
       char about[160];
@@ -1072,7 +1095,11 @@ static void linuxTopology(HostCpu &host, const std::vector<uint64_t> &midrs)
       t.tier = tier + cacheSignature(t, caches);
       cpus.push_back(t);
     }
-    host.facts.sockets = (armOneSocket() && !packages.empty()) ? 1u : (unsigned)packages.size();
+    readSocketTopology(host.facts, socketCores);
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0)
+      host.facts.threadsAvailable = (unsigned)CPU_COUNT(&allowed);
     clusterOf = buildClusters(host, cpus, caches, arm);
   }
 
@@ -1334,6 +1361,7 @@ static void appleFacts(HostCpu &host)
   f.cores   = (unsigned)sysctlU64("hw.physicalcpu");
   f.threads = (unsigned)sysctlU64("hw.logicalcpu");
   f.sockets = (unsigned)sysctlU64("hw.packages");
+  if (f.sockets == 1) f.coresPerSocket = f.cores;
   logClusters(host);
 }
 #endif
@@ -1417,11 +1445,10 @@ static void commonFacts(HostCpu &host)
 // ---------------------------------------------------------------------------
 // What the CPU is called.
 // ---------------------------------------------------------------------------
-#if defined(__APPLE__)
 // The chip in the name Metal gives its GPU: "Apple A17 Pro" of "Apple A17 Pro
 // GPU".  Empty for a GPU that names none ("Apple Paravirtual device", "Apple
 // iOS simulator GPU"): a chip is a letter and its number.
-static std::string appleChipOfGpu(const std::string &gpu)
+std::string appleChipOfGpu(const std::string &gpu)
 {
   const std::string maker = "Apple ";
   if (gpu.size() < maker.size() + 2 || !startsWith(gpu, maker) ||
@@ -1430,14 +1457,15 @@ static std::string appleChipOfGpu(const std::string &gpu)
     return {};
   return withoutEnd(gpu, " GPU");
 }
-#endif
 
-std::string hostCpuBrand()
+std::string hostCpuBrand(std::string *source)
 {
+  if (source) *source = "cpu_brand";
 #if defined(__APPLE__)
   // The kernel's word for a chip whose device tree does not name it is
   // "Apple processor", which would make one part of every iPhone's.
   const std::string brand = sysctlStr("machdep.cpu.brand_string");
+  if (source && brand == "Apple processor") *source = "gpu_name";
   return brand == "Apple processor" ? appleChipOfGpu(xpupeak::apple::gpuName()) : brand;
 #elif defined(_WIN32)
   return regString("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString");
@@ -1446,7 +1474,10 @@ std::string hostCpuBrand()
   // chip's.
   const std::string apple = deviceTreeAppleChip();
   if (!apple.empty())
+  {
+    if (source) *source = "device_tree";
     return apple;
+  }
   // ARM kernels usually have no "model name" at all; Android's often say
   // "Hardware".
   const std::string cpuinfo = readFile("/proc/cpuinfo");
@@ -1586,6 +1617,11 @@ HostCpu probeHostCpu()
       }
       host.physicalCores = physical;
       host.facts.sockets = packages;
+      if (packages == 1) host.facts.coresPerSocket = physical;
+      DWORD_PTR allowed = 0, system = 0;
+      if (GetActiveProcessorGroupCount() == 1 &&
+          GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system))
+        for (; allowed; allowed &= allowed - 1) host.facts.threadsAvailable++;
       windowsTopology(host, caches, coreMasks, midrs);
       // With no topology -- several processor groups -- the instances alone,
       // read by no CPU in particular.

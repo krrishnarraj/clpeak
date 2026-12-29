@@ -79,7 +79,7 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
   `TestResult.collapsible` (`run_document.dart`)
 - Peaks and measure keys? → `RunMeasures.of` (`lib/src/model/measures.dart`); the
   headline catalog: `HeadlineCatalog` (`headlines.dart`) over `assets/measures.json`
-- Which part a processor is? → `modelKey` (`model_key.dart`)
+- System, package and processor keys? → `systemModelKey`, `packageModelKey`, `modelKey` (`model_key.dart`)
 - Comparing runs? → two: `RunCompare.of` (`lib/src/model/compare.dart`); two to
   `maxCompareRuns` (4), A the base: `ManyCompare.of` and `Standing`
   (`lib/src/model/compare_many.dart`), read from History by `compareRuns`
@@ -221,6 +221,7 @@ stub, a window of a size, a folder of runs, and History over it.
 `test/fixtures/` holds two hand-written format 4 runs, an SoC laptop and a
 desktop with a discrete card.
 
+- `golden_test.dart` reads the shared format fixtures in `../tests/golden/`.
 - `models_test.dart`: argv, event and document decoding, the index's rows, how
   a value is written
 - `measures_test.dart`, `compare_test.dart`: the measure engine and the compare,

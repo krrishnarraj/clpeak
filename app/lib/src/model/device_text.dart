@@ -93,7 +93,9 @@ List<String> _factParts(String kind, HardwareFacts f, int systemMemoryBytes) {
     if (f.integrated == false) parts.add('discrete');
     parts.add(f.arch);
     if (f.clockMhz > 0) parts.add(_clock(f.clockMhz));
-    if (f.integrated == false && f.memoryBytes > 0) {
+    if (f.dedicatedMemoryBytes > 0) {
+      parts.add(_memory(f.dedicatedMemoryBytes));
+    } else if (f.integrated == false && f.memoryKind != 'shared' && f.memoryBytes > 0) {
       parts.add(_memory(f.memoryBytes));
     }
     return parts;

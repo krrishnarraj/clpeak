@@ -1,0 +1,44 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000031",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [],
+  "system": {
+    "arch": "arm64",
+    "soc": "Example",
+    "soc_from": "cpu_brand"
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "soc",
+      "vendor": "mediatek"
+    }
+  ],
+  "processors": [
+    {
+      "id": "cpu0",
+      "kind": "cpu",
+      "package": "pkg0",
+      "vendor": "arm",
+      "clusters": [
+        {
+          "cores": 4,
+          "microarch": "Cortex-A55",
+          "midr": "411fd050"
+        },
+        {
+          "cores": 4,
+          "microarch": "Cortex-A78",
+          "midr": "411fd410"
+        }
+      ],
+      "name": "4x Cortex-A55 + 4x Cortex-A78"
+    }
+  ]
+}

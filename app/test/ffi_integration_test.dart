@@ -142,6 +142,41 @@ void main() {
       expect(done.status, xpuPeakRunBadArgs);
     });
 
+    test('CPU checkpoint preserves run identity and topology on resume',
+        timeout: const Timeout(Duration(minutes: 2)), () async {
+      final dir = Directory.systemTemp.createTempSync('xpupeak-resume-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final out = File('${dir.path}/resume.xpupeak.json');
+      RunDocument saved() => RunDocument.fromJson(
+          jsonDecode(out.readAsStringSync()) as Map<String, dynamic>);
+      final runner = XpuPeakRunner(bindings);
+      final first = runner.start([
+        '--cpu', '--single-precision-compute', '--double-precision-compute',
+        '--max-time-cpu', '500', '-o', out.path,
+      ]);
+      DeviceEvent? live;
+      await for (final event in first.events) {
+        if (event is DeviceEvent) live = event;
+        if (event is TestBeginEvent) first.cancel();
+      }
+      expect(await first.result, xpuPeakRunCancelled);
+      final partial = saved();
+      expect(partial.meta!.cancelled, isTrue);
+      expect(partial.meta!.runId, isNotEmpty);
+      expect(live, isNotNull);
+      final next = runner.start(['--resume', out.path]);
+      await next.events.drain<void>();
+      expect(await next.result, xpuPeakRunOk);
+      final complete = saved();
+      expect(complete.meta!.runId, partial.meta!.runId);
+      expect(complete.meta!.cancelled, isFalse);
+      expect(complete.meta!.resumed, isNotEmpty);
+      expect(complete.packages.first.kindFrom, partial.packages.first.kindFrom);
+      final cpu = complete.runs.firstWhere((d) => d.backend == 'CPU');
+      expect(cpu.facts.cpu.coresPerSocket, live!.facts.cpu.coresPerSocket);
+      expect(cpu.tests.any((t) => t.metrics.any((m) => m.isOk)), isTrue);
+    });
+
     test('cancel stops a long run early', () async {
       final out = File(
           '${Directory.systemTemp.path}/xpupeak_dart_ffi_cancel.xpupeak.json');

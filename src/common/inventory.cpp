@@ -141,7 +141,8 @@ namespace
                                " · "));
       }
     }
-    else if (f.integrated != 1 && !f.vendorId.empty() && !f.deviceId.empty())
+    else if (f.integrated != 1 && (f.idScheme.empty() || f.idScheme == "pci") &&
+             !f.vendorId.empty() && !f.deviceId.empty())
       lines.push_back(joined({"PCI " + f.vendorId + ":" + f.deviceId +
                                   (f.revisionId.empty() ? "" : " rev " + f.revisionId),
                               f.powerLimitW ? "power limit " + std::to_string(f.powerLimitW) + " W" : ""},

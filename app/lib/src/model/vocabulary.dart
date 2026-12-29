@@ -170,6 +170,8 @@ const dimKeys = <String, DimKeyInfo>{
   'precision': DimKeyInfo('precision', DimClass.identity, DimKind.word,
       DimDefault.value,
       defaultValue: 'full', words: ['full', 'reduced']),
+  'cluster_from': DimKeyInfo('cluster_from', DimClass.variant, DimKind.word,
+      DimDefault.none, words: ['pinned', 'inferred']),
   'cluster': DimKeyInfo(
       'cluster', DimClass.variant, DimKind.integer, DimDefault.none),
 };

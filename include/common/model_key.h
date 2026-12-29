@@ -25,6 +25,9 @@ std::string modelKey(const RunDocument &doc, const ProcessorMeasures &g);
 // the file gives neither a model nor a board.
 std::string systemModelKey(const SystemInfo &system);
 
+// Package family, independent of enabled units and OS-visible RAM.
+std::string packageModelKey(const RunDocument &doc, const PackageInfo &package);
+
 inline bool sameModelKey(const std::string &a, const std::string &b)
 {
     return !a.empty() && a == b;

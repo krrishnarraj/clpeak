@@ -31,6 +31,38 @@ Future<Directory> makeStore() async {
 }
 
 void main() {
+  test('legacy default desktop is removed from cached History rows', () async {
+    final dir = await makeStore();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    const file = 'sample.xpupeak.json';
+    final run = jsonDecode(v4Doc()) as Map<String, dynamic>;
+    run['system'] = {'form_factor': 'desktop', 'form_factor_from': 'default'};
+    await File('${dir.path}/$file').writeAsString(jsonEncode(run));
+    final index = File('${dir.path}/index.json');
+    await index.writeAsString(jsonEncode({
+      'runs': [
+        {...indexRow('sample', file), 'formFactor': 'desktop'},
+      ],
+    }));
+    final store = RunHistoryStore(directoryOverride: dir);
+    expect((await store.list()).single.formFactor, isEmpty);
+    expect((await store.indexed()).single.formFactor, isEmpty);
+
+    run['system'] = {
+      'form_factor': 'mobile',
+      'form_factor_detail': 'phone',
+      'form_factor_from': 'model',
+    };
+    await File('${dir.path}/$file').writeAsString(jsonEncode(run));
+    expect((await store.list()).single.formFactor, 'mobile');
+    expect((await store.indexed()).single.formFactorDetail, 'phone');
+
+    run.remove('system');
+    await File('${dir.path}/$file').writeAsString(jsonEncode(run));
+    expect((await store.list()).single.formFactorDetail, isEmpty);
+    expect((await store.indexed()).single.formFactor, isEmpty);
+  });
+
   test('list() shows only v4 documents, pruning the rest', () async {
     final dir = await makeStore();
     addTearDown(() => dir.deleteSync(recursive: true));

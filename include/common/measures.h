@@ -185,9 +185,7 @@ struct ProcessorMeasures {
     // (`backend|platform|name|#index`, as the app keys it).
     std::string id;
     const ProcessorInfo *processor = nullptr;     // nullptr: an unlinked device
-    // Every processor of the file this one stands for, itself among them, in
-    // the file's order: more than one where the file lists its SoC's one GPU
-    // or NPU several times (docs/format-v4.md, By processor).
+    // One occurrence, or empty for an unassigned view.
     std::vector<const ProcessorInfo *> listed;
     std::vector<const DeviceResult *> devices;    // run order
     std::vector<MeasureBest> byKey;               // first-measured order
@@ -214,8 +212,7 @@ private:
 struct RunMeasures {
     // The document's processors in its order, each with the devices that
     // name it -- the host CPU whether or not one does, and any other only
-    // where one does; the host package's one GPU or NPU once however many
-    // times it is listed -- then each device linked to none, on its own.
+    // where one does, followed by each unlinked view.
     std::vector<ProcessorMeasures> groups;
 
     static RunMeasures of(const RunDocument &doc);

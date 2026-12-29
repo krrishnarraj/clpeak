@@ -139,6 +139,7 @@ static DeviceDescription coremlDescribe(const coreml_device_info_t &dev, int ind
     d.identity.defaultGpu = d.identity.registryId.empty();
     d.facts.vendorId      = xpupeak::pciIdText(0x106b);
     d.facts.integrated    = dev.gpuUnifiedMemory ? 1 : 0;
+    if (dev.gpuUnifiedMemory) d.facts.memoryKind = "shared";
     d.software.accelerator = "gpu";
     break;
   case CoremlDeviceKind::Cpu:

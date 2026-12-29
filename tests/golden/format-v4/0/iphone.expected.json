@@ -1,0 +1,8 @@
+{
+  "system": "system|model=iphone16,1",
+  "catalog": "2",
+  "socFrom": "gpu_name",
+  "formFactor": "mobile",
+  "soc": "Apple A17 Pro",
+  "formFactorFrom": "model"
+}

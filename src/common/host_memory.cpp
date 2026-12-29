@@ -5,6 +5,8 @@
 #include <common/vocabulary.h>
 
 #include <algorithm>
+#include <charconv>
+#include <limits>
 #include <cctype>
 #include <cstdlib>
 #include <map>
@@ -72,7 +74,6 @@ std::string channelOf(const MemoryModule &m)
     return within && !ownPlace ? other + " " + channel : channel;
 }
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 // SMBIOS's number for a kind of memory (DSP0134, Memory Device — Type).
 const char *smbiosMemoryType(unsigned code)
 {
@@ -95,28 +96,88 @@ const char *smbiosMemoryType(unsigned code)
     }
 }
 
-// The memory devices of the firmware's own table; false where it is not to
-// be read.
-bool memoryInSmbios(std::vector<MemoryModule> &out)
-{
-    return eachSmbiosStructure([&out](const SmbiosStructure &s) {
-        if (s.type != 17) return true;
+// Count only complete system arrays. A short table must not turn one
+// known DIMM into a machine's installed capacity.
+struct MemoryTable {
+    std::map<unsigned, unsigned> arrays, counts;
+    std::set<unsigned> other, handles;
+    std::vector<std::pair<unsigned, MemoryModule>> modules;
+    bool complete = true;
+
+    bool visit(const SmbiosStructure &s)
+    {
+        if (s.type != 16 && s.type != 17) return true;
+        const unsigned handle = s.word(2);
+        if (!handles.insert(handle).second)
+        {
+            complete = false;
+            return true;
+        }
+        if (s.type == 16)
+        {
+            if (s.length < 15) complete = false;
+            else if (s.byte(5) == 3) arrays[handle] = s.word(13);
+            else other.insert(handle);
+            return true;
+        }
+        if (s.length < 0x15)
+        {
+            complete = false;
+            return true;
+        }
+        const unsigned array = s.word(4);
+        counts[array]++;
         const unsigned size = s.word(0x0c);
-        if (size == 0 || size == 0xffff) return true;   // an empty slot; not known
+        if (!size) return true;
         MemoryModule m;
+        m.source = "smbios";
+        if (size == 0x7fff)
+            m.bytes = std::uint64_t(s.dword(0x1c) & 0x7fffffffu) << 20;
+        else if (size != 0xffff)
+            m.bytes = std::uint64_t(size & 0x7fff) << ((size & 0x8000) ? 10 : 20);
         m.type = smbiosMemoryType(s.byte(0x12));
         const unsigned width = s.word(0x0a), speed = s.word(0x20);
         m.widthBits = width == 0xffff ? 0 : width;
         m.speedMts  = speed == 0xffff ? s.dword(0x58) & 0x7fffffffu : speed;
         m.locator   = s.text(0x10);
         m.bank      = s.text(0x11);
-        out.push_back(std::move(m));
+        modules.emplace_back(array, std::move(m));
         return true;
-    });
+    }
+
+    std::vector<MemoryModule> finish()
+    {
+        for (const auto &a : arrays)
+            if (counts[a.first] != a.second) complete = false;
+        for (const auto &entry : counts)
+            if (!arrays.count(entry.first) && !other.count(entry.first)) complete = false;
+        std::vector<MemoryModule> out;
+        for (auto &entry : modules)
+        {
+            if (other.count(entry.first)) continue;
+            if (!complete) entry.second.bytes = 0;
+            out.push_back(std::move(entry.second));
+        }
+        return out;
+    }
+};
+
+std::uint64_t decimal(const std::string &s)
+{
+    std::uint64_t n = 0;
+    const auto end = s.data() + s.size();
+    const auto result = std::from_chars(s.data(), end, n);
+    return result.ec == std::errc() && result.ptr == end ? n : 0;
 }
-#endif
 
 } // namespace
+
+std::vector<MemoryModule> memoryInTable(const unsigned char *data, std::size_t size)
+{
+    MemoryTable table;
+    if (!eachSmbiosStructure(data, size, [&](const auto &s) { return table.visit(s); })) return {};
+    return table.finish();
+}
 
 // Lines of the form `E:MEMORY_DEVICE_0_TYPE=DDR5`, by systemd's dmi_memory_id
 // (systemd 248 on).  A slot with nothing in it has no SIZE.  The record has
@@ -125,11 +186,22 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
 {
     static const char kPrefix[] = "E:MEMORY_DEVICE_";
     std::map<unsigned, MemoryModule> slots;
-    std::set<unsigned> filled;
+    std::set<unsigned> filled, empty, present;
+    const std::string total = "E:MEMORY_ARRAY_NUM_DEVICES=";
+    std::uint64_t expected = 0;
+    bool haveTotal = false;
+    bool complete = true;
     std::istringstream in(record);
     std::string line;
     while (std::getline(in, line))
     {
+        if (startsWith(line, total))
+        {
+            if (haveTotal) complete = false;
+            haveTotal = true;
+            expected = decimal(line.substr(total.size()));
+            continue;
+        }
         if (!startsWith(line, kPrefix)) continue;
         const size_t number = sizeof(kPrefix) - 1;
         const size_t key    = line.find('_', number);
@@ -140,9 +212,22 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
         const auto count = [&] {
             return static_cast<unsigned>(std::strtoul(value().c_str(), nullptr, 10));
         };
-        const unsigned slot =
-            static_cast<unsigned>(std::strtoul(line.c_str() + number, nullptr, 10));
-        if (name == "SIZE") filled.insert(slot);
+        const auto index = line.substr(number, key - number);
+        const auto id = decimal(index);
+        if (id > 65535 || index != std::to_string(id)) { complete = false; continue; }
+        const auto slot = static_cast<unsigned>(id);
+        if (name == "SIZE")
+        {
+            if (!filled.insert(slot).second) complete = false;
+            slots[slot].bytes = decimal(value());
+            slots[slot].source = "udev";
+        }
+        else if (name == "PRESENT")
+        {
+            if (value() == "0") empty.insert(slot);
+            else if (value() == "1") present.insert(slot);
+            else complete = false;
+        }
         else if (name == "TYPE") slots[slot].type = memoryTypeWord(value());
         else if (name == "CONFIGURED_SPEED_MTS") slots[slot].speedMts = count();
         else if (name == "DATA_WIDTH") slots[slot].widthBits = count();
@@ -150,19 +235,43 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
         else if (name == "BANK_LOCATOR") slots[slot].bank = value();
     }
     std::vector<MemoryModule> out;
+    if (expected != filled.size() + empty.size()) complete = false;
+    for (unsigned i : present)
+        if (!filled.count(i)) complete = false;
+    for (unsigned i : filled)
+        if (i >= expected || empty.count(i)) complete = false;
+    for (unsigned i : empty)
+        if (i >= expected) complete = false;
     for (auto &kv : slots)
-        if (filled.count(kv.first)) out.push_back(std::move(kv.second));
+        if (filled.count(kv.first))
+        {
+            if (!complete) kv.second.bytes = 0;
+            out.push_back(std::move(kv.second));
+        }
     return out;
 }
 
 MemoryInfo memoryOf(const std::vector<MemoryModule> &modules)
 {
-    MemoryInfo m;
+    MemoryInfo capacity;
+    for (const auto &x : modules)
+    {
+        if (!x.bytes || x.source.empty() || x.bytes > std::numeric_limits<std::uint64_t>::max() - capacity.installedBytes ||
+            (capacity.installedBytes && capacity.installedFrom != x.source))
+        {
+            capacity = {};
+            break;
+        }
+        capacity.installedBytes += x.bytes;
+        capacity.installedFrom = x.source;
+    }
+    MemoryInfo m = capacity;
     std::set<std::string> channels;
     bool named = true, oneWidth = true;
     for (const MemoryModule &x : modules)
     {
-        if (x.type.empty()) continue;   // firmware's flash, a hypervisor's "RAM"
+        // Unknown technology invalidates the layout, not a complete total.
+        if (x.type.empty()) return capacity;
         if (!m.modules)
         {
             m.type      = x.type;
@@ -170,7 +279,7 @@ MemoryInfo memoryOf(const std::vector<MemoryModule> &modules)
         }
         // A Xeon Max has HBM beside its DDR5, and which one a test used no
         // table says.
-        if (x.type != m.type) return MemoryInfo();
+        if (x.type != m.type) return capacity;
         m.modules++;
         oneWidth = oneWidth && x.widthBits == m.widthBits;
         // Memory runs at one rate, its slowest module's.
@@ -185,7 +294,11 @@ MemoryInfo memoryOf(const std::vector<MemoryModule> &modules)
     // LPDDR device of 16 bits says of a Snapdragon X's 16 GB: it left the rest
     // out, so nothing it counts is the memory's.
     if (m.widthBits && m.modules * m.widthBits < 32)
+    {
         m.modules = m.channels = m.widthBits = 0;
+        m.installedBytes = 0;
+        m.installedFrom.clear();
+    }
     return m;
 }
 
@@ -198,19 +311,17 @@ MemoryInfo probeMemory()
 #elif defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
     std::vector<MemoryModule> modules;
     const char *from = "SMBIOS";
-    if (!memoryInSmbios(modules))
+    MemoryTable table;
+    if (eachSmbiosStructure([&](const auto &s) { return table.visit(s); }))
+        modules = table.finish();
+    else
     {
 #if defined(__linux__)
         from    = "udev";
         modules = memoryInUdev(readFile("/run/udev/data/+dmi:id"));
 #endif
     }
-    // The slots' names are what the channels were counted by, so a count that
-    // looks wrong is explained here; nothing in them is a unit's.
-    for (const MemoryModule &m : modules)
-        XPUPEAK_VLOG("memory: %s's '%s' / '%s': %s, %u MT/s, %u bits\n", from, m.locator.c_str(),
-                     m.bank.c_str(), m.type.empty() ? "no kind of DRAM" : m.type.c_str(),
-                     m.speedMts, m.widthBits);
+    XPUPEAK_VLOG("memory: %s lists %zu populated slots\n", from, modules.size());
     return memoryOf(modules);
 #else
     return MemoryInfo();

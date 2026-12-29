@@ -79,7 +79,6 @@ std::uint32_t readHexNumber(const std::string &path)
 }
 #endif
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 unsigned SmbiosStructure::byte(std::size_t at) const
 {
     return at < length ? data[at] : 0u;
@@ -110,7 +109,7 @@ std::string SmbiosStructure::text(std::size_t at) const
 
 // A structure is its formatted part, as long as its second byte says, then
 // its strings, ended by two NULs, which a structure with no string has too.
-void eachSmbiosStructure(const unsigned char *table, std::size_t size,
+bool eachSmbiosStructure(const unsigned char *table, std::size_t size,
                          const std::function<bool(const SmbiosStructure &)> &visit)
 {
     std::size_t at = 0;
@@ -120,17 +119,20 @@ void eachSmbiosStructure(const unsigned char *table, std::size_t size,
         s.type   = table[at];
         s.data   = table + at;
         s.length = table[at + 1];
-        if (s.length < 4 || s.length > size - at || s.type == 127) return;   // 127 ends the table
+        if (s.length < 4 || s.length > size - at) return false;
         at += s.length;
         s.strings = table + at;
         std::size_t end = at;
         while (end + 1 < size && (table[end] || table[end + 1])) end++;
+        if (end + 1 >= size) return false;
         s.stringsLength = end - at;
-        if (!visit(s)) return;
+        if (s.type == 127 || !visit(s)) return true;
         at = end + 2;
     }
+    return at == size;
 }
 
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 bool eachSmbiosStructure(const std::function<bool(const SmbiosStructure &)> &visit)
 {
 #if defined(_WIN32)
@@ -142,13 +144,11 @@ bool eachSmbiosStructure(const std::function<bool(const SmbiosStructure &)> &vis
     // RawSMBIOSData: four bytes of version, the table's length, the table.
     DWORD length = 0;
     std::memcpy(&length, raw.data() + 4, sizeof(length));
-    eachSmbiosStructure(raw.data() + 8, std::min<std::size_t>(length, size - 8), visit);
-    return true;
+    return length <= size - 8 && eachSmbiosStructure(raw.data() + 8, length, visit);
 #else
     std::string raw;
     if (!readFile("/sys/firmware/dmi/tables/DMI", raw) || raw.empty()) return false;
-    eachSmbiosStructure(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), visit);
-    return true;
+    return eachSmbiosStructure(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), visit);
 #endif
 }
 #endif

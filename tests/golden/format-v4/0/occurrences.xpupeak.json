@@ -1,0 +1,123 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000004",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "Vulkan",
+      "type": "gpu",
+      "name": "GPU",
+      "processor": "gpu0",
+      "tests": [
+        {
+          "id": "fp",
+          "benchmark": "single-precision-compute",
+          "quantity": "flops",
+          "unit": "FLOPS",
+          "direction": "higher_is_better",
+          "metrics": [
+            {
+              "id": "x",
+              "value": 5
+            }
+          ]
+        }
+      ],
+      "device_index": 0
+    },
+    {
+      "backend": "OpenCL",
+      "type": "gpu",
+      "name": "GPU",
+      "processor": "gpu1",
+      "tests": [
+        {
+          "id": "fp",
+          "benchmark": "single-precision-compute",
+          "quantity": "flops",
+          "unit": "FLOPS",
+          "direction": "higher_is_better",
+          "metrics": [
+            {
+              "id": "x",
+              "value": 4
+            }
+          ]
+        }
+      ],
+      "device_index": 0
+    },
+    {
+      "backend": "LiteRT",
+      "type": "npu",
+      "name": "NPU",
+      "processor": "npu0",
+      "tests": [],
+      "device_index": 1
+    },
+    {
+      "backend": "ONNX",
+      "type": "npu",
+      "name": "NPU",
+      "processor": "npu1",
+      "tests": []
+    },
+    {
+      "backend": "LiteRT",
+      "name": "GPU",
+      "type": "gpu",
+      "tests": [
+        {
+          "id": "fp",
+          "benchmark": "single-precision-compute",
+          "quantity": "flops",
+          "unit": "FLOPS",
+          "direction": "higher_is_better",
+          "metrics": [
+            {
+              "id": "x",
+              "value": 10
+            }
+          ]
+        }
+      ],
+      "device_index": 0
+    }
+  ],
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "soc"
+    }
+  ],
+  "processors": [
+    {
+      "id": "gpu0",
+      "kind": "gpu",
+      "package": "pkg0"
+    },
+    {
+      "id": "gpu1",
+      "kind": "gpu",
+      "package": "pkg0"
+    },
+    {
+      "id": "npu0",
+      "kind": "npu",
+      "package": "pkg0"
+    },
+    {
+      "id": "npu1",
+      "kind": "npu",
+      "package": "pkg0"
+    }
+  ],
+  "system": {
+    "form_factor": "laptop"
+  }
+}

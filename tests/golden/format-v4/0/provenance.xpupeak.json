@@ -1,0 +1,47 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000002",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "Vulkan",
+      "name": "Mali-G710",
+      "processor": "gpu0",
+      "type": "gpu",
+      "tests": []
+    }
+  ],
+  "system": {
+    "soc": "Google GS201",
+    "soc_model": "GS201",
+    "soc_manufacturer": "Google",
+    "soc_from": "property",
+    "form_factor": "desktop",
+    "form_factor_from": "default"
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "soc",
+      "kind_from": "platform",
+      "name": "Google GS201",
+      "vendor": "google",
+      "name_from": "system_soc"
+    }
+  ],
+  "processors": [
+    {
+      "id": "gpu0",
+      "kind": "gpu",
+      "name": "Mali-G710",
+      "package": "pkg0",
+      "name_from": "backend",
+      "name_backend": "Vulkan"
+    }
+  ]
+}

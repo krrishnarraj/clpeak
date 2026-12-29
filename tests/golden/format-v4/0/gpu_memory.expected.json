@@ -1,0 +1,14 @@
+{
+  "system": "",
+  "catalog": "2",
+  "package/pkg1": "package|gpu|pci=10de:2882",
+  "0/model": "gpu|pci=10de:2882",
+  "0/members": "gpu0",
+  "0/views": "1",
+  "gpu0/memoryKind": "dedicated",
+  "gpu0/memoryBytesFrom": "local_heap",
+  "gpu0/memoryType": "gddr6",
+  "gpu0/memoryBusWidthBits": "128",
+  "gpu0/dedicatedMemoryBytes": "8589934592",
+  "0/coverage": "0/0"
+}

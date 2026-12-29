@@ -1,0 +1,6 @@
+{
+  "system": "system|board=example x",
+  "catalog": "2",
+  "formFactor": "desktop",
+  "formFactorFrom": "chassis"
+}

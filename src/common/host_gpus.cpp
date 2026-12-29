@@ -37,6 +37,19 @@
 
 namespace xpupeak {
 
+static void boardIds(HardwareFacts &f, unsigned vendor, unsigned device)
+{
+    if (f.idScheme != "pci" || f.vendorId.empty() || f.deviceId.empty() ||
+        !vendor || !device || vendor >= 0xffff || device >= 0xffff) return;
+    f.subsystemVendorId = pciIdText(vendor);
+    f.subsystemDeviceId = pciIdText(device);
+}
+
+void readPciSubsystem(HardwareFacts &facts, std::uint32_t packed)
+{
+    boardIds(facts, packed & 0xffff, packed >> 16);
+}
+
 namespace {
 
 // The vendors whose display-class or DXCore adapters are GPUs.  Others in the
@@ -137,8 +150,15 @@ std::vector<HostGpuUse> listAdapters(bool isVirtual, bool use)
                 HostGpu   &g = u.gpu;
                 g.facts.vendorId = pciIdText(id.vendorID);
                 g.facts.deviceId = pciIdText(id.deviceID);
-                if (id.vendorID <= 0xffff)   // an Adreno's are ACPI's, which has no such revision
-                    g.facts.revisionId = pciRevisionText(id.revision);
+                if (!g.facts.deviceId.empty())
+                {
+                    if (id.vendorID == 0x4d4f4351) g.facts.idScheme = "acpi";
+                    else if (qualifyPciPair(g.facts))
+                    {
+                        g.facts.revisionId = pciRevisionText(id.revision);
+                        readPciSubsystem(g.facts, id.subSysID);
+                    }
+                }
                 if (get(DXCoreAdapterProperty::InstanceLuid, sizeof(luid), &luid))
                     g.identity.luid = luidText(static_cast<std::uint32_t>(luid.LowPart),
                                                static_cast<std::int32_t>(luid.HighPart));
@@ -147,6 +167,14 @@ std::vector<HostGpuUse> listAdapters(bool isVirtual, bool use)
                 else if (!isVirtual && get(DXCoreAdapterProperty::IsIntegrated, sizeof(integrated),
                                            &integrated))
                     g.facts.integrated = integrated ? 1 : 0;
+                std::uint64_t dedicated = 0;
+                if (g.facts.integrated == 0 &&
+                    get(DXCoreAdapterProperty::DedicatedAdapterMemory, sizeof(dedicated), &dedicated) &&
+                    dedicated)
+                {
+                    g.facts.memoryKind = "dedicated";
+                    g.facts.dedicatedMemoryBytes = dedicated;
+                }
                 // UTF-8, with its NUL in the size.
                 size_t size = 0;
                 if (a->IsPropertySupported(DXCoreAdapterProperty::DriverDescription) &&
@@ -258,6 +286,8 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
             g.facts.vendorId   = pciIdText(0x106b);   // as Metal's and Core ML's devices have it
             g.facts.vendorName = "Apple";
             g.facts.integrated = 1;
+            g.facts.memoryKind = "shared";
+            g.facts.memoryType = system.memory.type;
             g.facts.computeUnits = numberProperty(entry, CFSTR("gpu-core-count"), false);
             if (g.facts.computeUnits) g.facts.computeUnit = "core";
             out.push_back(std::move(g));
@@ -271,6 +301,9 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
                 g.name           = textProperty(entry, CFSTR("model"), true);
                 g.facts.vendorId = pciIdText(vid);
                 g.facts.deviceId = pciIdText(numberProperty(entry, CFSTR("device-id"), true));
+                qualifyPciPair(g.facts);
+                boardIds(g.facts, numberProperty(entry, CFSTR("subsystem-vendor-id"), true),
+                         numberProperty(entry, CFSTR("subsystem-id"), true));
                 if (CFTypeRef revision = property(entry, CFSTR("revision-id"), true))
                 {
                     CFRelease(revision);
@@ -459,9 +492,21 @@ std::vector<HostGpu> listGpus(const SystemInfo &system)
         g.identity.pciBus  = pciBusFromText(name);
         g.facts.vendorId   = pciIdText(maker);
         g.facts.deviceId   = pciIdText(readHexNumber(path + "/device"));
+        qualifyPciPair(g.facts);
+        boardIds(g.facts, readHexNumber(path + "/subsystem_vendor"),
+                 readHexNumber(path + "/subsystem_device"));
         if (std::ifstream(path + "/revision"))   // Linux 4.10 on
             g.facts.revisionId = pciRevisionText(readHexNumber(path + "/revision"));
         g.facts.integrated = integratedAt(name, vendor, functions, system.isVirtual);
+        if (vendor == Vendor::Amd && g.facts.integrated == 0 && !system.isVirtual)
+        {
+            std::uint64_t bytes = 0;
+            if (std::ifstream(path + "/mem_info_vram_total") >> bytes && bytes)
+            {
+                g.facts.dedicatedMemoryBytes = bytes;
+                g.facts.memoryKind = "dedicated";
+            }
+        }
         // An integrated GPU's limit is the whole chip's.
         if (g.facts.integrated != 1) g.facts.powerLimitW = hwmonPowerLimit(path);
         out.push_back(std::move(g));

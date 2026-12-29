@@ -77,6 +77,8 @@ void readSystem(const JsonValue &v, SystemInfo &s)
     s.formFactor       = v.str("form_factor");
     s.formFactorDetail = v.str("form_factor_detail");
     s.formFactorFrom   = v.str("form_factor_from");
+    if (s.formFactorFrom == "default") s.formFactor.clear();
+    if (s.formFactor.empty()) s.formFactorDetail.clear();
     s.chassisType      = static_cast<int>(readUint(v, "chassis_type"));
     s.isVirtual        = v.flag("virtual");
     s.translated       = v.flag("translated");
@@ -88,6 +90,8 @@ void readSystem(const JsonValue &v, SystemInfo &s)
     s.family           = v.str("family");
     s.board            = v.str("board");
     s.soc              = v.str("soc");
+    s.socManufacturer = v.str("soc_manufacturer");
+    s.socFrom = v.str("soc_from");
     s.socModel         = v.str("soc_model");
     if (const JsonValue *os = v.find("os"); os && os->isObject())
     {
@@ -103,6 +107,8 @@ void readSystem(const JsonValue &v, SystemInfo &s)
     if (const JsonValue *m = v.find("memory"); m && m->isObject())
     {
         s.memory.type      = m->str("type");
+        s.memory.installedBytes = readBytes(*m, "installed_bytes");
+        s.memory.installedFrom = m->str("installed_from");
         s.memory.speedMts  = readUint(*m, "speed_mts");
         s.memory.channels  = readUint(*m, "channels");
         s.memory.modules   = readUint(*m, "modules");
@@ -145,6 +151,9 @@ void readFacts(const JsonValue &v, HardwareFacts &f)
     if (!v.isObject()) return;
     f.vendorId     = v.str("vendor_id");
     f.deviceId     = v.str("device_id");
+    f.idScheme = v.str("id_scheme");
+    f.subsystemVendorId = v.str("subsystem_vendor_id");
+    f.subsystemDeviceId = v.str("subsystem_device_id");
     f.revisionId   = v.str("revision_id");
     f.vendorName   = v.str("vendor_name");
     f.arch         = v.str("arch");
@@ -153,12 +162,19 @@ void readFacts(const JsonValue &v, HardwareFacts &f)
     f.computeUnit  = v.str("compute_unit");
     f.clockMhz     = readUint(v, "clock_mhz");
     f.memoryBytes  = readBytes(v, "memory_bytes");
+    f.memoryKind = v.str("memory_kind");
+    f.memoryBytesFrom = v.str("memory_bytes_from");
+    f.dedicatedMemoryBytes = readBytes(v, "dedicated_memory_bytes");
+    f.memoryType = v.str("memory_type");
+    f.memoryBusWidthBits = readUint(v, "memory_bus_width_bits");
     f.powerLimitW  = readUint(v, "power_limit_w");
 
     CpuFacts &c = f.cpu;
     c.isa     = v.str("isa");
     c.cores   = readUint(v, "cores");
     c.threads = readUint(v, "threads");
+    c.coresPerSocket = readUint(v, "cores_per_socket");
+    c.threadsAvailable = readUint(v, "threads_available");
     c.sockets = readUint(v, "sockets");
     if (const JsonValue *id = v.find("cpuid"); id && id->isObject())
     {
@@ -444,6 +460,8 @@ void readDocument(const JsonValue &root, RunDocument &out)
             pkg.id     = p.str("id");
             pkg.kind   = p.str("kind");
             pkg.vendor = p.str("vendor");
+            pkg.kindFrom = p.str("kind_from");
+            pkg.nameFrom = p.str("name_from");
             pkg.name   = p.str("name");
             pkg.ext    = readExt(p);
             out.packages.push_back(std::move(pkg));
@@ -457,6 +475,8 @@ void readDocument(const JsonValue &root, RunDocument &out)
             proc.package    = p.str("package");
             proc.vendor     = p.str("vendor");
             proc.vendorName = p.str("vendor_name");
+            proc.nameFrom = p.str("name_from");
+            proc.nameBackend = p.str("name_backend");
             proc.name       = p.str("name");
             readFacts(p, proc.facts);
             proc.facts.vendorName.clear();   // the processor's own, read above

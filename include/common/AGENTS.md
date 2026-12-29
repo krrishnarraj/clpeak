@@ -243,7 +243,7 @@ another or says there is none.
 | `device_info.h` | `DeviceDescription`: one device as its backend describes it.  No source |
 | `hardware_facts.h` | The hardware structs a device, a processor and a listing share.  Source: `run_document.cpp` |
 | `hardware_names.h` | NPU unit names, and a device's name where its API has none |
-| `hardware_link.h` | The linker of devices to processors, the identifiers' written form, evidence tokens, processor ids.  Source: `hardware_link.cpp`, the linker and the ids it gives; `hardware_link_identity.cpp`, the identifiers and their tokens |
+| `hardware_link.h` | The linker of devices to processors, the identifiers' written form, evidence tokens, processor ids.  Source: `hardware_link.cpp`, the linker, qualified PCI pairs and the ids it gives; `hardware_link_identity.cpp`, the identifiers and their tokens |
 | `kernel_constants.h` | The budgets kernels hard-code, `targetGlobalThreads()`, `populate()` |
 | `calibration.h` | Time budgets, `pickIters()`, and the per-device knobs (`benchmark_config_t::forDevice()`) |
 | `host_resources.h` | `memoryBudget()`, every byte ceiling a test sizes to |
@@ -284,7 +284,7 @@ another or says there is none.
 | `logger_text.h` | The CLI's text channel, `--summary` and `--compare`'s reports |
 | `measures.h` | Measure keys, the best of each, the headline catalog |
 | `run_compare.h` | Two runs side by side |
-| `model_key.h` | Which part a processor is |
+| `model_key.h` | System, package and processor matching keys |
 | `host_info.h` | The document's `system` and `conditions`, never the owner's.  Also `host_info_apple.mm` |
 | `path_scrub.h` | Paths without the person in them |
 | `json.h` | The JSON parser |

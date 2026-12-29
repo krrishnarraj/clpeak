@@ -47,6 +47,8 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
     w.strIf("family",       s.family);
     w.strIf("board",        s.board);
     w.strIf("soc",          s.soc);
+    w.strIf("soc_manufacturer", s.socManufacturer);
+    w.strIf("soc_from", s.socFrom);
     w.strIf("soc_model",    s.socModel);
     const OsInfo &os = s.os;
     if (!os.name.empty() || !os.version.empty() || !os.build.empty() || !os.kernel.empty() ||
@@ -67,6 +69,8 @@ void writeSystem(JsonWriter &w, const SystemInfo &s)
     {
         w.beginObjectInline("memory");
         w.strIf("type", m.type);
+        if (m.installedBytes) w.uint("installed_bytes", m.installedBytes);
+        w.strIf("installed_from", m.installedFrom);
         if (m.speedMts) w.uint("speed_mts", m.speedMts);
         if (m.channels) w.uint("channels", m.channels);
         if (m.modules) w.uint("modules", m.modules);
@@ -379,6 +383,8 @@ void writeCpuFacts(JsonWriter &w, const CpuFacts &c)
     w.strIf("isa", c.isa);
     if (c.cores)   w.uint("cores", c.cores);
     if (c.threads) w.uint("threads", c.threads);
+    if (c.coresPerSocket) w.uint("cores_per_socket", c.coresPerSocket);
+    if (c.threadsAvailable) w.uint("threads_available", c.threadsAvailable);
     if (c.sockets) w.uint("sockets", c.sockets);
     if (!c.cpuidVendor.empty() || c.cpuidFamily >= 0 || c.cpuidModel >= 0 || c.cpuidStepping >= 0)
     {
@@ -434,6 +440,9 @@ void writeFacts(JsonWriter &w, const HardwareFacts &f)
 {
     w.strIf("vendor_id", f.vendorId);
     w.strIf("device_id", f.deviceId);
+    w.strIf("id_scheme", f.idScheme);
+    w.strIf("subsystem_vendor_id", f.subsystemVendorId);
+    w.strIf("subsystem_device_id", f.subsystemDeviceId);
     w.strIf("revision_id", f.revisionId);
     w.strIf("vendor_name", f.vendorName);
     w.strIf("arch", f.arch);
@@ -442,6 +451,11 @@ void writeFacts(JsonWriter &w, const HardwareFacts &f)
     w.strIf("compute_unit", f.computeUnit);
     if (f.clockMhz) w.uint("clock_mhz", f.clockMhz);
     if (f.memoryBytes) w.uint("memory_bytes", f.memoryBytes);
+    w.strIf("memory_kind", f.memoryKind);
+    w.strIf("memory_bytes_from", f.memoryBytesFrom);
+    if (f.dedicatedMemoryBytes) w.uint("dedicated_memory_bytes", f.dedicatedMemoryBytes);
+    w.strIf("memory_type", f.memoryType);
+    if (f.memoryBusWidthBits) w.uint("memory_bus_width_bits", f.memoryBusWidthBits);
     if (f.powerLimitW) w.uint("power_limit_w", f.powerLimitW);
     writeCpuFacts(w, f.cpu);
 }
@@ -488,6 +502,8 @@ void writePackages(JsonWriter &w, const std::vector<PackageInfo> &packages)
         w.str("id", p.id);
         w.strIf("kind", p.kind);
         w.strIf("vendor", p.vendor);
+        w.strIf("kind_from", p.kindFrom);
+        w.strIf("name_from", p.nameFrom);
         w.strIf("name", p.name);
         writeExt(w, p.ext);
         w.endObject();
@@ -506,6 +522,8 @@ void writeProcessors(JsonWriter &w, const std::vector<ProcessorInfo> &processors
         w.strIf("kind", p.kind);
         w.strIf("package", p.package);
         w.strIf("vendor", p.vendor);
+        w.strIf("name_from", p.nameFrom);
+        w.strIf("name_backend", p.nameBackend);
         w.strIf("vendor_name", p.vendorName);
         w.strIf("name", p.name);
         writeFacts(w, p.facts);

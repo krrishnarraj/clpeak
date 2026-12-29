@@ -532,6 +532,8 @@ static DeviceDescription onnxDescribe(const OrtRuntime &rt, const onnx_ep_info_t
   facts.deviceId   = xpupeak::pciIdText(ep.hwDeviceId);
   facts.vendorName = ep.hwVendor;
   facts.memoryBytes = ep.deviceMemoryBytes;
+  if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
+  if (facts.vendorId == "4d4f4351" && !facts.deviceId.empty()) facts.idScheme = "acpi";
   xpupeak::Vendor vendor;
   if (ep.deviceType == DeviceType::Npu && !xpupeak::vendorOf(facts, vendor) &&
       onnxNpuVendor(ep.providerKey, vendor))

@@ -172,9 +172,10 @@
 
     "system": {
       "description": "C. The machine, not its owner. Everything optional.",
+      "dependentRequired": {"soc_from": ["soc"]},
       "type": "object",
       "properties": {
-        "form_factor": {"description": "C. mobile, laptop, desktop or server; absent reads as desktop.", "$ref": "#/$defs/word"},
+        "form_factor": {"description": "C. mobile, laptop, desktop or server. Absent or default evidence means unclassified.", "$ref": "#/$defs/word"},
         "form_factor_detail": {"description": "C. phone, tablet, embedded.", "$ref": "#/$defs/word"},
         "form_factor_from": {"description": "C. The evidence: model, os, characteristics, battery, platform_role, chassis, device_tree, default.", "$ref": "#/$defs/word"},
         "chassis_type": {"description": "C. The firmware's SMBIOS chassis type: 13 is an all-in-one, 35 a mini PC. Absent where it is other or unknown.", "$ref": "#/$defs/count"},
@@ -188,6 +189,8 @@
         "family": {"description": "C.", "type": "string"},
         "board": {"description": "C. The board, wherever the firmware names it.", "type": "string"},
         "soc": {"description": "C. The SoC's name, else the CPU brand.", "type": "string"},
+        "soc_manufacturer": {"description": "C. Original chip maker.", "type": "string"},
+        "soc_from": {"description": "C. Source of the chip name.", "$ref": "#/$defs/word"},
         "soc_model": {"description": "C. The SoC's model apart from its maker, where the OS gives it so: Android's ro.soc.model (SM8650), a Linux device tree's chip (rk3588).", "type": "string"},
         "os": {
           "description": "C. name (macOS, iOS, Android, Linux, Windows, Windows Server), version, build, kernel, distribution, distribution_id (os-release's ID).",
@@ -202,12 +205,18 @@
           }
         },
         "arch": {"description": "C. The binary's architecture: arm64, x86_64.", "type": "string"},
-        "memory_bytes": {"description": "C. Physical memory.", "$ref": "#/$defs/count"},
+        "memory_bytes": {"description": "C. Physical memory reported by the OS.", "$ref": "#/$defs/count"},
         "memory": {
           "description": "C. How the memory is set up. Each key absent when not known.",
+          "dependentRequired": {
+            "installed_from": ["installed_bytes"],
+            "installed_bytes": ["installed_from"]
+          },
           "type": "object",
           "properties": {
             "type": {"description": "C. ddr4, ddr5, lpddr5, ...", "$ref": "#/$defs/word"},
+            "installed_bytes": {"description": "C. Independently reported installed RAM.", "type": "integer", "minimum": 1},
+            "installed_from": {"description": "C. Source of installed RAM.", "$ref": "#/$defs/word"},
             "speed_mts": {"description": "C. The transfer rate it runs at, in MT/s.", "$ref": "#/$defs/count"},
             "channels": {"description": "C. The channels its modules are on, where the firmware names them.", "$ref": "#/$defs/count"},
             "modules": {"description": "C. The memory devices that are in, a soldered package one of them.", "$ref": "#/$defs/count"},
@@ -256,10 +265,13 @@
     },
 
     "package": {
+      "dependentRequired": {"kind_from": ["kind"], "name_from": ["name"]},
       "type": "object",
       "required": ["id"],
       "properties": {
         "id": {"description": "C. pkg0, pkg1, ...", "type": "string", "minLength": 1},
+        "kind_from": {"description": "C. Package classification evidence.", "$ref": "#/$defs/word"},
+        "name_from": {"description": "C. Package name source.", "$ref": "#/$defs/word"},
         "kind": {"description": "C. soc, cpu or discrete.", "$ref": "#/$defs/word"},
         "vendor": {"description": "C.", "$ref": "#/$defs/word"},
         "name": {"description": "C.", "type": "string"},
@@ -268,12 +280,27 @@
     },
 
     "facts": {
+      "dependentRequired": {
+        "id_scheme": ["vendor_id", "device_id"],
+        "subsystem_vendor_id": ["id_scheme", "subsystem_device_id"],
+        "subsystem_device_id": ["subsystem_vendor_id"],
+        "memory_bytes_from": ["memory_bytes"],
+        "cores_per_socket": ["sockets"]
+      },
+      "dependentSchemas": {
+        "subsystem_vendor_id": {"properties": {"id_scheme": {"const": "pci"}}},
+        "cores_per_socket": {"properties": {"sockets": {"minimum": 1}}},
+        "memory_bytes_from": {"properties": {"memory_bytes": {"minimum": 1}}}
+      },
       "description": "C. Typed hardware facts. On a processor they are merged and written on the processor itself; on a device (devices[].facts) they are what that device's API reported.",
       "type": "object",
       "properties": {
         "vendor_name": {"description": "C. The vendor's own string, as the API gives it.", "type": "string"},
         "vendor_id": {"description": "C. The API's vendor id: a PCI or Khronos id, or the API's own (Apple's OpenCL answers 1027f00).", "$ref": "#/$defs/hex"},
-        "device_id": {"description": "C. PCI device id: a model's, not a unit's.", "$ref": "#/$defs/hex"},
+        "device_id": {"description": "C. Model ID in the device's namespace.", "$ref": "#/$defs/hex"},
+        "id_scheme": {"description": "C. Namespace of this ID pair.", "$ref": "#/$defs/word"},
+        "subsystem_vendor_id": {"description": "C. PCI subsystem vendor.", "$ref": "#/$defs/hex"},
+        "subsystem_device_id": {"description": "C. PCI subsystem device.", "$ref": "#/$defs/hex"},
         "revision_id": {"description": "C. PCI revision id, from the OS's list of GPUs: 0, a1, c8. It tells apart the AMD cards of one device id.", "$ref": "#/$defs/hex"},
         "arch": {"description": "C. sm_120, gfx1201, Apple7.", "type": "string"},
         "integrated": {"description": "C.", "type": "boolean"},
@@ -281,10 +308,17 @@
         "compute_unit": {"description": "C. What one is called: SM, CU, Xe-core, core.", "type": "string"},
         "clock_mhz": {"description": "C.", "$ref": "#/$defs/count"},
         "memory_bytes": {"description": "C.", "$ref": "#/$defs/count"},
+        "memory_kind": {"description": "C. Dedicated, shared or mixed memory.", "$ref": "#/$defs/word"},
+        "memory_bytes_from": {"description": "C. Source of memory_bytes.", "$ref": "#/$defs/word"},
+        "dedicated_memory_bytes": {"description": "C. Explicit dedicated capacity in bytes.", "type": "integer", "minimum": 1},
+        "memory_type": {"description": "C. Reported GPU memory technology.", "$ref": "#/$defs/word"},
+        "memory_bus_width_bits": {"description": "C. External memory interface width in bits.", "type": "integer", "minimum": 1},
         "power_limit_w": {"description": "C. The power a discrete GPU may draw as the run found it, in watts.", "$ref": "#/$defs/count"},
         "isa": {"description": "C. A CPU's: arm64, x86_64.", "$ref": "#/$defs/word"},
         "cores": {"description": "C.", "$ref": "#/$defs/count"},
         "threads": {"description": "C.", "$ref": "#/$defs/count"},
+        "cores_per_socket": {"description": "C. Uniform observed physical cores per socket.", "type": "integer", "minimum": 1},
+        "threads_available": {"description": "C. Logical CPUs permitted by affinity.", "type": "integer", "minimum": 1},
         "sockets": {"description": "C.", "$ref": "#/$defs/count"},
         "cpuid": {
           "description": "C. x86.",
@@ -340,9 +374,15 @@
         {
           "type": "object",
           "required": ["id", "kind"],
+          "dependentRequired": {"name_from": ["name"], "name_backend": ["name_from"]},
+          "if": {"required": ["name_from"], "properties": {"name_from": {"const": "backend"}}},
+          "then": {"required": ["name_backend"]},
+          "else": {"not": {"required": ["name_backend"]}},
           "properties": {
-            "id": {"description": "C. cpu0, gpu0, npu0: run-local, deterministic for one machine.", "type": "string", "minLength": 1},
+            "id": {"description": "C. cpu0, gpu0, npu0: run-local, deterministic for an unchanged inventory.", "type": "string", "minLength": 1},
             "kind": {"description": "C. cpu, gpu, npu or accelerator.", "$ref": "#/$defs/word"},
+            "name_from": {"description": "C. Processor name source.", "$ref": "#/$defs/word"},
+            "name_backend": {"description": "C. Backend supplying the selected name.", "type": "string", "minLength": 1},
             "package": {"description": "C. Its package's id.", "type": "string"},
             "vendor": {"description": "C.", "$ref": "#/$defs/word"},
             "vendor_name": {"description": "C. The vendor's own string.", "type": "string"},
@@ -508,6 +548,7 @@
         "form": {"description": "variant; free text.", "type": "string"},
         "tile": {"description": "variant; free text.", "type": "string"},
         "problem_size": {"description": "variant.", "$ref": "#/$defs/count"},
+        "cluster_from": {"description": "variant. Placement evidence for a cluster.", "$ref": "#/$defs/word"},
         "cluster": {"description": "variant; a place in the CPU's clusters, from 0.", "$ref": "#/$defs/count"}
       }
     }

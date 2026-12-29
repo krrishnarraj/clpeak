@@ -66,7 +66,7 @@ change the other in the same commit.**
 |---|---|---|---|
 | Measure keys, headlines | `measures.h` | `measures.dart`, `headlines.dart` | § Comparing runs |
 | Two runs compared | `run_compare.h` | `compare.dart` | § Comparing runs |
-| Which part a processor is | `model_key.h` | `model_key.dart` | § Model keys |
+| System, package and processor keys | `model_key.h` | `model_key.dart` | § Model keys |
 | How a processor or a device reads | `device_text.h` | `device_text.dart` | § Showing a device |
 | The words, and what each family defaults to | `vocabulary.h` | `vocabulary.dart` | § Vocabulary |
 
@@ -89,6 +89,7 @@ embeds in the command line.
 | `src/ffi/` | The C bridge the app loads, its worker host, and the mobile build projects |
 | `app/` | The Flutter app: Android, iOS, macOS, Linux, Windows |
 | `third_party/` | Vendored headers and submodules, and `runtimes.properties`, where each runtime's version is written |
+| `tests/golden/` | Shared v4 fixtures, `validate.py` for schema and semantics, and native checks enabled by `-DXPUPEAK_BUILD_TESTS=ON` for CTest |
 | `tools/` | Scripts (below) |
 | `results/` | Saved runs, by vendor: the baselines |
 | `docs/` | The website, which GitHub Pages builds, and the format's specification and schema |

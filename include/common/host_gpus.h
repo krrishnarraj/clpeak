@@ -29,6 +29,9 @@ struct SystemInfo;
 
 namespace xpupeak {
 
+// DXCore packs the PCI subsystem vendor into the low half of SubSysID.
+void readPciSubsystem(HardwareFacts &facts, std::uint32_t packed);
+
 struct HostGpu {
     std::string    name;       // only as the OS gives it; Linux has a Mac's alone
     DeviceIdentity identity;   // in the one written form; made into tokens like a device's

@@ -47,6 +47,8 @@ struct CpuFacts {
     std::string isa;               // "arm64", "x86_64"
     unsigned    cores   = 0;
     unsigned    threads = 0;
+    unsigned coresPerSocket = 0;
+    unsigned threadsAvailable = 0;
     unsigned    sockets = 0;
     std::vector<CpuCluster> clusters;
     std::vector<CacheInfo>  caches;    // the ones the whole processor shares
@@ -63,7 +65,10 @@ struct CpuFacts {
 
 struct HardwareFacts {
     std::string   vendorId;        // the API's vendor id, lower-case hex: "10de", "10005"
-    std::string   deviceId;        // the PCI device id, lower-case hex: a model id
+    std::string   deviceId;        // the API's model identifier under idScheme
+    std::string idScheme;
+    std::string subsystemVendorId;
+    std::string subsystemDeviceId;
     // The PCI revision id, the same way: "c8", and "0" is one.  AMD sells the
     // cards cut from one chip under one device id and a revision each.  The
     // OS's own to say; no compute API has it.
@@ -76,6 +81,11 @@ struct HardwareFacts {
     std::string   computeUnit;     // what one is called: "SM", "CU", "Xe-core", "core"
     unsigned      clockMhz = 0;
     std::uint64_t memoryBytes = 0;
+    std::string memoryKind;
+    std::string memoryBytesFrom;
+    std::uint64_t dedicatedMemoryBytes = 0;
+    std::string memoryType;
+    unsigned memoryBusWidthBits = 0;
     // The power a discrete GPU may draw as the run finds it, in watts: a
     // laptop's maker sets it, and so may its owner, so one model runs at 60 W
     // in one machine and 140 W in another.
@@ -105,10 +115,12 @@ struct DeviceEvidence {
 //
 // The run's hardware, which the devices are views of: packages (an SoC, a CPU
 // package, a discrete card) and the processors in them, with run-local ids
-// that are deterministic for one machine -- `cpu0`, `gpu0`, `npu0`.
+// that are deterministic for an unchanged inventory -- `cpu0`, `gpu0`, `npu0`.
 
 struct PackageInfo {
     std::string id;               // "pkg0"
+    std::string nameFrom;
+    std::string kindFrom;
     std::string kind;             // PackageKind: "soc" | "cpu" | "discrete"
     std::string vendor;           // Vendor, when known
     std::string name;             // "Apple M1 Pro", "NVIDIA GeForce RTX 5060"
@@ -117,6 +129,8 @@ struct PackageInfo {
 
 struct ProcessorInfo {
     std::string   id;             // "cpu0", "gpu0", "npu0"
+    std::string nameFrom;
+    std::string nameBackend;
     std::string   kind;           // ProcessorKind
     std::string   package;        // PackageInfo::id
     std::string   vendor;         // Vendor, when known

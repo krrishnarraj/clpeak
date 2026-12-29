@@ -49,6 +49,7 @@ static DeviceDescription metalDescribe(int index, id<MTLDevice> device,
         desc.facts.computeUnit  = "core";
     }
     desc.facts.integrated = device.hasUnifiedMemory ? 1 : 0;
+    if (device.hasUnifiedMemory) desc.facts.memoryKind = "shared";
 
     // The Metal it is reached at.  No driver: the OS is Metal's, and
     // `system.os` holds its release.

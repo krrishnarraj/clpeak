@@ -1,0 +1,14 @@
+{
+  "system": "system|maker=dell inc.|model=optiplex 7060",
+  "catalog": "2",
+  "package/pkg0": "package|vendor=intel|cpu=i5-8500t|cpuid=6:158",
+  "gpu0/idScheme": "pci",
+  "0/model": "cpu|vendor=intel|name=i5-8500t|cores=6|cpuid=6:158",
+  "0/members": "cpu0",
+  "0/views": "0",
+  "1/model": "gpu|vendor=intel|cpu=i5-8500t",
+  "1/members": "gpu0",
+  "1/views": "1",
+  "0/coverage": "0/0",
+  "1/coverage": "0/0"
+}

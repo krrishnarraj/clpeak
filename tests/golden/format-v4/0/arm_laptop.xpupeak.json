@@ -1,0 +1,23 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000024",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [],
+  "system": {
+    "os": {
+      "name": "Windows"
+    },
+    "soc": "Example Arm CPU",
+    "soc_from": "cpu_brand",
+    "arch": "arm64",
+    "manufacturer": "Example",
+    "model": "Laptop A",
+    "form_factor": "laptop",
+    "form_factor_from": "platform_role"
+  }
+}

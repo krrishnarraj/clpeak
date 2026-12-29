@@ -1,0 +1,53 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000030",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "Vulkan",
+      "name": " GPU ",
+      "processor": "gpu0",
+      "tests": [],
+      "type": "gpu"
+    }
+  ],
+  "system": {
+    "arch": "x86_64"
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "cpu",
+      "vendor": "intel",
+      "kind_from": "host_cpu"
+    },
+    {
+      "id": "pkg1",
+      "kind": "discrete"
+    }
+  ],
+  "processors": [
+    {
+      "id": "cpu0",
+      "kind": "cpu",
+      "package": "pkg0",
+      "vendor": "intel",
+      "name": "i5-8500T",
+      "cpuid": {
+        "family": 6
+      },
+      "cores": 6
+    },
+    {
+      "id": "gpu0",
+      "package": "pkg1",
+      "kind": "gpu",
+      "name": " GPU "
+    }
+  ]
+}

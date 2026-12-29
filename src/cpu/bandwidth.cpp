@@ -199,13 +199,12 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   for (int i = 0; i < 3; i++)
   {
     const Level &lvl = levels[i];
-    const Dims stDims = onOneCore({{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}});
     const Dims mtDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}};
-    const std::string stId = cpuReadingId(*this, stDims, named, dim::Scope::Core);
+    const std::string stId = cpuReadingId(*this, mtDims, named, dim::Scope::Core);
     const std::string mtId = cpuReadingId(*this, mtDims, named, dim::Scope::Device);
     if (gap[i])
     {
-      test.skip(stId, ResultStatus::Unsupported, gap[i], lvl.stNote, stDims);
+      test.skip(stId, ResultStatus::Unsupported, gap[i], lvl.stNote, onOneCore(mtDims));
       test.skip(mtId, ResultStatus::Unsupported, gap[i], lvl.mtNote, mtDims);
       continue;
     }
@@ -230,6 +229,7 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 
     // Passes per second; the MT one already weighted into bytes per second.
     double ps1 = runWorkload(1, body1, cfg.targetTimeUs, forced);
+    const Dims stDims = onOneCore(mtDims);
     double bpsN = runWorkload(maxT, bodyN, cfg.targetTimeUs, forced, &mtPassBytes);
 
     if (ps1 > 0)
@@ -260,20 +260,18 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     const char *cStNote = "One thread copying inside L1 -- one read plus one write "
                           "for every byte moved.";
     const char *cMtNote = "Every core copying inside its own L1 at the same time.";
-    const Dims wSt = onOneCore({{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write}});
     const Dims wMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write}};
-    const Dims cSt = onOneCore({{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}});
     const Dims cMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}};
-    const std::string wStId = cpuReadingId(*this, wSt, named, dim::Scope::Core);
+    const std::string wStId = cpuReadingId(*this, wMt, named, dim::Scope::Core);
     const std::string wMtId = cpuReadingId(*this, wMt, named, dim::Scope::Device);
-    const std::string cStId = cpuReadingId(*this, cSt, named, dim::Scope::Core);
+    const std::string cStId = cpuReadingId(*this, cMt, named, dim::Scope::Core);
     const std::string cMtId = cpuReadingId(*this, cMt, named, dim::Scope::Device);
 
     if (gap[0])
     {
-      test.skip(wStId, ResultStatus::Unsupported, gap[0], wStNote, wSt);
+      test.skip(wStId, ResultStatus::Unsupported, gap[0], wStNote, onOneCore(wMt));
       test.skip(wMtId, ResultStatus::Unsupported, gap[0], wMtNote, wMt);
-      test.skip(cStId, ResultStatus::Unsupported, gap[0], cStNote, cSt);
+      test.skip(cStId, ResultStatus::Unsupported, gap[0], cStNote, onOneCore(cMt));
       test.skip(cMtId, ResultStatus::Unsupported, gap[0], cMtNote, cMt);
       return 0;
     }
@@ -317,6 +315,7 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     const std::vector<size_t> wFloatsST((size_t)maxT, wFloats1);
 
     double ps1  = runWorkload(1, writeBody(wFloatsST), cfg.targetTimeUs, forced);
+    const Dims wSt = onOneCore(wMt);
     double bpsN = runWorkload(maxT, writeBody(wFloats), cfg.targetTimeUs, forced, &wBytes);
     if (ps1 > 0)
       test.emit(wStId, (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote, wSt);
@@ -328,6 +327,7 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
       test.skip(wMtId, ResultStatus::Error, "write failed", wMtNote, wMt);
 
     ps1  = runWorkload(1, copyBody(wFloatsST), cfg.targetTimeUs, forced);
+    const Dims cSt = onOneCore(cMt);
     bpsN = runWorkload(maxT, copyBody(wFloats), cfg.targetTimeUs, forced, &cBytes);
     if (ps1 > 0)
       test.emit(cStId, (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote,

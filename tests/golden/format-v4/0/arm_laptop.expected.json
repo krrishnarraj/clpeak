@@ -1,0 +1,8 @@
+{
+  "system": "system|maker=example|model=laptop a",
+  "catalog": "2",
+  "socFrom": "cpu_brand",
+  "formFactor": "laptop",
+  "soc": "Example Arm CPU",
+  "formFactorFrom": "platform_role"
+}

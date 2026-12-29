@@ -35,6 +35,8 @@ List _list(Object? v) => v is List ? v : const [];
 class MemoryInfo {
   const MemoryInfo({
     this.type = '',
+    this.installedBytes = 0,
+    this.installedFrom = '',
     this.speedMts = 0,
     this.channels = 0,
     this.modules = 0,
@@ -43,6 +45,9 @@ class MemoryInfo {
 
   /// `ddr5`, `lpddr5`.
   final String type;
+
+  final int installedBytes;
+  final String installedFrom;
 
   /// The transfer rate it runs at, not the modules' rating.
   final int speedMts;
@@ -58,6 +63,8 @@ class MemoryInfo {
     final m = _map(json);
     return MemoryInfo(
       type: _str(m, 'type'),
+      installedBytes: _int(m, 'installed_bytes'),
+      installedFrom: _str(m, 'installed_from'),
       speedMts: _int(m, 'speed_mts'),
       channels: _int(m, 'channels'),
       modules: _int(m, 'modules'),
@@ -84,6 +91,8 @@ class SystemInfo {
     this.family = '',
     this.board = '',
     this.soc = '',
+    this.socManufacturer = '',
+    this.socFrom = '',
     this.socModel = '',
     this.osName = '',
     this.osVersion = '',
@@ -97,7 +106,7 @@ class SystemInfo {
   });
 
   /// `mobile`, `laptop`, `desktop`, `server` -- or empty where the file
-  /// does not say, which a reader takes as `desktop`.
+  /// does not say or used the old desktop fallback.
   final String formFactor;
 
   /// `phone`, `tablet` or `embedded`, when known.
@@ -141,6 +150,9 @@ class SystemInfo {
   /// "Apple M1 Pro"; the CPU brand where there is no SoC name.
   final String soc;
 
+  final String socManufacturer;
+  final String socFrom;
+
   /// The SoC's model apart from its maker, where the OS gives it so:
   /// `SM8650` (Android's `ro.soc.model`), `rk3588` (Linux's device tree).
   final String socModel;
@@ -162,9 +174,10 @@ class SystemInfo {
   factory SystemInfo.fromJson(Object? json) {
     final m = _map(json);
     final os = _map(m['os']);
+    final form = m['form_factor_from'] == 'default' ? '' : _str(m, 'form_factor');
     return SystemInfo(
-      formFactor: _str(m, 'form_factor'),
-      formFactorDetail: _str(m, 'form_factor_detail'),
+      formFactor: form,
+      formFactorDetail: form.isEmpty ? '' : _str(m, 'form_factor_detail'),
       formFactorFrom: _str(m, 'form_factor_from'),
       chassisType: _int(m, 'chassis_type'),
       isVirtual: _bool(m, 'virtual') ?? false,
@@ -177,6 +190,8 @@ class SystemInfo {
       family: _str(m, 'family'),
       board: _str(m, 'board'),
       soc: _str(m, 'soc'),
+      socManufacturer: _str(m, 'soc_manufacturer'),
+      socFrom: _str(m, 'soc_from'),
       socModel: _str(m, 'soc_model'),
       osName: _str(os, 'name'),
       osVersion: _str(os, 'version'),
@@ -296,6 +311,8 @@ class BackendOutcome {
 class PackageInfo {
   const PackageInfo({
     required this.id,
+    this.kindFrom = '',
+    this.nameFrom = '',
     this.kind = '',
     this.vendor = '',
     this.name = '',
@@ -303,6 +320,9 @@ class PackageInfo {
 
   /// `pkg0`, `pkg1`, …
   final String id;
+
+  final String kindFrom;
+  final String nameFrom;
 
   /// `soc`, `cpu` or `discrete`.
   final String kind;
@@ -313,6 +333,8 @@ class PackageInfo {
     final m = _map(json);
     return PackageInfo(
       id: _str(m, 'id'),
+      kindFrom: _str(m, 'kind_from'),
+      nameFrom: _str(m, 'name_from'),
       kind: _str(m, 'kind'),
       vendor: _str(m, 'vendor'),
       name: _str(m, 'name'),
@@ -421,6 +443,8 @@ class CpuFacts {
     this.isa = '',
     this.cores = 0,
     this.threads = 0,
+    this.coresPerSocket = 0,
+    this.threadsAvailable = 0,
     this.sockets = 0,
     this.cpuidVendor = '',
     this.cpuidFamily = -1,
@@ -436,6 +460,9 @@ class CpuFacts {
   final String isa;
   final int cores;
   final int threads;
+
+  final int coresPerSocket;
+  final int threadsAvailable;
 
   /// A multi-socket CPU is one processor.
   final int sockets;
@@ -460,6 +487,8 @@ class CpuFacts {
       isa.isEmpty &&
       cores == 0 &&
       threads == 0 &&
+      coresPerSocket == 0 &&
+      threadsAvailable == 0 &&
       sockets == 0 &&
       cpuidVendor.isEmpty &&
       cpuidFamily < 0 &&
@@ -474,6 +503,8 @@ class CpuFacts {
       isa: _str(m, 'isa'),
       cores: _int(m, 'cores'),
       threads: _int(m, 'threads'),
+      coresPerSocket: _int(m, 'cores_per_socket'),
+      threadsAvailable: _int(m, 'threads_available'),
       sockets: _int(m, 'sockets'),
       cpuidVendor: _str(cpuid, 'vendor'),
       cpuidFamily: _int(cpuid, 'family', -1),
@@ -496,6 +527,9 @@ class HardwareFacts {
   const HardwareFacts({
     this.vendorId = '',
     this.deviceId = '',
+    this.idScheme = '',
+    this.subsystemVendorId = '',
+    this.subsystemDeviceId = '',
     this.revisionId = '',
     this.vendorName = '',
     this.arch = '',
@@ -504,13 +538,22 @@ class HardwareFacts {
     this.computeUnit = '',
     this.clockMhz = 0,
     this.memoryBytes = 0,
+    this.memoryKind = '',
+    this.memoryBytesFrom = '',
+    this.dedicatedMemoryBytes = 0,
+    this.memoryType = '',
+    this.memoryBusWidthBits = 0,
     this.powerLimitW = 0,
     this.cpu = const CpuFacts(),
   });
 
-  /// The PCI ids, lower-case hex: a model's ids, not a unit's.
+  /// Model IDs in the namespace indicated by [idScheme].
   final String vendorId;
   final String deviceId;
+
+  final String idScheme;
+  final String subsystemVendorId;
+  final String subsystemDeviceId;
 
   /// The PCI revision, `c8`, the same way; `0` is one, and empty is none
   /// known.  It tells apart the AMD cards of one [deviceId].
@@ -530,6 +573,12 @@ class HardwareFacts {
   final int clockMhz;
   final int memoryBytes;
 
+  final String memoryKind;
+  final String memoryBytesFrom;
+  final int dedicatedMemoryBytes;
+  final String memoryType;
+  final int memoryBusWidthBits;
+
   /// The power a discrete GPU may draw as the run found it, in watts: one
   /// model has another in each laptop.
   final int powerLimitW;
@@ -538,6 +587,9 @@ class HardwareFacts {
   bool get isEmpty =>
       vendorId.isEmpty &&
       deviceId.isEmpty &&
+      idScheme.isEmpty &&
+      subsystemVendorId.isEmpty &&
+      subsystemDeviceId.isEmpty &&
       revisionId.isEmpty &&
       vendorName.isEmpty &&
       arch.isEmpty &&
@@ -546,6 +598,11 @@ class HardwareFacts {
       computeUnit.isEmpty &&
       clockMhz == 0 &&
       memoryBytes == 0 &&
+      memoryKind.isEmpty &&
+      memoryBytesFrom.isEmpty &&
+      dedicatedMemoryBytes == 0 &&
+      memoryType.isEmpty &&
+      memoryBusWidthBits == 0 &&
       powerLimitW == 0 &&
       cpu.isEmpty;
 
@@ -556,6 +613,9 @@ class HardwareFacts {
     return HardwareFacts(
       vendorId: _str(m, 'vendor_id'),
       deviceId: _str(m, 'device_id'),
+      idScheme: _str(m, 'id_scheme'),
+      subsystemVendorId: _str(m, 'subsystem_vendor_id'),
+      subsystemDeviceId: _str(m, 'subsystem_device_id'),
       revisionId: _str(m, 'revision_id'),
       vendorName: _str(m, 'vendor_name'),
       arch: _str(m, 'arch'),
@@ -564,6 +624,11 @@ class HardwareFacts {
       computeUnit: _str(m, 'compute_unit'),
       clockMhz: _int(m, 'clock_mhz'),
       memoryBytes: _int(m, 'memory_bytes'),
+      memoryKind: _str(m, 'memory_kind'),
+      memoryBytesFrom: _str(m, 'memory_bytes_from'),
+      dedicatedMemoryBytes: _int(m, 'dedicated_memory_bytes'),
+      memoryType: _str(m, 'memory_type'),
+      memoryBusWidthBits: _int(m, 'memory_bus_width_bits'),
       powerLimitW: _int(m, 'power_limit_w'),
       cpu: CpuFacts.fromJson(m),
     );
@@ -575,6 +640,8 @@ class HardwareFacts {
 class ProcessorInfo {
   const ProcessorInfo({
     required this.id,
+    this.nameFrom = '',
+    this.nameBackend = '',
     this.kind = '',
     this.package = '',
     this.vendor = '',
@@ -586,6 +653,9 @@ class ProcessorInfo {
 
   /// `cpu0`, `gpu0`, `npu0`.
   final String id;
+
+  final String nameFrom;
+  final String nameBackend;
 
   /// `cpu`, `gpu`, `npu`, `accelerator` -- or a newer build's word.
   final String kind;
@@ -607,6 +677,8 @@ class ProcessorInfo {
     final m = _map(json);
     return ProcessorInfo(
       id: _str(m, 'id'),
+      nameFrom: _str(m, 'name_from'),
+      nameBackend: _str(m, 'name_backend'),
       kind: _str(m, 'kind'),
       package: _str(m, 'package'),
       vendor: _str(m, 'vendor'),

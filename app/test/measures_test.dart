@@ -345,14 +345,10 @@ void main() {
         });
       }
 
-      test('is one, shown by the first an API names', () {
+      test('separate occurrences stay separate without evidence', () {
         final m = RunMeasures.of(split());
-        expect([for (final g in m.groups) g.id], ['cpu0', 'gpu1']);
-        final gpu = m.forProcessor('gpu0')!;
-        expect(gpu, same(m.forProcessor('gpu2')));
-        expect(gpu.name, 'Adreno X1-45');
-        expect([for (final d in gpu.devices) d.backend],
-            ['LiteRT', 'Vulkan', 'OpenCL']);
+        expect([for (final g in m.groups) g.id], ['cpu0', 'gpu0', 'gpu1', 'gpu2']);
+        expect(m.forProcessor('gpu1')!.devices.single.backend, 'Vulkan');
       });
 
       test('stays apart where any two are told apart', () {
@@ -385,7 +381,7 @@ void main() {
       expect(apart.forProcessor('gpu0'), isNull);
       final one = RunMeasures.of(listed({'pci_bus': 'a1'}));
       expect([for (final g in one.groups) g.id], ['cpu0', 'gpu1']);
-      expect(one.forProcessor('gpu0'), same(one.forProcessor('gpu1')));
+      expect(one.forProcessor('gpu0'), isNull);
     });
 
     test('a file nothing linked is measured device by device', () {

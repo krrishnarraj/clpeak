@@ -70,7 +70,9 @@ std::vector<std::string> factParts(const std::string &kind, const HardwareFacts 
         if (f.integrated == 0) parts.push_back("discrete");
         parts.push_back(f.arch);
         if (f.clockMhz) parts.push_back(clockText(f.clockMhz));
-        if (f.integrated == 0 && f.memoryBytes) parts.push_back(memoryText(f.memoryBytes));
+        if (f.dedicatedMemoryBytes) parts.push_back(memoryText(f.dedicatedMemoryBytes));
+        else if (f.integrated == 0 && f.memoryKind != "shared" && f.memoryBytes)
+            parts.push_back(memoryText(f.memoryBytes));
         return parts;
     }
     parts.push_back(f.arch);

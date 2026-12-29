@@ -231,6 +231,19 @@ std::string scrubPaths(const std::string &text)
         }
         out += text[i++];
     }
+    // Foundation may quote the private folder name again, apart from
+    // the path, in the localized explanation of a filesystem error.
+    for (size_t pos = text.find("/var/folders/"); pos != std::string::npos;
+         pos = text.find("/var/folders/", pos + 13))
+    {
+        const size_t first = segmentEnd(text, pos + 13);
+        if (first >= text.size() || text[first] != '/') continue;
+        const size_t end = segmentEnd(text, first + 1);
+        if (end - first <= 8) continue;
+        const auto id = text.substr(first + 1, end - first - 1);
+        for (size_t at = out.find(id); at != std::string::npos; at = out.find(id, at + 6))
+            out.replace(at, id.size(), "<user>");
+    }
     return out;
 }
 

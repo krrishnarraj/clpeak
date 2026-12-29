@@ -1,0 +1,10 @@
+{
+  "system": "",
+  "catalog": "2",
+  "socManufacturer": "rockchip",
+  "socFrom": "device_tree",
+  "formFactor": "desktop",
+  "soc": "rockchip rk3588",
+  "socModel": "rk3588",
+  "formFactorFrom": "device_tree"
+}

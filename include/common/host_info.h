@@ -16,10 +16,8 @@
 // or the person who ran it: every field is a property of the hardware model
 // or the OS build.  The probes never read the others; they are absent from
 // the code, not filtered out of its output.  The firmware's SMBIOS table comes
-// whole, serial numbers and all: the chassis type and the memory's kind, speed
-// and width are read from it, and of its strings only the memory slots' names
-// ("DIMM_A2"), to count the channels: a --verbose log shows them, `system`
-// does not.
+// whole, serial numbers and all. Only the chassis and memory configuration
+// are used. Slot names help count channels and stay out of the run and log.
 //
 // Fields the platform cannot answer are left empty / zero; the writer omits
 // them rather than emitting a placeholder.
@@ -46,6 +44,8 @@ struct OsInfo {
 // the chip does.  Of the modules that are in: a soldered package is one.
 struct MemoryInfo {
     std::string type;           // MemoryType: "ddr5", "lpddr5"
+    std::uint64_t installedBytes = 0;
+    std::string installedFrom;
     unsigned    speedMts  = 0;  // the transfer rate it runs at, not the modules' rating
     unsigned    channels  = 0;  // the channels they are on, where the firmware names them
     unsigned    modules   = 0;
@@ -53,7 +53,7 @@ struct MemoryInfo {
 
     bool empty() const
     {
-        return type.empty() && !speedMts && !channels && !modules && !widthBits;
+        return !installedBytes && type.empty() && !speedMts && !channels && !modules && !widthBits;
     }
 };
 
@@ -74,6 +74,8 @@ struct SystemInfo {
     std::string family;         // DMI product_family, SMBIOS SystemFamily
     std::string board;          // the board, wherever the firmware names it: "B550M Pro4"
     std::string soc;            // "Apple M1 Pro"; the CPU brand where there is no SoC name
+    std::string socManufacturer;
+    std::string socFrom;
     std::string socModel;       // apart from its maker: Android's "SM8650", a device tree's "rk3588"
 
     OsInfo        os;
@@ -83,6 +85,9 @@ struct SystemInfo {
 
     std::string ext;            // experimental fields, raw JSON (docs/format-v4.md)
 };
+
+// Android supplies chip maker and model independently.
+void readSocProperties(SystemInfo &s, const std::string &maker, const std::string &model);
 
 // The system as the OS describes it, per docs/format-v4.md's System section:
 // its identity, form factor, OS, and whether it is virtual or translated.

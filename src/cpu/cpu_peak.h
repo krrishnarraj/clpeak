@@ -163,10 +163,10 @@ public:
   // Run body(tid) on worker threads [0, n) and block until all finish.
   void run(int n, const std::function<void(int)> &body);
 
-  // Workers whose last pin attempt failed, as "cpuN (error)" -- for a
+  // Workers with a failed pin attempt, as "cpuN (error)" -- for a
   // --verbose line.  Empty where pinning is advisory.
   std::vector<std::string> pinFailures() const;
-  // Whether worker `tid`'s last pin attempt took; true where pinning is
+  // Whether all pin attempts for worker `tid` took; true where pinning is
   // advisory.
   bool pinned(int tid) const;
 
@@ -176,7 +176,7 @@ private:
 
   int                       nMax = 0;
   std::vector<int>          pinIds;      // empty -> worker i pins to core i
-  std::unique_ptr<std::atomic<int>[]> pinError;   // per worker: 0 = pinned
+  std::unique_ptr<std::atomic<int>[]> pinError;   // per worker, 0 until a pin fails
   std::vector<std::thread>  workers;
   std::mutex                mtx;
   std::condition_variable   cvStart;
