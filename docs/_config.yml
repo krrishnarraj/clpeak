@@ -3,8 +3,8 @@
 # allowlist: no theme gem, no plugins, just a layout and a stylesheet.
 title: XpuPeak
 description: >-
-  Measures the peak compute throughput, memory bandwidth and latency that
-  CPUs, GPUs and NPUs actually reach, through each API that exposes them.
+  XpuPeak, formerly clpeak, measures peak compute throughput, memory bandwidth
+  and latency on CPUs, GPUs and NPUs across eleven backends.
 url: https://krrishnarraj.github.io
 baseurl: /xpupeak
 

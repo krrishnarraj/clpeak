@@ -3,11 +3,10 @@ layout: default
 title: XpuPeak — CPU, GPU and NPU peaks
 ---
 
-XpuPeak measures the **peak compute throughput, memory bandwidth and latency**
-that CPUs, GPUs and NPUs actually reach. It uses small, tight kernels alongside
-each vendor's own tuned libraries, reaches a device through every API that
-exposes it, and runs the same tests on each, so the numbers from one machine
-can be compared side by side.
+**clpeak is now XpuPeak.** Version 4.0 measures peak compute throughput,
+memory bandwidth and latency on CPUs, GPUs and NPUs. Eleven backends combine
+purpose-built kernels with tuned vendor libraries. Where several APIs support
+the same operation, you can compare them on the same processor.
 {: .lede }
 
 <figure>
@@ -25,13 +24,14 @@ can be compared side by side.
 
 ## <a id="what"></a>What it measures
 
-- **Compute:** single, half, double, mixed and bf16 precision, integer and
-  dot-product throughput, and divide (floating-point and integer) and
-  square-root rates.
+- **Compute:** FP64, FP32, FP16, BF16 and mixed precision, integer arithmetic,
+  FP8 and integer dot products, floating-point and integer division, and
+  square roots.
 - **Matrix engines:** tensor cores and their equivalents, driven directly:
   CUDA `mma.sync`, AMD MFMA and WMMA, Apple `simdgroup_matrix`, Intel XMX
   `joint_matrix`, Vulkan cooperative matrices, and CPU AMX, SME and i8mm.
-  Dense and 2:4 sparse where the hardware has both.
+  Tests include low-precision formats such as FP8 and FP4, with dense and
+  2:4 sparse operations where supported.
 - **Vendor libraries:** cuBLASLt, hipBLASLt, MPS, oneMKL, Accelerate and BNNS,
   so a hand-written kernel can be checked against the tuned path. On Apple
   GPUs, scaled-dot-product attention too.
@@ -40,10 +40,11 @@ can be compared side by side.
   through the AI runtimes; and the texture sampling rate of Apple GPUs.
 - **Latency:** kernel-launch round trip, memory latency per cache level,
   atomics and branch mispredicts; the round trip through the AI runtimes.
-- **AI workloads:** matmul and convolution peaks per data type, and one
-  transformer decoder block (prefill and decode) across weight formats from
-  fp32 down to int4. A numeric-error test measures each format against an
-  fp32 reference, so a faster one shows what it costs in accuracy.
+- **AI workloads:** matrix multiplication, convolution and a transformer
+  decoder block. Prefill measures compute throughput and decode measures
+  bandwidth. Tests include quantized weights down to 4 bits. The numeric
+  error test compares matrix products against an FP32 reference.
+
 
 Every test and every reading carries a short description of what it measures
 and how to read it: the info glyph beside it in the app, and
@@ -69,8 +70,10 @@ and how to read it: the info glyph beside it in the app, and
 
 </div>
 
-On a desktop every backend runs in a process of its own, so a driver or runtime
-that crashes costs only that backend's results.
+On desktop, each backend runs in its own process by default, so a driver
+crash affects only that backend. Android and iOS run the benchmarks in the
+app's process.
+
 
 ### <a id="runtimes"></a>AI runtimes and WebGPU
 
@@ -108,36 +111,86 @@ more:
 LiteRT reaches an NPU through its vendor's dispatch library, looked for beside
 LiteRT itself or in `--litert-npu-dir`.
 
+If a device is missing, run `xpupeak --list-devices --verbose` to see which
+runtimes loaded and why a provider was skipped. For an NPU, check that the
+runtime can find its provider or dispatch library. If **Settings** shows
+**Next launch**, quit and reopen the app to use the saved setup.
+
 ### What a number means
 
-A reading is only published for the device it names. When an AI runtime
-cannot place a whole graph on the requested NPU or GPU, the row reports
-`unsupported` with the reason instead of quietly measuring a CPU fallback. On
-Apple hardware XpuPeak reads Core ML's compute plan for each timed model to
-check, per operation, which unit ran it. A reading that cannot be taken on a
-device is listed with the reason, never left blank.
+XpuPeak checks where an AI runtime places the work before timing it.
+For example, Core ML can leave small operations on the CPU. XpuPeak accepts
+that plan only when work assigned elsewhere accounts for at most 5% of
+the estimated cost. If placement fails the check, the row says `unsupported` and gives the
+reason.
+
 
 Saved runs from known hardware live in
 [`results/`](https://github.com/{{ site.repo }}/tree/master/results).
 They are the baselines to check a surprising number against.
 
-## The app
+### How XpuPeak measures a peak
 
-The app and the CLI are the same benchmark engine. One Flutter app runs on
-Windows, macOS, Linux and Android, and it can be built for iOS.
+For kernels with automatic iteration counts, XpuPeak times a warm-up to
+estimate how many iterations fit the measurement window. The CLI defaults
+to two warm-up runs. Tests that try several sizes or implementations report
+the best eligible reading for the measure. A processor's summary then picks
+the best qualifying result for each headline across its backends.
 
-- **Run** everything, or pick the devices, test categories and time budgets.
-  Results stream in as they are measured, and a run can be paused.
-- **Summary:** each processor's peak floating-point and integer rates and
-  memory bandwidth, the best over every backend, with the backend that reached
-  it. They are measurements, never scores.
-- **Compare** up to four saved runs, from one machine or several: processors
-  are paired by kind, with every measure side by side.
-- **Compare backends:** one device of one run through up to four of the
-  backends that reached it.
-- **History:** search, rename, share and import runs, and add what only you
-  know, such as the cooling or a power limit. A run that was cancelled or
-  crashed can be continued from where it stopped.
+For repeat runs, keep the power mode and cooling consistent and close other
+workloads that use the processor. XpuPeak records power and thermal conditions
+where the OS reports them. You can add details such as a custom power limit
+in **History** under **Details**.
+
+## <a id="app"></a>The app
+
+The app uses the same benchmark engine as the CLI on Windows, macOS, Linux
+and Android. You can also build the app for iOS.
+
+### Choose a run
+
+The **Benchmark** screen groups devices by processor. Choose **Full run** to
+test everything available, or **Custom run** to select devices, categories
+and time budgets. The budgets apply during measurement. A complete run can
+take much longer.
+
+<div class="table-scroll" markdown="1">
+
+| Time budget | Default | What it controls |
+|---|---|---|
+| GPU backends | 500 ms | Target duration of a timed batch. Lower it if the GPU driver times out. |
+| ML on GPU | 1,000 ms | Limit for one GPU run as ONNX Runtime, LiteRT or Core ML tries larger workloads. |
+| CPU backend | 2,000 ms | Measurement window per native CPU test. |
+
+</div>
+
+### Read the results
+
+Results appear as each test finishes. You can pause and resume during a run.
+Open **Summary** to see each processor's peak floating-point rate, integer
+rate and memory bandwidth, along with the backend that reached each peak.
+Select a device to inspect individual readings and any reasons a test
+couldn't run. Completed results also show elapsed time for that device.
+
+### <a id="compare"></a>History and comparisons
+
+Use **History** to search, rename, share or import runs. Pick up to four runs
+to check individual readings on the same hardware or compare different
+machines by processor or by backend. To compare APIs within one run, choose
+**Compare backends** from the results or the run's menu in History.
+
+### Continue an interrupted run
+
+After a cancellation or crash, open **History** and look for **Continue**.
+The app needs a checkpoint and checks that the app version, OS release,
+devices and runtimes still match. It keeps completed tests and adds the
+remaining results to the same run. After a crash it can skip the test that
+caused it. The finished entry is marked **Resumed**.
+
+On the command line, use `xpupeak --resume run.xpupeak.json` with the
+original output name or supply its `.partial.json` checkpoint. Add
+`--skip-crashed` to record the interrupted test without retrying it.
+
 
 <div class="shots" markdown="1">
 
@@ -206,20 +259,33 @@ Windows, macOS, Linux and Android, and it can be built for iOS.
     <source media="(prefers-color-scheme: dark)"
             srcset="{{ '/assets/img/custom-run-dark.png' | relative_url }}">
     <img src="{{ '/assets/img/custom-run-light.png' | relative_url }}"
-         alt="The Custom run screen: per-device checkboxes, test-category chips and time-budget sliders for GPU and CPU backends.">
+         alt="The Custom run screen: per-device checkboxes, test-category chips and time budgets for GPU backends, ML on GPU and the CPU backend.">
   </picture>
   <figcaption>A custom run narrows the devices, categories and time budgets.</figcaption>
 </figure>
 
 </div>
 
-## <a id="download"></a>Download
+## Download
 
-Each release has a zip per platform with the CLI and the app. The `cuda`,
-`rocm` and `oneapi` variants add the backends that need a vendor SDK at build
-time. On macOS the `.dmg` holds the app. ONNX Runtime, LiteRT and WebGPU come
-[separately](#runtimes). Windows binaries are not signed yet, so
-SmartScreen may warn on first run.
+Choose the zip for your OS and processor architecture to get both the CLI
+and the app. The standard zip works without the vendor-specific backends.
+Choose a variant if you want to benchmark a particular vendor API.
+
+<div class="table-scroll" markdown="1">
+
+| Platform | Standard download | Platform options |
+|---|---|---|
+| Windows or Linux, x86-64 | Desktop zip | `cuda` (NVIDIA), `rocm` (AMD), `oneapi` (Intel) |
+| Windows or Linux, Arm64 | Desktop zip | `cuda` (NVIDIA) |
+| macOS, Apple silicon | Desktop zip or app-only `.dmg` | Metal and Core ML included |
+| Android | Google Play | Runtimes bundled |
+
+</div>
+
+Desktop users install ONNX Runtime, LiteRT and WebGPU [separately](#runtimes).
+For first launch on Windows or macOS, see [Running the release binaries](#unsigned).
+
 
 <div id="release-list">
   <p class="rel-note">
@@ -322,7 +388,7 @@ With the Flutter SDK on `PATH`, the desktop app is built alongside the CLI into
 iOS builds are described in
 [`app/AGENTS.md`](https://github.com/{{ site.repo }}/blob/master/app/AGENTS.md).
 
-## Command line
+## <a id="cli"></a>Command line
 
 Backends say *where* a test runs and test flags say *what* runs. A test flag
 applies to every backend that has the test, and `--no-<x>` takes anything
@@ -350,10 +416,10 @@ xpupeak --max-time-gpu 250         # keep a GPU busy at most 250 ms at a time
 xpupeak --max-time-ml-gpu 500      # the same for one ONNX / LiteRT / Core ML run
 ```
 
-`xpupeak --help` lists every flag. Every flag parses in every build, so a
-script can say `--no-cuda` on a Mac. `--resume` keeps the options the run
-started with, and `--skip-crashed` beside it records the test a run crashed in
-instead of trying it again. Runs saved with `-o` use the
+`xpupeak --help` lists the flags available in your build. Backend selection
+flags work even when that backend was left out, so a script can use
+`--no-cuda` on a Mac. `--onnx-winml` is Windows-only. Runs saved with `-o`
+use the
 [result format](format-v4.html) that the app's history and `--compare` read
 back. `clpeak` still works too: the same command under its 3.x name.
 
