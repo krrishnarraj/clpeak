@@ -195,7 +195,7 @@ xcodebuild -create-xcframework \
 # ---- Optional Vulkan runtime pieces (device only) ---------------------------
 VULKAN_SDK_ROOT="$(sed -n 's/^XPUPEAK_IOS_VULKAN_SDK:PATH=//p' \
     "$BUILD/device/CMakeCache.txt" 2>/dev/null || true)"
-if [[ -n "$VULKAN_SDK_ROOT" && -d "$VULKAN_SDK_ROOT/lib/vulkan.framework" ]]; then
+if [[ "$VULKAN" == ON && -n "$VULKAN_SDK_ROOT" && -d "$VULKAN_SDK_ROOT/lib/vulkan.framework" ]]; then
     echo "==> Staging Vulkan loader + MoltenVK from $VULKAN_SDK_ROOT"
     mkdir -p "$OUT/embed-device"
     cp -R "$VULKAN_SDK_ROOT/lib/vulkan.framework" "$OUT/embed-device/"
@@ -210,7 +210,7 @@ if [[ -n "$VULKAN_SDK_ROOT" && -d "$VULKAN_SDK_ROOT/lib/vulkan.framework" ]]; th
         cp -R "$VULKAN_SDK_ROOT/share/vulkan" "$OUT/embed-device/vulkan"
     fi
 else
-    echo "==> Vulkan SDK not found — Metal + CPU only"
+    echo "==> Skipping Vulkan runtime"
 fi
 
 # ---- LiteRT runtime + Metal accelerator (both slices) ----------------------

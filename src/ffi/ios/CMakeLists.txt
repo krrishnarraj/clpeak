@@ -39,17 +39,20 @@ option(XPUPEAK_IOS_ENABLE_VULKAN "Enable Vulkan (MoltenVK) backend on iOS" ON)
 set(XPUPEAK_IOS_VULKAN_AVAILABLE OFF)
 
 if(XPUPEAK_IOS_ENABLE_VULKAN AND NOT XPUPEAK_IOS_SIMULATOR)
-  if(NOT DEFINED XPUPEAK_IOS_VULKAN_SDK)
-    if(DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/lib/vulkan.framework")
-      set(XPUPEAK_IOS_VULKAN_SDK "$ENV{VULKAN_SDK}" CACHE PATH "iOS Vulkan SDK root")
-    elseif(EXISTS "$ENV{HOME}/VulkanSDK/1.4.350.0/iOS/lib/vulkan.framework")
-      set(XPUPEAK_IOS_VULKAN_SDK "$ENV{HOME}/VulkanSDK/1.4.350.0/iOS" CACHE PATH "iOS Vulkan SDK root")
-    else()
-      set(XPUPEAK_IOS_VULKAN_SDK "" CACHE PATH "iOS Vulkan SDK root")
+  # Cache the iOS sibling for both linking and staging. LunarG sets VULKAN_SDK
+  # to macOS for host tools, and that directory can also contain vulkan.framework.
+  set(_ios_sdk "")
+  foreach(_root IN ITEMS "${XPUPEAK_IOS_VULKAN_SDK}" "$ENV{VULKAN_SDK}"
+                         "$ENV{HOME}/VulkanSDK/1.4.350.0/iOS")
+    string(REGEX REPLACE "/macOS/?$" "/iOS" _candidate "${_root}")
+    if(_candidate AND IS_DIRECTORY "${_candidate}/lib/vulkan.framework")
+      set(_ios_sdk "${_candidate}")
+      break()
     endif()
-  endif()
+  endforeach()
+  set(XPUPEAK_IOS_VULKAN_SDK "${_ios_sdk}" CACHE PATH "iOS Vulkan SDK root" FORCE)
 
-  if(XPUPEAK_IOS_VULKAN_SDK AND EXISTS "${XPUPEAK_IOS_VULKAN_SDK}/lib/vulkan.framework")
+  if(XPUPEAK_IOS_VULKAN_SDK)
     set(XPUPEAK_IOS_VULKAN_AVAILABLE ON)
     set(XPUPEAK_ENABLE_VULKAN ON CACHE BOOL "" FORCE)
 
