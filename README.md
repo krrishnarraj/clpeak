@@ -1,11 +1,8 @@
 # XpuPeak
 
 <a href="https://play.google.com/store/apps/details?id=kr.clpeak"><img alt="Get it on Google Play" height="48" src="https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg"></a>
-<a href="https://snapcraft.io/xpupeak"><img alt="Get it from the Snap Store" height="48" src="https://snapcraft.io/static/images/badges/en/snap-store-black.svg"></a>
 
-[![Latest release](https://img.shields.io/github/v/release/krrishnarraj/xpupeak?label=release)](https://github.com/krrishnarraj/xpupeak/releases/latest)
 [![Build](https://github.com/krrishnarraj/xpupeak/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/krrishnarraj/xpupeak/actions/workflows/build.yml)
-[![License](https://img.shields.io/github/license/krrishnarraj/xpupeak)](LICENSE)
 
 **XpuPeak — CPU, GPU and NPU peaks.** It measures the peak compute throughput,
 memory bandwidth and latency that CPUs, GPUs and NPUs actually reach, using
