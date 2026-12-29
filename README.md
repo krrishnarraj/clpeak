@@ -1,12 +1,10 @@
 # XpuPeak
 
+<a href="https://play.google.com/store/apps/details?id=kr.clpeak"><img alt="Get it on Google Play" height="48" src="https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg"></a>
+
 **clpeak is now XpuPeak.** The new name in 4.0 reflects how far the project
 has grown beyond OpenCL. The `clpeak` command still runs the same program
 as `xpupeak`.
-
-<a href="https://play.google.com/store/apps/details?id=kr.clpeak"><img alt="Get it on Google Play" height="48" src="https://upload.wikimedia.org/wikipedia/commons/7/78/Google_Play_Store_badge_EN.svg"></a>
-
-[![Build](https://github.com/krrishnarraj/xpupeak/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/krrishnarraj/xpupeak/actions/workflows/build.yml)
 
 XpuPeak measures peak compute throughput, memory bandwidth and latency on
 CPUs, GPUs and NPUs. It combines small, purpose-built kernels with tuned
@@ -26,17 +24,6 @@ Windows, macOS, Linux and Android. You can also build it for iOS.
   <img alt="XpuPeak app showing the summary of a run on a MacBook Pro: the peak floating-point rate, integer rate and memory bandwidth of its CPU, GPU and Neural Engine, each with the backend that reached it." src="docs/assets/img/summary-light.png">
 </picture>
 </a>
-
-## What's new in 4.0
-
-- **Processor summaries.** See each processor once, with its best floating-point
-  rate, integer rate and memory bandwidth across backends. Use `--summary`
-  on the command line or open **Summary** in the app.
-- **Selection by processor.** Use `--list-devices` to see which APIs reach each
-  processor. For example, `--devices gpu0` runs all the backends listed for
-  that GPU.
-- **Run recovery.** Continue an interrupted run from a compatible checkpoint
-  with `--resume` or **Continue** in the app.
 
 ## The app
 
