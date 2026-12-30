@@ -3,6 +3,7 @@
 #include <common/vocabulary.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -373,21 +374,24 @@ Verdict judge(const CompareValue &a, const CompareValue &b)
 
 namespace {
 
-// _shared: how much two processors have to compare -- the measure keys one
-// backend measured on both, and then the keys both have by any.
-std::pair<size_t, size_t> sharedMeasures(const ProcessorMeasures &a, const ProcessorMeasures &b)
+// _shared: how much two processors have to compare -- the measure keys a
+// backend measured on both, each counted once; then how many backends did, over
+// those keys; then the keys both have by any.
+std::array<size_t, 3> sharedMeasures(const ProcessorMeasures &a, const ProcessorMeasures &b)
 {
-    size_t through = 0, keys = 0;
+    size_t through = 0, backends = 0, keys = 0;
     for (const MeasureBest &ma : a.byKey)
         for (const MeasureBest &mb : b.byKey)
         {
             if (ma.key.id != mb.key.id) continue;
             keys++;
+            const size_t before = backends;
             for (const MeasuredReading &ra : ma.byBackend)
                 for (const MeasuredReading &rb : mb.byBackend)
-                    if (ra.backend() == rb.backend()) through++;
+                    if (ra.backend() == rb.backend()) backends++;
+            if (backends > before) through++;
         }
-    return {through, keys};
+    return {through, backends, keys};
 }
 
 } // namespace
@@ -407,7 +411,7 @@ std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun 
     struct Match
     {
         const ProcessorMeasures *a, *b;
-        std::pair<size_t, size_t> shared;
+        std::array<size_t, 3> shared;
     };
     std::vector<Match> matches;
     for (const ProcessorMeasures &ga : a.measures.groups)

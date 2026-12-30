@@ -242,32 +242,36 @@ class ProcessorPair {
   final PairedBy by;
 }
 
-/// How much two processors have to compare: the measure keys one backend
-/// measured on both, and then the keys both have by any.
-(int, int) _shared(ProcessorMeasures a, ProcessorMeasures b) {
-  var through = 0, keys = 0;
+/// How much two processors have to compare: the measure keys a backend
+/// measured on both, each counted once; then how many backends did, over
+/// those keys; then the keys both have by any.
+(int, int, int) _shared(ProcessorMeasures a, ProcessorMeasures b) {
+  var through = 0, backends = 0, keys = 0;
   for (final MapEntry(key: id, value: ma) in a.byKey.entries) {
     final mb = b.byKey[id];
     if (mb == null) continue;
     keys++;
-    through += ma.byBackend.keys.where(mb.byBackend.containsKey).length;
+    final both = ma.byBackend.keys.where(mb.byBackend.containsKey).length;
+    if (both > 0) through++;
+    backends += both;
   }
-  return (through, keys);
+  return (through, backends, keys);
 }
 
 /// A's processors paired with B's, by kind, then by model.  Of those of one
-/// kind and model, the two with the most measures in common pair first, and
-/// alike in A's order, then B's; then the rest pair by kind alone, in order, A's first with B's first.  What
-/// is left is unpaired.  Every group the measure engine made takes part: a
-/// processor nothing measured, and a device linked to none (a part of its
-/// own, by its type).  Pairs come in A's order.
+/// kind and model, the two with the most measures in common pair first (each
+/// counted once, and by how many backends only between equals), and alike in
+/// A's order, then B's; then the rest pair by kind alone, in order, A's first
+/// with B's first.  What is left is unpaired.  Every group the measure engine
+/// made takes part: a processor nothing measured, and a device linked to none
+/// (a part of its own, by its type).  Pairs come in A's order.
 List<ProcessorPair> pairProcessors(CompareRun a, CompareRun b) {
   final free = [...b.measures.groups];
   final modelOf = {for (final g in free) g: modelKey(b.document, g)};
   final paired = <ProcessorMeasures, ProcessorPair>{};
   // One key can be several processors': two cards of one model, or an SoC's
   // GPU that the file lists once per backend.
-  final matches = <(ProcessorMeasures, ProcessorMeasures, (int, int), int)>[];
+  final matches = <(ProcessorMeasures, ProcessorMeasures, (int, int, int), int)>[];
   for (final ga in a.measures.groups) {
     final model = modelKey(a.document, ga);
     for (final gb in free) {
@@ -280,6 +284,7 @@ List<ProcessorPair> pairProcessors(CompareRun a, CompareRun b) {
   matches.sort((x, y) {
     var c = y.$3.$1.compareTo(x.$3.$1);
     if (c == 0) c = y.$3.$2.compareTo(x.$3.$2);
+    if (c == 0) c = y.$3.$3.compareTo(x.$3.$3);
     return c != 0 ? c : x.$4.compareTo(y.$4);
   });
   for (final (ga, gb, _, _) in matches) {

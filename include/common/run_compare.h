@@ -202,9 +202,11 @@ struct ProcessorPair {
 };
 
 // A's processors paired with B's, by kind, then by model: of those of one
-// kind and model, the two with the most measures in common first, and alike in
-// A's order, then B's; then the rest pair by kind alone, in order.  What is left is unpaired.  Every
-// group the measure engine made takes part.  Pairs come in A's order.
+// kind and model, the two with the most measures in common first (each counted
+// once, and by how many backends only between equals), and alike in A's order,
+// then B's; then the rest pair by kind alone, in order.  What is left is
+// unpaired.  Every group the measure engine made takes part.  Pairs come in
+// A's order.
 std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun &b);
 
 // The order a compare lists measure keys in, within a category: by family

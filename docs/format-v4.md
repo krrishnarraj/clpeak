@@ -346,10 +346,14 @@ answer is absent, and what would identify the unit or its owner is never read
 
 - **Installed RAM** is independent of OS-visible memory. Optional
   `memory.installed_bytes` totals the system memory devices when every
-  populated slot has a valid size. A listed ROM or flash chip, or a module's
-  non-volatile storage, is no RAM, and counts neither here nor below. `memory.installed_from` gives the
-  source, `smbios` or `udev`. Missing slots, ambiguous or incomplete
-  tables suppress both fields. Mixed or unknown RAM types can still give a total.
+  populated slot has a valid size. A module that gives a volatile size counts
+  that much, a logical non-volatile device too; one that gives none counts
+  whole, unless it gives a non-volatile size or is such a device. What holds
+  no RAM (a ROM or flash chip, a module that is all storage) counts neither
+  here nor below. `memory.installed_from` gives the source, `smbios` or
+  `udev`. Missing slots, ambiguous or incomplete tables, and a module that is
+  partly storage and does not say how much of it is RAM, suppress both fields.
+  Mixed or unknown RAM types can still give a total.
   The total never changes resource budgets or matching keys.
 - **`memory`** says what the chip does not: the bandwidth of a CPU, an
   integrated GPU or an NPU is that of the machine's memory, and one chip
@@ -1801,9 +1805,11 @@ the measure keys both have.
 - **Pairing.** Processors (*By processor*) pair by kind, then by model key
   (*Model keys*). One key can be several processors', so of the pairs of one
   kind and key the one with the most in common is made first: the most
-  measure keys that one backend measured on both, then the most keys both
-  have, then the first run's order, then the second's. Then the rest of each kind pair in order, first with first. What is
-  left is unpaired, and listed. The host CPU takes part though no device ran
+  measure keys that some backend measured on both, each key counted once;
+  then the most backends that did, added up over those keys; then the most
+  keys both have; then the first run's order, then the second's. Then the
+  rest of each kind pair in order, first with first. What is left is
+  unpaired, and listed. The host CPU takes part though no device ran
   on it, and so does a device with no processor; a GPU no device
   reached does not. A person may re-pair them,
   whatever their kinds.

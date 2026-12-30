@@ -6,14 +6,18 @@
 #include <common/host_memory.h>
 #include <common/run_compare.h>
 #include <iostream>
+#include <utility>
 
 using namespace xpupeak;
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << #expr << " failed\n"; return 1; } } while (false)
 
+// One backend's device, and the families it measured.
+using Measured = std::pair<std::string, std::vector<std::string>>;
+
 // A phone's run with its GPU listed as `gpus` processors, each holding the
-// devices of the backends named for it.
-static RunDocument phoneRun(const std::vector<std::vector<std::string>> &gpus)
+// devices named for it.
+static RunDocument phoneRun(const std::vector<std::vector<Measured>> &gpus)
 {
     RunDocument doc;
     doc.meta.system.socModel = "SM8650";
@@ -22,23 +26,22 @@ static RunDocument phoneRun(const std::vector<std::vector<std::string>> &gpus)
     pkg.kind = "soc";
     pkg.vendor = "qualcomm";
     doc.packages.push_back(pkg);
-    for (const auto &backends : gpus)
+    for (const auto &devices : gpus)
     {
         ProcessorInfo gpu;
         gpu.id = "gpu" + std::to_string(doc.processors.size());
         gpu.kind = "gpu";
         gpu.package = "pkg0";
         doc.processors.push_back(gpu);
-        for (const auto &backend : backends)
+        for (const auto &[backend, families] : devices)
         {
             DeviceResult d;
             d.backend = backend;
+            d.deviceIndex = static_cast<int>(doc.processors.size()) - 1;
             d.type = DeviceType::Gpu;
             d.processor = gpu.id;
-            // LiteRT measures one family, the native backends two.
-            for (const char *family : {"gemm", "single-precision-compute"})
+            for (const std::string &family : families)
             {
-                if (backend == "LiteRT" && std::string(family) != "gemm") continue;
                 TestResult t;
                 t.id = t.benchmark = family;
                 t.quantity = Quantity::Flops;
@@ -63,15 +66,90 @@ static std::string pairsOf(const RunDocument &a, const RunDocument &b)
     return out;
 }
 
+// An SMBIOS table of one system array and the modules in it, as SMBIOS 3.3
+// writes them: sizes in GiB, the two parts in bytes with all ones for unknown.
+struct Dimm {
+    unsigned      type, gib;
+    std::uint64_t nonVolatile, isVolatile;
+};
+
+static std::vector<unsigned char> tableOf(const std::vector<Dimm> &dimms)
+{
+    std::vector<unsigned char> table = {16, 15, 1, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+                                        static_cast<unsigned char>(dimms.size()), 0, 0, 0};
+    for (const Dimm &d : dimms)
+    {
+        std::vector<unsigned char> s(0x54 + 2);
+        auto put = [&s](size_t at, std::uint64_t value, int bytes) {
+            for (int i = 0; i < bytes; i++) s[at + i] = static_cast<unsigned char>(value >> (8 * i));
+        };
+        s[0] = 17;
+        s[1] = 0x54;
+        put(2, table.size(), 2);
+        put(4, 1, 2);
+        put(0x0a, 64, 2);
+        put(0x0c, 0x7fff, 2);
+        s[0x12] = static_cast<unsigned char>(d.type);
+        put(0x1c, d.gib * 1024u, 4);
+        put(0x34, d.nonVolatile, 8);
+        put(0x3c, d.isVolatile, 8);
+        table.insert(table.end(), s.begin(), s.end());
+    }
+    return table;
+}
+
+// The same modules as udev has them: a part of 0 or unknown is left out.
+static std::string recordOf(const std::vector<Dimm> &dimms)
+{
+    std::string out = "E:MEMORY_ARRAY_NUM_DEVICES=" + std::to_string(dimms.size()) + "\n";
+    for (size_t i = 0; i < dimms.size(); i++)
+    {
+        const Dimm &d = dimms[i];
+        const std::string slot = "E:MEMORY_DEVICE_" + std::to_string(i) + "_";
+        const char *type = d.type == 0x1a ? "DDR4" : d.type == 0x09 ? "Flash" : "Logical non-volatile device";
+        out += slot + "SIZE=" + std::to_string(std::uint64_t(d.gib) << 30) + "\n";
+        out += slot + "TYPE=" + type + "\n" + slot + "DATA_WIDTH=64\n";
+        if (d.nonVolatile && d.nonVolatile != ~0ull)
+            out += slot + "NON_VOLATILE_SIZE=" + std::to_string(d.nonVolatile) + "\n";
+        if (d.isVolatile && d.isVolatile != ~0ull)
+            out += slot + "VOLATILE_SIZE=" + std::to_string(d.isVolatile) + "\n";
+    }
+    return out;
+}
+
+// What both readings of one list of modules give: the RAM in GiB, the type and
+// the count of modules, or "differ".
+static std::string ramOf(const std::vector<Dimm> &dimms)
+{
+    auto say = [](const MemoryInfo &m) {
+        return std::to_string(m.installedBytes >> 30) + " " + m.type + " " + std::to_string(m.modules);
+    };
+    const auto table = tableOf(dimms);
+    const std::string smbios = say(memoryOf(memoryInTable(table.data(), table.size())));
+    return smbios == say(memoryOf(memoryInUdev(recordOf(dimms)))) ? smbios : "differ";
+}
+
 int main()
 {
-    const RunDocument split = phoneRun({{"LiteRT"}, {"Vulkan"}, {"OpenCL"}});
-    const RunDocument whole = phoneRun({{"LiteRT", "Vulkan", "OpenCL"}});
+    const std::vector<std::string> gemm = {"gemm"}, both = {"gemm", "single-precision-compute"};
+    const Measured litert = {"LiteRT", gemm}, vulkan = {"Vulkan", both}, opencl = {"OpenCL", both};
+    const RunDocument split = phoneRun({{litert}, {vulkan}, {opencl}});
+    const RunDocument whole = phoneRun({{litert, vulkan, opencl}});
     CHECK(pairsOf(split, whole) == "gpu1-gpu0 ");
     CHECK(pairsOf(whole, split) == "gpu0-gpu1 ");
     CHECK(pairsOf(split, split) == "gpu0-gpu0 gpu1-gpu1 gpu2-gpu2 ");
-    CHECK(pairsOf(split, phoneRun({{"OpenCL"}, {"LiteRT"}, {"Vulkan"}})) ==
+    CHECK(pairsOf(split, phoneRun({{opencl}, {litert}, {vulkan}})) ==
           "gpu0-gpu1 gpu1-gpu2 gpu2-gpu0 ");
+    // Two measures by one backend are more than one measure by three.
+    const RunDocument repeated = phoneRun({{litert, {"Vulkan", gemm}, {"OpenCL", gemm}}, {vulkan}});
+    CHECK(pairsOf(repeated, whole) == "gpu1-gpu0 ");
+    CHECK(pairsOf(whole, repeated) == "gpu0-gpu1 ");
+    // Of the same measures, those more backends made on both.
+    const RunDocument more = phoneRun({{vulkan}, {vulkan, opencl}});
+    CHECK(pairsOf(more, whole) == "gpu1-gpu0 ");
+    CHECK(pairsOf(whole, more) == "gpu0-gpu1 ");
+    // With no backend in common, the measures both have by any.
+    CHECK(pairsOf(phoneRun({{{"OpenCL", gemm}}, {opencl}}), phoneRun({{vulkan}})) == "gpu1-gpu0 ");
 
     CHECK(appleChipOfGpu("Apple A17 Pro GPU") == "Apple A17 Pro");
     CHECK(appleChipOfGpu("Apple M1 Pro") == "Apple M1 Pro");
@@ -258,6 +336,26 @@ int main()
         CHECK(board.type == "ddr5" && board.speedMts == 4800 && board.modules == 1);
         CHECK(board.widthBits == 64 && board.installedBytes == (16ull << 30));
     }
+
+    // Only what a module says is volatile is RAM.  0x1a is DDR4, 0x1f an Optane
+    // module, 0x09 flash.
+    const std::uint64_t gib = 1ull << 30, unsaid = ~0ull;
+    const Dimm dram = {0x1a, 16, 0, 16 * gib};
+    CHECK(ramOf({dram, dram}) == "32 ddr4 2");
+    CHECK(ramOf({dram, {0x1a, 16, unsaid, unsaid}}) == "32 ddr4 2");   // says neither
+    CHECK(ramOf({dram, {0x1a, 16, 0, 0}}) == "32 ddr4 2");
+    CHECK(ramOf({dram, {0x1a, 64, 64 * gib, 0}}) == "16 ddr4 1");      // an NVDIMM
+    CHECK(ramOf({dram, {0x1a, 64, 64 * gib, unsaid}}) == "16 ddr4 1");
+    CHECK(ramOf({dram, {0x1a, 64, 48 * gib, 16 * gib}}) == "32 ddr4 2");
+    CHECK(ramOf({dram, {0x1a, 64, 48 * gib, unsaid}}) == "0  0");      // the rest is not said
+    CHECK(ramOf({dram, {0x1a, 16, 0, 32 * gib}}) == "0 ddr4 2");       // more than it holds
+    CHECK(ramOf({dram, {0x1f, 128, 128 * gib, 0}}) == "16 ddr4 1");    // storage
+    CHECK(ramOf({dram, {0x1f, 128, unsaid, unsaid}}) == "16 ddr4 1");
+    CHECK(ramOf({dram, {0x1f, 128, 0, 128 * gib}}) == "144  0");       // main memory
+    CHECK(ramOf({dram, {0x1f, 128, 96 * gib, 32 * gib}}) == "48  0");  // some of each
+    CHECK(ramOf({dram, {0x09, 1, 0, gib}}) == "16 ddr4 1");
+    CHECK(!memoryOf(memoryInUdev(recordOf({dram}) + "E:MEMORY_DEVICE_0_VOLATILE_SIZE=1\n")).installedBytes);
+    CHECK(!memoryOf(memoryInUdev(recordOf({dram}) + "E:MEMORY_DEVICE_0_NON_VOLATILE_SIZE=bad\n")).installedBytes);
 
     // System array with two slots, a 64 GiB extended module and an empty slot.
     std::vector<unsigned char> table(17 + 34 + 34);

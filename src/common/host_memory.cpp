@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -34,22 +35,55 @@ std::string memoryTypeWord(const std::string &text)
     return fromString(word, t) ? word : "";
 }
 
-// Whether what udev or the firmware calls a kind of memory device holds no RAM:
-// a board can list its BIOS chip, and an Optane module's storage, beside its
-// DIMMs.  Not "RAM", "Other" or "Unknown", which can be the machine's memory.
-bool isStorageType(const std::string &text)
+// What a kind of memory device can hold of the machine's RAM.
+enum class Holds {
+    Ram,       // RAM, unless its sizes say otherwise: also "Other" and "Unknown"
+    Chip,      // none: the board's BIOS chip, listed beside its DIMMs
+    Storage,   // storage, unless its sizes say otherwise: Optane can be either
+};
+
+// By udev's name for the kind.
+Holds holdsOf(const std::string &text)
 {
     const std::string word = lower(trimmed(text));
-    for (const char *storage : {"rom", "flash", "eeprom", "feprom", "eprom",
-                                "logical non-volatile device"})
-        if (word == storage) return true;
-    return false;
+    for (const char *chip : {"rom", "flash", "eeprom", "feprom", "eprom"})
+        if (word == chip) return Holds::Chip;
+    return word == "logical non-volatile device" ? Holds::Storage : Holds::Ram;
 }
 
-// The same by SMBIOS's number (DSP0134, Memory Device — Type).
-bool isStorageType(unsigned code)
+// By SMBIOS's number (DSP0134, Memory Device — Type).
+Holds holdsOf(unsigned code)
 {
-    return (code >= 0x08 && code <= 0x0c) || code == 0x1f;
+    if (code >= 0x08 && code <= 0x0c) return Holds::Chip;
+    return code == 0x1f ? Holds::Storage : Holds::Ram;
+}
+
+// The bytes of a module that the firmware says keep their contents without
+// power, and that do not.  Nothing where it does not say.
+struct ModuleSplit {
+    std::optional<std::uint64_t> nonVolatile, isVolatile;
+};
+
+// Leaves in `m.bytes`, the module's whole size, its RAM alone: 0 where what is
+// said does not tell.  False for a module with no RAM.  The type does not
+// settle it: an NVDIMM can call itself DDR4, and an Optane module that serves
+// as main memory a non-volatile device.
+bool keepRam(MemoryModule &m, Holds holds, const ModuleSplit &split)
+{
+    if (holds == Holds::Chip) return false;
+    if (const std::uint64_t ram = split.isVolatile.value_or(0))
+    {
+        m.bytes = ram <= m.bytes ? ram : 0;
+        return true;
+    }
+    if (holds == Holds::Storage) return false;
+    const std::uint64_t kept = split.nonVolatile.value_or(0);
+    if (!kept) return true;   // an ordinary DIMM, whose firmware may give neither
+    if (split.isVolatile || (m.bytes && kept >= m.bytes)) return false;
+    // Partly storage, and the rest not said to be RAM.
+    m.bytes = 0;
+    m.type.clear();
+    return true;
 }
 
 // The channel a slot is on, as a key two slots of one channel share: its name
@@ -146,7 +180,7 @@ struct MemoryTable {
         const unsigned array = s.word(4);
         counts[array]++;
         const unsigned size = s.word(0x0c);
-        if (!size || isStorageType(s.byte(0x12))) return true;
+        if (!size) return true;
         MemoryModule m;
         m.source = "smbios";
         if (size == 0x7fff)
@@ -159,6 +193,14 @@ struct MemoryTable {
         m.speedMts  = speed == 0xffff ? s.dword(0x58) & 0x7fffffffu : speed;
         m.locator   = s.text(0x10);
         m.bank      = s.text(0x11);
+        // Both came with SMBIOS 3.2: an older structure ends before them.
+        const auto bytesAt = [&s](std::size_t at) {
+            std::optional<std::uint64_t> n;
+            if (s.length >= at + 8) n = std::uint64_t(s.dword(at + 4)) << 32 | s.dword(at);
+            if (n == std::numeric_limits<std::uint64_t>::max()) n.reset();
+            return n;
+        };
+        if (!keepRam(m, holdsOf(s.byte(0x12)), {bytesAt(0x34), bytesAt(0x3c)})) return true;
         modules.emplace_back(array, std::move(m));
         return true;
     }
@@ -198,13 +240,16 @@ std::vector<MemoryModule> memoryInTable(const unsigned char *data, std::size_t s
 }
 
 // Lines of the form `E:MEMORY_DEVICE_0_TYPE=DDR5`, by systemd's dmi_memory_id
-// (systemd 248 on).  A slot with nothing in it has no SIZE.  The record has
+// (systemd 248 on).  A slot with nothing in it has no SIZE, and a volatile or
+// non-volatile size of 0 is left out like an unknown one.  The record has
 // the modules' serial numbers too: a key not named here is passed over.
 std::vector<MemoryModule> memoryInUdev(const std::string &record)
 {
     static const char kPrefix[] = "E:MEMORY_DEVICE_";
     std::map<unsigned, MemoryModule> slots;
-    std::set<unsigned> filled, empty, present, storage;
+    std::set<unsigned> filled, empty, present;
+    std::map<unsigned, Holds> holds;
+    std::map<unsigned, ModuleSplit> splits;
     const std::string total = "E:MEMORY_ARRAY_NUM_DEVICES=";
     std::uint64_t expected = 0;
     bool haveTotal = false;
@@ -230,6 +275,11 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
         const auto count = [&] {
             return static_cast<unsigned>(std::strtoul(value().c_str(), nullptr, 10));
         };
+        // One part of a module's size, said once and as a number.
+        const auto part = [&](std::optional<std::uint64_t> &bytes) {
+            if (bytes || !decimal(value())) complete = false;
+            bytes = decimal(value());
+        };
         const auto index = line.substr(number, key - number);
         const auto id = decimal(index);
         if (id > 65535 || index != std::to_string(id)) { complete = false; continue; }
@@ -249,8 +299,10 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
         else if (name == "TYPE")
         {
             slots[slot].type = memoryTypeWord(value());
-            if (isStorageType(value())) storage.insert(slot);
+            holds[slot] = holdsOf(value());
         }
+        else if (name == "VOLATILE_SIZE") part(splits[slot].isVolatile);
+        else if (name == "NON_VOLATILE_SIZE") part(splits[slot].nonVolatile);
         else if (name == "CONFIGURED_SPEED_MTS") slots[slot].speedMts = count();
         else if (name == "DATA_WIDTH") slots[slot].widthBits = count();
         else if (name == "LOCATOR") slots[slot].locator = value();
@@ -265,7 +317,7 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
     for (unsigned i : empty)
         if (i >= expected) complete = false;
     for (auto &kv : slots)
-        if (filled.count(kv.first) && !storage.count(kv.first))
+        if (filled.count(kv.first) && keepRam(kv.second, holds[kv.first], splits[kv.first]))
         {
             if (!complete) kv.second.bytes = 0;
             out.push_back(std::move(kv.second));

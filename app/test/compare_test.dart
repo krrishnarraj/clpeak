@@ -335,8 +335,8 @@ void main() {
 
     test('of several of one model, those with the most in common pair', () {
       // A phone's run with its GPU listed as so many processors, each with
-      // the devices of the backends named for it; LiteRT measures one family.
-      CompareRun phone(List<List<String>> gpus) => _run(jsonEncode({
+      // the devices named for it: a backend, and the families it measured.
+      CompareRun phone(List<List<(String, List<String>)>> gpus) => _run(jsonEncode({
             'system': {'soc_model': 'SM8650'},
             'packages': [
               {'id': 'pkg0', 'kind': 'soc', 'vendor': 'qualcomm'},
@@ -346,17 +346,15 @@ void main() {
                 {'id': 'gpu${i.$1}', 'kind': 'gpu', 'package': 'pkg0'},
             ],
             'devices': [
-              for (final (i, backends) in gpus.indexed)
-                for (final backend in backends)
+              for (final (i, devices) in gpus.indexed)
+                for (final (backend, families) in devices)
                   {
                     'backend': backend,
+                    'device_index': i,
                     'type': 'gpu',
                     'processor': 'gpu$i',
                     'tests': [
-                      for (final family in [
-                        'gemm',
-                        if (backend != 'LiteRT') 'single-precision-compute',
-                      ])
+                      for (final family in families)
                         {
                           'id': family,
                           'benchmark': family,
@@ -373,13 +371,30 @@ void main() {
             for (final p in pairProcessors(a, b))
               '${p.a.id}-${p.b.id}:${p.by.name}',
           ].join(' ');
-      final split = phone([['LiteRT'], ['Vulkan'], ['OpenCL']]);
-      final whole = phone([['LiteRT', 'Vulkan', 'OpenCL']]);
+      const one = ['gemm'], two = ['gemm', 'single-precision-compute'];
+      const litert = ('LiteRT', one), vulkan = ('Vulkan', two);
+      const opencl = ('OpenCL', two);
+      final split = phone([[litert], [vulkan], [opencl]]);
+      final whole = phone([[litert, vulkan, opencl]]);
       expect(pairs(split, whole), 'gpu1-gpu0:model');
       expect(pairs(whole, split), 'gpu0-gpu1:model');
       expect(pairs(split, split), 'gpu0-gpu0:model gpu1-gpu1:model gpu2-gpu2:model');
-      expect(pairs(split, phone([['OpenCL'], ['LiteRT'], ['Vulkan']])),
+      expect(pairs(split, phone([[opencl], [litert], [vulkan]])),
           'gpu0-gpu1:model gpu1-gpu2:model gpu2-gpu0:model');
+      // Two measures by one backend are more than one measure by three.
+      final repeated = phone([
+        [litert, ('Vulkan', one), ('OpenCL', one)],
+        [vulkan],
+      ]);
+      expect(pairs(repeated, whole), 'gpu1-gpu0:model');
+      expect(pairs(whole, repeated), 'gpu0-gpu1:model');
+      // Of the same measures, those more backends made on both.
+      final more = phone([[vulkan], [vulkan, opencl]]);
+      expect(pairs(more, whole), 'gpu1-gpu0:model');
+      expect(pairs(whole, more), 'gpu0-gpu1:model');
+      // With no backend in common, the measures both have by any.
+      expect(pairs(phone([[('OpenCL', one)], [opencl]]), phone([[vulkan]])),
+          'gpu1-gpu0:model');
     });
 
     test('a person re-pairs, whatever the kinds', () {

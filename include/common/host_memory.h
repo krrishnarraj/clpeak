@@ -22,10 +22,10 @@ namespace xpupeak {
 
 MemoryInfo probeMemory();
 
-// One memory device as the firmware lists it, a slot with nothing in it left
-// out.
+// One memory device as the firmware lists it.  A slot with nothing in it is
+// left out, and so is a device that holds no RAM.
 struct MemoryModule {
-    std::uint64_t bytes = 0;
+    std::uint64_t bytes = 0;     // of RAM, 0 unknown
     std::string source;
     std::string type;            // MemoryType, "" for a kind that is none
     unsigned    speedMts  = 0;   // configured, 0 unknown
