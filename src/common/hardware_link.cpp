@@ -175,7 +175,7 @@ struct Group
     std::map<std::string, std::set<std::string>> deviceIds;
     int           integrated = -1;
     std::map<std::string, std::set<std::string>> universal;
-    std::map<std::string, int> backends;   // devices per backend, per API under it
+    std::map<std::string, int> backends;   // devices per backend, per provider and API under it
     int           os = -1;                 // its place in the OS's list; -1 for a GPU not there
 };
 
@@ -320,9 +320,11 @@ std::map<size_t, Group> Linker::groups()
         }
         // A backend listing a GPU once per API under it (WebGPU over D3D12
         // and Vulkan, oneAPI over Level Zero and OpenCL) shows one GPU, not
-        // two: what it lists is counted per API.
-        const std::string &api = n.d->software.nativeApi;
-        g.backends[api.empty() ? n.d->backend : n.d->backend + " over " + api]++;
+        // two: what it lists is counted per API.  So it is per provider: two
+        // of ONNX Runtime's often reach one GPU or NPU.
+        const SoftwareInfo &sw = n.d->software;
+        g.backends[n.d->backend + (sw.provider.empty() ? "" : " through " + sw.provider) +
+                   (sw.nativeApi.empty() ? "" : " over " + sw.nativeApi)]++;
     }
     return out;
 }

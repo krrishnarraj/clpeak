@@ -371,6 +371,27 @@ Verdict judge(const CompareValue &a, const CompareValue &b)
 
 // ── Pairing ──────────────────────────────────────────────────────────────────
 
+namespace {
+
+// _shared: how much two processors have to compare -- the measure keys one
+// backend measured on both, and then the keys both have by any.
+std::pair<size_t, size_t> sharedMeasures(const ProcessorMeasures &a, const ProcessorMeasures &b)
+{
+    size_t through = 0, keys = 0;
+    for (const MeasureBest &ma : a.byKey)
+        for (const MeasureBest &mb : b.byKey)
+        {
+            if (ma.key.id != mb.key.id) continue;
+            keys++;
+            for (const MeasuredReading &ra : ma.byBackend)
+                for (const MeasuredReading &rb : mb.byBackend)
+                    if (ra.backend() == rb.backend()) through++;
+        }
+    return {through, keys};
+}
+
+} // namespace
+
 std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun &b)
 {
     std::vector<const ProcessorMeasures *> free;
@@ -381,18 +402,29 @@ std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun 
         modelOf[&g] = modelKey(b.document, g);
     }
     std::map<const ProcessorMeasures *, ProcessorPair> paired;
+    // One key can be several processors': two cards of one model, or an SoC's
+    // GPU that the file lists once per backend.
+    struct Match
+    {
+        const ProcessorMeasures *a, *b;
+        std::pair<size_t, size_t> shared;
+    };
+    std::vector<Match> matches;
     for (const ProcessorMeasures &ga : a.measures.groups)
     {
         const std::string model = modelKey(a.document, ga);
-        const std::string kind  = ga.kind();
-        const auto it = std::find_if(free.begin(), free.end(), [&](const ProcessorMeasures *gb) {
-            return gb->kind() == kind && sameModelKey(modelOf[gb], model);
-        });
-        if (it != free.end())
-        {
-            paired[&ga] = {&ga, *it, PairedBy::Model};
-            free.erase(it);
-        }
+        for (const ProcessorMeasures *gb : free)
+            if (gb->kind() == ga.kind() && sameModelKey(modelOf[gb], model))
+                matches.push_back({&ga, gb, sharedMeasures(ga, *gb)});
+    }
+    std::stable_sort(matches.begin(), matches.end(),
+                     [](const Match &x, const Match &y) { return x.shared > y.shared; });
+    for (const Match &m : matches)
+    {
+        const auto it = std::find(free.begin(), free.end(), m.b);
+        if (paired.count(m.a) || it == free.end()) continue;
+        paired[m.a] = {m.a, m.b, PairedBy::Model};
+        free.erase(it);
     }
     for (const ProcessorMeasures &ga : a.measures.groups)
     {

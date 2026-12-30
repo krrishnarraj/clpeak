@@ -242,9 +242,22 @@ class ProcessorPair {
   final PairedBy by;
 }
 
-/// A's processors paired with B's, by kind, then by model.  Each of A's, in
-/// A's order, takes the first of B's of its kind and model still free; then
-/// the rest pair by kind alone, in order, A's first with B's first.  What
+/// How much two processors have to compare: the measure keys one backend
+/// measured on both, and then the keys both have by any.
+(int, int) _shared(ProcessorMeasures a, ProcessorMeasures b) {
+  var through = 0, keys = 0;
+  for (final MapEntry(key: id, value: ma) in a.byKey.entries) {
+    final mb = b.byKey[id];
+    if (mb == null) continue;
+    keys++;
+    through += ma.byBackend.keys.where(mb.byBackend.containsKey).length;
+  }
+  return (through, keys);
+}
+
+/// A's processors paired with B's, by kind, then by model.  Of those of one
+/// kind and model, the two with the most measures in common pair first, and
+/// alike in A's order, then B's; then the rest pair by kind alone, in order, A's first with B's first.  What
 /// is left is unpaired.  Every group the measure engine made takes part: a
 /// processor nothing measured, and a device linked to none (a part of its
 /// own, by its type).  Pairs come in A's order.
@@ -252,13 +265,26 @@ List<ProcessorPair> pairProcessors(CompareRun a, CompareRun b) {
   final free = [...b.measures.groups];
   final modelOf = {for (final g in free) g: modelKey(b.document, g)};
   final paired = <ProcessorMeasures, ProcessorPair>{};
+  // One key can be several processors': two cards of one model, or an SoC's
+  // GPU that the file lists once per backend.
+  final matches = <(ProcessorMeasures, ProcessorMeasures, (int, int), int)>[];
   for (final ga in a.measures.groups) {
     final model = modelKey(a.document, ga);
-    final i = free.indexWhere(
-        (gb) => gb.kind == ga.kind && sameModelKey(modelOf[gb]!, model));
-    if (i >= 0) {
-      paired[ga] = ProcessorPair(ga, free.removeAt(i), by: PairedBy.model);
+    for (final gb in free) {
+      if (gb.kind == ga.kind && sameModelKey(modelOf[gb]!, model)) {
+        matches.add((ga, gb, _shared(ga, gb), matches.length));
+      }
     }
+  }
+  // By place last, since Dart's sort is not stable.
+  matches.sort((x, y) {
+    var c = y.$3.$1.compareTo(x.$3.$1);
+    if (c == 0) c = y.$3.$2.compareTo(x.$3.$2);
+    return c != 0 ? c : x.$4.compareTo(y.$4);
+  });
+  for (final (ga, gb, _, _) in matches) {
+    if (paired.containsKey(ga) || !free.remove(gb)) continue;
+    paired[ga] = ProcessorPair(ga, gb, by: PairedBy.model);
   }
   for (final ga in a.measures.groups) {
     if (paired.containsKey(ga)) continue;

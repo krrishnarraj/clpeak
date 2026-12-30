@@ -34,6 +34,24 @@ std::string memoryTypeWord(const std::string &text)
     return fromString(word, t) ? word : "";
 }
 
+// Whether what udev or the firmware calls a kind of memory device holds no RAM:
+// a board can list its BIOS chip, and an Optane module's storage, beside its
+// DIMMs.  Not "RAM", "Other" or "Unknown", which can be the machine's memory.
+bool isStorageType(const std::string &text)
+{
+    const std::string word = lower(trimmed(text));
+    for (const char *storage : {"rom", "flash", "eeprom", "feprom", "eprom",
+                                "logical non-volatile device"})
+        if (word == storage) return true;
+    return false;
+}
+
+// The same by SMBIOS's number (DSP0134, Memory Device — Type).
+bool isStorageType(unsigned code)
+{
+    return (code >= 0x08 && code <= 0x0c) || code == 0x1f;
+}
+
 // The channel a slot is on, as a key two slots of one channel share: its name
 // up to the channel's own letter or number.  "ChannelA-DIMM1" and
 // "Controller1-ChannelA-DIMM0" give "channela" and "controller1-channela",
@@ -128,7 +146,7 @@ struct MemoryTable {
         const unsigned array = s.word(4);
         counts[array]++;
         const unsigned size = s.word(0x0c);
-        if (!size) return true;
+        if (!size || isStorageType(s.byte(0x12))) return true;
         MemoryModule m;
         m.source = "smbios";
         if (size == 0x7fff)
@@ -186,7 +204,7 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
 {
     static const char kPrefix[] = "E:MEMORY_DEVICE_";
     std::map<unsigned, MemoryModule> slots;
-    std::set<unsigned> filled, empty, present;
+    std::set<unsigned> filled, empty, present, storage;
     const std::string total = "E:MEMORY_ARRAY_NUM_DEVICES=";
     std::uint64_t expected = 0;
     bool haveTotal = false;
@@ -228,7 +246,11 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
             else if (value() == "1") present.insert(slot);
             else complete = false;
         }
-        else if (name == "TYPE") slots[slot].type = memoryTypeWord(value());
+        else if (name == "TYPE")
+        {
+            slots[slot].type = memoryTypeWord(value());
+            if (isStorageType(value())) storage.insert(slot);
+        }
         else if (name == "CONFIGURED_SPEED_MTS") slots[slot].speedMts = count();
         else if (name == "DATA_WIDTH") slots[slot].widthBits = count();
         else if (name == "LOCATOR") slots[slot].locator = value();
@@ -243,7 +265,7 @@ std::vector<MemoryModule> memoryInUdev(const std::string &record)
     for (unsigned i : empty)
         if (i >= expected) complete = false;
     for (auto &kv : slots)
-        if (filled.count(kv.first))
+        if (filled.count(kv.first) && !storage.count(kv.first))
         {
             if (!complete) kv.second.bytes = 0;
             out.push_back(std::move(kv.second));

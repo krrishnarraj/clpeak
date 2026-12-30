@@ -4,14 +4,75 @@
 #include <common/host_gpus.h>
 #include <common/path_scrub.h>
 #include <common/host_memory.h>
+#include <common/run_compare.h>
 #include <iostream>
 
 using namespace xpupeak;
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << #expr << " failed\n"; return 1; } } while (false)
 
+// A phone's run with its GPU listed as `gpus` processors, each holding the
+// devices of the backends named for it.
+static RunDocument phoneRun(const std::vector<std::vector<std::string>> &gpus)
+{
+    RunDocument doc;
+    doc.meta.system.socModel = "SM8650";
+    PackageInfo pkg;
+    pkg.id = "pkg0";
+    pkg.kind = "soc";
+    pkg.vendor = "qualcomm";
+    doc.packages.push_back(pkg);
+    for (const auto &backends : gpus)
+    {
+        ProcessorInfo gpu;
+        gpu.id = "gpu" + std::to_string(doc.processors.size());
+        gpu.kind = "gpu";
+        gpu.package = "pkg0";
+        doc.processors.push_back(gpu);
+        for (const auto &backend : backends)
+        {
+            DeviceResult d;
+            d.backend = backend;
+            d.type = DeviceType::Gpu;
+            d.processor = gpu.id;
+            // LiteRT measures one family, the native backends two.
+            for (const char *family : {"gemm", "single-precision-compute"})
+            {
+                if (backend == "LiteRT" && std::string(family) != "gemm") continue;
+                TestResult t;
+                t.id = t.benchmark = family;
+                t.quantity = Quantity::Flops;
+                MetricResult m;
+                m.id = "value";
+                m.value = 1e9f;
+                m.status = ResultStatus::Ok;
+                t.metrics.push_back(m);
+                d.tests.push_back(t);
+            }
+            doc.devices.push_back(d);
+        }
+    }
+    return doc;
+}
+
+static std::string pairsOf(const RunDocument &a, const RunDocument &b)
+{
+    const CompareRun runA(a), runB(b);
+    std::string out;
+    for (const ProcessorPair &p : pairProcessors(runA, runB)) out += p.a->id + "-" + p.b->id + " ";
+    return out;
+}
+
 int main()
 {
+    const RunDocument split = phoneRun({{"LiteRT"}, {"Vulkan"}, {"OpenCL"}});
+    const RunDocument whole = phoneRun({{"LiteRT", "Vulkan", "OpenCL"}});
+    CHECK(pairsOf(split, whole) == "gpu1-gpu0 ");
+    CHECK(pairsOf(whole, split) == "gpu0-gpu1 ");
+    CHECK(pairsOf(split, split) == "gpu0-gpu0 gpu1-gpu1 gpu2-gpu2 ");
+    CHECK(pairsOf(split, phoneRun({{"OpenCL"}, {"LiteRT"}, {"Vulkan"}})) ==
+          "gpu0-gpu1 gpu1-gpu2 gpu2-gpu0 ");
+
     CHECK(appleChipOfGpu("Apple A17 Pro GPU") == "Apple A17 Pro");
     CHECK(appleChipOfGpu("Apple M1 Pro") == "Apple M1 Pro");
     CHECK(appleChipOfGpu("Apple iOS simulator GPU").empty());
@@ -154,6 +215,21 @@ int main()
     const auto competing = linkDevices({secondGpu, firstGpu}, host, "Chip");
     CHECK(competing.processors.size() == 2);
     CHECK(competing.processorOf[0].empty() && competing.processorOf[1].empty());
+    // Two providers of one runtime reach one unit; one provider lists two.
+    npu.software.provider = second.software.provider = "OpenVINOExecutionProvider";
+    const auto listed = linkDevices({npu, second}, LinkHost{}, "Chip");
+    CHECK(listed.processorOf[0] != listed.processorOf[1]);
+    second.software.provider = "QNNExecutionProvider";
+    const auto providers = linkDevices({npu, second}, LinkHost{}, "Chip");
+    CHECK(providers.processorOf[0] == providers.processorOf[1]);
+    LinkDevice dml = api, qnn = delegate;
+    dml.backend = qnn.backend = "ONNX";
+    dml.facts.integrated = 1;
+    dml.software.provider = "DmlExecutionProvider";
+    qnn.deviceIndex = 1;
+    qnn.software.provider = "QNNExecutionProvider";
+    const auto oneGpu = linkDevices({dml, qnn}, LinkHost{}, "Chip");
+    CHECK(!oneGpu.processorOf[0].empty() && oneGpu.processorOf[0] == oneGpu.processorOf[1]);
     second.backend = "CoreML";
     const auto joined = linkDevices({npu, second}, LinkHost{}, "Chip");
     CHECK(joined.processorOf[0] == joined.processorOf[1]);
@@ -172,6 +248,16 @@ int main()
                                           "E:MEMORY_DEVICE_1_PRESENT=0\n")).installedBytes);
     CHECK(!memoryOf(memoryInUdev("E:MEMORY_ARRAY_NUM_DEVICES=0\n" + record +
                                  "E:MEMORY_DEVICE_1_PRESENT=0\n")).installedBytes);
+
+    // A board's BIOS chip, listed beside its RAM, is none of it.
+    for (const char *type : {"Flash", "ROM", "Logical non-volatile device"})
+    {
+        const auto board = memoryOf(memoryInUdev(
+            record + "E:MEMORY_DEVICE_0_CONFIGURED_SPEED_MTS=4800\nE:MEMORY_DEVICE_0_DATA_WIDTH=64\n"
+                     "E:MEMORY_DEVICE_1_SIZE=16777216\nE:MEMORY_DEVICE_1_TYPE=" + type + "\n"));
+        CHECK(board.type == "ddr5" && board.speedMts == 4800 && board.modules == 1);
+        CHECK(board.widthBits == 64 && board.installedBytes == (16ull << 30));
+    }
 
     // System array with two slots, a 64 GiB extended module and an empty slot.
     std::vector<unsigned char> table(17 + 34 + 34);
@@ -198,6 +284,9 @@ int main()
     table[51 + 18] = 0x1a;
     table[51 + 13] = 0x20;
     CHECK(read().installedBytes == (72ull << 30) && read().type.empty());
+    table[51 + 18] = 0x09;   // flash
+    CHECK(read().installedBytes == (64ull << 30) && read().type == "ddr5" && read().modules == 1);
+    table[51 + 18] = 0x1a;
     table[51 + 13] = 0x84;
     CHECK(read().installedBytes == (64ull << 30) + (1ull << 20));
     table[51 + 13] = table[51 + 12] = 0xff;

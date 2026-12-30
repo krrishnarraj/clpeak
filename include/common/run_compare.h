@@ -201,9 +201,9 @@ struct ProcessorPair {
     PairedBy                 by = PairedBy::Person;
 };
 
-// A's processors paired with B's, by kind, then by model: each of A's, in
-// A's order, takes the first of B's of its kind and model still free; then
-// the rest pair by kind alone, in order.  What is left is unpaired.  Every
+// A's processors paired with B's, by kind, then by model: of those of one
+// kind and model, the two with the most measures in common first, and alike in
+// A's order, then B's; then the rest pair by kind alone, in order.  What is left is unpaired.  Every
 // group the measure engine made takes part.  Pairs come in A's order.
 std::vector<ProcessorPair> pairProcessors(const CompareRun &a, const CompareRun &b);
 

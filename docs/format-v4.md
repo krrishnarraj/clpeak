@@ -346,7 +346,8 @@ answer is absent, and what would identify the unit or its owner is never read
 
 - **Installed RAM** is independent of OS-visible memory. Optional
   `memory.installed_bytes` totals the system memory devices when every
-  populated slot has a valid size. `memory.installed_from` gives the
+  populated slot has a valid size. A listed ROM or flash chip, or a module's
+  non-volatile storage, is no RAM, and counts neither here nor below. `memory.installed_from` gives the
   source, `smbios` or `udev`. Missing slots, ambiguous or incomplete
   tables suppress both fields. Mixed or unknown RAM types can still give a total.
   The total never changes resource budgets or matching keys.
@@ -687,7 +688,7 @@ no backend has, with its identifiers and facts; it is never a device.
 - **SoC.** An ML runtime's NPU (the Neural Engine, Hexagon, XDNA, Intel's
   NPU, LiteRT's vendor dispatch libraries) is the SoC's NPU: all of them are
   one processor unless evidence distinguishes them, including two devices
-  listed through the same backend and native API. An Android GPU delegate,
+  listed through the same backend, provider and native API. An Android GPU delegate,
   and the GPU Qualcomm's QNN provider runs on, is the SoC's GPU: it joins the
   sole compatible integrated GPU, stays unassigned when multiple candidates
   exist, or has its own processor when none is seen. If distinguishable
@@ -703,10 +704,10 @@ no backend has, with its identifiers and facts; it is never a device.
   vendors, two device IDs under one vendor ID in the same namespace (one GPU can be numbered
   twice: Windows gives an Adreno DXGI's `4d4f4351` ids beside Vulkan's
   `5143` ones), one integrated and one not, two different LUIDs, PCI bus
-  addresses or registry IDs, or one backend listing both over one API. A backend that lists a GPU once per API under it (WebGPU's
+  addresses or registry IDs, or one backend listing both over one API and provider. A backend that lists a GPU once per API under it (WebGPU's
   D3D12 and Vulkan adapters, oneAPI's Level Zero and OpenCL devices: their
-  `software.native_api`) lists it once per API, which says nothing of how
-  many GPUs there are.
+  `software.native_api`), or once per provider (ONNX Runtime's:
+  `software.provider`), says nothing of how many GPUs there are.
   LiteRT's WebGPU accelerator names no adapter but logs the vendor of the
   one it selected (`facts.vendor_name`), so it joins that vendor's one GPU
   this way. On Windows, where that leaves two GPUs or more, the tool gives the
@@ -1798,9 +1799,10 @@ A compare sets two runs' processors side by side in pairs, and in each pair
 the measure keys both have.
 
 - **Pairing.** Processors (*By processor*) pair by kind, then by model key
-  (*Model keys*). Each of the first run's processors, in its order, takes the
-  first of the second run's of its kind and key still free, where it has a
-  key; then the rest of each kind pair in order, first with first. What is
+  (*Model keys*). One key can be several processors', so of the pairs of one
+  kind and key the one with the most in common is made first: the most
+  measure keys that one backend measured on both, then the most keys both
+  have, then the first run's order, then the second's. Then the rest of each kind pair in order, first with first. What is
   left is unpaired, and listed. The host CPU takes part though no device ran
   on it, and so does a device with no processor; a GPU no device
   reached does not. A person may re-pair them,

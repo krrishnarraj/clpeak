@@ -333,6 +333,55 @@ void main() {
           ['cpu0-cpu0:model', 'gpu0-gpu0:model']);
     });
 
+    test('of several of one model, those with the most in common pair', () {
+      // A phone's run with its GPU listed as so many processors, each with
+      // the devices of the backends named for it; LiteRT measures one family.
+      CompareRun phone(List<List<String>> gpus) => _run(jsonEncode({
+            'system': {'soc_model': 'SM8650'},
+            'packages': [
+              {'id': 'pkg0', 'kind': 'soc', 'vendor': 'qualcomm'},
+            ],
+            'processors': [
+              for (final i in gpus.indexed)
+                {'id': 'gpu${i.$1}', 'kind': 'gpu', 'package': 'pkg0'},
+            ],
+            'devices': [
+              for (final (i, backends) in gpus.indexed)
+                for (final backend in backends)
+                  {
+                    'backend': backend,
+                    'type': 'gpu',
+                    'processor': 'gpu$i',
+                    'tests': [
+                      for (final family in [
+                        'gemm',
+                        if (backend != 'LiteRT') 'single-precision-compute',
+                      ])
+                        {
+                          'id': family,
+                          'benchmark': family,
+                          'quantity': 'flops',
+                          'metrics': [
+                            {'id': 'value', 'value': 1e9},
+                          ],
+                        },
+                    ],
+                  },
+            ],
+          }));
+      String pairs(CompareRun a, CompareRun b) => [
+            for (final p in pairProcessors(a, b))
+              '${p.a.id}-${p.b.id}:${p.by.name}',
+          ].join(' ');
+      final split = phone([['LiteRT'], ['Vulkan'], ['OpenCL']]);
+      final whole = phone([['LiteRT', 'Vulkan', 'OpenCL']]);
+      expect(pairs(split, whole), 'gpu1-gpu0:model');
+      expect(pairs(whole, split), 'gpu0-gpu1:model');
+      expect(pairs(split, split), 'gpu0-gpu0:model gpu1-gpu1:model gpu2-gpu2:model');
+      expect(pairs(split, phone([['OpenCL'], ['LiteRT'], ['Vulkan']])),
+          'gpu0-gpu1:model gpu1-gpu2:model gpu2-gpu0:model');
+    });
+
     test('a person re-pairs, whatever the kinds', () {
       final c = _compare(_laptop, _desktop);
       final npu = c.a.measures.forProcessor('npu0')!;
