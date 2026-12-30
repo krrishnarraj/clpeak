@@ -772,6 +772,12 @@ void LitertPeak::applyOptions(const CliOptions &opts)
 
 int LitertPeak::runAll()
 {
+#ifdef _WIN32
+  // Match discovery when the runtime and its accelerator DLLs first see
+  // stderr. Each session still captures its own compiler diagnostics.
+  xpupeak::ScopedConsoleMute probeMute(xpupeak::ScopedConsoleMute::Capture::Verbose, {},
+                                       /*stderrOnly=*/true);
+#endif
   const LitertRuntime *rt = litertRuntime();
   if (!rt)
   {
@@ -786,6 +792,9 @@ int LitertPeak::runAll()
 
   std::vector<std::pair<litert_device_info_t, std::string>> skipped;
   auto devs = litertUsableDevices(*rt, &skipped);
+#ifdef _WIN32
+  probeMute.finish();
+#endif
   // Verbose only: an accelerator this machine has no library or silicon for
   // is the normal case, not a warning.
   for (const auto &sk : skipped)
@@ -873,6 +882,9 @@ int LitertPeak::runAll()
       phase(Benchmark::TransferBW, &LitertPeak::runTransferBandwidth);
       // ---- Latency ---------------------------------------------------------
       phase(Benchmark::KernelLatency, &LitertPeak::runDispatchLatency);
+      // The final loss message can still be buffered or lack a newline.
+      devMute.finish();
+      deviceLost = devMute.sawWatched();
     }
 
     // The accelerator's environment goes with its device, a lost one and a

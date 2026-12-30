@@ -2,6 +2,9 @@
 #define XPUPEAK_CONSOLE_MUTE_H
 
 #include <atomic>
+#ifdef _WIN32
+#include <optional>
+#endif
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,18 +74,28 @@ public:
 
 private:
   void drain();
+  bool redirect(int fd);
+  void restore();
   void record(const std::string &line);
 
   int savedOut = -1;
   int savedErr = -1;
+  bool changedOut = false;
+  bool changedErr = false;
   // The bypass an enclosing scope installed, or -1: what this scope's
   // rendered lines must reach (savedErr would be that scope's pipe), and
   // what finish() puts back.
   int outerRealErr = -1;
 
-  // Capture only (--verbose).
+  // A stop signal separate from the captured bytes and any inherited writers.
   int         readFd = -1;
-  int         endFd = -1;   // the pipe's write end, for the end mark finish() sends
+#ifdef _WIN32
+  void *stopEvent = nullptr;
+  // A GUI host may have installed Win32 handles distinct from its CRT fds.
+  std::optional<void *> nativeOut, nativeErr;
+#else
+  int stopPipe[2] = {-1, -1};
+#endif
   std::thread reader;
   std::string pending;    // an unterminated last line, flushed at scope end
   std::string captured;   // Capture::Always: every line, for text()

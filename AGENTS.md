@@ -89,6 +89,7 @@ embeds in the command line.
 | `src/ffi/` | The C bridge the app loads, its worker host, and the mobile build projects |
 | `app/` | The Flutter app: Android, iOS, macOS, Linux, Windows |
 | `third_party/` | Vendored headers and submodules, and `runtimes.properties`, where each runtime's version is written |
+| `tests/console_mute_check.cpp` | Console capture and shutdown checks, including the Windows GUI subsystem |
 | `tests/golden/` | Shared v4 fixtures, `validate.py` for schema and semantics, and native checks enabled by `-DXPUPEAK_BUILD_TESTS=ON` for CTest |
 | `tools/` | Scripts (below) |
 | `results/` | Saved runs, by vendor: the baselines |

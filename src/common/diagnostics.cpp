@@ -50,7 +50,8 @@ int  realStderrFd()          { return g_realStderrFd.load(std::memory_order_rela
 
 void stderrWrite(const std::string &text)
 {
-    (void)fflush(stderr);
+    // A capture reader can be here while the vendor holds stderr's
+    // stream lock and waits for that reader to make room in the pipe.
     const int fd = g_realStderrFd.load(std::memory_order_relaxed);
     if (fd >= 0)
     {
