@@ -501,8 +501,14 @@ LiteRtEnvironment environmentFor(const LitertRuntime &rt, LitertAccel accel, std
     // Accelerator libraries announce themselves on the console (the Metal
     // one through glog) below any logger LiteRT lets us set.
     xpupeak::ScopedConsoleMute mute(xpupeak::ScopedConsoleMute::Capture::Always);
+    // The last accelerator registration line can precede a wait in either
+    // the runtime or the console reader. Keep the two boundaries visible.
+    XPUPEAK_VLOG("litert: creating %s environment\n", litertAccelName(accel));
     st = rt.api.LiteRtCreateEnvironment((int)opts.size(), opts.data(), &env);
+    XPUPEAK_VLOG("litert: %s environment returned %d, finishing console capture\n",
+                 litertAccelName(accel), static_cast<int>(st));
     mute.finish();
+    XPUPEAK_VLOG("litert: %s environment console capture finished\n", litertAccelName(accel));
     logged = mute.text();
   }
   logged += litertDrainLog(rt);

@@ -39,6 +39,9 @@ struct RunHost
     // "Resuming" line and its --compare baseline.  False ends the run
     // there, unstarted, having said why.
     std::function<bool(const ResumePlan *resumed)> ready;
+    // Before each scan and run attempt, including worker restarts. A backend may spend
+    // time probing its runtime before it opens a logger scope.
+    std::function<void(const std::string &)> initializing;
     // Optional: an event a backend's `run` worker sent of its host's own
     // (an `E` frame, include/common/run_workers.h), in the order it sent it
     // -- the app's, whose worker's logger is its event logger.
@@ -81,7 +84,8 @@ void configureBackends(const CliOptions &opts);
 // (include/common/run_workers.h), which parses `args` -- the run's options
 // as its argv gave them, less the program's name -- for the runtimes'
 // options and --verbose; without one, here, after configureBackends().
-std::vector<BackendInventory> enumerateBackends(const std::function<bool(Backend)> &on,
-                                                const std::vector<std::string> &args);
+std::vector<BackendInventory> enumerateBackends(
+    const std::function<bool(Backend)> &on, const std::vector<std::string> &args,
+    const std::function<void(const std::string &)> &initializing = {});
 
 #endif // XPUPEAK_RUN_HOST_H

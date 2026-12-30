@@ -319,6 +319,7 @@ Attempt runAttempt(const RunHost &host, Backend b, const std::vector<std::string
 {
     Attempt a;
     const std::string name = backendInfo(b).name;
+    if (host.initializing) host.initializing(name);
     RunLog        *runLog     = RunLog::current();
     RunCheckpoint *checkpoint = RunCheckpoint::current();
     const bool     mirror     = opts.verbose && opts.enableOutput;

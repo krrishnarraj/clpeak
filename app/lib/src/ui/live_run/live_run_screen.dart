@@ -96,7 +96,7 @@ class _ControlBar extends StatelessWidget {
     final cancelling = s.state == BenchmarkState.cancelling;
     final measuring = !cancelling && !s.paused && !s.coolingDown;
     final cooling = !cancelling && !s.paused && s.coolingDown;
-    final device = _inFlight();
+    final device = s.initializingBackend ? null : _inFlight();
     final kind = measuring && device != null ? _kindOf(device) : 'other';
 
     final Color fill, accent;
@@ -115,9 +115,11 @@ class _ControlBar extends StatelessWidget {
             ? (s.held ? 'PAUSED' : 'PAUSING')
             : cooling
                 ? 'COOLING DOWN'
-                : kind == 'other'
-                    ? 'RUNNING'
-                    : 'RUNNING · ${kind.toUpperCase()}';
+                : s.initializingBackend
+                    ? '${s.currentBackend.toUpperCase()} · ${wide ? 'INITIALIZING' : 'INIT'}'
+                    : kind == 'other'
+                        ? 'RUNNING'
+                        : 'RUNNING · ${kind.toUpperCase()}';
 
     final chip = Container(
       height: wide ? 32 : 30,

@@ -24,13 +24,15 @@ void configureBackends(const CliOptions &opts)
         be.configure(opts);
 }
 
-std::vector<BackendInventory> enumerateBackends(const std::function<bool(Backend)> &on,
-                                                const std::vector<std::string> &args)
+std::vector<BackendInventory> enumerateBackends(
+    const std::function<bool(Backend)> &on, const std::vector<std::string> &args,
+    const std::function<void(const std::string &)> &initializing)
 {
     std::vector<BackendInventory> invs;
     for (const auto &be : backendRegistry())
         if (on(be.id))
         {
+            if (initializing) initializing(backendInfo(be.id).name);
             // A runtime that aborts or clashes with another's takes only its
             // own worker down (include/common/run_workers.h).
             if (xpupeak::workerLauncher())
@@ -52,6 +54,7 @@ int runBackendHere(const RunHost &host, Backend b, const CliOptions &opts, bool 
     for (const auto &be : backendRegistry())
     {
         if (be.id != b) continue;
+        if (host.initializing) host.initializing(backendInfo(b).name);
         auto peak = be.create();
         // --verbose with -o: the base logger mirrors the metric rows onto the
         // document's log beside the backend/device/test headers it always
@@ -113,7 +116,8 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
     if (!opts.deviceProcessors.empty())
     {
         std::vector<BackendInventory> invs = enumerateBackends(
-            [&](Backend b) { return opts.enabledBackends.test(static_cast<size_t>(b)); }, runArgs);
+            [&](Backend b) { return opts.enabledBackends.test(static_cast<size_t>(b)); },
+            runArgs, host.initializing);
         const InventoryHardware hw = linkInventory(invs);
         std::string error;
         if (!resolveProcessorSelectors(invs, hw, opts, error))
@@ -190,7 +194,8 @@ std::optional<int> runBenchmarks(const RunHost &host, CliOptions &opts, int argc
     // run screen, the memoised probes make it cheap.
     if (opts.verbose && opts.enableOutput)
         for (BackendInventory &inv :
-             enumerateBackends([&](Backend b) { return opts.backendEnabled(b); }, runArgs))
+             enumerateBackends([&](Backend b) { return opts.backendEnabled(b); }, runArgs,
+                               host.initializing))
             doc.inventory.push_back(std::move(inv));
 
     // Held for the run: it is compute with no user input, which every OS

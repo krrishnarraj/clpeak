@@ -479,6 +479,15 @@ int xpupeak_launch(int argc, const char **argv,
     // no vendor runtime, and its console is never muted.
     appWorkersOn();
     RunHost host = eventHost(on_event, user_data);
+    host.initializing = [on_event, user_data](const std::string &backend) {
+        std::ostringstream out;
+        JsonWriter w(out, /*compact=*/true);
+        w.beginObject();
+        w.str("t", "backend_initializing");
+        w.str("backend", backend);
+        w.endObject();
+        ffiEmitJson(on_event, user_data, out.str());
+    };
     host.relayEvent = [on_event, user_data](std::string &json) {
         ffiEmitJson(on_event, user_data, json);
     };

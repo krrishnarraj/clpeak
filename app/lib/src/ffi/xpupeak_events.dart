@@ -10,6 +10,8 @@ sealed class XpuPeakEvent {
     String s(String key) => m[key] as String? ?? '';
     int deviceIndex() => (m['device_index'] as num?)?.toInt() ?? -1;
     switch (m['t'] as String? ?? '') {
+      case 'backend_initializing':
+        return BackendInitializingEvent(s('backend'));
       case 'backend_begin':
         return BackendBeginEvent(s('backend'));
       case 'device':
@@ -90,6 +92,11 @@ sealed class XpuPeakEvent {
             level: LogLevel.warning, message: 'unknown event: $m'));
     }
   }
+}
+
+class BackendInitializingEvent extends XpuPeakEvent {
+  const BackendInitializingEvent(this.backend);
+  final String backend;
 }
 
 class BackendBeginEvent extends XpuPeakEvent {

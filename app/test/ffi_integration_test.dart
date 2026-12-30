@@ -54,6 +54,11 @@ void main() {
 
       expect(rc, xpuPeakRunOk);
       expect(events.last, isA<DoneEvent>());
+      // The verbose inventory probes first, then the run starts its worker.
+      final init = events.whereType<BackendInitializingEvent>();
+      expect(init.map((e) => e.backend), ['CPU', 'CPU']);
+      expect(events.indexOf(init.last),
+          lessThan(events.indexWhere((e) => e is BackendBeginEvent)));
       final metrics = events.whereType<MetricEvent>().toList();
       expect(metrics, isNotEmpty);
       expect(metrics.first.backend, 'CPU');

@@ -447,6 +447,7 @@ bool probeAccel(const LitertRuntime &rt, litert_device_info_t &dev, std::string 
   xpupeak::MlBuild build({"litert-probe", "fp32", "trivial"}, xpupeak::MlBuildPlan::first(0.0));
   auto bytes = litertTrivialModel(plan, 64);
   std::unique_ptr<LitertSession> s;
+  XPUPEAK_VLOG("litert: building %s probe model\n", litertAccelName(dev.accel));
   build.run(
       [&] { return (s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(plan), err)) != nullptr; });
   if (!s)

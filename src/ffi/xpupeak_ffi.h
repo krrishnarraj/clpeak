@@ -199,8 +199,10 @@ XPUPEAK_FFI_EXPORT char *xpupeak_copy_webgpu_status_json(void);
 // xpupeak_free_string(): an asynchronous consumer (Dart's
 // NativeCallable.listener) decodes it after the native call has returned.
 //
-// The documents mirror LogEvent (include/common/logger.h).  Every event of a
-// backend carries `backend`, `platform`, `device` and `device_index`: a name
+// Before each scan and run attempt the host sends backend_initializing {backend},
+// even if probing fails before backend_begin.
+// The scoped documents mirror LogEvent (include/common/logger.h).  Every scoped event
+// carries `backend`, `platform`, `device` and `device_index`: a name
 // does not identify a device on its own (MoltenVK exposes one GPU twice), and
 // two devices whose readings merge produce a test with two of everything.
 // Kinds ("t"), with what each adds:

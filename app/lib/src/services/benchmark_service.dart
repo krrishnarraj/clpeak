@@ -98,6 +98,7 @@ class BenchmarkService extends ChangeNotifier {
   int get runsEnded => _runsEnded;
 
   String currentBackend = '';
+  bool initializingBackend = false;
 
   /// The run is paused until the device cools: the latest of the native
   /// side's "thermal status ..." lines is the pause's warning, not the info
@@ -452,6 +453,7 @@ class BenchmarkService extends ChangeNotifier {
   }) async {
     _document = document;
     currentBackend = '';
+    initializingBackend = false;
     coolingDown = false;
     paused = false;
     held = false;
@@ -648,9 +650,13 @@ class BenchmarkService extends ChangeNotifier {
 
   void _onEvent(XpuPeakEvent event) {
     switch (event) {
+      case BackendInitializingEvent(:final backend):
+        currentBackend = backend;
+        initializingBackend = true;
       case BackendBeginEvent(:final backend):
         currentBackend = backend;
       case DeviceEvent():
+        initializingBackend = false;
         // The device as the file will record it, so the live card is the
         // saved one: its type, its own facts and its software path.
         _document.runFor(event.backend, event.platform, event.device,
@@ -702,10 +708,11 @@ class BenchmarkService extends ChangeNotifier {
           held = true;
         }
       case DoneEvent(:final durationS):
+        initializingBackend = false;
         _doneDurationS = durationS; // the rest via onDone/result
       case DeviceEndEvent():
       case BackendEndEvent():
-        break;
+        initializingBackend = false;
     }
     _notifyLive();
   }

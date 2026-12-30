@@ -515,6 +515,19 @@ void main() {
   group('the live run', () {
     for (final size in [_desktop, _phone]) {
       final where = size == _desktop ? 'desktop' : 'phone';
+      testWidgets('names the initializing backend on a $where', (tester) async {
+        final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
+            live: true, doc: _liveDocument())
+          ..currentBackend = 'LiteRT'
+          ..initializingBackend = true;
+        await _pump(tester, service, size: size, theme: ThemeMode.dark);
+        final label = size == _desktop ? 'LITERT · INITIALIZING' : 'LITERT · INIT';
+        expect(find.text(label), findsOneWidget);
+        expect(find.text('RUNNING · NPU'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await _unmount(tester);
+      });
+
       testWidgets('never animates, on a $where', (tester) async {
         final service = _PinnedService(RunHistoryStore(directoryOverride: _tmp),
             live: true, doc: _liveDocument())
