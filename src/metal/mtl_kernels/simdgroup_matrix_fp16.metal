@@ -1,20 +1,18 @@
 // Apple simdgroup_matrix: fp16 inputs, fp32 accumulator, 8x8x8 tile per
 // simdgroup (32 threads).  M1-family GPUs have no dedicated matrix hardware:
-// these ops lower onto the fp32 FMA pipes, so the ceiling is the device's
-// fp32 FMA peak (~5.3 TFLOPS on a 16-core M1 Pro), not a higher "tensor"
-// number.
+// these ops lower onto the fp32 FMA pipes, so the ceiling is the device's fp32
+// FMA peak, not a higher "tensor" number.
 //
-// Sixteen independent accumulator chains keep the mma pipeline full: a
-// single c -> c chain is latency-bound (~3.3 TFLOPS on M1 Pro); sixteen
-// live chains reach ~5.1, ~97% of the FMA peak.
+// Sixteen independent accumulator chains keep the mma pipeline full.  An M1
+// Pro reads ~5.1 TFLOPS with them, ~97% of that peak, and ~3.3 with one, which
+// is latency-bound.
 //
-// simdgroup_multiply_accumulate(d, a, b, c) computes d = a*b + c -- the
-// first argument is a pure DESTINATION, not accumulated into.  Never fold
-// chains by writing into an accumulator that is still being counted: the
-// overwritten chain becomes dead code, the compiler deletes it, and the
-// reported TFLOPS inflate by the chain count (this kernel used to report
-// 4x its real throughput that way).  Chains are reduced by storing each
-// tile and summing per lane instead.
+// simdgroup_multiply_accumulate(d, a, b, c) computes d = a*b + c -- the first
+// argument is a pure DESTINATION, not accumulated into.  Never fold chains by
+// writing into an accumulator that is still being counted: the overwritten
+// chain becomes dead code, the compiler deletes it, and the reported TFLOPS
+// inflate by the chain count.  Chains are reduced by storing each tile and
+// summing per lane instead.
 //
 // Per simdgroup ops = 256 outer * 16 chains * 8*8*8*2 = 4,194,304;
 // per thread = 131,072 (= MTL_SIMDGROUP_WORK_PER_WI in mtl_internal.h).
@@ -89,29 +87,29 @@ kernel void simdgroup_matrix_fp16(
     threadgroup float tg_out[64];
     float acc0 = 0.0f;
     float acc1 = 0.0f;
-#define CLPEAK_FOLD_CHAIN(c)                                \
+#define XPUPEAK_FOLD_CHAIN(c)                               \
     simdgroup_store(c, tg_out, 8);                          \
     threadgroup_barrier(mem_flags::mem_threadgroup);        \
     acc0 += tg_out[lid * 2 + 0];                            \
     acc1 += tg_out[lid * 2 + 1];                            \
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    CLPEAK_FOLD_CHAIN(c0)
-    CLPEAK_FOLD_CHAIN(c1)
-    CLPEAK_FOLD_CHAIN(c2)
-    CLPEAK_FOLD_CHAIN(c3)
-    CLPEAK_FOLD_CHAIN(c4)
-    CLPEAK_FOLD_CHAIN(c5)
-    CLPEAK_FOLD_CHAIN(c6)
-    CLPEAK_FOLD_CHAIN(c7)
-    CLPEAK_FOLD_CHAIN(c8)
-    CLPEAK_FOLD_CHAIN(c9)
-    CLPEAK_FOLD_CHAIN(c10)
-    CLPEAK_FOLD_CHAIN(c11)
-    CLPEAK_FOLD_CHAIN(c12)
-    CLPEAK_FOLD_CHAIN(c13)
-    CLPEAK_FOLD_CHAIN(c14)
-    CLPEAK_FOLD_CHAIN(c15)
-#undef CLPEAK_FOLD_CHAIN
+    XPUPEAK_FOLD_CHAIN(c0)
+    XPUPEAK_FOLD_CHAIN(c1)
+    XPUPEAK_FOLD_CHAIN(c2)
+    XPUPEAK_FOLD_CHAIN(c3)
+    XPUPEAK_FOLD_CHAIN(c4)
+    XPUPEAK_FOLD_CHAIN(c5)
+    XPUPEAK_FOLD_CHAIN(c6)
+    XPUPEAK_FOLD_CHAIN(c7)
+    XPUPEAK_FOLD_CHAIN(c8)
+    XPUPEAK_FOLD_CHAIN(c9)
+    XPUPEAK_FOLD_CHAIN(c10)
+    XPUPEAK_FOLD_CHAIN(c11)
+    XPUPEAK_FOLD_CHAIN(c12)
+    XPUPEAK_FOLD_CHAIN(c13)
+    XPUPEAK_FOLD_CHAIN(c14)
+    XPUPEAK_FOLD_CHAIN(c15)
+#undef XPUPEAK_FOLD_CHAIN
 
     out[tg_id * 64 + lid * 2 + 0] = acc0;
     out[tg_id * 64 + lid * 2 + 1] = acc1;

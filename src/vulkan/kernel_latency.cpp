@@ -1,10 +1,10 @@
-#ifdef ENABLE_VULKAN
-
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+#include <string>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
@@ -12,13 +12,15 @@
 #include <time.h>
 #endif
 
+using xpupeak::Dim; namespace dim = xpupeak::dim;
+
 // ---------------------------------------------------------------------------
 // Kernel launch latency (Vulkan) -- two metrics:
 //
 //   dispatch  : one-way host-submit -> GPU-kernel-start.  Requires
 //               VK_EXT_calibrated_timestamps to map host time into the GPU
 //               clock domain.  Skipped (with note) when the extension is
-//               unavailable.
+//               unavailable, or where the two clocks do not line up.
 //   roundtrip : std::chrono around vkQueueSubmit + vkQueueWaitIdle.  Always
 //               reported, directly comparable to the same metric on
 //               OpenCL/CUDA/Metal.
@@ -30,8 +32,6 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
                                   : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
   logger::TestSpec testSpec;
-  testSpec.tag = "kernel_launch_latency";
-  testSpec.display = "Kernel launch latency";
   testSpec.unit = "s";
   testSpec.description =
       "Time to launch an empty kernel, the fixed cost every dispatch pays.";
@@ -40,16 +40,33 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
 
   const char *dispatchNote = "Host submit to kernel start, one way.";
   const char *roundtripNote = "Host submit to completion seen by the host.";
+  const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
+  const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
+  // A setup failure measures neither, and each still gets its row.
+  auto skipBoth = [&](const char *reason)
+  {
+    test.skip(dispatchId, ResultStatus::Error, reason, dispatchNote, dispatchDims);
+    test.skip(roundtripId, ResultStatus::Error, reason, roundtripNote, roundtripDims);
+  };
+  // What setup made until then is freed on the way out, by the ScopeExit
+  // beside each object.
+  auto fail = [&](const char *reason)
+  {
+    skipBoth(reason);
+    return -1;
+  };
 
   // Pipeline layout with no descriptor sets and no push constants.
   VkPipelineLayoutCreateInfo plCI = {};
   plCI.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
   VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
   if (vkCreatePipelineLayout(dev.device, &plCI, nullptr, &pipeLayout) != VK_SUCCESS)
-  {
-    CLPEAK_VLOG("pipeline layout creation failed\n");
-    return -1;
-  }
+    return fail("Pipeline layout creation failed");
+  ScopeExit freePipeLayout([&] {
+    vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
+  });
 
   // Shader module from the embedded no-op SPIR-V.
   VkShaderModuleCreateInfo smCI = {};
@@ -58,11 +75,10 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   smCI.pCode    = vk_shaders::kernel_latency;
   VkShaderModule shaderModule = VK_NULL_HANDLE;
   if (vkCreateShaderModule(dev.device, &smCI, nullptr, &shaderModule) != VK_SUCCESS)
-  {
-    vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
-    CLPEAK_VLOG("shader module creation failed\n");
-    return -1;
-  }
+    return fail("Shader module creation failed");
+  ScopeExit freeShaderModule([&] {
+    vkDestroyShaderModule(dev.device, shaderModule, nullptr);
+  });
 
   VkComputePipelineCreateInfo pCI = {};
   pCI.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -73,12 +89,8 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   pCI.stage.pName  = "main";
   VkPipeline pipeline = VK_NULL_HANDLE;
   if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &pCI, nullptr, &pipeline) != VK_SUCCESS)
-  {
-    vkDestroyShaderModule(dev.device, shaderModule, nullptr);
-    vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
-    CLPEAK_VLOG("compute pipeline creation failed\n");
-    return -1;
-  }
+    return fail("Pipeline creation failed");
+  ScopeExit freePipeline([&] { vkDestroyPipeline(dev.device, pipeline, nullptr); });
 
   // GPU timestamp query pool used by the dispatch-latency path: a single
   // TOP_OF_PIPE timestamp tells us when the GPU started executing.
@@ -133,8 +145,15 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
     qpCI.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qpCI.queryCount = 1;
     if (vkCreateQueryPool(dev.device, &qpCI, nullptr, &queryPool) != VK_SUCCESS)
+    {
+      queryPool = VK_NULL_HANDLE;   // a failed create leaves it undefined
       haveTimestamps = false;
+    }
   }
+  ScopeExit freeQueryPool([&] {
+    if (queryPool != VK_NULL_HANDLE)
+      vkDestroyQueryPool(dev.device, queryPool, nullptr);
+  });
 
   // Pre-record a 1x1x1 dispatch.  Reusing one command buffer across iters
   // keeps record overhead out of the timing loop.
@@ -145,20 +164,16 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   allocInfo.commandBufferCount = 1;
   VkCommandBuffer cmdBuf = VK_NULL_HANDLE;
   if (vkAllocateCommandBuffers(dev.device, &allocInfo, &cmdBuf) != VK_SUCCESS)
-  {
-    if (queryPool != VK_NULL_HANDLE)
-      vkDestroyQueryPool(dev.device, queryPool, nullptr);
-    vkDestroyPipeline(dev.device, pipeline, nullptr);
-    vkDestroyShaderModule(dev.device, shaderModule, nullptr);
-    vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
-    CLPEAK_VLOG("command buffer allocation failed\n");
-    return -1;
-  }
+    return fail("Command buffer allocation failed");
+  ScopeExit freeCmdBuf([&] {
+    vkFreeCommandBuffers(dev.device, dev.commandPool, 1, &cmdBuf);
+  });
 
   VkCommandBufferBeginInfo beginInfo = {};
   beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
   beginInfo.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
-  vkBeginCommandBuffer(cmdBuf, &beginInfo);
+  if (vkBeginCommandBuffer(cmdBuf, &beginInfo) != VK_SUCCESS)
+    return fail("Command buffer recording failed");
   if (haveTimestamps)
   {
     vkCmdResetQueryPool(cmdBuf, queryPool, 0, 1);
@@ -166,24 +181,34 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   }
   vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
   vkCmdDispatch(cmdBuf, 1, 1, 1);
-  vkEndCommandBuffer(cmdBuf);
+  if (vkEndCommandBuffer(cmdBuf) != VK_SUCCESS)
+    return fail("Command buffer recording failed");
 
   // Get a calibrated (host, gpu) pair.  Stored in driver-domain units:
   //   ns since CLOCK_MONOTONIC epoch (POSIX) or QPC ticks (Windows).
-  // We re-read the matching host timestamp in the SAME domain inside the
-  // hot loop, so the units always match across the subtraction.
+  // We re-read the matching host timestamp in the SAME domain inside the hot
+  // loop, so the units always match across the subtraction.  The driver bounds
+  // how far apart it read the two clocks, up to 3.7 us on an RTX 5060 against
+  // a dispatch of 6 us, so the tightest of several is kept.
   auto getCalibrated = [&](uint64_t &hostOut, uint64_t &gpuOut) -> bool {
     VkCalibratedTimestampInfoEXT infos[2] = {};
     infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
     infos[0].timeDomain = hostDomain;
     infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
     infos[1].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
-    uint64_t ts[2] = {0, 0};
-    uint64_t maxDev = 0;
-    if (pfnGetCalTs(dev.device, 2, infos, ts, &maxDev) != VK_SUCCESS)
-      return false;
-    hostOut = ts[0];
-    gpuOut  = ts[1];
+    uint64_t best = UINT64_MAX;
+    for (int k = 0; k < 16; k++)
+    {
+      uint64_t ts[2] = {0, 0};
+      uint64_t maxDev = 0;
+      if (pfnGetCalTs(dev.device, 2, infos, ts, &maxDev) != VK_SUCCESS)
+        return false;
+      if (k > 0 && maxDev >= best)
+        continue;
+      best = maxDev;
+      hostOut = ts[0];
+      gpuOut  = ts[1];
+    }
     return true;
   };
 
@@ -217,15 +242,6 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
   }
 #endif
 
-  // Calibrate ONCE before the loop.  vkGetCalibratedTimestampsEXT itself
-  // costs a few microseconds; doing it per-iter pollutes the dispatch
-  // measurement by exactly that cost.  Clock drift over our short
-  // measurement window is negligible (<<1us across thousands of iters
-  // on every modern OS clock).
-  uint64_t hostCalib = 0, gpuCalib = 0;
-  if (haveTimestamps && !getCalibrated(hostCalib, gpuCalib))
-    haveTimestamps = false;
-
   bool submitFailed = false;
 
   // Warmup
@@ -234,9 +250,20 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
     if (dev.submitAndWait(cmdBuf) != VK_SUCCESS) { submitFailed = true; break; }
   }
 
-  double totalDispatchUs  = 0;
+  // The clocks are paired on both sides of the launches and a stamp is placed
+  // between the pairs, so a GPU clock that does not run at the rate its driver
+  // states is still read right: paired once, before the loop, a Mali-G68 read
+  // 2.65 ms to the start of a kernel that was finished after 0.33 ms, as a
+  // clock 1% off does.
+  struct Launch { uint64_t submit, done, gpuStart; };
+  std::vector<Launch> launches;
+  if (haveTimestamps)
+    launches.reserve(iters);
+  uint64_t hostBefore = 0, gpuBefore = 0, hostAfter = 0, gpuAfter = 0;
+  if (haveTimestamps && !getCalibrated(hostBefore, gpuBefore))
+    haveTimestamps = false;
+
   double totalRoundtripUs = 0;
-  unsigned int dispatchSamples = 0;
   if (!submitFailed)
   {
     for (unsigned int i = 0; i < iters; i++)
@@ -245,66 +272,74 @@ int vkPeak::runKernelLatency(VulkanDevice &dev, benchmark_config_t &cfg)
       auto chronoStart = std::chrono::high_resolution_clock::now();
       VkResult sr = dev.submitAndWait(cmdBuf);
       auto chronoEnd = std::chrono::high_resolution_clock::now();
+      uint64_t hostDone = haveTimestamps ? hostNowInDriverDomain() : 0;
       if (sr != VK_SUCCESS) { submitFailed = true; break; }
       totalRoundtripUs += (double)std::chrono::duration_cast<std::chrono::nanoseconds>(chronoEnd - chronoStart).count() / 1000.0;
 
-      if (haveTimestamps)
+      uint64_t gpuStart = 0;
+      if (haveTimestamps &&
+          vkGetQueryPoolResults(dev.device, queryPool, 0, 1,
+                                sizeof(gpuStart), &gpuStart, sizeof(uint64_t),
+                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS)
+        launches.push_back({hostSubmit, hostDone, gpuStart});
+    }
+  }
+
+  double totalDispatchUs = 0;
+  unsigned int dispatchSamples = 0, dispatchOutside = 0;
+  if (!launches.empty() && getCalibrated(hostAfter, gpuAfter) && gpuAfter > gpuBefore)
+  {
+    const double hostPerGpuTick = (double)(hostAfter - hostBefore) / (double)(gpuAfter - gpuBefore);
+    for (const Launch &l : launches)
+    {
+      const double start = (double)((int64_t)hostBefore - (int64_t)l.submit) +
+                           (double)((int64_t)l.gpuStart - (int64_t)gpuBefore) * hostPerGpuTick;
+      // A kernel starts between its submit and its completion.
+      if (start > 0.0 && start < (double)(l.done - l.submit))
       {
-        uint64_t gpuStart = 0;
-        if (vkGetQueryPoolResults(dev.device, queryPool, 0, 1,
-                                  sizeof(gpuStart), &gpuStart, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS)
-        {
-          // Convert everything to nanoseconds, then to microseconds.
-          double hostSubmitNs = (double)hostSubmit * hostTickNs;
-          double hostCalibNs  = (double)hostCalib  * hostTickNs;
-          double gpuDeltaNs   = (double)((int64_t)gpuStart - (int64_t)gpuCalib) * (double)timestampPeriodNs;
-          double hostStartNs  = hostCalibNs + gpuDeltaNs;
-          double dispatchUs   = (hostStartNs - hostSubmitNs) / 1000.0;
-          if (dispatchUs > 0)
-          {
-            totalDispatchUs += dispatchUs;
-            dispatchSamples++;
-          }
-        }
+        totalDispatchUs += start * hostTickNs / 1000.0;
+        dispatchSamples++;
       }
+      else
+        dispatchOutside++;
     }
   }
 
   if (submitFailed)
   {
-    test.skip("dispatch", ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
-              dispatchNote);
+    test.skip(dispatchId, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
+              dispatchNote, dispatchDims);
+  }
+  else if (dispatchOutside * 100 > dispatchSamples)
+  {
+    // A stray stamp is the clocks' jitter.  More than that, and the mean of
+    // the launches that happened to fit would be no better than the rest.
+    test.skip(dispatchId, ResultStatus::Unsupported,
+              "The GPU's clock does not line up with the host's: " + std::to_string(dispatchOutside) + " of " +
+                  std::to_string(dispatchOutside + dispatchSamples) +
+                  " kernels appeared to start before their submit or after their completion",
+              dispatchNote, dispatchDims);
   }
   else if (dispatchSamples > 0)
   {
     float dispatchUs = (float)(totalDispatchUs / dispatchSamples);
-    test.emit("dispatch", (float)(dispatchUs * 1e-6), dispatchNote);
+    test.emit(dispatchId, (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
   }
   else
   {
-    test.skip("dispatch", ResultStatus::Unsupported,
-               "Needs VK_EXT_calibrated_timestamps", dispatchNote);
+    test.skip(dispatchId, ResultStatus::Unsupported,
+               "Needs VK_EXT_calibrated_timestamps", dispatchNote, dispatchDims);
   }
   if (submitFailed)
   {
-    test.skip("roundtrip", ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
-              roundtripNote);
+    test.skip(roundtripId, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
+              roundtripNote, roundtripDims);
   }
   else
   {
     double avgRoundtripUs = totalRoundtripUs / static_cast<double>(iters);
-    test.emit("roundtrip", (float)(avgRoundtripUs * 1e-6), roundtripNote);
+    test.emit(roundtripId, (float)(avgRoundtripUs * 1e-6), roundtripNote, roundtripDims);
   }
-
-  vkFreeCommandBuffers(dev.device, dev.commandPool, 1, &cmdBuf);
-  if (queryPool != VK_NULL_HANDLE)
-    vkDestroyQueryPool(dev.device, queryPool, nullptr);
-  vkDestroyPipeline(dev.device, pipeline, nullptr);
-  vkDestroyShaderModule(dev.device, shaderModule, nullptr);
-  vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
 
   return 0;
 }
-
-#endif // ENABLE_VULKAN

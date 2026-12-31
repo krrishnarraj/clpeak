@@ -1,5 +1,5 @@
-#ifndef CLPEAK_UNITS_H
-#define CLPEAK_UNITS_H
+#ifndef XPUPEAK_UNITS_H
+#define XPUPEAK_UNITS_H
 
 #include <string>
 #include <common/benchmark_enums.h>
@@ -81,18 +81,4 @@ struct ScaledValue {
 // measured, in the authored unit.
 ScaledValue formatScaledValue(double value, const UnitInfo &unit);
 
-// The same as one string, from a unit token as backends write it, for a
-// reading quoted inside a description: 5.91e11, "flops" -> "591 GFLOPS".
-inline std::string formatReading(double value, const std::string &unitToken)
-{
-    const ScaledValue v = formatScaledValue(value, unitInfo(unitToken));
-    return v.text + " " + v.unit;
-}
-
-// Derive a test's category from its unit when the author did not name one.
-// Units that several categories share (bps is Bandwidth *and* the crypto and
-// string tests; s is Latency) cannot be resolved here -- those call sites
-// pass Category explicitly.
-Category categoryFromUnit(const std::string &unit);
-
-#endif  // CLPEAK_UNITS_H
+#endif  // XPUPEAK_UNITS_H

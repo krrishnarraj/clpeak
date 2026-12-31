@@ -1,5 +1,6 @@
-#ifdef ENABLE_METAL
 #include "mtl_internal.h"
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // ---------------------------------------------------------------------------
 // Kernel launch latency (Metal)
@@ -11,14 +12,17 @@ int MetalPeak::runKernelLatency(MetalDevice &dev, benchmark_config_t &cfg)
                                     : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
     auto test = currentDeviceScope->beginTest(
-        {"kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
-         "Time to launch an empty kernel, the fixed cost every dispatch pays.",
+        {"s", "Time to launch an empty kernel, the fixed cost every dispatch pays.",
          // Two different waits, not one measured two ways: the one-way cost
          // and the full round trip answer different questions.
          TestShape::Heterogeneous});
 
     const char *dispatchNote = "Host submit to kernel start, one way.";
     const char *roundtripNote = "Host submit to completion seen by the host.";
+    const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
+    const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+    const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+    const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
 
     id<MTLComputePipelineState> pso = mtlGetPipeline(dev,
         mtl_kernels::kernel_latency_src,
@@ -26,8 +30,10 @@ int MetalPeak::runKernelLatency(MetalDevice &dev, benchmark_config_t &cfg)
         "kernel_latency_noop");
     if (!pso)
     {
-        test.skip("dispatch", ResultStatus::Error, "Pipeline create failed", dispatchNote);
-        test.skip("roundtrip", ResultStatus::Error, "Pipeline create failed", roundtripNote);
+        test.skip(dispatchId, ResultStatus::Error, "Pipeline create failed", dispatchNote,
+                  dispatchDims);
+        test.skip(roundtripId, ResultStatus::Error, "Pipeline create failed", roundtripNote,
+                  roundtripDims);
         return -1;
     }
 
@@ -81,21 +87,18 @@ int MetalPeak::runKernelLatency(MetalDevice &dev, benchmark_config_t &cfg)
     }
     if (submitFailed)
     {
-        test.skip("dispatch",  ResultStatus::Error, "MTLCommandBuffer execution failed",
-                  dispatchNote);
-        test.skip("roundtrip", ResultStatus::Error, "MTLCommandBuffer execution failed",
-                  roundtripNote);
+        test.skip(dispatchId,  ResultStatus::Error, "MTLCommandBuffer execution failed",
+                  dispatchNote, dispatchDims);
+        test.skip(roundtripId, ResultStatus::Error, "MTLCommandBuffer execution failed",
+                  roundtripNote, roundtripDims);
     }
     else
     {
         float dispatchUs = (float)(totalDispatchSec * 1e6 / iters);
-        test.emit("dispatch", (float)(dispatchUs * 1e-6), dispatchNote);
+        test.emit(dispatchId, (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
         float roundtripUs = (float)(totalRoundtripSec * 1e6 / iters);
-        test.emit("roundtrip", (float)(roundtripUs * 1e-6), roundtripNote);
+        test.emit(roundtripId, (float)(roundtripUs * 1e-6), roundtripNote, roundtripDims);
     }
 
     return 0;
 }
-
-
-#endif // ENABLE_METAL

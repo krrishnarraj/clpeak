@@ -1,14 +1,21 @@
 #include <common/run_checkpoint.h>
-#include <common/common.h>
-#include <common/options.h>   // benchmarkFlag
+#include <common/diagnostics.h>
+#include <common/benchmark_enums.h>   // benchmarkFlag
+#include <common/text.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace {
 RunCheckpoint *g_current = nullptr;
+
+double secondsSince(std::chrono::steady_clock::time_point t)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
 }
 
 RunCheckpoint::RunCheckpoint(RunDocument &doc)
@@ -29,11 +36,7 @@ RunCheckpoint *RunCheckpoint::current()
 
 std::string RunCheckpoint::pathFor(const std::string &outputFile)
 {
-    const std::string ext = ".json";
-    if (outputFile.size() > ext.size() &&
-        outputFile.compare(outputFile.size() - ext.size(), ext.size(), ext) == 0)
-        return outputFile.substr(0, outputFile.size() - ext.size()) + ".partial.json";
-    return outputFile + ".partial.json";
+    return xpupeak::withoutEnd(outputFile, ".json") + ".partial.json";
 }
 
 void RunCheckpoint::open(const std::string &outputFile)
@@ -107,8 +110,19 @@ ResumeRecord RunCheckpoint::partRecord(const RunDocument &d) const
 
 double RunCheckpoint::runningS() const
 {
-    return priorS +
-           std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return priorS + secondsSince(start);
+}
+
+void RunCheckpoint::beginBackend(const std::string &backend)
+{
+    backendOpen  = backend;
+    backendStart = std::chrono::steady_clock::now();
+}
+
+void RunCheckpoint::endBackend()
+{
+    doc.addBackendTime(backendOpen, secondsSince(backendStart));
+    backendOpen.clear();
 }
 
 void RunCheckpoint::benchmarkFinished(const std::string &backend, int deviceIndex,
@@ -136,7 +150,7 @@ void RunCheckpoint::deviceFinished(const std::string &backend, int deviceIndex,
 
 void RunCheckpoint::held(const std::string &backend, int deviceIndex, const RunDocument &live)
 {
-    if (path.empty()) return;
+    if (path.empty() && !relay.write) return;
     RunProgress::Device &d = prog.device(backend, deviceIndex);
     if (d.done) return;
     // Whatever this device has that no finished Benchmark accounts for: the
@@ -180,6 +194,53 @@ void RunCheckpoint::backendFinished(const std::string &backend, const RunDocumen
     write(live);
 }
 
+void RunCheckpoint::relayTo(Relay r)
+{
+    relay = std::move(r);
+}
+
+void RunCheckpoint::benchmarkAdmitted(const std::string &backend, int deviceIndex, Benchmark b)
+{
+    if (relay.admitted) relay.admitted(backend, deviceIndex, b);
+}
+
+void RunCheckpoint::stepBegun(const std::string &backend, int deviceIndex, const std::string &step,
+                              const std::string &skipped)
+{
+    if (relay.stepBegun) relay.stepBegun(backend, deviceIndex, step, skipped);
+}
+
+void RunCheckpoint::stepEnded()
+{
+    if (relay.stepEnded) relay.stepEnded();
+}
+
+const ArmedStep *RunCheckpoint::armedStep(const std::string &backend, int deviceIndex,
+                                          const std::string &step) const
+{
+    for (const ArmedStep &st : armedSteps)
+        if (st.backend == backend && st.deviceIndex == deviceIndex && st.step == step)
+            return &st;
+    return nullptr;
+}
+
+void RunCheckpoint::relayed(const std::string &backend, const RunProgress &part,
+                            const RunDocument &live)
+{
+    // The worker was seeded with this run's progress on its backend, so what
+    // it says of that backend is the whole of it.
+    prog.devices.erase(std::remove_if(prog.devices.begin(), prog.devices.end(),
+                                      [&](const RunProgress::Device &d) {
+                                          return d.backend == backend;
+                                      }),
+                       prog.devices.end());
+    for (const RunProgress::Device &d : part.devices)
+        if (d.backend == backend) prog.devices.push_back(d);
+    if (part.backendDone(backend) && !prog.backendDone(backend))
+        prog.backendsDone.push_back(backend);
+    write(live);
+}
+
 void RunCheckpoint::armCrashSkip(Crash crash)
 {
     crashInfo = std::move(crash);
@@ -195,6 +256,12 @@ bool RunCheckpoint::takeCrashSkip()
 
 void RunCheckpoint::write(const RunDocument &live)
 {
+    // A worker's: the supervisor writes the file, from this.
+    if (relay.write)
+    {
+        relay.write(live, prog);
+        return;
+    }
     if (path.empty()) return;
 
     // The host's document has the backends already folded in; the one in
@@ -202,8 +269,13 @@ void RunCheckpoint::write(const RunDocument &live)
     RunDocument snapshot;
     snapshot.meta           = doc.meta;
     snapshot.meta.durationS = runningS();
+    snapshot.packages       = doc.packages;
+    snapshot.processors     = doc.processors;
     snapshot.devices        = doc.devices;
+    snapshot.backends       = doc.backends;
     snapshot.append(live);
+    if (!backendOpen.empty())
+        snapshot.addBackendTime(backendOpen, secondsSince(backendStart));
     if (inPart) snapshot.meta.resumed.push_back(partRecord(snapshot));
 
     // Written beside and renamed over: a death mid-write leaves the
@@ -228,8 +300,8 @@ void RunCheckpoint::write(const RunDocument &live)
     if (warned) return;
     warned = true;
     const std::string why = ec ? " (" + ec.message() + ")" : std::string();
-    CLPEAK_LOG(Warning,
-               "cannot write the run's checkpoint %s%s; if the run is ended part-way, it "
-               "cannot be continued",
-               path.c_str(), why.c_str());
+    XPUPEAK_LOG(Warning,
+                "cannot write the run's checkpoint %s%s; if the run is ended part-way, it "
+                "cannot be continued",
+                path.c_str(), why.c_str());
 }

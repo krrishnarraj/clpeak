@@ -8,10 +8,11 @@
 // since the column tracked the full row width, not the text.
 //
 // Pure Dart — ResultsBody takes a RunDocument, so no native bridge is needed.
-import 'package:clpeak/src/model/result_model.dart';
-import 'package:clpeak/src/model/run_document.dart';
-import 'package:clpeak/src/theme/clpeak_theme.dart';
-import 'package:clpeak/src/ui/results/results_body.dart';
+import 'package:xpupeak/src/model/result_model.dart';
+import 'package:xpupeak/src/model/run_document.dart';
+import 'package:xpupeak/src/theme/xpupeak_theme.dart';
+import 'package:xpupeak/src/ui/common/kit.dart';
+import 'package:xpupeak/src/ui/results/results_body.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,8 +35,8 @@ void _add(
   String? platform,
   String driver = '24.2.0',
 }) {
-  doc
-      .runFor(backend, platform ?? backend, device, driver)
+  (doc.runFor(backend, platform ?? backend, device)
+        ..software = SoftwareInfo(driver: driver))
       .openTest(TestHeader(
         id: test,
         title: title,
@@ -49,7 +50,7 @@ void _add(
 }
 
 Widget _host(RunDocument doc) => MaterialApp(
-      theme: ClpeakTheme.dark(),
+      theme: XpuPeakTheme.dark(),
       home: Scaffold(body: ResultsBody(document: doc)),
     );
 
@@ -62,10 +63,10 @@ void main() {
     addTearDown(tester.view.reset);
 
     final doc = RunDocument();
-    // Two runs, so the device selector chips are shown — the chip is the
-    // narrowest place the device name has to fit.
+    // Two devices of one backend, so its tab shows the device chips — the
+    // chip is the narrowest place the device name has to fit.
     _add(doc);
-    _add(doc, backend: 'CPU', device: 'Apple CPU (part 0x000)');
+    _add(doc, device: 'Apple CPU (part 0x000)');
 
     await tester.pumpWidget(_host(doc));
     await tester.pump();
@@ -74,12 +75,12 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Present in full, on however many lines it takes.
-    expect(find.text('Vulkan · $_longDevice'), findsOneWidget);
+    expect(find.text(_longDevice), findsOneWidget);
     expect(find.text(_longTest), findsOneWidget);
 
     // Nothing clamps them to one line.
     for (final text in [
-      tester.widget<Text>(find.text('Vulkan · $_longDevice')),
+      tester.widget<Text>(find.text(_longDevice)),
       tester.widget<Text>(find.text(_longTest)),
     ]) {
       expect(text.maxLines, isNull);
@@ -109,7 +110,7 @@ void main() {
         title: _shortTest,
         description: 'How fast the device does plain int32 math.');
     _add(doc,
-        test: 'compute_int_dp4a',
+        test: 'int8-dot-product-compute',
         title: 'Integer compute int32 dot-product',
         description: 'How fast the device does int32 dot-product math.');
 
@@ -118,7 +119,8 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    final glyphs = find.byIcon(Icons.info_outline);
+    final glyphs =
+        find.byWidgetPredicate((w) => w is CGlyph && w.path == CGlyphs.about);
     expect(glyphs, findsNWidgets(2));
     final shortGlyph = tester.getRect(glyphs.at(0));
     final longGlyph = tester.getRect(glyphs.at(1));
@@ -126,11 +128,12 @@ void main() {
     expect(shortGlyph.left, lessThan(longGlyph.left));
   });
 
-  testWidgets('the driver line uses the width the panel has, not a fixed column',
+  testWidgets('the device card gives its facts the width the card has',
       (tester) async {
-    // The header's platform/driver line used to sit in a 260px column, so a
-    // driver version got ellipsized away even here, with the panel hundreds
-    // of pixels wider than the text.
+    // The platform and driver used to share a 260px column, so a driver
+    // version got ellipsized away even on a wide window, with the card
+    // hundreds of pixels wider than the text.  Each is a fact of its own now,
+    // laid out at its full width.
     tester.view.physicalSize = const Size(2560, 1600);
     tester.view.devicePixelRatio = 2.0;
     addTearDown(tester.view.reset);
@@ -150,12 +153,15 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    final line = find.text('$platform  ·  $driver');
-    expect(line, findsOneWidget);
-
-    // Laid out at its full one-line width: nothing was cut or wrapped away.
-    final paragraph = tester.renderObject<RenderParagraph>(line);
-    expect(paragraph.size.width,
-        greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(double.infinity) - 0.5));
+    for (final value in [platform, driver]) {
+      final text = find.text(value);
+      expect(text, findsOneWidget);
+      // Laid out at its full one-line width: nothing was cut or wrapped away.
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicWidth(double.infinity) - 0.5));
+    }
   });
 }

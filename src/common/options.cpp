@@ -1,11 +1,16 @@
 #include <common/options.h>
 #include <common/benchmark_enums.h>
+#include <common/hardware_link.h>  // parseProcessorId
+#include <common/text.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <string_view>
 #include <version.h>
 
 // The command line has three kinds of selection flag, all spelt the same
@@ -23,61 +28,10 @@
 
 // ---- Backend table --------------------------------------------------------
 
-#ifdef ENABLE_OPENCL
-#define CLPEAK_BUILT_OPENCL true
-#else
-#define CLPEAK_BUILT_OPENCL false
-#endif
-#ifdef ENABLE_VULKAN
-#define CLPEAK_BUILT_VULKAN true
-#else
-#define CLPEAK_BUILT_VULKAN false
-#endif
-#ifdef ENABLE_CUDA
-#define CLPEAK_BUILT_CUDA true
-#else
-#define CLPEAK_BUILT_CUDA false
-#endif
-#ifdef ENABLE_ROCM
-#define CLPEAK_BUILT_ROCM true
-#else
-#define CLPEAK_BUILT_ROCM false
-#endif
-#ifdef ENABLE_METAL
-#define CLPEAK_BUILT_METAL true
-#else
-#define CLPEAK_BUILT_METAL false
-#endif
-#ifdef ENABLE_ONEAPI
-#define CLPEAK_BUILT_ONEAPI true
-#else
-#define CLPEAK_BUILT_ONEAPI false
-#endif
-#ifdef ENABLE_CPU
-#define CLPEAK_BUILT_CPU true
-#else
-#define CLPEAK_BUILT_CPU false
-#endif
-#ifdef ENABLE_ONNX
-#define CLPEAK_BUILT_ONNX true
-#else
-#define CLPEAK_BUILT_ONNX false
-#endif
-#ifdef ENABLE_COREML
-#define CLPEAK_BUILT_COREML true
-#else
-#define CLPEAK_BUILT_COREML false
-#endif
-#ifdef ENABLE_LITERT
-#define CLPEAK_BUILT_LITERT true
-#else
-#define CLPEAK_BUILT_LITERT false
-#endif
-#ifdef ENABLE_WEBGPU
-#define CLPEAK_BUILT_WEBGPU true
-#else
-#define CLPEAK_BUILT_WEBGPU false
-#endif
+// Whether the build defined ENABLE_<BACKEND>: a macro that nothing defined
+// spells its own name.
+#define XPUPEAK_SPELLED(x) #x
+#define XPUPEAK_BUILT(macro) (std::string_view(XPUPEAK_SPELLED(macro)) != #macro)
 
 struct BackendRow
 {
@@ -89,17 +43,17 @@ struct BackendRow
 // static_asserts below enforce so a row can never describe the wrong
 // backend.
 static constexpr BackendRow backendTable[] = {
-    {{Backend::Cuda, "CUDA", "cuda", CLPEAK_BUILT_CUDA}, "CUDA"},
-    {{Backend::Rocm, "ROCm", "rocm", CLPEAK_BUILT_ROCM}, "ROCm/HIP"},
-    {{Backend::Metal, "Metal", "metal", CLPEAK_BUILT_METAL}, "Metal"},
-    {{Backend::Oneapi, "oneAPI", "oneapi", CLPEAK_BUILT_ONEAPI}, "oneAPI/SYCL"},
-    {{Backend::Vulkan, "Vulkan", "vulkan", CLPEAK_BUILT_VULKAN}, "Vulkan"},
-    {{Backend::OpenCL, "OpenCL", "opencl", CLPEAK_BUILT_OPENCL}, "OpenCL"},
-    {{Backend::WebGPU, "WebGPU", "webgpu", CLPEAK_BUILT_WEBGPU}, "WebGPU"},
-    {{Backend::Cpu, "CPU", "cpu", CLPEAK_BUILT_CPU}, "native CPU"},
-    {{Backend::Coreml, "CoreML", "coreml", CLPEAK_BUILT_COREML}, "Core ML (Apple Neural Engine / GPU / CPU)"},
-    {{Backend::Litert, "LiteRT", "litert", CLPEAK_BUILT_LITERT}, "LiteRT (NPU / GPU / CPU accelerators; Android's native AI runtime)"},
-    {{Backend::Onnx, "ONNX", "onnx", CLPEAK_BUILT_ONNX}, "ONNX Runtime (NPU / GPU / CPU via execution providers)"},
+    {{Backend::Cuda, "CUDA", "cuda", XPUPEAK_BUILT(ENABLE_CUDA)}, "CUDA"},
+    {{Backend::Rocm, "ROCm", "rocm", XPUPEAK_BUILT(ENABLE_ROCM)}, "ROCm/HIP"},
+    {{Backend::Metal, "Metal", "metal", XPUPEAK_BUILT(ENABLE_METAL)}, "Metal"},
+    {{Backend::Oneapi, "oneAPI", "oneapi", XPUPEAK_BUILT(ENABLE_ONEAPI)}, "oneAPI/SYCL"},
+    {{Backend::Vulkan, "Vulkan", "vulkan", XPUPEAK_BUILT(ENABLE_VULKAN)}, "Vulkan"},
+    {{Backend::OpenCL, "OpenCL", "opencl", XPUPEAK_BUILT(ENABLE_OPENCL)}, "OpenCL"},
+    {{Backend::WebGPU, "WebGPU", "webgpu", XPUPEAK_BUILT(ENABLE_WEBGPU)}, "WebGPU"},
+    {{Backend::Cpu, "CPU", "cpu", XPUPEAK_BUILT(ENABLE_CPU)}, "native CPU"},
+    {{Backend::Coreml, "CoreML", "coreml", XPUPEAK_BUILT(ENABLE_COREML)}, "Core ML (Apple Neural Engine / GPU / CPU)"},
+    {{Backend::Litert, "LiteRT", "litert", XPUPEAK_BUILT(ENABLE_LITERT)}, "LiteRT (NPU / GPU / CPU accelerators; Android's native AI runtime)"},
+    {{Backend::Onnx, "ONNX", "onnx", XPUPEAK_BUILT(ENABLE_ONNX)}, "ONNX Runtime (NPU / GPU / CPU via execution providers)"},
 };
 static constexpr int numBackends = sizeof(backendTable) / sizeof(backendTable[0]);
 static_assert(numBackends == static_cast<int>(Backend::COUNT),
@@ -140,17 +94,18 @@ struct CategoryFlag
 
 static const CategoryFlag categoryFlags[] = {
     {"compute", Category::Compute, "arithmetic, matrix engines and library GEMM (flops / ops)"},
-    {"crypto", Category::Crypto, "crypto/hash silicon (bps)"},
-    {"string", Category::String, "string/text processing (bps)"},
     {"bandwidth", Category::Bandwidth, "memory and transfer bandwidth (bps)"},
     {"latency", Category::Latency, "launch, memory and micro-architectural latency (s)"},
-    {"ai", Category::Ai, "AI composites: the transformer block (flops, bps, s)"},
+    {"ai", Category::Ai, "AI composites: the transformer block (flops, bps)"},
 };
 static const int numCategoryFlags = sizeof(categoryFlags) / sizeof(categoryFlags[0]);
 
+// A test flag's --help line.  The flag itself is its family's
+// (benchmarkFlag(): "gemm" matches --gemm / --no-gemm), from the one family
+// table (src/common/vocabulary.cpp), which also gives the heading
+// (categoryOf()); this table holds only what --help says beside it.
 struct TestFlag
 {
-  const char *name; // flag suffix; e.g. "gemm" matches --gemm / --no-gemm
   Benchmark test;
   const char *blurb;
 };
@@ -158,78 +113,46 @@ struct TestFlag
 // --help groups these by categoryOf(test), in table order within a group,
 // so a test can never be listed under the wrong heading.
 static const TestFlag testFlags[] = {
-    {"single-precision-compute", Benchmark::ComputeSP, "fp32"},
-    {"half-precision-compute", Benchmark::ComputeHP, "fp16"},
-    {"double-precision-compute", Benchmark::ComputeDP, "fp64"},
-    {"mixed-precision-compute", Benchmark::ComputeMP, "fp16 inputs, fp32 accumulate"},
-    {"bfloat16-compute", Benchmark::ComputeBF16, "bf16"},
-    {"integer-compute", Benchmark::ComputeInt, "int32"},
-    {"integer-compute-fast", Benchmark::ComputeIntFast, "24-bit integer (mad24)"},
-    {"integer-compute-char", Benchmark::ComputeChar, "8-bit integer vectors"},
-    {"integer-compute-short", Benchmark::ComputeShort, "16-bit integer vectors"},
-    {"int8-dot-product-compute", Benchmark::ComputeInt8DP, "int8 dot product (DP4a / VNNI / SDOT / dot())"},
-    {"int16-dot-product-compute", Benchmark::ComputeInt16DP, "int16 dot product (x86 VNNI)"},
-    {"fp8-dot-product-compute", Benchmark::ComputeFP8DP, "fp8 dot product (ARM FP8)"},
-    {"divide-sqrt-compute", Benchmark::ComputeDivSqrt, "fp divide and sqrt throughput"},
-    {"integer-divide-compute", Benchmark::ComputeIntDiv, "64-bit integer divide throughput"},
-    {"matrix-compute", Benchmark::MatrixCompute, "matrix engine via intrinsics: tensor cores, MFMA/WMMA,\n"
-                                                 "coopmat, simdgroup_matrix, joint_matrix, AMX/SME"},
-    {"gemm", Benchmark::Gemm, "the vendor library's tuned matmul: cuBLASLt, hipBLASLt,\n"
-                              "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML"},
-    {"attention", Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
-    {"convolution", Benchmark::Conv, "2-D convolution peak through a graph runtime"},
-    {"numeric-error", Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
-    {"smt-scaling", Benchmark::SmtScaling, "fp32 FMA at one thread per core vs every SMT thread"},
+    {Benchmark::ComputeSP, "fp32"},
+    {Benchmark::ComputeHP, "fp16"},
+    {Benchmark::ComputeDP, "fp64"},
+    {Benchmark::ComputeMP, "fp16 inputs, fp32 accumulate"},
+    {Benchmark::ComputeBF16, "bf16"},
+    {Benchmark::ComputeFP8DP, "fp8 dot product (ARM FP8)"},
+    {Benchmark::ComputeInt, "int32"},
+    {Benchmark::ComputeIntFast, "24-bit integer (mad24)"},
+    {Benchmark::ComputeShort, "16-bit integer vectors"},
+    {Benchmark::ComputeInt16DP, "int16 dot product (PMADDWD / VNNI / SVE SDOT)"},
+    {Benchmark::ComputeChar, "8-bit integer vectors"},
+    {Benchmark::ComputeInt8DP, "int8 dot product (DP4a / VNNI / SDOT / dot())"},
+    {Benchmark::ComputeDivSqrt, "fp divide and sqrt throughput"},
+    {Benchmark::ComputeIntDiv, "64-bit integer divide throughput"},
+    {Benchmark::MatrixCompute, "matrix engine via intrinsics: tensor cores, MFMA/WMMA,\n"
+                               "coopmat, simdgroup_matrix, joint_matrix, AMX/SME"},
+    {Benchmark::Gemm, "the vendor library's tuned matmul: cuBLASLt, hipBLASLt,\n"
+                      "oneMKL, MPS, Accelerate, ONNX MatMul, Core ML, LiteRT"},
+    {Benchmark::Attention, "scaled-dot-product attention through the vendor library"},
+    {Benchmark::Conv, "2-D convolution peak through a graph runtime"},
+    {Benchmark::NumericError, "accuracy cost of each dtype vs an fp32 reference (ppm)"},
 
-    {"aes", Benchmark::CryptoAes, "AES-128 (AES-NI / VAES / ARM AES)"},
-    {"sha256", Benchmark::CryptoSha256, "SHA-256 (SHA-NI / ARM SHA2)"},
-    {"sha512", Benchmark::CryptoSha512, "SHA-512 (ARM SHA512)"},
-    {"crc32c", Benchmark::CryptoCrc32c, "CRC32-C"},
-    {"string-scan", Benchmark::StringScan, "memchr-style SIMD byte scan"},
-    {"utf8-validate", Benchmark::Utf8Validate, "UTF-8 validation (PSHUFB / TBL)"},
+    {Benchmark::GlobalBW, "device memory; main memory through an ML runtime"},
+    {Benchmark::LocalBW, "work-group local / shared memory"},
+    {Benchmark::ImageBW, "image / texture memory"},
+    {Benchmark::TransferBW, "host <-> device, each direction"},
+    {Benchmark::CacheBandwidth, "per cache level and DRAM"},
+    {Benchmark::TextureSample, "bilinear texel rate"},
 
-    {"global-memory-bandwidth", Benchmark::GlobalBW, "device memory"},
-    {"local-memory-bandwidth", Benchmark::LocalBW, "work-group local / shared memory"},
-    {"image-memory-bandwidth", Benchmark::ImageBW, "image / texture memory"},
-    {"transfer-bandwidth", Benchmark::TransferBW, "host <-> device, each direction"},
-    {"tensor-bandwidth", Benchmark::TensorBW, "resident-tensor read through a graph runtime"},
-    {"activation", Benchmark::Activation, "softmax / layer-norm / SiLU throughput through a graph\n"
-                                          "runtime"},
-    {"cache-bandwidth", Benchmark::CacheBandwidth, "per cache level and DRAM"},
-    {"texture-sample", Benchmark::TextureSample, "bilinear texel rate"},
+    {Benchmark::KernelLatency, "the fixed cost of one submission: a kernel launch, a\n"
+                               "session run, a prediction"},
+    {Benchmark::MemoryLatency, "pointer chase per memory level, MLP and TLB"},
+    {Benchmark::Atomics, "atomic fetch-add, uncontended and contended"},
+    {Benchmark::BranchPenalty, "branch mispredict cost"},
 
-    {"kernel-launch-latency", Benchmark::KernelLatency, "the fixed cost of one submission: a kernel launch, a\n"
-                                                        "session run, a prediction"},
-    {"memory-latency", Benchmark::MemoryLatency, "pointer chase per memory level, MLP and TLB"},
-    {"atomics", Benchmark::Atomics, "atomic fetch-add, uncontended and contended"},
-    {"branch-penalty", Benchmark::BranchPenalty, "branch mispredict cost"},
-    {"store-forward", Benchmark::StoreForward, "store-to-load forwarding round trip"},
-
-    {"transformer-block", Benchmark::TransformerBlock, "one decoder block: prefill, decode and latency at each\n"
-                                                       "precision"},
+    {Benchmark::TransformerBlock, "one decoder block: prefill and decode at each format"},
 };
 static const int numTestFlags = sizeof(testFlags) / sizeof(testFlags[0]);
 static_assert(numTestFlags == static_cast<int>(Benchmark::COUNT),
               "every Benchmark needs exactly one flag");
-
-const char *benchmarkFlag(Benchmark b)
-{
-  for (int t = 0; t < numTestFlags; t++)
-    if (testFlags[t].test == b)
-      return testFlags[t].name;
-  return "";
-}
-
-bool benchmarkFromFlag(const std::string &flag, Benchmark &out)
-{
-  for (int t = 0; t < numTestFlags; t++)
-    if (flag == testFlags[t].name)
-    {
-      out = testFlags[t].test;
-      return true;
-    }
-  return false;
-}
 
 bool backendFromName(const std::string &name, Backend &out)
 {
@@ -270,10 +193,36 @@ static void helpLine(std::string &s, const std::string &flag, const char *text,
   s += "\n";
 }
 
+// ---- Program name ------------------------------------------------------------
+
+static std::string &programNameSlot()
+{
+  static std::string name = "xpupeak";
+  return name;
+}
+
+void setProgramName(const char *argv0)
+{
+  std::string name = argv0 ? argv0 : "";
+#ifdef _WIN32
+  const size_t sep = name.find_last_of("/\\:");
+#else
+  const size_t sep = name.find_last_of('/');
+#endif
+  if (sep != std::string::npos)
+    name.erase(0, sep + 1);
+  // Less .exe, however the shell spelt it.
+  if (xpupeak::endsWith(xpupeak::lower(name), ".exe"))
+    name.resize(name.size() - 4);
+  programNameSlot() = name.empty() ? "xpupeak" : name;
+}
+
+const char *programName() { return programNameSlot().c_str(); }
+
 static std::string helpText()
 {
   std::string s;
-  s += "\n clpeak [OPTIONS]\n";
+  s += std::string("\n ") + programName() + " [OPTIONS]\n";
   s += "\n";
   s += " Selection flags come in pairs: --<x> runs only what is named (an allow-list;\n";
   s += " several combine) and --no-<x> subtracts.  Backends say where, categories and\n";
@@ -296,8 +245,16 @@ static std::string helpText()
   helpLine(s, "--verbose", "print backend debug logs (kernel build logs, API errors);\n"
                            "with -o, record them in the file's log, with the device\n"
                            "inventory, so the file alone can be debugged");
+  helpLine(s, "--in-process", "every backend in this one process, for a debugger;\n"
+                              "by default each backend finds its devices, and runs, in\n"
+                              "a process of its own, so a runtime that crashes, or\n"
+                              "clashes with another's, takes only its own backend down");
   helpLine(s, "--describe", "explain what each test and each reading measures");
-  helpLine(s, "--list-devices", "list available devices for every backend and exit");
+  helpLine(s, "--list-devices", "list the system, each processor and the devices that\n"
+                                "reach it -- the names --devices takes -- then exit;\n"
+                                "with --verbose, each one's detail; with -o, also\n"
+                                "saved as JSON; with --verbose, its diagnostics\n"
+                                "go to <file>.log too");
   helpLine(s, "-o, --output file", "save results to a JSON file");
   helpLine(s, "--resume file", "continue a run that was saved to this file and ended\n"
                                "part-way or was cancelled: only what it had not\n"
@@ -306,7 +263,20 @@ static std::string helpText()
                                ".partial.json for .json, names the run too");
   helpLine(s, "--skip-crashed", "with --resume, for a run that crashed: record the test\n"
                                 "it died in instead of running it again");
-  helpLine(s, "--compare file", "compare results against a saved run");
+  helpLine(s, "--compare file", "compare this run with a saved one: beside each row, its\n"
+                                "reading there on the same device (backend, name and\n"
+                                "software path); then the processors paired by kind\n"
+                                "and model, their headlines and, for two different parts,\n"
+                                "every measure both have.  Two revisions of one test say\n"
+                                "\"method changed\"");
+  helpLine(s, "--summary", "after the run, each processor's headlines: its peak\n"
+                           "floating-point and integer compute and memory bandwidth,\n"
+                           "the best reading over every backend, as the app's\n"
+                           "Summary shows them");
+  helpLine(s, "--annotate key=value", "a fact only you know, saved in the file's annotations\n"
+                                      "(repeatable): system.name, cooling, power_limit,\n"
+                                      "overclock, memory, gpu_board, notes, or a key of\n"
+                                      "your own");
   helpLine(s, "--onnx-lib path", "the ONNX Runtime library to load; decides which\n"
                                  "providers exist before anything below adds more\n"
                                  "(default: the platform's conventional names)");
@@ -341,8 +311,9 @@ static std::string helpText()
   s += "\n";
   s += " DEVICES (default: every device of every backend that runs):\n";
   helpLine(s, "--devices list", "run only these devices: comma-separated backend:index\n"
-                                "items, exactly as --list-devices prints them\n"
-                                "(e.g. --devices cuda:0,vulkan:1)");
+                                "items, or processor ids for every device on that\n"
+                                "processor, exactly as --list-devices prints them\n"
+                                "(e.g. --devices cuda:0,vulkan:1 or --devices gpu0)");
   s += "\n";
   s += " CATEGORIES (--<category> / --no-<category>; default: all):\n";
   for (int i = 0; i < numCategoryFlags; i++)
@@ -356,7 +327,7 @@ static std::string helpText()
     s += "\n";
     for (int t = 0; t < numTestFlags; t++)
       if (categoryOf(testFlags[t].test) == categoryFlags[c].cat)
-        helpLine(s, std::string("--") + testFlags[t].name, testFlags[t].blurb, 3);
+        helpLine(s, std::string("--") + benchmarkFlag(testFlags[t].test), testFlags[t].blurb, 3);
   }
   s += "\n";
   return s;
@@ -408,14 +379,19 @@ static const BackendRow *findBackendFlag(const std::string &flag)
   return nullptr;
 }
 
-// Parse the --devices list: comma-separated `backend:index` items, the
-// tokens --list-devices prints.  Empty items ("cuda:0,,cuda:2"), unknown
-// backends and negative indices fail; `why` names the offending item.
+// Parse the --devices list: comma-separated `backend:index` items and
+// processor ids, the tokens --list-devices prints.  Empty items
+// ("cuda:0,,cuda:2"), unknown backends, negative indices and words that are
+// neither fail; `why` names the offending item.  A processor id is kept as
+// written, for the host to resolve against a listing (CliOptions::
+// deviceProcessors).
 static bool parseDeviceList(const char *arg, std::vector<DeviceSelector> &out,
+                            std::vector<std::string> &processors,
                             std::bitset<static_cast<size_t>(Backend::COUNT)> &requested,
                             std::string &why)
 {
   std::vector<DeviceSelector> parsed;
+  std::vector<std::string> parsedProcessors;
   std::stringstream ss(arg);
   std::string tok;
   while (std::getline(ss, tok, ','))
@@ -424,7 +400,15 @@ static bool parseDeviceList(const char *arg, std::vector<DeviceSelector> &out,
     const size_t colon = tok.find(':');
     if (colon == std::string::npos)
     {
-      why = "'" + tok + "': expected backend:index, as --list-devices prints it";
+      xpupeak::ProcessorKind kind;
+      unsigned ordinal = 0;
+      if (xpupeak::parseProcessorId(tok, kind, ordinal))
+      {
+        parsedProcessors.push_back(tok);
+        continue;
+      }
+      why = "'" + tok + "': expected backend:index or a processor id (cpu0, gpu0, npu0), "
+            "as --list-devices prints them";
       return false;
     }
     const std::string backendPart = tok.substr(0, colon);
@@ -444,21 +428,23 @@ static bool parseDeviceList(const char *arg, std::vector<DeviceSelector> &out,
     }
     parsed.push_back(sel);
   }
-  if (parsed.empty()) // arg was empty string
+  if (parsed.empty() && parsedProcessors.empty()) // arg was empty string
   {
     why = "empty list";
     return false;
   }
   out.insert(out.end(), parsed.begin(), parsed.end());
+  for (const std::string &p : parsedProcessors)
+    if (std::find(processors.begin(), processors.end(), p) == processors.end())
+      processors.push_back(p);
   return true;
 }
 
 // ---- Parser ------------------------------------------------------------------------
 
 // Parse outcome of the exit-free core.  parseCliOptions maps Help/Version/
-// Error onto the historical print-and-exit behavior; parseCliOptionsNoExit
-// surfaces them as a bool + message so embedders (clpeak_ffi) never die on
-// a bad argv.
+// Error onto print-and-exit; parseCliOptionsNoExit surfaces them as a bool +
+// message so embedders (xpupeak_ffi) never die on a bad argv.
 enum class ParseResult
 {
   Ok,
@@ -467,23 +453,153 @@ enum class ParseResult
   Error
 };
 
-static const char *nextArg(int argc, char **argv, int &i)
+static ParseResult fail(std::string &err, const std::string &why)
 {
-  if (i + 1 >= argc)
-    return nullptr;
-  return argv[++i];
-}
-
-static ParseResult missingArg(std::string &err, const char *flag)
-{
-  err = std::string("clpeak: missing argument for ") + flag + "\n";
+  err = std::string(programName()) + ": " + why + "\n";
   return ParseResult::Error;
 }
 
-static ParseResult invalidValue(std::string &err, const char *flag, const char *v)
+// ---- Switches and options --------------------------------------------------
+
+// On when given.
+struct Switch
 {
-  err = std::string("clpeak: invalid value for ") + flag + ": " + v + "\n";
-  return ParseResult::Error;
+  const char *flag;
+  bool CliOptions::*on;
+};
+
+static const Switch switches[] = {
+    {"--skip-crashed", &CliOptions::skipCrashed},
+    {"--in-process", &CliOptions::inProcess},
+    {"--verbose", &CliOptions::verbose},
+    {"--describe", &CliOptions::describe},
+    {"--list-devices", &CliOptions::listDevices},
+    {"--summary", &CliOptions::summary},
+};
+
+// An option that takes one argument.  `take` is false for one it refuses, with
+// `why` where "invalid value" does not say enough.
+struct ArgOption
+{
+  const char *flag;
+  const char *shortFlag; // or nullptr
+  bool (*take)(CliOptions &out, const char *v, std::string &why);
+};
+
+template <std::string CliOptions::*path>
+static bool takePath(CliOptions &out, const char *v, std::string &)
+{
+  out.*path = v;
+  return true;
+}
+
+// Milliseconds on the command line, microseconds in the options.
+template <unsigned int CliOptions::*budgetUs>
+static bool takeBudget(CliOptions &out, const char *v, std::string &)
+{
+  unsigned int ms;
+  if (!parseUIntArg(v, ms, /*allowZero=*/false) ||
+      ms > std::numeric_limits<unsigned int>::max() / 1000u)
+    return false;
+  out.*budgetUs = ms * 1000u;
+  return true;
+}
+
+static bool takeIters(CliOptions &out, const char *v, std::string &)
+{
+  if (!parseUIntArg(v, out.iters, /*allowZero=*/false))
+    return false;
+  out.forceIters = true;
+  return true;
+}
+
+static bool takeWarmup(CliOptions &out, const char *v, std::string &)
+{
+  return parseUIntArg(v, out.warmupCount);
+}
+
+// Naming a device is asking for its backend, so a backend this build lacks
+// gets reported (CliOptions::requestedButNotBuilt) rather than silently
+// running nothing.
+static bool takeDevices(CliOptions &out, const char *v, std::string &why)
+{
+  if (parseDeviceList(v, out.devices, out.deviceProcessors, out.requestedBackends, why))
+    return true;
+  why = "invalid --devices " + why;
+  return false;
+}
+
+static bool takeOutput(CliOptions &out, const char *v, std::string &)
+{
+  out.outputFile = v;
+  out.enableOutput = true;
+  return true;
+}
+
+// key=value; the key ends at the first '=', so a value may hold more.
+static bool takeAnnotation(CliOptions &out, const char *v, std::string &why)
+{
+  const char *eq = strchr(v, '=');
+  const std::string key = eq ? xpupeak::trimmed(std::string(v, eq - v)) : std::string();
+  const std::string value = eq ? xpupeak::trimmed(eq + 1) : std::string();
+  if (key.empty() || value.empty())
+  {
+    why = std::string("--annotate expects key=value, a key and what to say under it "
+                      "(system.name=..., cooling=..., notes=...); got '") + v + "'";
+    return false;
+  }
+  out.annotations[key] = value;
+  return true;
+}
+
+// NAME=PATH; the '=' after the name is the first one, since a path may carry
+// its own (a Windows drive letter never does, a URL-ish directory might).
+static bool takeOnnxEp(CliOptions &out, const char *v, std::string &why)
+{
+  const char *eq = strchr(v, '=');
+  if (!eq || eq == v || !eq[1])
+  {
+    why = std::string("--onnx-ep expects NAME=PATH, the "
+                      "registration name the provider wants (Qualcomm's "
+                      "QNN: QNNExecutionProvider) and the library to load; got '") + v + "'";
+    return false;
+  }
+  out.onnxEpLibraries.emplace_back(std::string(v, eq - v), std::string(eq + 1));
+  return true;
+}
+
+static const ArgOption argOptions[] = {
+    {"--resume", nullptr, takePath<&CliOptions::resumeFile>},
+    {"--iters", "-i", takeIters},
+    {"--warmup", "-w", takeWarmup},
+    {"--max-time-gpu", nullptr, takeBudget<&CliOptions::targetTimeUs>},
+    {"--max-time-ml-gpu", nullptr, takeBudget<&CliOptions::targetTimeUsMlGpu>},
+    {"--max-time-cpu", nullptr, takeBudget<&CliOptions::targetTimeUsCpu>},
+    {"--devices", nullptr, takeDevices},
+    {"--output", "-o", takeOutput},
+    {"--compare", nullptr, takePath<&CliOptions::compareFile>},
+    {"--annotate", nullptr, takeAnnotation},
+    {"--onnx-lib", nullptr, takePath<&CliOptions::onnxLibPath>},
+    {"--onnx-ep", nullptr, takeOnnxEp},
+    {"--litert-lib", nullptr, takePath<&CliOptions::litertLibPath>},
+    {"--litert-npu-dir", nullptr, takePath<&CliOptions::litertNpuDir>},
+    {"--webgpu-lib", nullptr, takePath<&CliOptions::webgpuLibPath>},
+};
+
+static const Switch *findSwitch(const char *a)
+{
+  for (const Switch &s : switches)
+    if (!strcmp(a, s.flag))
+      return &s;
+  return nullptr;
+}
+
+static const ArgOption *findArgOption(const char *a)
+{
+  for (const ArgOption &o : argOptions)
+    if (!strcmp(a, o.flag) || (o.shortFlag && !strcmp(a, o.shortFlag)))
+      return &o;
+  return nullptr;
 }
 
 // Split "--<name>" / "--no-<name>" into the name and its polarity.  Returns
@@ -531,8 +647,8 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
   bool forcedBackends = false;
   bool forcedTests = false;
   bool forcedCategories = false;
-  // Options other than --resume and --skip-crashed, which --resume refuses:
-  // a continued run is the run it continues, and its options are that run's.
+  // The first option that --resume refuses: a continued run is the run it
+  // continues, and its options are that run's.
   const char *otherOption = nullptr;
 
   for (int i = 1; i < argc; i++)
@@ -544,142 +660,25 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
       return ParseResult::Help;
     if (!strcmp(a, "-v") || !strcmp(a, "--version"))
       return ParseResult::Version;
-    if (!strcmp(a, "--resume"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.resumeFile = v;
-      continue;
-    }
-    if (!strcmp(a, "--skip-crashed"))
-    {
-      out.skipCrashed = true;
-      continue;
-    }
-    if (!otherOption)
+    // --in-process is where the backends run, not what the run is, so a
+    // continued run takes it too, for a debugger.
+    if (!otherOption && strcmp(a, "--resume") && strcmp(a, "--skip-crashed") &&
+        strcmp(a, "--in-process"))
       otherOption = a;
-    if (!strcmp(a, "--verbose"))
-    {
-      out.verbose = true;
-      continue;
-    }
-    if (!strcmp(a, "--describe"))
-    {
-      out.describe = true;
-      continue;
-    }
-    if (!strcmp(a, "--list-devices"))
-    {
-      out.listDevices = true;
-      continue;
-    }
 
-    // ---- iters / warmup / budgets --------------------------------------------
-    if (!strcmp(a, "-i") || !strcmp(a, "--iters"))
+    if (const Switch *s = findSwitch(a))
     {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      unsigned int parsed;
-      if (!parseUIntArg(v, parsed, /*allowZero=*/false))
-        return invalidValue(err, a, v);
-      out.forceIters = true;
-      out.iters = parsed;
+      out.*(s->on) = true;
       continue;
     }
-    if (!strcmp(a, "-w") || !strcmp(a, "--warmup"))
+    if (const ArgOption *o = findArgOption(a))
     {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      unsigned int parsed;
-      if (!parseUIntArg(v, parsed))
-        return invalidValue(err, a, v);
-      out.warmupCount = parsed;
-      continue;
-    }
-    if (!strcmp(a, "--max-time-gpu") || !strcmp(a, "--max-time-ml-gpu") ||
-        !strcmp(a, "--max-time-cpu"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      unsigned int parsed;
-      if (!parseUIntArg(v, parsed, /*allowZero=*/false) ||
-          parsed > std::numeric_limits<unsigned int>::max() / 1000u)
-        return invalidValue(err, a, v);
-      if (!strcmp(a, "--max-time-gpu"))
-        out.targetTimeUs = parsed * 1000u; // ms -> us
-      else if (!strcmp(a, "--max-time-ml-gpu"))
-        out.targetTimeUsMlGpu = parsed * 1000u;
-      else
-        out.targetTimeUsCpu = parsed * 1000u;
-      continue;
-    }
-
-    // ---- devices ---------------------------------------------------------------
-    if (!strcmp(a, "--devices"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      // Naming a device is asking for its backend, so a backend this build
-      // lacks gets reported (CliOptions::requestedButNotBuilt) rather than
-      // silently running nothing.
+      if (i + 1 >= argc)
+        return fail(err, std::string("missing argument for ") + a);
+      const char *v = argv[++i];
       std::string why;
-      if (!parseDeviceList(v, out.devices, out.requestedBackends, why))
-      {
-        err = std::string("clpeak: invalid --devices ") + why + "\n";
-        return ParseResult::Error;
-      }
-      continue;
-    }
-
-    // ---- output / compare / runtime ---------------------------------------------
-    if (!strcmp(a, "-o") || !strcmp(a, "--output"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.outputFile = v;
-      out.enableOutput = true;
-      continue;
-    }
-    if (!strcmp(a, "--compare"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.compareFile = v;
-      continue;
-    }
-    if (!strcmp(a, "--onnx-lib"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.onnxLibPath = v;
-      continue;
-    }
-    if (!strcmp(a, "--onnx-ep"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      // NAME=PATH; the '=' after the name is the first one, since a path
-      // may carry its own (a Windows drive letter never does, a URL-ish
-      // directory might).
-      const char *eq = strchr(v, '=');
-      if (!eq || eq == v || !eq[1])
-      {
-        err = std::string("clpeak: --onnx-ep expects NAME=PATH, the "
-                          "registration name the provider wants (Qualcomm's "
-                          "QNN: QNNExecutionProvider) and the library to load; got '") +
-              v + "'\n";
-        return ParseResult::Error;
-      }
-      out.onnxEpLibraries.emplace_back(std::string(v, eq - v), std::string(eq + 1));
+      if (!o->take(out, v, why))
+        return fail(err, why.empty() ? std::string("invalid value for ") + a + ": " + v : why);
       continue;
     }
 #ifdef _WIN32
@@ -697,30 +696,6 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
       continue;
     }
 #endif
-    if (!strcmp(a, "--litert-lib"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.litertLibPath = v;
-      continue;
-    }
-    if (!strcmp(a, "--litert-npu-dir"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.litertNpuDir = v;
-      continue;
-    }
-    if (!strcmp(a, "--webgpu-lib"))
-    {
-      const char *v = nextArg(argc, argv, i);
-      if (!v)
-        return missingArg(err, a);
-      out.webgpuLibPath = v;
-      continue;
-    }
 
     // ---- backend / category / test selection -------------------------------------
     std::string name;
@@ -745,7 +720,7 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
           matched = true;
         }
       for (int t = 0; t < numTestFlags && !matched; t++)
-        if (name == testFlags[t].name)
+        if (name == benchmarkFlag(testFlags[t].test))
         {
           applySelection(out.enabledTests,
                          static_cast<size_t>(testFlags[t].test), negated,
@@ -756,36 +731,28 @@ static ParseResult parseCore(int argc, char **argv, CliOptions &out,
         continue;
     }
 
-    err = std::string("clpeak: unknown option '") + a + "'\n";
-    return ParseResult::Error;
+    return fail(err, std::string("unknown option '") + a + "'");
   }
 
   if (!out.resumeFile.empty() && otherOption)
-  {
-    err = std::string("clpeak: --resume continues a run with the options it started with, "
-                      "so it takes none but --skip-crashed; got '") +
-          otherOption + "'\n";
-    return ParseResult::Error;
-  }
+    return fail(err, std::string("--resume continues a run with the options it started with, "
+                                 "so it takes none but --skip-crashed and --in-process; got '") +
+                         otherOption + "'");
   if (out.skipCrashed && out.resumeFile.empty())
-  {
-    err = "clpeak: --skip-crashed goes with --resume\n";
-    return ParseResult::Error;
-  }
+    return fail(err, "--skip-crashed goes with --resume");
 
   // `--devices cuda:0 --vulkan` selects nothing: every device named is on a
-  // backend the backend flags switched off.  Contradictory, so say so.
-  if (!out.devices.empty())
+  // backend the backend flags switched off.  Contradictory, so say so.  A
+  // processor's devices are not known until it is resolved, which says the
+  // same of one that has none on a backend that runs.
+  if (!out.devices.empty() && out.deviceProcessors.empty())
   {
     bool any = false;
     for (const DeviceSelector &sel : out.devices)
       if (out.enabledBackends.test(static_cast<size_t>(sel.backend)))
         any = true;
     if (!any)
-    {
-      err = "clpeak: --devices names only devices of backends that are switched off\n";
-      return ParseResult::Error;
-    }
+      return fail(err, "--devices names only devices of backends that are switched off");
   }
 
   return ParseResult::Ok;
@@ -802,7 +769,7 @@ int parseCliOptions(int argc, char **argv, CliOptions &out)
     printHelpAndExit(0);
     break;
   case ParseResult::Version:
-    std::cout << "clpeak version: " << CLPEAK_VERSION_STR << "\n";
+    std::cout << programName() << " version: " << XPUPEAK_VERSION_STR << "\n";
     std::exit(0);
     break;
   case ParseResult::Error:
@@ -821,10 +788,10 @@ bool parseCliOptionsNoExit(int argc, char **argv, CliOptions &out,
   case ParseResult::Ok:
     return true;
   case ParseResult::Help:
-    errorMsg = "clpeak: --help is not available in embedded mode\n";
+    fail(errorMsg, "--help is not available in embedded mode");
     return false;
   case ParseResult::Version:
-    errorMsg = "clpeak: --version is not available in embedded mode\n";
+    fail(errorMsg, "--version is not available in embedded mode");
     return false;
   case ParseResult::Error:
   default:
@@ -859,8 +826,18 @@ Invocation invocationFrom(const CliOptions &opts, int argc, char **argv)
   if (!opts.enabledTests.all())
     for (int t = 0; t < numTestFlags; t++)
       if (opts.enabledTests.test(static_cast<size_t>(testFlags[t].test)))
-        inv.tests.push_back(testFlags[t].name);
+        inv.tests.push_back(benchmarkFlag(testFlags[t].test));
 
   inv.verbose = opts.verbose;
+
+  // This build's defaults, and nothing narrowed: the run a leaderboard can
+  // rank.  Which backends and devices ran is a choice of hardware, not of
+  // method, so it leaves a run standard.
+  const CliOptions defaults;
+  inv.standard = !opts.forceIters && opts.warmupCount == defaults.warmupCount &&
+                 opts.targetTimeUs == defaults.targetTimeUs &&
+                 opts.targetTimeUsCpu == defaults.targetTimeUsCpu &&
+                 opts.targetTimeUsMlGpu == defaults.targetTimeUsMlGpu &&
+                 opts.enabledTests.all() && opts.enabledCategories.all();
   return inv;
 }

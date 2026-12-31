@@ -1,227 +1,215 @@
-#include <common/peak.h>
 #include <common/common.h>
-#include <common/coreml_cache.h>
 #include <common/options.h>
 #include <common/inventory.h>
-#include <common/backend_registry.h>
-#include <common/run_checkpoint.h>
 #include <common/run_document.h>
-#include <common/run_log.h>
+#include <common/run_host.h>
 #include <common/run_resume.h>
 #include <common/logger_text.h>
-#include <common/host_info.h>
-#include <common/keep_awake.h>
-#include <common/thermal.h>
-#include <common/console_mute.h>
-#include <version.h>
+#include <common/measures.h>
+#include <common/run_compare.h>
+#include <common/diagnostics.h>
+#include <common/run_log.h>
+#include <common/run_workers.h>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
-#ifdef ENABLE_ONNX
-#include <onnx/onnx_peak.h>  // onnxSetLibraryOverride, for --onnx-lib
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
 #endif
-#ifdef ENABLE_LITERT
-#include <litert/litert_peak.h>  // litertSetLibraryOverride, for --litert-lib
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
-#ifdef ENABLE_WEBGPU
-#include <webgpu/webgpu_peak.h>  // webgpuSetLibraryOverride, for --webgpu-lib
+#include <windows.h>
 #endif
 
-int main(int argc, char **argv)
+namespace {
+
+// --list-devices has no run, so no RunLog: its diagnostics (what --verbose
+// is for) go to the terminal as with no sink, and with -o also to the
+// `<output>.log` beside the listing, as a run's do.
+class ListingLog : public xpupeak::LogSink
 {
-    CliOptions opts;
-    parseCliOptions(argc, argv, opts);
-
-    // --resume: carry on with an interrupted run's own options, from its
-    // checkpoint, less what it finished (include/common/run_resume.h).
-    ResumePlan resume;
-    const bool resuming = !opts.resumeFile.empty();
-    if (resuming)
+public:
+    ListingLog(const std::string &path, bool verbose) : verbose_(verbose)
     {
-        CliOptions resumed;
-        std::string error;
-        if (!loadResumePlan(opts.resumeFile, resume, error) ||
-            !resumeOptions(resume, opts, resumed, error))
+        if (!path.empty()) file_ = std::fopen(path.c_str(), "w");
+    }
+    ~ListingLog() override { if (file_) std::fclose(file_); }
+    bool opened() const { return file_ != nullptr; }
+
+    void onLog(xpupeak::LogLevel level, const std::string &, const std::string &message) override
+    {
+        if (level == xpupeak::LogLevel::Debug && !verbose_) return;
+        xpupeak::stderrWrite(message + "\n");
+        if (file_)
         {
-            std::cerr << error << "\n";
-            return 1;
+            std::fputs(message.c_str(), file_);
+            std::fputs("\n", file_);
+            std::fflush(file_);
         }
-        opts = std::move(resumed);
-        size_t tests = 0;
-        for (const DeviceResult &d : resume.seed.devices) tests += d.tests.size();
-        std::cout << "Resuming " << opts.outputFile << ": " << tests
-                  << " tests measured before it stopped";
-        if (!resume.after.empty()) std::cout << " (" << resume.after << ")";
-        std::cout << "\n";
-    }
-    clpeak::setVerbose(opts.verbose);
-#ifdef ENABLE_ONNX
-    // Before any enumeration: --onnx-lib decides which runtime gets loaded,
-    // and enumerate() is what loads it.
-    if (!opts.onnxLibPath.empty())
-        onnxSetLibraryOverride(opts.onnxLibPath);
-    // Plugin providers register on the runtime's environment, which the
-    // first enumeration creates: the set has to be in place before it.
-    if (!opts.onnxEpLibraries.empty())
-    {
-        std::vector<OnnxEpLibrary> libs;
-        for (const auto &e : opts.onnxEpLibraries)
-            libs.push_back({e.first, e.second, true});
-        onnxSetEpLibraries(std::move(libs));
-    }
-    if (opts.onnxWinml)
-        onnxSetWinml(true, opts.onnxWinmlPath);
-#endif
-#ifdef ENABLE_LITERT
-    if (!opts.litertLibPath.empty())
-        litertSetLibraryOverride(opts.litertLibPath);
-    if (!opts.litertNpuDir.empty())
-        litertSetNpuDirOverride(opts.litertNpuDir);
-#endif
-#ifdef ENABLE_WEBGPU
-    if (!opts.webgpuLibPath.empty())
-        webgpuSetLibraryOverride(opts.webgpuLibPath);
-#endif
-
-    const auto &backends = backendRegistry();
-
-    // --list-devices: every enabled backend's inventory, in one format and
-    // in the order a run would visit them.
-    if (opts.listDevices)
-    {
-        for (Backend b : opts.requestedButNotBuilt())
-            std::cout << "clpeak: the " << backendInfo(b).name
-                      << " backend is not in this build\n";
-        std::vector<BackendInventory> invs;
-        for (const auto &be : backends)
-            if (opts.backendEnabled(be.id))
-            {
-                // Mute vendor stderr during enumeration; the table is on stdout.
-                clpeak::ScopedConsoleMute mute(
-                    clpeak::ScopedConsoleMute::Capture::Verbose, {},
-                    /*stderrOnly=*/true);
-                invs.push_back(be.enumerate());
-            }
-        printInventory(invs, std::cout);
-        return 0;
     }
 
-    RunDocument combined;
-    if (!resuming)
-    {
-        combined.meta.clpeakVersion = CLPEAK_VERSION_STR;
-        combined.meta.generatedAt   = isoTimestampUtc();
-        for (const auto &be : backends)
-            combined.meta.build.backends.push_back(backendInfo(be.id).name);
-#ifdef CLPEAK_BUILD_CONFIG
-        combined.meta.build.config = CLPEAK_BUILD_CONFIG;
-#endif
-        combined.meta.host          = probeHost();
-        combined.meta.invocation    = invocationFrom(opts, argc, argv);
-    }
+private:
+    FILE *file_ = nullptr;
+    bool  verbose_;
+};
 
-    // The run's diagnostic stream: every note, CLPEAK_LOG line and relayed
-    // library message from here on lands on combined.log -- and, with -o,
-    // on the sidecar as it happens, so a crash inside a driver still leaves
-    // a record.  Between backends no logger is open to print for it, so it
-    // prints the way LoggerText would.
-    RunLog runLog(combined);
-    // And with -o, what has finished, which a run that dies continues from
-    // (include/common/run_checkpoint.h).
-    RunCheckpoint checkpoint(combined);
-    runLog.setFallbackRenderer([&](const LogEntry &e) {
-        if (!e.source.empty() || e.level == clpeak::LogLevel::Debug ||
-            e.level == clpeak::LogLevel::Info)
+// The CLI's run host: each backend's results as text on stdout, an entry
+// recorded between backends printed the way LoggerText would print it,
+// refusals on stderr.  A backend's `run` worker reports through the same
+// (include/common/run_workers.h), straight to the stdout it inherits.  Every
+// hook reads `opts` as it is when called: for the run, a resumed run's own
+// options.
+RunHost textHost(const CliOptions &opts)
+{
+    RunHost host;
+    host.makeLogger = [&opts](bool mirror) -> std::unique_ptr<logger> {
+        return std::make_unique<LoggerText>(std::cout, opts.compareFile, opts.describe,
+                                            opts.verbose, mirror);
+    };
+    // Between backends no logger is open to print an entry, so it prints the
+    // way LoggerText would.
+    host.renderLog = [&opts](const LogEntry &e) {
+        if (!e.source.empty() || e.level == xpupeak::LogLevel::Debug ||
+            e.level == xpupeak::LogLevel::Info)
         {
-            if (opts.verbose) clpeak::stderrWrite(e.message + "\n");
+            if (opts.verbose) xpupeak::stderrWrite(e.message + "\n");
             return;
         }
         std::cout << e.message << "\n";
-    });
-    if (resuming)
-        seedResume(resume, opts, combined, runLog, checkpoint);
-    if (opts.enableOutput)
+    };
+    host.refuse = [](const std::string &why) { std::cerr << why << "\n"; };
+    return host;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+#ifdef _WIN32
+    // Every string the program prints is UTF-8 (the "·" between a device's
+    // facts); a console left on its OEM code page (437/850) shows those
+    // bytes as "┬À".  Switch it for this process and put it back on exit.
+    static const UINT previousCodePage = GetConsoleOutputCP();
+    if (previousCodePage != 0 && previousCodePage != CP_UTF8 && SetConsoleOutputCP(CP_UTF8))
+        std::atexit([] { SetConsoleOutputCP(previousCodePage); });
+#endif
+    // `clpeak` (the 3.x command) and `xpupeak` are one program; its messages
+    // use the name it was started as.
+    setProgramName(argc > 0 ? argv[0] : nullptr);
+    // One backend's worker, which this program starts as itself
+    // (include/common/run_workers.h): its hidden head is not an option.
+    if (xpupeak::isWorkerArgv(argc, argv))
+        return xpupeak::runWorker(argc, argv, textHost);
+    CliOptions opts;
+    parseCliOptions(argc, argv, opts);
+    // Each backend in a process of its own, this executable again, unless
+    // --in-process asks for one process to debug.
+    xpupeak::WorkerLauncher self;
+    if (!opts.inProcess && xpupeak::selfWorkerLauncher(argc > 0 ? argv[0] : nullptr, self))
+        xpupeak::setWorkerLauncher(std::move(self));
+
+    // --list-devices: the hardware -- the system, its packages, its
+    // processors and the devices that reach each, linked as a run links
+    // them -- then every enabled backend's inventory, in one format and in
+    // the order a run would visit them.
+    if (opts.listDevices)
     {
-        runLog.openSidecar(opts.outputFile, /*append=*/resuming && resume.sidecarFound);
-        checkpoint.open(opts.outputFile);
-    }
-
-    // A backend asked for by name that this binary does not carry: say so,
-    // or the run reads as "no devices".
-    for (Backend b : opts.requestedButNotBuilt())
-        CLPEAK_LOG(Warning, "clpeak: the %s backend is not in this build",
-                   backendInfo(b).name);
-
-    // --verbose: the file also carries what --list-devices would have shown
-    // -- every device each backend saw, and why a backend had none -- since
-    // "my NPU is not listed" is the question a verbose dump exists to answer.
-    // Costs an enumeration pass, which is why it is not on by default.
-    if (opts.verbose && opts.enableOutput)
-        for (const auto &be : backends)
-            if (opts.backendEnabled(be.id))
+        xpupeak::setVerbose(opts.verbose);
+        const bool sidecar = opts.enableOutput && opts.verbose;   // no diagnostics, no file
+        ListingLog log(sidecar ? RunLog::sidecarPathFor(opts.outputFile) : "",
+                       opts.verbose);
+        if (sidecar && !log.opened())
+        {
+            std::cerr << programName() << ": cannot write "
+                      << RunLog::sidecarPathFor(opts.outputFile) << "\n";
+            return 1;
+        }
+        xpupeak::setLogSink(&log);
+        configureBackends(opts);
+        for (Backend b : opts.requestedButNotBuilt())
+            std::cout << programName() << ": the " << backendInfo(b).name
+                      << " backend is not in this build\n";
+        std::vector<BackendInventory> invs =
+            enumerateBackends([&](Backend b) { return opts.backendEnabled(b); },
+                              std::vector<std::string>(argv + 1, argv + argc));
+        const InventoryHardware hw = linkInventory(invs);
+        printInventory(invs, std::cout, &hw);
+        xpupeak::setLogSink(nullptr);
+        // -o: the same listing as JSON, the document the app's catalog reads.
+        if (opts.enableOutput)
+        {
+            std::ofstream f(opts.outputFile);
+            f << inventoryToJson(invs, &hw) << "\n";
+            if (!f)
             {
-                clpeak::ScopedConsoleMute mute(
-                    clpeak::ScopedConsoleMute::Capture::Verbose, {},
-                    /*stderrOnly=*/true);
-                combined.inventory.push_back(be.enumerate());
+                std::cerr << programName() << ": cannot write " << opts.outputFile << "\n";
+                return 1;
             }
-
-    // Held until main returns: the run is compute with no user input, which
-    // every OS idle timer counts as idle (include/common/keep_awake.h).
-    clpeak::KeepAwake keepAwake;
-    // And paused while the OS says the device is too hot (thermal.h).
-    clpeak::ThermalWatch thermalWatch;
-
-    // Run every enabled backend in order.  No devices is not an error
-    // (normal in VM/CI environments).  Only real failures (driver init,
-    // runtime errors) produce a non-zero status.  We OR the statuses so
-    // any real error from any backend surfaces in the exit code.
-    int lastError = 0;
-
-    for (const auto &be : backends)
-    {
-        if (!opts.backendEnabled(be.id))
-            continue;
-        // Finished by the part of the run this one resumes.
-        if (opts.resume.backendsDone.test(static_cast<size_t>(be.id)))
-            continue;
-
-        auto peak = be.create();
-        // --verbose with -o: the base logger mirrors the metric rows onto the
-        // document's log beside the backend/device/test headers it always
-        // records, so the file's `log` reads as the run looked live.  The
-        // sidecar gets them either way.
-        const bool mirror = opts.verbose && opts.enableOutput;
-        peak->log.reset(
-            new LoggerText(std::cout, opts.compareFile, opts.describe, opts.verbose, mirror));
-        peak->applyOptions(opts);
-        int status = peak->runAll();
-        combined.append(peak->log->doc);
-        // Whatever this backend had Core ML compile is finished with; the
-        // backends that use Core ML clean up after themselves as they go,
-        // and this is the backstop for one that does not yet (see
-        // include/common/coreml_cache.h).  A no-op off Apple platforms.
-        clpeak::purgeCoreMLCompileCache();
-
-        if (status != 0)
-            lastError |= status;
+        }
+        return 0;
     }
 
-    combined.meta.durationS = checkpoint.runningS();
-    if (resuming)
-        combined.meta.resumed.push_back(checkpoint.partRecord(combined));
-    runLog.finish();
+    // The run (include/common/run_host.h), in text on stdout.  Every hook
+    // reads `opts` as the run left it: a resumed run's own options.
+    std::shared_ptr<const xpupeak::CompareBaseline> baseline;
+    RunHost host = textHost(opts);
+    host.ready = [&](const ResumePlan *resumed) {
+        if (resumed)
+        {
+            size_t tests = 0;
+            for (const DeviceResult &d : resumed->seed.devices) tests += d.tests.size();
+            std::cout << "Resuming " << opts.outputFile << ": " << tests
+                      << " tests measured before it stopped";
+            if (!resumed->after.empty()) std::cout << " (" << resumed->after << ")";
+            std::cout << "\n";
+        }
+        // --compare: the baseline, read once and before anything runs, so a
+        // file that cannot be compared with -- a clpeak 3.x one among them --
+        // says so now rather than after the run.  Every backend's logger
+        // shares the load.
+        if (!opts.compareFile.empty())
+        {
+            baseline = xpupeak::loadCompareBaseline(opts.compareFile);
+            if (!baseline)
+                return false;   // the loader has said why
+        }
+        return true;
+    };
 
-    // Centralized file dump.  A failed dump surfaces in the exit code like any
-    // backend failure -- and keeps the sidecar, which is then the only record
-    // of the run.
-    if (opts.enableOutput)
+    RunDocument combined;
+    const std::optional<int> run = runBenchmarks(host, opts, argc, argv, combined);
+    if (!run)
+        return 1;
+    int lastError = *run;
+
+    // --summary and --compare's report: from the run as its file holds it --
+    // canonical dims, values as written -- so they say what the app says of
+    // the same file (include/common/measures.h).
+    if (opts.summary || baseline)
     {
-        const bool saved = saveRunJson(combined, opts.outputFile);
-        runLog.closeSidecar(/*remove=*/saved);
-        checkpoint.close(/*remove=*/saved);
-        if (!saved)
+        RunDocument asFile;
+        std::string error;
+        if (!xpupeak::asSaved(combined, asFile, error))
+        {
+            std::cerr << programName() << ": " << error << "\n";
             lastError |= 1;
+        }
+        else
+        {
+            const xpupeak::HeadlineCatalog &catalog = xpupeak::HeadlineCatalog::bundled();
+            if (opts.summary)
+                printRunSummary(asFile, catalog, std::cout);
+            if (baseline)
+                printRunCompare(asFile, *baseline, catalog, opts.verbose, std::cout);
+        }
     }
 
     return lastError;

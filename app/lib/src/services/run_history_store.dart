@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -9,31 +10,33 @@ import '../model/run_summary.dart';
 import 'process_exit.dart';
 
 /// Persists every run under `<base>/runs/`:
-///   `<id>.clpeak.json`  the run document, written by the NATIVE side
-///                       (clpeak_launch -o) — also the export artifact
-///   `<id>.clpeak.log`   the run's diagnostic stream, streamed line by line
-///                       by the native side WHILE the run is in flight and
-///                       removed once the document is written.  One that
-///                       outlives its run is the record of a run the
-///                       process died in — see [listCrashLogs]
-///   `<id>.clpeak.partial.json`
-///                       the run's checkpoint, rewritten by the native side
-///                       as each benchmark finishes and removed with the
-///                       log: what such a run finished, which `--resume`
+///   `<id>.xpupeak.json` the run document, written by the NATIVE side
+///                       (xpupeak_launch -o) — also the export artifact
+///   `<id>.xpupeak.log`  the run's diagnostic stream, written by the native
+///                       side WHILE the run is in flight and removed with the
+///                       document saved.  One that outlives its run is the
+///                       record of a run the process died in ([listCrashLogs])
+///   `<id>.xpupeak.partial.json`
+///                       the run's checkpoint, native too and removed with
+///                       the log: what such a run finished, which `--resume`
 ///                       continues (include/common/run_checkpoint.h)
-///   `<id>.clpeak.resume.json`
+///   `<id>.xpupeak.resume.json`
 ///                       the app's own note on a run in flight: the device
 ///                       catalog it started on, and whether its Continue
 ///                       offer was dismissed ([RunResumeState])
 ///   index.json          {"runs":[RunSummary...]} for a fast history list
+///   origins.json        `{"<id>": "measured" | "imported"}`: where each
+///                       run came from ([RunOrigin]), which the index row
+///                       has no field for
+///
+/// and beside them `<base>/scans/`, the last device scans' logs, which the
+/// native side writes too ([scanLogPath]).
 ///
 /// Orphan documents (present on disk but missing from the index, e.g. after
 /// an app kill mid-finalize) are re-adopted on load.
 ///
-/// Files are read here with dart:convert rather than through the native
-/// library: the saved document is already the shape the UI renders, so a
-/// round trip through FFI would buy nothing — and history stays readable even
-/// when the native library cannot be loaded at all.
+/// Files are read here with dart:convert, not through the native library, so
+/// history stays readable when that cannot be loaded.
 class RunHistoryStore {
   RunHistoryStore({
     Directory? directoryOverride,
@@ -45,21 +48,39 @@ class RunHistoryStore {
   final Future<List<ProcessExitRecord>> Function() _processExits;
   Directory? _dir;
 
+  /// Bumped after every change to the saved runs -- one added, renamed,
+  /// deleted or imported, or the index repaired by [list] -- so a view of
+  /// them (the shell's History count and recent runs) reads them again.
+  final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
+  void _changed() => changes.value++;
+
+  /// The index's read-modify-writes, one at a time: History and the shell
+  /// both read the runs as the app starts, and two writes of index.json at
+  /// once could interleave.
+  Future<void> _indexQueue = Future<void>.value();
+
+  Future<T> _serially<T>(Future<T> Function() body) {
+    final result = _indexQueue.then((_) => body());
+    _indexQueue = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// Suffix rather than plain `.json`: it names the format at a glance in a
   /// directory a user is expected to browse, and keeps the index sidecar
   /// (index.json) out of the orphan scan.
-  static const fileSuffix = '.clpeak.json';
+  static const fileSuffix = '.xpupeak.json';
 
   /// The sidecar the native side derives from `-o`: `.json` -> `.log`
   /// (RunLog::sidecarPathFor in include/common/run_log.h).
-  static const logSuffix = '.clpeak.log';
+  static const logSuffix = '.xpupeak.log';
 
   /// The checkpoint the native side derives from `-o`: `.json` ->
   /// `.partial.json` (RunCheckpoint::pathFor in
   /// include/common/run_checkpoint.h).
-  static const partialSuffix = '.clpeak.partial.json';
+  static const partialSuffix = '.xpupeak.partial.json';
 
-  static const resumeSuffix = '.clpeak.resume.json';
+  static const resumeSuffix = '.xpupeak.resume.json';
 
   static String fileNameFor(String id) => '$id$fileSuffix';
   static String logFileNameFor(String id) => '$id$logSuffix';
@@ -75,7 +96,7 @@ class RunHistoryStore {
     return dir;
   }
 
-  /// Desktop: `$HOME/.clpeak` (`%USERPROFILE%\.clpeak` on Windows). The
+  /// Desktop: `$HOME/.xpupeak` (`%USERPROFILE%\.xpupeak` on Windows). The
   /// documents directory is deliberately not used there — on macOS the first
   /// touch of `~/Documents` raises a TCC consent dialog, and a benchmark tool
   /// has no business asking for the user's documents.
@@ -86,17 +107,41 @@ class RunHistoryStore {
   static Future<Directory> baseDirectory() async {
     if (Platform.isAndroid || Platform.isIOS) {
       final docs = await getApplicationDocumentsDirectory();
-      return Directory(p.join(docs.path, 'clpeak'));
+      return Directory(p.join(docs.path, 'xpupeak'));
     }
     final env = Platform.environment;
     final home = env['HOME'] ?? env['USERPROFILE'];
     if (home != null && home.isNotEmpty) {
-      return Directory(p.join(home, '.clpeak'));
+      return Directory(p.join(home, '.xpupeak'));
     }
     // No home directory (odd service/CI environments) — fall back to the
     // platform's per-app support dir, which never needs consent either.
     return getApplicationSupportDirectory();
   }
+
+  /// Where the device scan starting now ([id], a run id's form of the time)
+  /// writes what it does: `<base>/scans/<id>.log`, the newest [_keptScanLogs]
+  /// kept.  One file per scan, so that reopening an app whose scan hung does
+  /// not write over the log of the hang.  Null where none can be kept; the
+  /// scan goes on without.
+  Future<String?> scanLogPath(String id) async {
+    try {
+      final dir = Directory(p.join(
+          (_override ?? await baseDirectory()).path, 'scans'));
+      await dir.create(recursive: true);
+      final logs = [
+        await for (final f in dir.list())
+          if (f is File && _scanLogName.hasMatch(p.basename(f.path))) f
+      ]..sort((a, b) => b.path.compareTo(a.path));
+      await _deleteQuietly(logs.skip(_keptScanLogs - 1).toList());
+      return p.join(dir.path, '$id.log');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const _keptScanLogs = 10;
+  static final _scanLogName = RegExp(r'^\d{8}_\d{6}\.log$');
 
   File _indexFile(Directory dir) => File(p.join(dir.path, 'index.json'));
 
@@ -126,32 +171,48 @@ class RunHistoryStore {
 
   /// History rows, newest first, adopting any orphan documents.
   ///
-  /// Only v3 documents are listed: the index may still hold pre-v3 rows
-  /// (v2 tracked `<id>.xml`), which this build can no longer open, so such
-  /// rows are hidden — and pruned from the index — rather than listed only
-  /// to fail on tap. The same goes for rows whose file went missing or no
-  /// longer parses as the current version.
-  Future<List<RunSummary>> list() async {
+  /// Only documents in this build's format are listed: a row whose file
+  /// went missing, or no longer parses as the current version, is hidden —
+  /// and pruned from the index — rather than listed only to fail on tap.
+  /// A row an older build indexed, which has no `resumed`, takes it from
+  /// its file ([RunSummary.resumed]).
+  Future<List<RunSummary>> list() => _serially(_list);
+
+  Future<List<RunSummary>> _list() async {
     final dir = await runsDirectory();
     var runs = await _readIndex(dir);
 
     if (runs.isNotEmpty) {
       final kept = <RunSummary>[];
-      var pruned = false;
-      for (final r in runs) {
+      var rewrite = false;
+      for (var r in runs) {
         if (!r.fileName.endsWith(fileSuffix)) {
-          pruned = true;
+          rewrite = true;
           continue;
         }
         final f = File(p.join(dir.path, p.basename(r.fileName)));
-        if (!await f.exists() || !await _isCurrentVersion(f)) {
-          pruned = true;
+        final doc = await f.exists() ? await _readCurrentJson(f) : null;
+        if (doc == null) {
+          rewrite = true;
           continue;
+        }
+        final resumed =
+            doc['resumed'] is List && (doc['resumed'] as List).isNotEmpty;
+        if (r.resumed != resumed) {
+          r = r.withResumed(resumed);
+          rewrite = true;
+        }
+        final system = SystemInfo.fromJson(doc['system']);
+        if (r.formFactor != system.formFactor ||
+            r.formFactorDetail != system.formFactorDetail) {
+          r = r.withForm(system);
+          rewrite = true;
         }
         kept.add(r);
       }
-      if (pruned) {
+      if (rewrite) {
         await _writeIndex(dir, kept);
+        _changed();
       }
       runs = kept;
     }
@@ -185,30 +246,54 @@ class RunHistoryStore {
       adopted = true;
     }
     runs.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-    if (adopted) await _writeIndex(dir, runs);
+    if (adopted) {
+      await _writeIndex(dir, runs);
+      _changed();
+    }
     return runs;
   }
 
-  Future<void> add(RunSummary summary) async {
-    final dir = await runsDirectory();
-    final runs = await _readIndex(dir)
-      ..removeWhere((r) => r.id == summary.id)
-      ..add(summary);
-    runs.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-    await _writeIndex(dir, runs);
-  }
+  /// The index's rows as they stand, newest first, without opening a
+  /// document: for a view that only names the runs (the shell's History
+  /// count and recent runs).  [list] is what checks each file, and repairs
+  /// the index, which [changes] then reports.
+  Future<List<RunSummary>> indexed() => _serially(() async {
+        final runs = [
+          for (final r in await _readIndex(await runsDirectory()))
+            if (r.fileName.endsWith(fileSuffix)) r,
+        ]..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+        return runs;
+      });
+
+  /// Index a run, or rebuild its row.  [origin] records where a new run
+  /// came from; a rebuilt row (new details) keeps the one it has.
+  Future<void> add(RunSummary summary, {RunOrigin? origin}) =>
+      _serially(() async {
+        final dir = await runsDirectory();
+        final runs = await _readIndex(dir)
+          ..removeWhere((r) => r.id == summary.id)
+          ..add(summary);
+        runs.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+        await _writeIndex(dir, runs);
+        if (origin != null) await _writeOrigin(dir, summary.id, origin);
+        _changed();
+      });
 
   /// Set (or clear, with an empty string) a run's user-given name.
-  Future<void> rename(RunSummary summary, String name) async {
-    final dir = await runsDirectory();
-    final runs = await _readIndex(dir);
-    final i = runs.indexWhere((r) => r.id == summary.id);
-    if (i < 0) return;
-    runs[i] = runs[i].withName(name.trim());
-    await _writeIndex(dir, runs);
-  }
+  Future<void> rename(RunSummary summary, String name) =>
+      _serially(() async {
+        final dir = await runsDirectory();
+        final runs = await _readIndex(dir);
+        final i = runs.indexWhere((r) => r.id == summary.id);
+        if (i < 0) return;
+        runs[i] = runs[i].withName(name.trim());
+        await _writeIndex(dir, runs);
+        _changed();
+      });
 
-  Future<void> delete(RunSummary summary) async {
+  Future<void> delete(RunSummary summary) => _serially(() => _delete(summary));
+
+  Future<void> _delete(RunSummary summary) async {
     final dir = await runsDirectory();
     final file = File(p.join(dir.path, summary.fileName));
     if (await file.exists()) await file.delete();
@@ -220,6 +305,47 @@ class RunHistoryStore {
     final runs = await _readIndex(dir)
       ..removeWhere((r) => r.id == summary.id);
     await _writeIndex(dir, runs);
+    await _writeOrigin(dir, summary.id, null);
+    _changed();
+  }
+
+  // ── Where runs came from ─────────────────────────────────────────────────
+
+  static const _originsFileName = 'origins.json';
+
+  /// Each saved run's origin, by id.  Runs saved before origins were kept
+  /// have none, and are neither.
+  Future<Map<String, RunOrigin>> origins() =>
+      _serially(() async => _readOrigins(await runsDirectory()));
+
+  Future<Map<String, RunOrigin>> _readOrigins(Directory dir) async {
+    final f = File(p.join(dir.path, _originsFileName));
+    final out = <String, RunOrigin>{};
+    try {
+      if (!await f.exists()) return out;
+      final m = jsonDecode(await f.readAsString());
+      if (m is! Map) return out;
+      final byName = RunOrigin.values.asNameMap();
+      m.forEach((id, name) {
+        final origin = byName[name];
+        if (id is String && origin != null) out[id] = origin;
+      });
+    } catch (_) {
+      // An unreadable file is no origins, not a failure.
+    }
+    return out;
+  }
+
+  /// Record (or, null, forget) one run's origin.
+  Future<void> _writeOrigin(Directory dir, String id, RunOrigin? origin) async {
+    final origins = await _readOrigins(dir);
+    if (origin == null ? origins.remove(id) == null : origins[id] == origin) {
+      return;
+    }
+    if (origin != null) origins[id] = origin;
+    await File(p.join(dir.path, _originsFileName)).writeAsString(
+        const JsonEncoder.withIndent(' ')
+            .convert({for (final e in origins.entries) e.key: e.value.name}));
   }
 
   // ── Runs that never finished ─────────────────────────────────────────────
@@ -363,7 +489,10 @@ class RunHistoryStore {
 
   /// Everything of the run: a cancelled run continued that died in turn
   /// has its first part's result too.
-  Future<void> deleteCrashLog(CrashLog log) async {
+  Future<void> deleteCrashLog(CrashLog log) =>
+      _serially(() => _deleteCrashLog(log));
+
+  Future<void> _deleteCrashLog(CrashLog log) async {
     final dir = await runsDirectory();
     await _deleteQuietly([
       File(p.join(dir.path, log.fileName)),
@@ -374,6 +503,8 @@ class RunHistoryStore {
     final runs = await _readIndex(dir);
     if (runs.any((r) => r.id == log.id)) {
       await _writeIndex(dir, runs..removeWhere((r) => r.id == log.id));
+      await _writeOrigin(dir, log.id, null);
+      _changed();
     }
   }
 
@@ -384,7 +515,7 @@ class RunHistoryStore {
     try {
       final f = File(p.join(dir.path, partialFileNameFor(id)));
       final doc = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      if (doc['schema'] != 'clpeak/run-partial' ||
+      if (doc['schema'] != partialSchema ||
           (doc['format_version'] as num?)?.toInt() != formatVersion) {
         return null;
       }
@@ -446,7 +577,7 @@ class RunHistoryStore {
   }
 
   /// Parse one saved document, or null when it is unreadable, not JSON, or
-  /// written by a clpeak whose format this build does not know.
+  /// written by an XpuPeak whose format this build does not know.
   Future<RunDocument?> _readDocument(File f) async {
     try {
       final doc = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
@@ -457,14 +588,15 @@ class RunHistoryStore {
     }
   }
 
-  /// Lightweight version probe for history rows: answers whether a file is a
-  /// document this build renders, without building the full model.
-  Future<bool> _isCurrentVersion(File f) async {
+  /// Lightweight version probe for history rows: a file's JSON where it is
+  /// a document this build renders, else null, without building the full
+  /// model.
+  Future<Map<String, dynamic>?> _readCurrentJson(File f) async {
     try {
       final doc = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      return _matchesCurrentVersion(doc);
+      return _matchesCurrentVersion(doc) ? doc : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -474,11 +606,6 @@ class RunHistoryStore {
   Future<File> documentFile(RunSummary summary) async {
     final dir = await runsDirectory();
     return File(p.join(dir.path, summary.fileName));
-  }
-
-  Future<bool> fileExists(String fileName) async {
-    final dir = await runsDirectory();
-    return File(p.join(dir.path, p.basename(fileName))).exists();
   }
 
   Future<String> nextAvailableFileName(String desiredName) async {
@@ -498,45 +625,48 @@ class RunHistoryStore {
     return candidate;
   }
 
-  /// Import a run document from outside the runs directory.
+  /// Import a run document from outside the runs directory, as text (an
+  /// `XFile` picked via `file_selector`, whose path may not be a normal
+  /// file).
   ///
-  /// Validates the JSON, checks `format_version`, copies the file into the
-  /// store and updates the index.  When [overwrite] is false and a file with
-  /// the same name already exists a [FileSystemException] is thrown so the
+  /// Validates the JSON, refuses a file clpeak 3.x wrote (its schema says
+  /// so) and any other `format_version`, writes it into the store as
+  /// [fileName] and updates the index.  When [overwrite] is false and a file
+  /// with that name already exists a [FileSystemException] is thrown so the
   /// caller can prompt the user (overwrite vs. rename).
-  Future<RunSummary> importExternalFile(
-    File sourceFile, {
-    String? targetFileName,
-    bool overwrite = false,
-  }) async {
-    final raw = await sourceFile.readAsString();
-    return importContent(raw,
-        fileName: targetFileName ?? p.basename(sourceFile.path),
-        overwrite: overwrite);
-  }
-
-  /// Import from an in-memory JSON string (e.g. an `XFile` picked via
-  /// `file_selector` where the path may not be a normal file).
   Future<RunSummary> importContent(
     String raw, {
     required String fileName,
     bool overwrite = false,
   }) async {
-    late Map<String, dynamic> json;
+    final Object? decoded;
     try {
-      json = jsonDecode(raw) as Map<String, dynamic>;
+      decoded = jsonDecode(raw);
     } catch (e) {
       throw FormatException('Not valid JSON: $e');
     }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Not a run document: it is not a JSON object');
+    }
+    final json = decoded;
+    if (writtenBy3x(json)) throw const FormatException(refusal3x);
     if ((json['format_version'] as num?)?.toInt() != formatVersion) {
       throw FormatException(
           'Unsupported format version ${json['format_version']} – expected $formatVersion');
     }
-    if (json['schema'] == 'clpeak/run-partial') {
+    if (json['schema'] == partialSchema) {
       throw const FormatException(
           'This is the checkpoint of a run that did not finish, not a result');
     }
-    final doc = RunDocument.fromJson(json);
+    // Valid JSON of the wrong shape (`devices` an object, a number where a
+    // name goes) fails as a cast deep in the reader: say what it means.
+    final RunDocument doc;
+    try {
+      doc = RunDocument.fromJson(json);
+    } on TypeError {
+      throw const FormatException(
+          'Not a run document: a field holds the wrong kind of value');
+    }
     final dir = await runsDirectory();
     var targetName = p.basename(fileName);
     if (!targetName.endsWith(fileSuffix)) {
@@ -567,9 +697,19 @@ class RunHistoryStore {
       durationMs: durationMs,
       cancelled: doc.meta?.cancelled ?? false,
     );
-    await add(summary);
+    await add(summary, origin: RunOrigin.imported);
     return summary;
   }
+}
+
+/// Where a saved run came from (origins.json).  A run with no entry there
+/// is neither, and only History's All lists it.
+enum RunOrigin {
+  /// Measured by this app, on this device.
+  measured,
+
+  /// Imported from a file.
+  imported,
 }
 
 /// A run the process died in.  Its document was never written; the run-log
@@ -582,7 +722,7 @@ class CrashLog {
     required this.id,
     required this.fileName,
     required this.startedAt,
-    required this.clpeakVersion,
+    required this.generator,
     required this.verbose,
     required this.entries,
     required this.backends,
@@ -600,7 +740,7 @@ class CrashLog {
   final String id;
   final String fileName;
   final DateTime startedAt;
-  final String clpeakVersion;
+  final GeneratorInfo generator;
   final bool verbose;
 
   /// Lines after the header.
@@ -663,7 +803,7 @@ class CrashLog {
           } catch (_) {
             return null;
           }
-          if (header['schema'] != 'clpeak/run-log' ||
+          if (header['schema'] != runLogSchema ||
               (header['format_version'] as num?)?.toInt() != formatVersion) {
             return null;
           }
@@ -717,7 +857,9 @@ class CrashLog {
     final h = header;
     if (h == null) return null;
     final stat = await file.stat();
-    final host = h['host'] as Map<String, dynamic>? ?? const {};
+    final os = (h['system'] as Map<String, dynamic>?)?['os']
+            as Map<String, dynamic>? ??
+        const {};
     return CrashLog(
       id: id,
       fileName: p.basename(file.path),
@@ -725,7 +867,7 @@ class CrashLog {
       startedAt: DateTime.tryParse(h['generated_at'] as String? ?? '')
               ?.toLocal() ??
           stat.modified,
-      clpeakVersion: h['clpeak_version'] as String? ?? '',
+      generator: GeneratorInfo.fromJson(h['generator']),
       verbose: (h['invocation'] as Map<String, dynamic>?)?['verbose']
               as bool? ??
           false,
@@ -733,8 +875,8 @@ class CrashLog {
       backends: backends,
       lastEntry: last,
       processExit: exit,
-      hostOs: host['os'] as String? ?? '',
-      hostOsVersion: host['os_version'] as String? ?? '',
+      hostOs: os['name'] as String? ?? '',
+      hostOsVersion: os['version'] as String? ?? '',
       lastTestTitle: testTitle,
       lastTestBackend: testBackend,
       diedOffScreen: offScreen,
@@ -753,7 +895,7 @@ class RunCheckpointInfo {
   const RunCheckpointInfo({
     required this.writtenAt,
     required this.tests,
-    required this.clpeakVersion,
+    required this.generator,
     required this.hostOs,
     required this.hostOsVersion,
     required this.argv,
@@ -764,7 +906,7 @@ class RunCheckpointInfo {
 
   /// Tests it holds, over every device.
   final int tests;
-  final String clpeakVersion;
+  final GeneratorInfo generator;
   final String hostOs;
   final String hostOsVersion;
 
@@ -775,7 +917,7 @@ class RunCheckpointInfo {
     try {
       if (!await f.exists()) return null;
       final doc = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      if (doc['schema'] != 'clpeak/run-partial' ||
+      if (doc['schema'] != partialSchema ||
           (doc['format_version'] as num?)?.toInt() != formatVersion) {
         return null;
       }
@@ -788,9 +930,9 @@ class RunCheckpointInfo {
       return RunCheckpointInfo(
         writtenAt: (await f.stat()).modified,
         tests: tests,
-        clpeakVersion: meta.clpeakVersion,
-        hostOs: meta.host['os']?.toString() ?? '',
-        hostOsVersion: meta.host['os_version']?.toString() ?? '',
+        generator: meta.generator,
+        hostOs: meta.osName,
+        hostOsVersion: meta.osVersion,
         argv: meta.argv,
       );
     } catch (_) {
@@ -838,4 +980,21 @@ class RunResumeState {
 /// Dump-format version this build reads — must match RESULT_FORMAT_VERSION in
 /// include/common/run_document.h.  A file from another version is skipped
 /// rather than half-parsed.
-const int formatVersion = 3;
+const int formatVersion = 4;
+
+/// The schemas of the run-log sidecar's header and of the checkpoint, which
+/// the native side writes beside a run's document (docs/format-v4.md).
+const runLogSchema = 'xpupeak/run-log';
+const partialSchema = 'xpupeak/run-partial';
+
+/// Every schema clpeak 3.x wrote starts clpeak/run.  4.0 reads none of
+/// them -- no import, no converter -- and says which program wrote the file
+/// rather than only that its version is not this one's.  The CLI refuses
+/// with the same words (run_document_reader.cpp).
+bool writtenBy3x(Map<String, dynamic> doc) {
+  final schema = doc['schema'];
+  return schema is String && schema.startsWith('clpeak/run');
+}
+
+const refusal3x =
+    'This file was written by clpeak 3.x, which this version does not read';

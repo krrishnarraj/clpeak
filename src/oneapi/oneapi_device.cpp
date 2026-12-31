@@ -1,10 +1,8 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <algorithm>
 #include <cstdio>
 
-#ifdef CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+#ifdef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
 #include <sycl/ext/oneapi/matrix/matrix.hpp>
 #endif
 
@@ -23,7 +21,7 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
   }
   catch (const sycl::exception &e)
   {
-    CLPEAK_VLOG("SYCL queue create failed: %s\n", e.what());
+    XPUPEAK_VLOG("SYCL queue create failed: %s\n", e.what());
     return false;
   }
 
@@ -31,7 +29,6 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
   {
     info.deviceName       = dev.get_info<sycl::info::device::name>();
     info.vendor           = dev.get_info<sycl::info::device::vendor>();
-    info.driverVersion    = dev.get_info<sycl::info::device::driver_version>();
     info.numCUs           = (int)dev.get_info<sycl::info::device::max_compute_units>();
     info.maxWorkGroupSize = dev.get_info<sycl::info::device::max_work_group_size>();
     info.totalGlobalMem   = dev.get_info<sycl::info::device::global_mem_size>();
@@ -44,23 +41,6 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
   catch (const sycl::exception &)
   {
     // Non-fatal: leave fields at defaults if the runtime declines a query.
-  }
-
-  // Backend label (Level Zero / OpenCL / CUDA) lets the user see which
-  // SYCL runtime path is exercising the device.
-  switch (dev.get_backend())
-  {
-#if defined(SYCL_EXT_ONEAPI_BACKEND_LEVEL_ZERO) || defined(SYCL_BACKEND_LEVEL_ZERO)
-    case sycl::backend::ext_oneapi_level_zero: info.backendName = "Level Zero"; break;
-#endif
-    case sycl::backend::opencl:                info.backendName = "OpenCL";     break;
-#if defined(SYCL_EXT_ONEAPI_BACKEND_CUDA)
-    case sycl::backend::ext_oneapi_cuda:       info.backendName = "CUDA";       break;
-#endif
-#if defined(SYCL_EXT_ONEAPI_BACKEND_HIP)
-    case sycl::backend::ext_oneapi_hip:        info.backendName = "HIP";        break;
-#endif
-    default:                                   info.backendName = "SYCL";       break;
   }
 
   if (dev.is_gpu())              info.deviceType = DeviceType::Gpu;
@@ -105,7 +85,7 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
         n.find("Ponte Vecchio") != std::string::npos;
   }
 
-#ifdef CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+#ifdef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
   // Authoritative override: a non-empty joint_matrix combination table means a
   // matrix engine is present, regardless of marketing name.  This catches
   // unnamed / engineering parts that enumerate as "Intel(R) Graphics [0xXXXX]"
@@ -116,12 +96,12 @@ bool OneapiDevice::init(int devIndex, const sycl::device &d)
         sycl::ext::oneapi::experimental::info::device::matrix_combinations>();
     if (!combos.empty())
       info.xmxSupported = true;
-    CLPEAK_VLOG("oneAPI: device '%s' reports %zu joint_matrix combination(s)\n",
-                info.deviceName.c_str(), combos.size());
+    XPUPEAK_VLOG("oneAPI: device '%s' reports %zu joint_matrix combination(s)\n",
+                 info.deviceName.c_str(), combos.size());
   }
   catch (const std::exception &e)
   {
-    CLPEAK_VLOG("oneAPI: matrix_combinations query unavailable: %s\n", e.what());
+    XPUPEAK_VLOG("oneAPI: matrix_combinations query unavailable: %s\n", e.what());
   }
 #endif
 
@@ -137,7 +117,7 @@ bool OneapiDevice::resetQueue()
   }
   catch (const sycl::exception &e)
   {
-    CLPEAK_VLOG("SYCL queue reset failed: %s\n", e.what());
+    XPUPEAK_VLOG("SYCL queue reset failed: %s\n", e.what());
     return false;
   }
 }
@@ -146,5 +126,3 @@ void OneapiDevice::cleanup()
 {
   // sycl::queue / sycl::device clean up via RAII; nothing else to release.
 }
-
-#endif // ENABLE_ONEAPI

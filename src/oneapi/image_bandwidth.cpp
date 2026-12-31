@@ -1,16 +1,17 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <algorithm>
 #include <sycl/sycl.hpp>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 template <int TW, int TH, bool TRANSPOSE> class image_bw_kernel;
 
 // One walk shape: TW x TH blocks walked row-major, row-major within a block
 // (TW = the width with TH = 1 is the plain row-major sweep), or with
 // TRANSPOSE the whole image transposed.  The Vulkan backend's shapes -- see
-// the image-bandwidth block in include/common/common.h.
+// *Image walks* in include/common/kernel-rules.md.
 template <int TW, int TH, bool TRANSPOSE> struct ImageWalk {};
 template <typename T> struct WalkOf;
 template <int TW, int TH, bool TRANSPOSE> struct WalkOf<ImageWalk<TW, TH, TRANSPOSE>>
@@ -21,19 +22,21 @@ template <int TW, int TH, bool TRANSPOSE> struct WalkOf<ImageWalk<TW, TH, TRANSP
 
 int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 {
-  auto test = currentDeviceScope->beginTest(
-    {"image_memory_bandwidth", "Image memory bandwidth", "bps",
-     Category::Unknown,
-     "Image read bandwidth, reading each pixel once.",
-     TestShape::Homogeneous});
+  logger::TestSpec spec{"bps",
+                        "Image read bandwidth, reading each pixel once.",
+                        TestShape::Homogeneous};
+  auto test = currentDeviceScope->beginTest(spec);
 
   // RGBA float image, so one fetch returns a whole pixel: four 32-bit values,
-  // hence the metric name.
+  // hence the reading's id -- a pixel format.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
+  const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
 
   if (!dev.dev.has(sycl::aspect::ext_intel_legacy_image))
   {
-    test.skip("float4", ResultStatus::Unsupported, "device does not advertise ext_intel_legacy_image", fetchNote);
+    test.skip(fetchId, ResultStatus::Unsupported,
+              "device does not advertise ext_intel_legacy_image", fetchNote, fetchDims);
     return 0;
   }
 
@@ -45,7 +48,6 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   uint64_t groups = ((uint64_t)imgW * (uint64_t)imgH) / IMAGE_FETCH_PER_WI / blockSize;
   if (groups == 0) groups = 1;
   uint64_t globalThreads = groups * blockSize;
-  uint32_t numBlocks = (uint32_t)groups;
 
   // Staging buffer populated with xorshift bytes; uploaded via sycl::image
   // host_ptr on creation.  The SYCL 1.2.1 image class, deprecated as it is:
@@ -61,7 +63,7 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   if (!outBuf)
   {
     delete[] staging;
-    test.skip("float4", ResultStatus::Error, "Output buffer alloc failed", fetchNote);
+    test.skip(fetchId, ResultStatus::Error, "Output buffer alloc failed", fetchNote, fetchDims);
     return -1;
   }
 
@@ -76,12 +78,13 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 #pragma clang diagnostic pop
 
     // The walk shapes are raced and the fastest reported -- why, and why
-    // none can flatter the result: the image-bandwidth block in
-    // include/common/common.h.  Every shape covers every pixel exactly once.
+    // none can flatter the result: *Image walks* in
+    // include/common/kernel-rules.md.  Every shape covers every pixel
+    // exactly once.
     // Generic lambda over an ImageWalk tag rather than a templated lambda:
     // the project builds as C++17, where the latter is not available.
     auto submit = [&](auto walkTag) {
-      return [&, walkTag](sycl::queue &q) -> sycl::event {
+      return [&](sycl::queue &q) -> sycl::event {
         return q.submit([&](sycl::handler &h) {
           // Unsampled image accessor: read coordinates as int2, get a float4 back.
           sycl::accessor<sycl::float4, 2, sycl::access::mode::read,
@@ -134,7 +137,7 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     auto timeWalk = [&](auto walkTag, const char *label) {
       float us = runKernel(dev, submit(walkTag), cfg.targetTimeUs, forced);
       float bps = us > 0.0f ? (float)bytes / us * 1e6f : 0.0f;
-      CLPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", label, bps);
+      XPUPEAK_VLOG("image-memory-bandwidth: %-16s %.1f B/s\n", label, bps);
       best = std::max(best, bps);
     };
     timeWalk(ImageWalk<imgW, 1, false>{}, "row");
@@ -143,19 +146,17 @@ int OneapiPeak::runImageBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     timeWalk(ImageWalk<16, 16, false>{}, "tile16x16");
 
     if (best <= 0.0f)
-      test.skip("float4", ResultStatus::Error, "kernel launch failed", fetchNote);
+      test.skip(fetchId, ResultStatus::Error, "kernel launch failed", fetchNote, fetchDims);
     else
-      test.emit("float4", best, fetchNote);
+      test.emit(fetchId, best, fetchNote, fetchDims);
   }
   catch (const sycl::exception &e)
   {
-    test.skip("float4", ResultStatus::Error,
-              std::string("image creation/dispatch failed: ") + e.what());
+    test.skip(fetchId, ResultStatus::Error,
+              std::string("image creation/dispatch failed: ") + e.what(), fetchNote, fetchDims);
   }
 
   delete[] staging;
   sycl::free(outBuf, dev.stream);
   return 0;
 }
-
-#endif // ENABLE_ONEAPI

@@ -1,17 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
-import '../ffi/clpeak_bindings.dart';
-import '../ffi/clpeak_engine.dart';
-import '../ffi/clpeak_events.dart';
-import '../ffi/clpeak_runner.dart';
+import '../ffi/xpupeak_bindings.dart';
+import '../ffi/xpupeak_events.dart';
+import '../ffi/xpupeak_runner.dart';
 import '../model/catalog.dart';
+import '../model/device_text.dart' show backendTitle;
 import '../model/run_config.dart';
 import '../model/run_document.dart';
 import '../model/run_summary.dart';
+import 'host_facts.dart';
 import 'process_exit.dart';
 import 'resume_offer.dart';
 import 'run_history_store.dart';
@@ -30,18 +32,18 @@ enum BenchmarkState { idle, running, cancelling, finished }
 /// [ready] completes for anyone that must wait (run start, AUTORUN).  Runs
 /// never see a partial catalog — [start] refuses while loading.
 ///
-/// Enumeration and runs go through [ClpeakEngine]: on desktop a process of
-/// their own, in this one when none is given (tests, and mobile).
+/// Enumeration and runs call the native bridge in this process, off the UI
+/// thread.  On desktop the native side keeps every vendor runtime out of it:
+/// each backend's scan and run is a worker process of its own
+/// ([XpuPeakBindings.runsInWorkers]).
 class BenchmarkService extends ChangeNotifier {
-  BenchmarkService(this._bindings, this._history, {ClpeakEngine? engine})
-      : _engine = engine ?? InProcessEngine(_bindings) {
+  BenchmarkService(this._bindings, this._history) {
     _catalog = BackendCatalog(const []);
     _config = RunConfig.allDevices(_catalog);
     version = _bindings.version();
   }
 
-  final ClpeakBindings _bindings;
-  final ClpeakEngine _engine;
+  final XpuPeakBindings _bindings;
   final RunHistoryStore _history;
 
   late BackendCatalog _catalog;
@@ -79,6 +81,13 @@ class BenchmarkService extends ChangeNotifier {
   RunDocument _document = RunDocument();
   RunDocument get document => _document;
 
+  /// The finished run's saved file, read back once it is written: what its
+  /// results screen shows, since only the file holds the system and the
+  /// hardware the run's devices were linked to.  Null while a run is in
+  /// flight, and for one that saved nothing.
+  RunDocument? _savedDocument;
+  RunDocument? get savedDocument => _savedDocument;
+
   RunSummary? _lastSummary;
   RunSummary? get lastSummary => _lastSummary;
 
@@ -89,12 +98,7 @@ class BenchmarkService extends ChangeNotifier {
   int get runsEnded => _runsEnded;
 
   String currentBackend = '';
-  String currentTest = '';
-
-  /// Whether the in-flight (or just-finished) run records verbose
-  /// diagnostics (`--verbose`).  The live view hides its DIAGNOSTICS panel
-  /// when this is false, so a non-verbose run shows no diagnostics UI.
-  bool runVerbose = false;
+  bool initializingBackend = false;
 
   /// The run is paused until the device cools: the latest of the native
   /// side's "thermal status ..." lines is the pause's warning, not the info
@@ -113,8 +117,18 @@ class BenchmarkService extends ChangeNotifier {
   int exitCode = 0;
   bool cancelled = false;
 
-  /// Why the last run ended early without being cancelled -- the engine
-  /// process crashed, say -- or null; see [EngineRun.failure].
+  /// The finished run lost something: a backend that failed or stopped
+  /// early, or a file that was not saved. A backend whose process died and
+  /// that went on in a new one also leaves a status, but it ran to its end
+  /// (`backends[]` says `ran`): the rows it passed over say why and the
+  /// restart is on the log, so it is no error of the run's.
+  bool get endedInError =>
+      exitCode > 0 &&
+      (savedDocument?.meta?.backends.any((b) => b.status == 'failed') ??
+          true);
+
+  /// Why the last run did not start -- a continuation the native side
+  /// would not resume, say -- or null.
   String? runFailure;
 
   /// Whether that run's diagnostic sidecar survived it, so History lists it
@@ -145,7 +159,7 @@ class BenchmarkService extends ChangeNotifier {
   ResumeOffer? _resumeOffer;
   ResumeOffer? get resumeOffer => _resumeOffer;
 
-  EngineRun? _run;
+  XpuPeakRun? _run;
   String? _runId;
   String? _resultPath;
 
@@ -206,15 +220,19 @@ class BenchmarkService extends ChangeNotifier {
   }
 
   /// Which ONNX Runtime the backend has loaded, or why none is.
-  OnnxStatus onnxStatus() => _engine.onnxStatus();
+  OnnxStatus onnxStatus() => _bindings.onnxStatus();
 
   /// Which LiteRT the backend has loaded, or why none is.
-  LitertStatus litertStatus() => _engine.litertStatus();
+  LitertStatus litertStatus() => _bindings.litertStatus();
+
+  /// Which WebGPU implementation the backend has loaded, or why none is.
+  WebgpuStatus webgpuStatus() => _bindings.webgpuStatus();
 
   /// Whether a runtime choice waits for the next launch once a runtime has
-  /// loaded ([ClpeakEngine.runtimeFixedOnceLoaded]); on desktop it applies
-  /// to the next enumeration and run instead.
-  bool get runtimeFixedOnceLoaded => _engine.runtimeFixedOnceLoaded;
+  /// loaded: where the backends run in this process (mobile, or a desktop
+  /// build without its worker host).  With workers each scan and run loads
+  /// the setup afresh, so a choice applies to the next one.
+  bool get runtimeFixedOnceLoaded => !_bindings.runsInWorkers();
 
   /// Point the LiteRT backend at a library; see [setOnnxLibrary] for when
   /// that re-enumerates and why the startup load is awaited first.
@@ -222,19 +240,30 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.litertStatus().available);
-    _engine.setLitertLibrary(path);
+    final fixed = _runtimeFixed(_bindings.litertStatus().available);
+    _bindings.setLitertLibrary(path);
     if (!fixed) await reloadCatalog();
   }
 
-  /// Point the ONNX backend at a library.  In-process the runtime setup is
-  /// fixed for the launch by the first runtime that loads
-  /// (src/onnx/onnx_runtime.h): while none has, the choice applies now and
-  /// the catalog is re-enumerated so the device list shows its providers;
-  /// once one has, the native side keeps the choice for the next launch
-  /// ([OnnxStatus.pendingRuntime]) and there is nothing to re-enumerate.  An
-  /// engine process loads the setup fresh, so there it always applies now.
-  /// Empty path = back to searching the conventional names.
+  /// Point the WebGPU backend at a library, as [setLitertLibrary] does.
+  Future<void> setWebgpuLibrary(String path) async {
+    if (isRunning) return;
+    await _catalogFlight;
+    if (isRunning) return;
+    final fixed = _runtimeFixed(_bindings.webgpuStatus().available);
+    _bindings.setWebgpuLibrary(path);
+    if (!fixed) await reloadCatalog();
+  }
+
+  /// Point the ONNX backend at a library.  Where the backends run in this
+  /// process the runtime setup is fixed for the launch by the first runtime
+  /// that loads (src/onnx/onnx_runtime.h): while none has, the choice applies
+  /// now and the catalog is re-enumerated so the device list shows its
+  /// providers; once one has, the native side keeps the choice for the next
+  /// launch ([OnnxStatus.pendingRuntime]) and there is nothing to
+  /// re-enumerate.  A worker loads the setup afresh, so with workers it
+  /// always applies now.  Empty path = back to searching the conventional
+  /// names.
   Future<void> setOnnxLibrary(String path) async {
     if (isRunning) return;
     // A startup load may still be in flight; re-enumerating under it would
@@ -242,8 +271,8 @@ class BenchmarkService extends ChangeNotifier {
     // Awaiting a null future is a no-op, so this is free when idle.
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.onnxStatus().available);
-    _engine.setOnnxLibrary(path);
+    final fixed = _runtimeFixed(_bindings.onnxStatus().available);
+    _bindings.setOnnxLibrary(path);
     if (!fixed) await reloadCatalog();
   }
 
@@ -255,7 +284,7 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    _engine.setOnnxEpLibraries(libs);
+    _bindings.setOnnxEpLibraries(libs);
     await reloadCatalog();
   }
 
@@ -267,14 +296,14 @@ class BenchmarkService extends ChangeNotifier {
     if (isRunning) return;
     await _catalogFlight;
     if (isRunning) return;
-    final fixed = _runtimeFixed(_engine.onnxStatus().available);
-    _engine.setOnnxWinml(enabled: enabled, path: path);
+    final fixed = _runtimeFixed(_bindings.onnxStatus().available);
+    _bindings.setOnnxWinml(enabled: enabled, path: path);
     if (!fixed) await reloadCatalog();
   }
 
-  /// Whether a runtime choice made now waits for the next launch: in-process,
-  /// once the runtime it replaces has loaded.
-  bool _runtimeFixed(bool loaded) => _engine.runtimeFixedOnceLoaded && loaded;
+  /// Whether a runtime choice made now waits for the next launch: without
+  /// workers, once the runtime it replaces has loaded.
+  bool _runtimeFixed(bool loaded) => runtimeFixedOnceLoaded && loaded;
 
   /// Re-enumerate after something changed what the native side can see —
   /// a runtime the settings screen chose before any had loaded, or the
@@ -300,13 +329,15 @@ class BenchmarkService extends ChangeNotifier {
   }
 
   /// Single-flight catalog load shared by [init] and [reloadCatalog]: the
-  /// enumeration runs off the UI thread -- in the engine process, or on a
-  /// worker isolate -- while the UI stays interactive.
+  /// enumeration runs on a worker isolate while the UI stays interactive.
+  /// Same process, so the native side's state -- the runtime statuses this
+  /// enumeration leaves -- is the one later calls read.
   Future<void> _loadCatalog() async {
     _loadingCatalog = true;
     notifyListeners();
     try {
-      final json = await _engine.backendCatalog();
+      final log = await _history.scanLogPath(_makeRunId(DateTime.now()));
+      final json = await _scanDevices(log);
       _catalog = BackendCatalog.fromJson(json);
       _catalogError = null;
 
@@ -345,10 +376,10 @@ class BenchmarkService extends ChangeNotifier {
     unawaited(refreshResumeOffer());
   }
 
-  void applyPreset(RunPreset preset) {
-    _config = RunConfig.preset(preset, _catalog);
-    notifyListeners();
-  }
+  // Static so the Isolate.run closure captures only sendable values; the
+  // worker reopens the library there (the same pattern as runs).
+  static Future<Map<String, dynamic>> _scanDevices(String? log) =>
+      Isolate.run(() => XpuPeakBindings.scanDevices(log));
 
   /// Launch a run.  [verbose] passes `--verbose`, so the document written
   /// for history carries the debug-level diagnostics as well (see
@@ -379,7 +410,6 @@ class BenchmarkService extends ChangeNotifier {
     await _launch(
       id: id,
       document: RunDocument(),
-      verbose: verbose,
       plannedDevices: _config.selectedDevices.values
           .fold(0, (n, devices) => n + devices.length),
       args: (resultPath) => [
@@ -405,7 +435,6 @@ class BenchmarkService extends ChangeNotifier {
     await _launch(
       id: offer.id,
       document: saved,
-      verbose: meta?.verbose ?? false,
       plannedDevices:
           ResumeOffer.plannedDevices(meta?.argv ?? const [], _catalog),
       args: (resultPath) => [
@@ -419,14 +448,12 @@ class BenchmarkService extends ChangeNotifier {
   Future<void> _launch({
     required String id,
     required RunDocument document,
-    required bool verbose,
     required int plannedDevices,
     required List<String> Function(String resultPath) args,
   }) async {
     _document = document;
     currentBackend = '';
-    currentTest = '';
-    runVerbose = verbose;
+    initializingBackend = false;
     coolingDown = false;
     paused = false;
     held = false;
@@ -439,6 +466,7 @@ class BenchmarkService extends ChangeNotifier {
     _doneDurationS = null;
     // The results screen exports this run's file, and none until it has one.
     _lastSummary = null;
+    _savedDocument = null;
     _resumeOffer = null;
     _startedAt = DateTime.now();
     _runId = id;
@@ -455,20 +483,22 @@ class BenchmarkService extends ChangeNotifier {
     final resultPath = await _history.filePathFor(id);
     _resultPath = resultPath;
 
-    final run = _engine.start(args(resultPath));
+    // The power state the run starts in, which on a phone only the app can
+    // read (HostFacts).
+    if (HostFacts.supported) _bindings.setHostFacts(await HostFacts.read());
+    final run = XpuPeakRunner(_bindings).start(args(resultPath));
     _run = run;
     run.events.listen(_onEvent, onDone: () async {
       exitCode = await run.result.catchError((_) => 1);
-      cancelled = exitCode == clpeakRunCancelled;
-      runFailure = run.failure;
-      if (runFailure == null && exitCode == clpeakRunBadArgs) {
+      cancelled = exitCode == xpuPeakRunCancelled;
+      if (exitCode == xpuPeakRunBadArgs) {
         // Refused before anything ran -- a continuation the native side
         // will not resume says why on the log.
         final why = _document.log.lastWhere(
             (e) => e.level == LogLevel.error,
             orElse: () => const LogEntry(
                 level: LogLevel.error, message: 'the run could not start'));
-        runFailure = why.message.replaceFirst(RegExp(r'^clpeak: '), '');
+        runFailure = why.message.replaceFirst(RegExp(r'^xpupeak: '), '');
       }
       if (runFailure != null) {
         // The sidecar the native side derives from -o (.json -> .log).
@@ -571,18 +601,18 @@ class BenchmarkService extends ChangeNotifier {
     return AppExitResponse.exit;
   }
 
-  /// App-lifecycle hook: the engine is told whether the app is on screen,
-  /// and a run in this process waits at its next boundary between readings
-  /// while it is not.  On a phone an app off screen runs on background cores
-  /// at background clocks until it is frozen: a Galaxy Z Fold8 froze clpeak
+  /// App-lifecycle hook: the native side is told whether the app is on
+  /// screen, and a run waits at its next boundary between readings while it
+  /// is not.  On a phone an app off screen runs on background cores
+  /// at background clocks until it is frozen: a Galaxy Z Fold8 froze XpuPeak
   /// about 45 and 70 s after it left, once inside a test, and its CPU
   /// backend, which started as the app came back, ran on four of eight
-  /// cores.  The run's log records each change.  Desktop runs live in the
-  /// engine process, which nothing pauses.
+  /// cores.  The run's log records each change.  A desktop pauses nothing
+  /// that is out of sight, so there it is never said.
   void onLifecycleState(AppLifecycleState state) {
     if (!Platform.isAndroid && !Platform.isIOS) return;
     if (state == AppLifecycleState.hidden) {
-      _engine.setOnScreen(false);
+      _bindings.setOnScreen(false);
       _offScreen = true;
       // Posted now, while the process still runs: the phone freezes it
       // soon after (RunNotice).
@@ -590,7 +620,7 @@ class BenchmarkService extends ChangeNotifier {
         RunNotice.show(title: 'Run paused', body: _pausedText());
       }
     } else if (state == AppLifecycleState.resumed) {
-      _engine.setOnScreen(true);
+      _bindings.setOnScreen(true);
       _offScreen = false;
       RunNotice.clear();
     }
@@ -602,7 +632,7 @@ class BenchmarkService extends ChangeNotifier {
   String _pausedText() {
     final devices = _document.runs.length;
     final parts = [
-      if (currentBackend.isNotEmpty) currentBackend,
+      if (currentBackend.isNotEmpty) backendTitle(currentBackend),
       if (devices > 0 && _plannedDevices >= devices)
         'device $devices of $_plannedDevices',
       '$completedTests ${completedTests == 1 ? 'test' : 'tests'} done',
@@ -618,44 +648,50 @@ class BenchmarkService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _onEvent(ClpeakEvent event) {
+  void _onEvent(XpuPeakEvent event) {
     switch (event) {
+      case BackendInitializingEvent(:final backend):
+        currentBackend = backend;
+        initializingBackend = true;
       case BackendBeginEvent(:final backend):
         currentBackend = backend;
-        currentTest = '';
       case DeviceEvent():
-        _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
-                event.deviceIndex)
-            .props = event.props;
+        initializingBackend = false;
+        // The device as the file will record it, so the live card is the
+        // saved one: its type, its own facts and its software path.
+        _document.runFor(event.backend, event.platform, event.device,
+            event.deviceIndex)
+          ..props = event.props
+          ..type = event.type
+          ..platformIndex = event.platformIndex
+          ..facts = event.facts
+          ..software = event.software;
       case TestBeginEvent(:final header):
         // The test's row is created here, from the header the native side
         // resolved: shape, direction and unit are known before the first
         // reading arrives, so nothing has to be back-filled off the rows.
         _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
+            .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .openTest(header);
-        currentTest = header.title;
       case MetricEvent(:final testKey, :final metric):
         _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
+            .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .findTest(testKey)
             ?.metrics
             .add(metric);
       case TestSkippedEvent(:final header):
-        // One row per named reading, as the file records them -- a whole-test
-        // skip used to collapse to a single nameless placeholder.
+        // One row per named reading, as the file records them, never a single
+        // nameless placeholder for a whole-test skip.
         _document
-            .runFor(event.backend, event.platform, event.device, event.driver,
+            .runFor(event.backend, event.platform, event.device,
                 event.deviceIndex)
             .openTest(header)
             .metrics
             .addAll(event.toMetrics());
       case TestEndEvent():
         completedTests++;
-        currentTest = '';
       case LogEntryEvent(:final entry):
         // The same entry the native side records on the file's `log`, so
         // the live view and the reopened run show one stream.
@@ -672,10 +708,11 @@ class BenchmarkService extends ChangeNotifier {
           held = true;
         }
       case DoneEvent(:final durationS):
+        initializingBackend = false;
         _doneDurationS = durationS; // the rest via onDone/result
       case DeviceEndEvent():
       case BackendEndEvent():
-        break;
+        initializingBackend = false;
     }
     _notifyLive();
   }
@@ -687,10 +724,10 @@ class BenchmarkService extends ChangeNotifier {
     held = false;
     ProcessExit.markRun(null);
     final startedAt = _startedAt ?? DateTime.now();
-    // Indexed only once written: a run whose engine died has no document,
-    // just the sidecar History lists on its own.  A cancelled run continued
-    // has its first part's result on disk already, so the file has to be
-    // this launch's (with slack for a filesystem's coarse timestamps).
+    // Indexed only once written: a run refused before it started has no
+    // document of its own.  A cancelled run continued has its first part's
+    // result on disk already, so the file has to be this launch's (with
+    // slack for a filesystem's coarse timestamps).
     final result = _resultPath == null ? null : File(_resultPath!);
     final saved = runFailure == null &&
         result != null &&
@@ -716,21 +753,26 @@ class BenchmarkService extends ChangeNotifier {
       final priorMs =
           prior == null ? 0 : (prior.durationSeconds * 1000).round();
       final done = _doneDurationS;
-      final summary = RunSummary.fromDocument(
-        id: _runId!,
-        fileName: RunHistoryStore.fileNameFor(_runId!),
-        doc: _document,
-        startedAt: firstStart,
-        // What the document says; the checkpoint's own time stops at its
-        // last write, short of where the part before ended.
-        durationMs: done != null
-            ? (done * 1000).round()
-            : priorMs + DateTime.now().difference(startedAt).inMilliseconds,
-        cancelled: cancelled,
-      );
+      RunSummary summarize(RunDocument doc) => RunSummary.fromDocument(
+            id: _runId!,
+            fileName: RunHistoryStore.fileNameFor(_runId!),
+            doc: doc,
+            startedAt: firstStart,
+            // What the document says; the checkpoint's own time stops at its
+            // last write, short of where the part before ended.
+            durationMs: done != null
+                ? (done * 1000).round()
+                : priorMs +
+                    DateTime.now().difference(startedAt).inMilliseconds,
+            cancelled: cancelled,
+          );
+      // The file, not the live document, is what the index describes: only
+      // it holds the system and the processors the devices were linked to.
+      _savedDocument = await _history.load(summarize(_document));
+      final summary = summarize(_savedDocument ?? _document);
       // Index first: History re-reads the store as soon as the run is
       // over, so the row must already be on disk.
-      await _history.add(summary);
+      await _history.add(summary, origin: RunOrigin.measured);
       _lastSummary = summary;
     }
     // A cancelled run keeps its note with its checkpoint, to be continued.

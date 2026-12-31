@@ -1,29 +1,18 @@
-#ifndef CPU_KERNELS_IMPL_H
-#define CPU_KERNELS_IMPL_H
+#ifndef XPUPEAK_CPU_KERNELS_IMPL_H
+#define XPUPEAK_CPU_KERNELS_IMPL_H
 
 // ===========================================================================
 // Per-TU kernel aggregation.  This header is compiled once per feature TU
 // (cpu_kernels_tu.cpp, built N times with different -m/-arch flags); it pulls in
-// the kernel bodies -- grouped into cohesive headers under kernels/ -- and emits
-// this TU's CpuKernelTable from whatever kernels its build flags enabled.
-//
-//   kernels/base_compute.h    fp32 / fp64 / int32 chains + streaming read (all TUs)
-//   kernels/lowp_compute.h    fp16 / bf16-dot / mixed-precision / int8-dot / int16-dot
-//                             / fp8-dot (NEON) / bf16-FMA
-//   kernels/matrix_compute.h  AMX (int8/bf16/fp16/fp8) + NEON SMMLA/BFMMLA
-//   kernels/crypto_compute.h  AES / SHA-256 / SHA-512 / CRC32-C
-//   kernels/string_compute.h  memchr-style byte scan + UTF-8 validation
-//   kernels/sve_compute.h     ARM SVE compute + SVE bf16/i8mm matrix + SVE fp8 dot
-//                             + SVE strscan (uses string_compute.h's buffers)
-//   kernels/sme_compute.h     ARM SME ZA outer products + streaming-SVE vectors
+// the kernel bodies under kernels/ and emits this TU's CpuKernelTable from
+// whatever kernels its build flags enabled.
 //
 // cpu_simd.h selects the base SIMD path from the TU's flags, and each advanced
 // kernel is #if-gated on the compile-feature macros those flags define, so a
 // given TU compiles in only the kernels it can run.  Everything lives in an
 // anonymous namespace so each TU gets its own internal copy (no ODR clash, no
-// cross-TU inlining).  To add a new TU: give it a kernel body in the matching
-// kernels/ header (a new #if block + CPU_HAS_<X>/CPU_MAT_<X> define) and a table
-// slot below; then register the TU in CMakeLists.txt + cpu_dispatch.cpp.
+// cross-TU inlining).  Which header holds what, and how to add a TU:
+// src/cpu/AGENTS.md.
 // ===========================================================================
 
 #include "cpu_kernels.h"
@@ -32,16 +21,14 @@
 #include "kernels/base_compute.h"
 #include "kernels/lowp_compute.h"
 #include "kernels/matrix_compute.h"
-#include "kernels/crypto_compute.h"
-#include "kernels/string_compute.h"   // must precede sve_compute.h (shared buffers)
 #include "kernels/sve_compute.h"
 #include "kernels/sme_compute.h"
 
-#ifndef CLPEAK_ISA_NAME_STR
-#define CLPEAK_ISA_NAME_STR "scalar"
+#ifndef XPUPEAK_ISA_NAME_STR
+#define XPUPEAK_ISA_NAME_STR "scalar"
 #endif
 
-namespace clpeak_cpu {
+namespace xpupeak_cpu {
 namespace {
 
 using namespace cpu_simd;
@@ -52,9 +39,16 @@ static const CpuKernelTable *tuTable()
   static CpuKernelTable t = [] {
     CpuKernelTable t{};
     t.fp32  = {runFp32Chain,  (double)INNER * F32_NACC * F32_LANES * 2.0};
-    t.fp32lat = {runFp32LatChain, (double)INNER * F32_LANES * 2.0};
     t.fp64  = {runFp64Chain,  (double)INNER * F64_NACC * F64_LANES * 2.0};
-    t.int32 = {runInt32Chain, (double)INNER * I32_NACC * I32_LANES * 2.0};
+    t.int32 = {runInt32Chain, (double)INNER * I32_CHAINS * I32_LANES * 2.0};
+#if defined(CPU_HAS_INT16_LANE_KERNEL) && (defined(__aarch64__) || defined(_M_ARM64))
+    t.int16 = {runInt16Chain, (double)INNER * IL_NACC * I16L_LANES * 2.0};
+#elif defined(CPU_HAS_INT16_LANE_KERNEL)
+    t.int16 = {runInt16Chain, (double)INNER * I16L_NACC * I16L_LANES * 2.0};
+#endif
+#ifdef CPU_HAS_INT8_LANE_KERNEL
+    t.int8  = {runInt8Chain,  (double)INNER * IL_NACC * I8L_LANES * 2.0};
+#endif
     // Divide/sqrt: ops = one divide (or sqrt) per lane per step; the chain's
     // adds are uncounted filler.  intdiv is scalar (1 divide per step).
     t.div32  = {runFp32DivChain,  (double)INNER * DIV_NACC * F32_LANES};
@@ -103,33 +97,6 @@ static const CpuKernelTable *tuTable()
 #ifdef CPU_HAS_BF16FMA_KERNEL
     t.bf16fma = {runBf16FmaChain, (double)INNER * BF16FMA_NACC * BF16FMA_LANES * 2.0};
 #endif
-    // Crypto/hash kernels: opsPerIter is BYTES per outer iteration (-> GB/s).
-#ifdef CPU_HAS_AES_KERNEL
-    t.aes = {runAesChain, (double)INNER * AES_NACC * AES_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_VAES_KERNEL
-    t.aes = {runVaesChain, (double)INNER * VAES_NACC * VAES_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_SHA256_KERNEL
-    t.sha256 = {runSha256Chain, (double)INNER * SHA256_NSTR * SHA256_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_SHA512_KERNEL
-    t.sha512 = {runSha512Chain, (double)INNER * SHA512_NSTR * SHA512_BLOCK_BYTES};
-#endif
-#ifdef CPU_HAS_CRC32C_KERNEL
-    t.crc32c = {runCrc32cChain, (double)INNER * CRC_NACC * CRC_OP_BYTES};
-#endif
-    // String kernels: opsPerIter is BYTES scanned/validated per outer iteration
-    // (one full pass over the thread-local L1-resident buffer -> GB/s).
-#ifdef CPU_HAS_STRSCAN_KERNEL
-    t.strscan = {runStrScanChain, (double)SCAN_BYTES};
-#endif
-#ifdef CPU_HAS_STRSCAN_ISTRI_KERNEL
-    t.strscan_istri = {runStrScanIstriChain, (double)SCAN_BYTES};
-#endif
-#ifdef CPU_HAS_UTF8_KERNEL
-    t.utf8 = {runUtf8Chain, (double)UTF8_BYTES};
-#endif
     // SVE overrides (vector-length-agnostic; ops derived from the runtime VL).
     // These win over the NEON base/advanced kernels the SVE TUs also compile:
     // a +sve TU still carries the NEON f32v path, but we want the SVE variant.
@@ -142,10 +109,12 @@ static const CpuKernelTable *tuTable()
       [[maybe_unused]] const double bcnt = (double)svcntb();
       t.sveVLBytes = (int)svcntb();
       t.fp32   = {runSveFp32Chain,   (double)INNER * SVE_NACC_FP  * w * 2.0};
-      t.fp32lat = {runSveFp32LatChain, (double)INNER * w * 2.0};
       t.fp64   = {runSveFp64Chain,   (double)INNER * SVE_NACC_FP  * d * 2.0};
       t.int32  = {runSveInt32Chain,  (double)INNER * SVE_NACC_FP  * w * 2.0};
+      t.int16  = {runSveInt16Chain,  (double)INNER * SVE_NACC_FP  * (double)svcnth() * 2.0};
+      t.int8   = {runSveInt8Chain,   (double)INNER * SVE_NACC_FP  * (double)svcntb() * 2.0};
       t.int8dp = {runSveInt8DpChain, (double)INNER * SVE_NACC_DOT * w * 8.0};
+      t.int16dp = {runSveInt16DpChain, (double)INNER * SVE_NACC_DOT * d * 8.0};
       t.div32  = {runSveFp32DivChain,  (double)INNER * SVE_NACC_DIV * w};
       t.div64  = {runSveFp64DivChain,  (double)INNER * SVE_NACC_DIV * d};
       t.sqrt32 = {runSveFp32SqrtChain, (double)INNER * SVE_NACC_DIV * w};
@@ -160,9 +129,6 @@ static const CpuKernelTable *tuTable()
 #ifdef CPU_HAS_SVE_FP8DP_KERNEL
       t.fp8dp = {runSveFp8DpChain, (double)INNER * SVE_NACC_DOT * w * 8.0};
 #endif
-#ifdef CPU_HAS_SVE_STRSCAN
-      t.strscan = {runSveStrScanChain, (double)SCAN_BYTES};
-#endif
     }
 #endif
     // SME (streaming-VL-agnostic; ops derived from the runtime *streaming* VL
@@ -170,8 +136,9 @@ static const CpuKernelTable *tuTable()
     // Only ever reached when the running host has SME -- the dispatcher calls
     // this TU's accessor under an f.sme guard.  Per instruction: an outer
     // product updates a (SVL/esize)^2 ZA tile; widening forms do a 2-way
-    // (bf16/fp16) or 4-way (int8) dot per element.  x4 (or x8 for fp64) chained
-    // accumulator tiles per k-step, mirroring the AMX 4-tile pattern.
+    // (bf16/fp16, SME2 int16) or 4-way (int8, I16I64 int16) dot per element.
+    // x4 (or x8 for the 64-bit tiles) chained accumulator tiles per k-step,
+    // mirroring the AMX 4-tile pattern.
 #ifdef CPU_HAS_SME_KERNELS
     {
       const double w = (double)svcntsw();   // 32-bit lanes at the streaming VL
@@ -183,18 +150,31 @@ static const CpuKernelTable *tuTable()
       t.mat_int8  = {runSmeMatInt8Chain, (double)INNER * 4.0 * w * w * 8.0};
       t.ssve_fp32 = {runSsveFp32Chain,   (double)INNER * SME_NACC_FP * w * 2.0};
       t.ssve_fp64 = {runSsveFp64Chain,   (double)INNER * SME_NACC_FP * d * 2.0};
+      t.ssve_int16 = {runSsveInt16Chain, (double)INNER * SME_NACC_FP * (double)svcntsh() * 2.0};
+      t.ssve_int8  = {runSsveInt8Chain,  (double)INNER * SME_NACC_FP * (double)svcntsb() * 2.0};
+      // SDOT: four MACs (8 ops) per 32-bit (int8) or 64-bit (int16) lane.
+      t.ssve_int8dp  = {runSsveInt8DpChain,  (double)INNER * SME_NACC_FP * w * 8.0};
+      t.ssve_int16dp = {runSsveInt16DpChain, (double)INNER * SME_NACC_FP * d * 8.0};
 #ifdef CPU_MAT_F64_KERNEL
       t.mat_fp64  = {runSmeMatFp64Chain, (double)INNER * 8.0 * d * d * 2.0};
 #endif
+      // int16: a 4-way dot (8 ops) per int64 element over 8 tiles, or SME2's
+      // 2-way dot (4 ops) per int32 element over 4.
+#ifdef CPU_MAT_I16I64_KERNEL
+      t.mat_int16_i64 = {runSmeMatInt16I64Chain, (double)INNER * 8.0 * d * d * 8.0};
+#endif
+#ifdef CPU_MAT_I16_KERNEL
+      t.mat_int16     = {runSmeMatInt16Chain,    (double)INNER * 4.0 * w * w * 4.0};
+#endif
     }
 #endif
-    t.isaName = CLPEAK_ISA_NAME_STR;
+    t.isaName = XPUPEAK_ISA_NAME_STR;
     return t;
   }();
   return &t;
 }
 
 } // anonymous namespace
-} // namespace clpeak_cpu
+} // namespace xpupeak_cpu
 
-#endif // CPU_KERNELS_IMPL_H
+#endif // XPUPEAK_CPU_KERNELS_IMPL_H

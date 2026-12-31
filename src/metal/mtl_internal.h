@@ -1,17 +1,15 @@
-#ifndef MTL_INTERNAL_H
-#define MTL_INTERNAL_H
+#ifndef XPUPEAK_MTL_INTERNAL_H
+#define XPUPEAK_MTL_INTERNAL_H
 
 // ---------------------------------------------------------------------------
 // Internal header for Metal backend .mm files.
 //
 // Provides the ObjC imports, pimpl definitions, and shared helpers that
-// every benchmark category file needs.  Not included from the public
-// mtl_peak.h — that header stays pure C++ with only forward declarations.
+// every benchmark category file needs.  Not included from mtl_peak.h —
+// that header stays pure C++ with only forward declarations.
 // ---------------------------------------------------------------------------
 
-#ifdef ENABLE_METAL
-
-#include <metal/mtl_peak.h>
+#include "mtl_peak.h"
 
 #import <Metal/Metal.h>
 #import <Foundation/Foundation.h>
@@ -23,6 +21,7 @@
 #include <common/common.h>
 #include <common/options.h>
 #include <common/inventory.h>
+#include <common/reading_id.h>
 
 #include <algorithm>
 #include <vector>
@@ -57,13 +56,36 @@ struct MetalPeakImpl {
 // Shared helpers used by benchmark files
 // ---------------------------------------------------------------------------
 
-NSArray<id<MTLDevice>> *copyClpeakMetalDevices();
+NSArray<id<MTLDevice>> *copyXpuPeakMetalDevices();
 
 id<MTLLibrary> mtlGetLibrary(MetalDevice &dev, const char *src, const char *srcName);
 
 id<MTLComputePipelineState> mtlGetPipeline(MetalDevice &dev, const char *src,
                                            const char *srcName, const char *fnName);
 
+// One dispatch of a kernel and what it binds: its texture, buffers 0 and 1, or
+// a constant in buffer 1's place.  What is nil is not bound.
+struct MtlDispatch {
+    id<MTLComputePipelineState> pso;
+    id<MTLTexture> texture;
+    id<MTLBuffer>  outBuf;
+    id<MTLBuffer>  secondBuf;
+    const void    *scalarArg;
+    uint32_t       scalarSize;
+    MTLSize        gridSize;
+    MTLSize        tgSize;
+};
+
+// GPU time in microseconds of `n` dispatches in one command buffer.
+float mtlTimeBatch(MetalDevice &dev, const MtlDispatch &d, unsigned int n);
+
+// Warm up and time one dispatch: how many of them fill ~targetTimeUs.
+// forcedIters != 0 is the answer instead (matches --iters).
+unsigned int mtlCalibrate(MetalDevice &dev, const MtlDispatch &d, unsigned int warmup,
+                          unsigned int targetTimeUs, unsigned int forcedIters);
+
+// Both of the above: mean microseconds per dispatch of a kernel without a
+// texture.
 float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
                        id<MTLBuffer> outBuf, const void *scalarArg, uint32_t scalarSize,
                        id<MTLBuffer> secondBuf,
@@ -94,5 +116,4 @@ static inline uint64_t mtlTargetGlobalThreads(const mtl_device_info_t &info)
     return targetGlobalThreads(info.gpuCoreCount);
 }
 
-#endif // ENABLE_METAL
-#endif // MTL_INTERNAL_H
+#endif // XPUPEAK_MTL_INTERNAL_H

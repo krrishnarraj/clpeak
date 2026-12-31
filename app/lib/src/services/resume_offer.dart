@@ -1,16 +1,17 @@
 import '../model/catalog.dart';
+import '../model/device_text.dart' show backendTitle;
 import '../model/run_document.dart';
 import '../model/run_summary.dart';
 import 'run_history_store.dart';
 
-/// Whether a run that stopped before it finished can be continued -- `clpeak
+/// Whether a run that stopped before it finished can be continued -- `xpupeak
 /// --resume`, which runs only what its checkpoint does not hold and saves
 /// every part as one result (include/common/run_resume.h) -- and how the app
 /// says what happened to it.  A run stops so when the app dies in it
 /// ([CrashLog]), and when it is cancelled, which keeps its checkpoint beside
 /// the result it saved.
 ///
-/// A run is continued only as the same run: by the clpeak that started it,
+/// A run is continued only as the same run: by the XpuPeak that started it,
 /// on the same OS release, devices and runtimes.  The native side refuses
 /// another build or OS release itself; the devices and runtimes are what the
 /// app noted beside the run when it started it ([RunResumeState]).  History
@@ -40,7 +41,7 @@ class ResumeOffer {
   /// cancelled.
   final CrashLog? log;
 
-  /// What happened, in a sentence: "Android closed clpeak during CPU ·
+  /// What happened, in a sentence: "Android closed XpuPeak during CPU ·
   /// Memory latency (pointer-chase)."  Empty for a cancelled run.
   final String headline;
 
@@ -49,7 +50,7 @@ class ResumeOffer {
   /// The devices are still being detected, so it cannot be told yet.
   final bool pending;
 
-  /// Why it cannot be continued, in a phrase: "clpeak was updated since".
+  /// Why it cannot be continued, in a phrase: "XpuPeak was updated since".
   final String whyNot;
 
   /// The run died on screen -- a crash, not the phone or the user ending
@@ -148,15 +149,15 @@ class ResumeOffer {
     if (checkpoint == null) {
       return run._no('it saved nothing to continue from');
     }
-    if (checkpoint.clpeakVersion != appVersion) {
-      return run._no('clpeak was updated since it started');
+    if (checkpoint.generator.version != appVersion) {
+      return run._no('XpuPeak was updated since it started');
     }
     if (state != null && state.os.isNotEmpty && state.os != osVersion) {
       return run._no('the system was updated since it started');
     }
     if (catalog == null) return run._with(pending: true);
     if (state != null && state.catalog.isNotEmpty && state.catalog != catalog) {
-      return run._no('the devices or runtimes clpeak finds have changed since');
+      return run._no('the devices or runtimes XpuPeak finds have changed since');
     }
     return run._with(canContinue: true);
   }
@@ -191,43 +192,68 @@ class ResumeOffer {
 
   /// Who ended the run, as the person reading the offer would put it.
   static String who(CrashLog log, String? reason) => switch (reason) {
-        'USER_REQUESTED' || 'USER_STOPPED' => 'You closed clpeak',
-        'CRASH_NATIVE' || 'CRASH' => 'clpeak crashed',
-        'ANR' => 'clpeak stopped responding',
+        'USER_REQUESTED' || 'USER_STOPPED' => 'You closed XpuPeak',
+        'CRASH_NATIVE' || 'CRASH' => 'XpuPeak crashed',
+        'ANR' => 'XpuPeak stopped responding',
         'LOW_MEMORY' when !log.diedOffScreen =>
           'The phone ran out of memory',
-        null => log.diedOffScreen ? 'clpeak was closed' : 'clpeak stopped',
-        _ => log.diedOffScreen ? 'Android closed clpeak' : 'clpeak stopped',
+        null => log.diedOffScreen ? 'XpuPeak was closed' : 'XpuPeak stopped',
+        _ => log.diedOffScreen ? 'Android closed XpuPeak' : 'XpuPeak stopped',
       };
 
   /// " during CPU · Memory latency (pointer-chase)", when the log says.
   static String where(CrashLog log) {
     if (log.lastTestTitle.isEmpty) return '';
-    final backend =
-        log.lastTestBackend.isEmpty ? '' : '${log.lastTestBackend} · ';
+    final backend = log.lastTestBackend.isEmpty
+        ? ''
+        : '${backendTitle(log.lastTestBackend)} · ';
     return ' during $backend${log.lastTestTitle}';
   }
 
   /// A device catalog as a run notes it, one line per usable backend: its
-  /// name, its runtime facts (the ONNX Runtime version, the OS release) and
-  /// its devices by index.  A continuation runs on the same devices and
-  /// runtimes when this matches.
+  /// name, then its devices by index, each with its software path where it
+  /// has one (the ONNX Runtime version, a driver).  A continuation runs on
+  /// the same devices and the same software when this matches.
   static String fingerprint(BackendCatalog catalog) => [
         for (final b in catalog.usable)
           [
             b.name,
-            b.info,
-            for (final p in b.platforms)
-              for (final d in p.devices) '${d.index}:${d.name}',
+            for (final d in b.devices) _deviceFingerprint(d),
           ].join('|'),
       ].join('\n');
 
-  /// How many devices a run's command line selects: its `--devices` list,
-  /// or every device of the catalog when it names none.
+  static String _deviceFingerprint(CatalogDevice d) {
+    final s = d.software;
+    final software = [
+      s.apiVersion,
+      s.implementation,
+      s.version,
+      s.nativeApi,
+      s.provider,
+      s.accelerator,
+      s.driver,
+    ].where((f) => f.isNotEmpty).join(',');
+    return software.isEmpty
+        ? '${d.index}:${d.name}'
+        : '${d.index}:${d.name} ($software)';
+  }
+
+  /// How many devices a run's command line selects: its `--devices` list --
+  /// a processor id (`gpu0`) standing for every device the catalog lists on
+  /// it -- or every device of the catalog when it names none.
   static int plannedDevices(List<String> argv, BackendCatalog catalog) {
     final at = argv.indexOf('--devices');
     if (at >= 0 && at + 1 < argv.length) {
-      return argv[at + 1].split(',').where((s) => s.isNotEmpty).length;
+      final tokens = <String>{};
+      for (final item in argv[at + 1].split(',')) {
+        if (item.isEmpty) continue;
+        if (item.contains(':')) {
+          tokens.add(item);
+        } else {
+          tokens.addAll([for (final e in catalog.devicesOf(item)) e.token]);
+        }
+      }
+      return tokens.length;
     }
     return catalog.usable.fold(0, (n, b) => n + b.deviceCount);
   }

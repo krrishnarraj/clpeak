@@ -1,10 +1,11 @@
-#ifndef CLPEAK_ONNX_PROBE_H
-#define CLPEAK_ONNX_PROBE_H
-
-#ifdef ENABLE_ONNX
+#ifndef XPUPEAK_ONNX_PROBE_H
+#define XPUPEAK_ONNX_PROBE_H
 
 #include "onnx_model.h"
 
+#include <common/peak.h>
+
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -30,7 +31,8 @@ struct OnnxProbeResult
   // width, and this is the width the provider used instead ("float").  That
   // is a fact about the provider, not about the shape -- ONNX Runtime's x86
   // CPU EP has no fp16 MatMul at all on some versions and casts in every
-  // shape -- so the row is measured and says so, rather than refused.
+  // shape.  The graph still runs, so `ok` stands and the accuracy row reads
+  // it; its rate is not the format's, and gemm skips it (onnxWidenedReason).
   std::string ranWider;
   // What one run of the 32^3 probe cost.  At that size the multiply is 65
   // kFLOP -- nothing -- so this is very nearly the provider's per-submission
@@ -53,6 +55,13 @@ struct OnnxProbeResult
 
 using OnnxProbeCache = std::unordered_map<std::string, OnnxProbeResult>;
 
+// The guard one variant's probe builds are taken under (Peak::riskyStep), given
+// the variant's label: a provider can end the process compiling a 32^3 graph
+// instead of declining it -- Windows ML's Compute Graph provider does on
+// fp8_e4m3, on some GPUs -- and a worker started after one did passes over that
+// variant, its rows refused.
+using OnnxProbeStep = std::function<Peak::RiskyStep(const char *label)>;
+
 // Probe every gemm variant once at 32^3 (tiny) and cache result.
 // The cache is keyed by variant label (e.g. "fp16", "int8_qdq").
 // Returned reference is cached per runtime and provider -- its name, its
@@ -60,14 +69,27 @@ using OnnxProbeCache = std::unordered_map<std::string, OnnxProbeResult>;
 // plugin, the library it was registered from, since a plugin can serve the
 // device a built-in provider of the same name does -- for the lifetime of
 // the process; subsequent calls for the same provider return the same map
-// without rebuilding.
+// without rebuilding.  `step` guards each variant's builds; only the call
+// that builds the cache -- runAll()'s, as each device opens -- passes one.
+const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
+                                         const onnx_ep_info_t &ep,
+                                         const OnnxProbeStep &step);
 const OnnxProbeCache &onnxProbeGemmCache(const OrtRuntime &rt,
                                          const onnx_ep_info_t &ep);
 
 // Build fresh cache (no memoization) - used by the global probe once
 // per EP before all tests.  Exposed for testing.
 OnnxProbeCache onnxProbeGemmVariants(const OrtRuntime &rt,
-                                     const onnx_ep_info_t &ep);
+                                     const onnx_ep_info_t &ep,
+                                     const OnnxProbeStep &step = {});
+
+// The same probe in a scheme `settled` did not reach: one after its own, in the
+// shape the transformer block's projections take (OnnxLiveShape::OperandScaled).
+// gemm asks for it where no answer in the settled scheme is the format's
+// (OnnxPeak::gemmProbe).  Not ok, with the reason, where the format has no
+// further scheme or none fuses.
+OnnxProbeResult onnxProbeNextScheme(const OrtRuntime &rt, const onnx_ep_info_t &ep,
+                                    const std::string &label, const OnnxProbeResult &settled);
 
 // Can this EP run anything at all?  Tries, cheapest first: provider attach
 // with no model, one trivial-Mul session (the dispatch-latency graph), then
@@ -83,47 +105,21 @@ bool onnxEpViable(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                   std::string &reason);
 
 // The floating-point width this provider streams a resident tensor through
-// fastest: ONNX_DT_FLOAT16 or ONNX_DT_FLOAT.  One [1, K] x [K, N] matrix-
-// vector product over 64 MB of weights (eight on a device too small to hold
-// that), timed in each, and the faster kept (fp16 on a tie).  The bandwidth-
-// shaped tests take their element type from this rather than assuming fp16:
-// a provider without a native fp16 kernel for the operation -- ONNX Runtime's
-// CPU EP converts every fp16 tensor on the way in -- would otherwise report
-// its conversion rate under a bandwidth heading (2 GB/s on a Threadripper
-// whose fp32 rows stream 38).  fp32 is not a candidate on a provider that
-// narrows it (onnxFp32Narrowed): there it wins every time by moving half the
-// bytes it is credited with.  Memoized per runtime and provider.
+// fastest: ONNX_DT_FLOAT16 or ONNX_DT_FLOAT.  One [1, K] x [K, N] matrix-vector
+// product over 64 MB of weights (eight on a device too small to hold that),
+// timed in each, and the faster kept (fp16 on a tie).  The launch-latency
+// test's matmul takes its element type from this rather than assuming fp16,
+// since a provider without a native fp16 kernel would time its conversion
+// (memory_bandwidth.cpp).  fp32 is not a candidate on a provider that narrows
+// it (onnxFp32Narrowed): there it wins every time by moving half the bytes it
+// is credited with.  Memoized per runtime and provider.
 int onnxStreamDtype(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
-// The bandwidth that probe measured in the width it chose, in bytes/second,
-// or 0 when neither width could be timed.  It is a read of 64 MB of resident
-// weights through the operation every provider tunes hardest, *net
-// of the cost of submitting it* -- the same floor subtraction onnx-tensor-bw
-// makes, and for the same reason: DirectML charges 156 us per submission, so
-// the raw figure came out at 48 GB/s where that provider streams 717.
-//
-// Nothing that also has to write a tensor can honestly exceed it, which makes
-// it the ceiling a differential measurement is checked against.  The
-// activation rows subtract a reference graph from a measurement, and where
-// the operation costs little the remainder is mostly the noise of two large
-// numbers.
-double onnxStreamBps(const OrtRuntime &rt, const onnx_ep_info_t &ep);
-
-// Does this provider hold fp32 tensors at half width?
-//
-// Several accelerators run an fp32 graph in 16 bits by default and store its
-// weights that way -- QNN's HTP (enable_htp_fp16_precision), OpenVINO's GPU and
-// NPU, the XDNA NPUs in bf16 -- so an fp32 reading credited four bytes an
-// element moved two, and read twice the rate the device has.  The same
-// streaming probe answers it, and it takes both of two findings: the fp32
-// matrix-vector product came back with half-precision error against a host
-// reference (a narrowed *computation*), and it moved half its credited bytes
-// (narrowed *storage*) -- seen either as half again or more of fp16's bytes
-// per second, or as fp16's own time at the fp32 product's shape, where the
-// two are one 16-bit kernel; the second holds where time does not scale with
-// work.  Error alone would condemn NVIDIA's TF32, which rounds the arithmetic
-// and still reads all four bytes; speed alone would condemn a CPU whose fp16
-// path converts.  False when either width could not be timed.
+// Does this provider hold fp32 tensors at half width?  The rule is the ML
+// backends' (xpupeak::fp32HeldNarrow, answer_check.h); the streaming probe
+// gives it its inputs: the fp32 matrix-vector product's error against a
+// host reference, fp32's bytes per second over fp16's, and the two timed at
+// the fp32 product's shape.  False when either width could not be timed.
 bool onnxFp32Narrowed(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
 // Did this provider refuse a row reduction at some size and take the rank-4
@@ -134,32 +130,30 @@ bool onnxFp32Narrowed(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 void onnxNoteRank4Reduce(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 bool onnxPrefersRank4Reduce(const OrtRuntime &rt, const onnx_ep_info_t &ep);
 
-// The view onnx-gemm reduces a product of `dtype` in on this provider: Rank4
+// The view gemm reduces a product of `dtype` in on this provider: Rank4
 // where it refused the 2-D form (above), TwoStep where a race timed that
-// faster than the column maxima, Rows otherwise.  The race is the activation
-// test's reference graph -- one [2048, 2048] constant scaled by a runtime
-// scalar and reduced, nothing else -- built once in each view, so it costs
-// two small sessions per provider and product dtype whatever the ladder then
-// builds, and the difference between the two is the reduction's.  Memoized
-// like the probes; a race graph that cannot be built or run leaves Rows.
+// faster than the column maxima, Rows otherwise.  The race graph is one
+// [2048, 2048] constant scaled by a runtime scalar and reduced, nothing else
+// (onnxResidentReduceModel), built once in each view, so it costs two small
+// sessions per provider and product dtype whatever the ladder then builds,
+// and the difference between the two is the reduction's.  Memoized like the
+// probes; a race graph that cannot be built or run leaves Rows.
 OnnxReduceView onnxGemmReduceView(const OrtRuntime &rt, const onnx_ep_info_t &ep,
                                   int dtype);
 
-// onnx-gemm and onnx-numeric-error are a rate/accuracy pair over their
-// overlapping labels (the plain-float dtypes plus int8_qdq; the weight-only
-// and nvfp4 rows have no accuracy counterpart by design).  When gemm's ladder
-// proves the provider folded the resident operands at compile time, its rate
-// is suppressed as an error -- and the accuracy row for the same label is
-// suppressed with it, even though its non-resident graph did run.  That graph
-// cannot fold (its activations are a runtime input), so without this its
-// number would stand alone beside a rate that was refused as meaningless.
-// runGemm records each folded label here; runNumericError consults it.
-// Keyed by provider like the probe cache above, though not by runtime: it
-// only lives for a run.  Cleared per EP in runAll (and again at runGemm entry
-// for direct callers) so a stale run cannot suppress a later one.
+// gemm and numeric-error are a rate/accuracy pair over their overlapping
+// labels: every gemm row but nvfp4 has an accuracy row, and the weight-only
+// accuracy rows have no gemm row.  When gemm's ladder proves the provider
+// folded the resident operands at compile time its rate is refused, and the
+// accuracy row is suppressed with it rather than stand alone, though its own
+// graph, whose activations are a runtime input, cannot fold.
+//
+// runGemm records each folded label here; runNumericError consults it.  Keyed
+// by provider like the probe cache above, though not by runtime: it only lives
+// for a run.  Cleared per EP in runAll, so a stale run cannot suppress a later
+// one.
 void onnxNoteGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 bool onnxGemmFolded(const onnx_ep_info_t &ep, const std::string &label);
 void onnxClearGemmFolded(const onnx_ep_info_t &ep);
 
-#endif // ENABLE_ONNX
-#endif // CLPEAK_ONNX_PROBE_H
+#endif // XPUPEAK_ONNX_PROBE_H

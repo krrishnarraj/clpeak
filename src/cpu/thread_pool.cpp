@@ -1,5 +1,3 @@
-#ifdef ENABLE_CPU
-
 // _GNU_SOURCE must precede the first libc header for glibc to expose cpu_set_t /
 // CPU_SET; harmless on Bionic (Android).  Defined before cpu_peak.h, which pulls
 // in <thread>/<mutex> and therefore libc headers.
@@ -7,7 +5,7 @@
 #define _GNU_SOURCE
 #endif
 
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 
 #include <cstring>
 
@@ -37,8 +35,8 @@ static int pinToCore(int core)
   CPU_SET(core, &set);
   return sched_setaffinity(0, sizeof(set), &set) == 0 ? 0 : errno;
 #elif defined(_WIN32)
-  if (core < 0 || core >= 64)
-    return 0;   // beyond group 0: left to the scheduler, as it always was
+  if (core < 0 || core >= (int)(sizeof(DWORD_PTR) * 8))
+    return ERROR_INVALID_PARAMETER;
   return SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1ull << core) ? 0
                                                                             : (int)GetLastError();
 #else
@@ -74,6 +72,11 @@ CpuThreadPool::~CpuThreadPool()
 int CpuThreadPool::pinTarget(int tid) const
 {
   return (size_t)tid < pinIds.size() ? pinIds[(size_t)tid] : tid;
+}
+
+bool CpuThreadPool::pinned(int tid) const
+{
+  return tid >= 0 && tid < nMax && !pinError[(size_t)tid].load(std::memory_order_relaxed);
 }
 
 std::vector<std::string> CpuThreadPool::pinFailures() const
@@ -117,7 +120,10 @@ void CpuThreadPool::workerLoop(int tid)
       // threads off and can leave them unpinned, and a single-thread row must
       // not quietly measure whatever core the scheduler chose instead.  A
       // no-op syscall when the thread is already where it belongs.
-      pinError[(size_t)tid].store(pinToCore(pinTarget(tid)), std::memory_order_relaxed);
+      // A later successful job cannot prove placement of earlier samples
+      // contributing to the same reading. Keep failures for this pool.
+      if (const int error = pinToCore(pinTarget(tid)))
+        pinError[(size_t)tid].store(error, std::memory_order_relaxed);
       (*localJob)(tid);
       std::unique_lock<std::mutex> lk(mtx);
       if (--remaining == 0)
@@ -140,5 +146,3 @@ void CpuThreadPool::run(int n, const std::function<void(int)> &body)
   cvDone.wait(lk, [&] { return remaining == 0; });
   job = nullptr;
 }
-
-#endif // ENABLE_CPU

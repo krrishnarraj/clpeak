@@ -1,11 +1,11 @@
-#ifndef CLPEAK_LITERT_SESSION_H
-#define CLPEAK_LITERT_SESSION_H
+#ifndef XPUPEAK_LITERT_SESSION_H
+#define XPUPEAK_LITERT_SESSION_H
 
 // One compiled LiteRT model on one accelerator, with its input and output
 // buffers, plus what the runtime says about where its operations ran.  Pure
 // C++ surface over the dlopen'd C API; every test is a .cpp against this.
 
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_runtime.h"
 #include "tflite_model.h"
 
@@ -50,7 +50,7 @@ public:
   // with whatever LiteRT logged while failing, is the answer the row reports.
   static std::unique_ptr<LitertSession> create(const LitertRuntime &rt,
                                                const litert_device_info_t &dev,
-                                               clpeak_tflite::TfliteBytes &&model,
+                                               xpupeak_tflite::TfliteBytes &&model,
                                                const LitertSessionConfig &cfg,
                                                std::string &error);
   ~LitertSession();
@@ -71,9 +71,6 @@ public:
   // profiler can say, and explains the refusal otherwise.
   bool onDevice() const { return fullyAccelerated_; }
   std::string offDevice() const;
-
-  size_t numInputs() const { return inputs_.size(); }
-  size_t numOutputs() const { return outputs_.size(); }
 
   // Copy `bytes` into input `i`; fails when the size disagrees with the
   // buffer LiteRT allocated.
@@ -114,22 +111,36 @@ public:
 
   // GPU API reported by the compiled delegate's tensor buffer requirements
   // ("OpenCL", "OpenGL", "WebGPU", "Metal", "Vulkan"), or empty when no
-  // tensor uses a GPU buffer type.
+  // tensor uses a GPU buffer type.  "OpenGL" too when the OpenCL accelerator
+  // said it fell back to OpenGL ES, whatever its requirements list.
   const std::string &gpuBackend() const { return gpuBackend_; }
+
+  // What LiteRT said while it loaded and compiled the model.  The WebGPU
+  // accelerator brings its device up at the first model an environment
+  // compiles, and names the adapter it selected there.
+  const std::string &creationLog() const { return creationLog_; }
 
 private:
   LitertSession() = default;
+
+  // The steps of create(), in order, each saying what failed and LiteRT's status.
+  bool compile(std::string &console, std::string &what, LiteRtStatus &st);
+  void readPlacement();
+  bool allocateBuffers(std::string &what, LiteRtStatus &st);
+
   const LitertRuntime *rt_ = nullptr;
   LiteRtEnvironment env_ = nullptr;      // shared per accelerator, not owned
   LiteRtOptions options_ = nullptr;
   LiteRtModel model_ = nullptr;
   LiteRtCompiledModel compiled_ = nullptr;
-  clpeak_tflite::TfliteBytes bytes_;
+  xpupeak_tflite::TfliteBytes bytes_;
   std::vector<LiteRtTensorBuffer> inputs_, outputs_;
   std::vector<size_t> inputBytes_, outputBytes_;
   bool fullyAccelerated_ = true;
-  std::string took_;   // partitionWords: what a compiler plugin took, when not all
+  std::string took_;     // partitionWords: what a compiler plugin took, when not all
+  std::string placed_;   // delegationWords: where the runtime put the operators, when not all on target
   std::string gpuBackend_;
+  std::string creationLog_;
   bool profile_ = false;
   bool holdsEnv_ = false;
   bool ran_ = false;
@@ -160,12 +171,11 @@ void litertResetEnvironment(const LitertRuntime &rt, LitertAccel accel);
 
 // The least time a session on this accelerator has taken to create, in
 // microseconds (0 before the first): what creating one costs whatever its
-// graph, which a ladder sets apart before scaling the rest with the size.
-// On a Dimensity 7300 every NPU session took 15 s, from a 64-value
-// multiply up: LiteRT 2.3.0's MediaTek compiler plugin loads the
-// NeuronAdapter three times a compile, and each load first spends 5 s
-// failing to ask NeuroPilot's service its version
-// (GetNeuroPilotMagicNumber; the "Magic number" line never comes).
+// graph, which a ladder sets apart before scaling the rest with the size.  On a
+// Dimensity 7300 every NPU session took 15 s, from a 64-value multiply up:
+// LiteRT 2.3.0's MediaTek compiler plugin loads the NeuronAdapter three times a
+// compile, and each load first spends 5 s failing to ask NeuroPilot's service
+// its version.
 double litertCreateFloorUs(LitertAccel accel);
 
 // Whether a profile on this accelerator can still name a kernel: false once
@@ -175,4 +185,4 @@ double litertCreateFloorUs(LitertAccel accel);
 bool litertProfilesNameKernels(LitertAccel accel);
 void litertNoteUnnamedProfile(LitertAccel accel);
 
-#endif // CLPEAK_LITERT_SESSION_H
+#endif // XPUPEAK_LITERT_SESSION_H

@@ -1,9 +1,11 @@
 #include <common/run_resume.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
 #include <common/host_info.h>
 #include <common/logger.h>
 #include <common/run_checkpoint.h>
 #include <common/run_log.h>
+#include <common/system_read.h>
+#include <common/text.h>
 #include <version.h>
 
 #include <algorithm>
@@ -13,16 +15,13 @@
 
 namespace {
 
+using xpupeak::endsWith;
+
 // The line each part after the first starts with on the log; the app's
 // reading of the sidecar (CrashLog.read) knows it too.
 const char kResumedLine[] = "resumed the run started at ";
 
 const std::string kPartialExt = ".partial.json";
-
-bool endsWith(const std::string &s, const std::string &tail)
-{
-    return s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
-}
 
 // The -o file a checkpoint belongs to: `X.partial.json` is X.json's, or X's
 // for a run whose -o named no .json, which its command line says
@@ -75,6 +74,7 @@ void readSavedRun(const std::string &path, ResumePlan &plan)
     if (!loadRunJson(path, doc)) return;
     plan.priorLog      = std::move(doc.log);
     plan.priorRunningS = doc.meta.durationS;
+    plan.priorBackends = std::move(doc.backends);
     plan.cancelled     = doc.meta.cancelled;
 }
 
@@ -92,9 +92,19 @@ std::string endOfLatestPart(const ResumePlan &plan)
     return "";
 }
 
+// Whether the system started again after the last thing the parts before
+// logged, `sinceS` seconds ago.  The two seconds are the start time's own
+// rounding to a whole one, on both sides.  Not said to be what ended the run:
+// a restart can also follow a crash.
+bool restartedSince(double sinceS)
+{
+    const double up = xpupeak::systemUptimeS();
+    return up > 0.0 && up + 2.0 < sinceS;
+}
+
 // Where the latest part was when it died: the last line its log scoped to a
-// test, and that test's title from the line that opened it
-// (logger::mirrorEvent's "    Title [variant]").
+// test.  Its title is its family's, which the row recorded in its place
+// takes again (Peak::recordCrashed).
 RunCheckpoint::Crash crashSite(const ResumePlan &plan)
 {
     RunCheckpoint::Crash crash;
@@ -114,22 +124,8 @@ RunCheckpoint::Crash crashSite(const ResumePlan &plan)
         const size_t at = key.find('@');
         crash.testId  = key.substr(0, at);
         crash.variant = at == std::string::npos ? "" : key.substr(at + 1);
-        for (auto it = plan.priorLog.rbegin(); it != plan.priorLog.rend(); ++it)
-        {
-            if (it->test != key || it->level != clpeak::LogLevel::Info ||
-                it->message.compare(0, 4, "    ") != 0 || it->message.size() <= 4 ||
-                it->message[4] == ' ')
-                continue;
-            std::string title = it->message.substr(4);
-            const std::string suffix = " [" + crash.variant + "]";
-            if (!crash.variant.empty() && title.size() > suffix.size() &&
-                title.compare(title.size() - suffix.size(), suffix.size(), suffix) == 0)
-                title.resize(title.size() - suffix.size());
-            crash.title = title;
-            break;
-        }
     }
-    crash.reason = "clpeak ended here before the run was resumed";
+    crash.reason = "XpuPeak ended here before the run was resumed";
     if (!plan.after.empty()) crash.reason += " (" + plan.after + ")";
     crash.reason += ", so this was not run again";
     return crash;
@@ -146,7 +142,7 @@ double priorRunning(const ResumePlan &plan)
     double total = 0.0, start = 0.0, last = 0.0;
     for (const LogEntry &e : plan.priorLog)
     {
-        if (e.source.empty() && e.message.rfind(kResumedLine, 0) == 0)
+        if (e.source.empty() && xpupeak::startsWith(e.message, kResumedLine))
         {
             total += last - start;
             start = last = e.elapsedS;
@@ -156,6 +152,59 @@ double priorRunning(const ResumePlan &plan)
         last = std::max(last, e.elapsedS);
     }
     return total + (last - start);
+}
+
+// Each backend's time in the parts before, onto `doc`'s `backends`, which
+// are the checkpoint's: what a cancelled run's document says, or what the
+// part before ran after its last write, which was all on the backend its log
+// was last in -- a backend that finishes is itself a write.
+void priorBackendTimes(const ResumePlan &plan, double runningS, RunDocument &doc)
+{
+    for (const BackendOutcome &was : plan.priorBackends)
+        for (BackendOutcome &b : doc.backends)
+            if (b.name == was.name) b.durationS = was.durationS;
+    const double unsaved = runningS - plan.seed.meta.durationS;
+    if (!plan.priorBackends.empty() || unsaved <= 0.0) return;
+    const double from = latestPartStart(plan.seed.meta);
+    for (auto it = plan.priorLog.rbegin(); it != plan.priorLog.rend(); ++it)
+    {
+        if (it->elapsedS < from) return;
+        if (it->backend.empty()) continue;
+        if (!plan.progress.backendDone(it->backend)) doc.addBackendTime(it->backend, unsaved);
+        return;
+    }
+}
+
+// "macOS 27.2.1 (build 26B131, kernel 27.2.0)",
+// "Linux 26.04 (Ubuntu 26.04.1 LTS, kernel 7.0.0-43-generic)": what the
+// resume check compares, so a refusal shows what changed.
+std::string osDescription(const OsInfo &os)
+{
+    const std::string s    = os.name + " " + os.version;
+    const std::string more = xpupeak::joined({os.distribution, os.build.empty() ? "" : "build " + os.build,
+                                              os.kernel.empty() ? "" : "kernel " + os.kernel});
+    return more.empty() ? s : s + " (" + more + ")";
+}
+
+// Why there is nothing to continue at `path`, which has no checkpoint beside
+// it where `partial` would be: what the file itself is, if there is one.
+std::string whyNoCheckpoint(const std::string &path, const std::string &partial)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec))
+        return "nothing to resume at " + path + ": a run that did not finish leaves " + partial +
+               " beside it, and there is none";
+    std::string text, why;
+    if (!xpupeak::readFile(path, text)) return "cannot resume " + path + ": cannot open it";
+    RunDocument doc;
+    RunProgress progress;
+    if (parsePartialJson(text, path, doc, progress, why))
+        return path + " is a run's checkpoint under another name; rename it to " + partial +
+               " to continue the run";
+    bool newerMinor = false;
+    if (!parseRunJson(text, path, doc, why, newerMinor))
+        return "cannot resume " + path + ": " + why;
+    return path + " is a finished run; there is nothing to resume";
 }
 
 } // namespace
@@ -169,41 +218,48 @@ bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &erro
     std::error_code ec;
     if (!std::filesystem::exists(partial, ec))
     {
-        error = byCheckpoint ? "clpeak: nothing to resume at " + path + ": there is no such file"
-                : std::filesystem::exists(path, ec)
-                    ? "clpeak: " + path + " is a finished run; there is nothing to resume"
-                    : "clpeak: nothing to resume at " + path + ": a run that did not "
-                      "finish leaves " + partial + " beside it, and there is none";
+        error = std::string(programName()) + ": " +
+                (byCheckpoint ? "nothing to resume at " + path + ": there is no such file"
+                              : whyNoCheckpoint(path, partial));
         return false;
     }
     std::string why;
     if (!loadPartialJson(partial, plan.seed, plan.progress, why))
     {
-        error = "clpeak: cannot resume " + path + ": " + why;
+        error = std::string(programName()) + ": cannot resume " + path + ": " + why;
         return false;
     }
     plan.outputFile = byCheckpoint ? resultPathOf(path, plan.seed.meta) : path;
     const std::string &outputFile = plan.outputFile;
 
     const RunMeta &meta = plan.seed.meta;
-    if (meta.clpeakVersion != CLPEAK_VERSION_STR)
+    if (meta.generator.version != XPUPEAK_VERSION_STR)
     {
-        error = "clpeak: " + outputFile + " was started by clpeak " + meta.clpeakVersion +
-                ", and a run is continued only by the build that started it; this is " +
-                CLPEAK_VERSION_STR;
+        error = std::string(programName()) + ": " + outputFile + " was started by XpuPeak " +
+                meta.generator.version + ", and a run is continued only by the build that "
+                "started it; this is " + XPUPEAK_VERSION_STR;
         return false;
     }
-    const HostInfo host = probeHost();
-    if (meta.host.os != host.os || meta.host.osVersion != host.osVersion)
+    // The file has one `system.os`, so every part runs on the OS it names:
+    // the same release, build and kernel.  The build catches a phone's
+    // monthly update, which can bring its GPU and NPU drivers with it; the
+    // kernel catches a Linux update, which `version` (the distribution's
+    // release) no longer shows.
+    const SystemInfo here = probeSystem();
+    const OsInfo &startedOn = meta.system.os, &thisOs = here.os;
+    if (startedOn.name != thisOs.name || startedOn.version != thisOs.version ||
+        startedOn.build != thisOs.build || startedOn.kernel != thisOs.kernel ||
+        startedOn.distribution != thisOs.distribution)
     {
-        error = "clpeak: " + outputFile + " was started on " + meta.host.os + " " +
-                meta.host.osVersion + ", and a run is continued only on the release it "
-                "started on; this is " + host.os + " " + host.osVersion;
+        error = std::string(programName()) + ": " + outputFile + " was started on " +
+                osDescription(startedOn) + ", and a run is continued only on the OS it "
+                "started on; this is " + osDescription(thisOs);
         return false;
     }
     if (meta.invocation.argv.empty())
     {
-        error = "clpeak: cannot resume " + outputFile + ": its checkpoint records no options";
+        error = std::string(programName()) + ": cannot resume " + outputFile +
+                ": its checkpoint records no options";
         return false;
     }
 
@@ -220,7 +276,11 @@ bool loadResumePlan(const std::string &path, ResumePlan &plan, std::string &erro
     if (parseIsoTimestampUtc(meta.generatedAt, started) &&
         parseIsoTimestampUtc(plan.startedAt, now))
         offset = static_cast<double>(now - started);
-    for (const LogEntry &e : plan.priorLog) offset = std::max(offset, e.elapsedS);
+    double logged = -1.0;
+    for (const LogEntry &e : plan.priorLog) logged = std::max(logged, e.elapsedS);
+    if (plan.after.empty() && logged >= 0.0 && restartedSince(offset - logged))
+        plan.after = "the system restarted in between";
+    offset = std::max(offset, logged);
     for (const ResumeRecord &r : meta.resumed) offset = std::max(offset, r.elapsedS);
     plan.clockOffsetS = offset;
     return true;
@@ -237,8 +297,8 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
     if (!parseCliOptionsNoExit(static_cast<int>(argv.size()), argv.data(), opts, why))
     {
         while (!why.empty() && why.back() == '\n') why.pop_back();
-        error = "clpeak: cannot resume " + plan.outputFile + ": its options do not parse (" +
-                why + ")";
+        error = std::string(programName()) + ": cannot resume " + plan.outputFile +
+                ": its options do not parse (" + why + ")";
         return false;
     }
 
@@ -248,19 +308,28 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
     opts.enableOutput = true;
     opts.resumeFile   = given.resumeFile;
     opts.skipCrashed  = given.skipCrashed;
+    opts.inProcess    = given.inProcess;
     if (opts.skipCrashed && plan.cancelled)
     {
-        error = "clpeak: " + plan.outputFile + " was cancelled, not ended by a crash; "
-                "resume it without --skip-crashed";
+        error = std::string(programName()) + ": " + plan.outputFile +
+                " was cancelled, not ended by a crash; resume it without --skip-crashed";
         return false;
     }
 
-    for (const std::string &name : plan.progress.backendsDone)
+    opts.resume = resumeSkipFrom(plan.progress);
+    out = std::move(opts);
+    return true;
+}
+
+ResumeSkip resumeSkipFrom(const RunProgress &progress)
+{
+    ResumeSkip skip;
+    for (const std::string &name : progress.backendsDone)
     {
         Backend b;
-        if (backendFromName(name, b)) opts.resume.backendsDone.set(static_cast<size_t>(b));
+        if (backendFromName(name, b)) skip.backendsDone.set(static_cast<size_t>(b));
     }
-    for (const RunProgress::Device &d : plan.progress.devices)
+    for (const RunProgress::Device &d : progress.devices)
     {
         Backend b;
         if (!backendFromName(d.backend, b) || d.deviceIndex < 0) continue;
@@ -269,7 +338,7 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
         sel.index   = d.deviceIndex;
         if (d.done)
         {
-            opts.resume.devicesDone.push_back(sel);
+            skip.devicesDone.push_back(sel);
             continue;
         }
         std::bitset<static_cast<size_t>(Benchmark::COUNT)> done;
@@ -278,19 +347,22 @@ bool resumeOptions(const ResumePlan &plan, const CliOptions &given, CliOptions &
             Benchmark bench;
             if (benchmarkFromFlag(flag, bench)) done.set(static_cast<size_t>(bench));
         }
-        if (done.any()) opts.resume.benchmarksDone.emplace_back(sel, done);
+        if (done.any()) skip.benchmarksDone.emplace_back(sel, done);
     }
-
-    out = std::move(opts);
-    return true;
+    return skip;
 }
 
 void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc,
                 RunLog &log, RunCheckpoint &checkpoint)
 {
-    // The run's own: when it started, how it was asked to run, its parts.
-    doc.meta    = plan.seed.meta;
-    doc.devices = plan.seed.devices;
+    // The run's own: when it started, how it was asked to run, its parts --
+    // its id and evidence key among them, so the parts are one run and their
+    // devices' tokens agree -- and what it had measured, on what hardware.
+    doc.meta       = plan.seed.meta;
+    doc.packages   = plan.seed.packages;
+    doc.processors = plan.seed.processors;
+    doc.devices    = plan.seed.devices;
+    doc.backends   = plan.seed.backends;
 
     // The document's log starts with the parts before, as the sidecar holds
     // them -- less the reading lines a run without --verbose keeps off its
@@ -301,7 +373,9 @@ void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc
             prior.push_back(e);
     log.seedPrior(std::move(prior), plan.clockOffsetS);
 
-    checkpoint.seed(plan.progress, priorRunning(plan));
+    const double runningS = priorRunning(plan);
+    priorBackendTimes(plan, runningS, doc);
+    checkpoint.seed(plan.progress, runningS);
     if (opts.skipCrashed) checkpoint.armCrashSkip(crashSite(plan));
     ResumeRecord part;
     part.at       = plan.startedAt;
@@ -311,13 +385,13 @@ void seedResume(const ResumePlan &plan, const CliOptions &opts, RunDocument &doc
 
     size_t tests = 0;
     for (const DeviceResult &d : plan.seed.devices) tests += d.tests.size();
-    CLPEAK_LOG(Info, "%s%s, which had measured %zu tests when it stopped%s%s", kResumedLine,
-               plan.seed.meta.generatedAt.c_str(), tests, plan.after.empty() ? "" : ": ",
-               plan.after.c_str());
+    XPUPEAK_LOG(Info, "%s%s, which had measured %zu tests when it stopped%s%s", kResumedLine,
+                plan.seed.meta.generatedAt.c_str(), tests, plan.after.empty() ? "" : ": ",
+                plan.after.c_str());
     // Where it stopped while held: what it measures again keeps those readings.
     for (const RunProgress::Device &d : plan.progress.devices)
         for (const std::string &t : d.held)
-            CLPEAK_LOG(Info, "it stopped while held in %s (%s device %d): that test runs again, "
-                       "and the readings it had are kept",
-                       t.c_str(), d.backend.c_str(), d.deviceIndex);
+            XPUPEAK_LOG(Info, "it stopped while held in %s (%s device %d): that test runs again, "
+                        "and the readings it had are kept",
+                        t.c_str(), d.backend.c_str(), d.deviceIndex);
 }

@@ -1,12 +1,14 @@
-#ifndef CLPEAK_COREML_SESSION_H
-#define CLPEAK_COREML_SESSION_H
+#ifndef XPUPEAK_COREML_SESSION_H
+#define XPUPEAK_COREML_SESSION_H
 
 // One compiled, loaded Core ML model on one compute device, plus what the
 // compute plan says about where its operations will run.  Pure C++ surface
 // so the tests stay .cpp files; the Objective-C lives in coreml_session.mm.
 
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_model.h"
+
+#include <common/ml/coreml_plan.h>
 
 #include <cstdint>
 #include <memory>
@@ -31,14 +33,6 @@ struct CoremlPlacement
                           // (also when the whole plan is costed at zero, so that
                           // every operation counts whole -- see create())
 };
-
-// The share of a model's estimated cost that may run off its device before
-// the session is refused.  A [1, N] scalar multiply on the CPU after a
-// 2048-cube matmul on the Neural Engine is not a CPU measurement -- and the
-// plan never lists the GPU as able to run a standalone elementwise op at
-// all -- while a matmul moved off the device carries most of the cost and
-// fails whatever else stayed.
-constexpr double kCoremlOffDeviceShare = 0.05;
 
 class CoremlSession
 {
@@ -66,15 +60,13 @@ public:
   bool planKnown = false;
 
   // Did the work land on the device this session was created for -- every
-  // operation, or all but glue worth under kCoremlOffDeviceShare of the
-  // plan's cost estimate?  Always true for the CPU.  When false, `offDevice()`
-  // names the operations that moved, which is what the row reports instead
-  // of a number: Core ML keeps the CPU as a fallback in every configuration,
-  // and a matmul it moved off the Neural Engine would otherwise be measured
-  // on the CPU under the accelerator's name.  `offDeviceCapable()` is true
-  // when every moved operation *could* have run here and the planner simply
-  // chose not to send it -- what happens to small work.  `glue()` names the
-  // negligible operations that ran elsewhere on a session that passed.
+  // operation, or all but glue worth under xpupeak::kCoremlOffDeviceShare of
+  // the plan's cost estimate?  Always true for the CPU.  When false,
+  // `offDevice()` names the operations that moved, which is what the row
+  // reports instead of a number.  `offDeviceCapable()` is true when every moved
+  // operation *could* have run here and the planner simply chose not to send it
+  // -- what happens to small work.  `glue()` names the negligible operations
+  // that ran elsewhere on a session that passed.
   bool onDevice() const;
   std::string offDevice() const;
   bool offDeviceCapable() const;
@@ -103,4 +95,4 @@ private:
   Impl *impl = nullptr;
 };
 
-#endif // CLPEAK_COREML_SESSION_H
+#endif // XPUPEAK_COREML_SESSION_H

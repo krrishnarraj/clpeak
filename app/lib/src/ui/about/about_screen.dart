@@ -3,118 +3,130 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/benchmark_service.dart';
-import '../../theme/clpeak_theme.dart';
+import '../../theme/xpupeak_theme.dart';
 import '../app.dart';
 import '../common/kit.dart';
+import 'licenses_screen.dart';
 
+/// What XpuPeak is, its version, its source and the licences of what it
+/// is built with -- the bundled Sora among them (main.dart registers it).
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
 
-  static final _repoUrl = Uri.parse('https://github.com/krrishnarraj/clpeak');
+  static final _repoUrl = Uri.parse('https://github.com/krrishnarraj/xpupeak');
 
   @override
   Widget build(BuildContext context) {
     final t = CP.of(context);
-    final service = context.watch<BenchmarkService>();
+    final wide = cIsWide(context);
+    // The version alone: watching the service would rebuild this tab, kept
+    // alive behind the others, on every tick of a run.
+    final version = context.select<BenchmarkService, String>((s) => s.version);
+    final name = t.title.copyWith(fontSize: wide ? 15.5 : 15);
+    final line = t.caption.copyWith(fontSize: wide ? 13 : 12.5);
+    final rowPadding = wide
+        ? const EdgeInsets.fromLTRB(20, 14, 20, 14)
+        : const EdgeInsets.fromLTRB(18, 12, 18, 12);
 
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            const CHeader(title: 'About', subtitle: 'clpeak'),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
-                children: [
-                  CPanel(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const CAppMark(size: 34),
-                            const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('clpeak', style: t.wordmark),
-                                const SizedBox(height: 3),
-                                Text('v${service.version}',
-                                    style: t.micro
-                                        .copyWith(letterSpacing: 0.6)),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Compute latency peak: the peak compute throughput, memory bandwidth and latency that CPUs, GPUs and NPUs actually reach. '
-                          "Small, tight kernels run alongside each vendor's own tuned libraries, through every API that exposes a device, so the results line up side by side.",
-                          style: t.body,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  const CSection(label: 'Project'),
-                  const SizedBox(height: 10),
-                  CPanel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        CRow(
-                          onTap: () => launchUrl(_repoUrl,
-                              mode: LaunchMode.externalApplication),
-                          child: Row(
-                            children: [
-                              Icon(Icons.code, size: 15, color: t.dim),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Source code', style: t.mono),
-                                    const SizedBox(height: 3),
-                                    Text('github.com/krrishnarraj/clpeak',
-                                        style: t.monoSmallDim),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.open_in_new,
-                                  size: 13, color: t.faint),
-                            ],
-                          ),
-                        ),
-                        CRow(
-                          rule: false,
-                          onTap: () => showLicensePage(
-                            context: context,
-                            applicationName: 'clpeak',
-                            applicationVersion: service.version,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.description_outlined,
-                                  size: 15, color: t.dim),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                  child: Text('Open-source licenses',
-                                      style: t.mono)),
-                              Icon(Icons.chevron_right,
-                                  size: 15, color: t.faint),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+    Widget link({
+      required String title,
+      required String detail,
+      required String glyph,
+      required VoidCallback onTap,
+      bool rule = true,
+    }) =>
+        CRow(
+          rule: rule,
+          padding: rowPadding,
+          onTap: onTap,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: name),
+                    const SizedBox(height: 1),
+                    Text(detail, style: line),
+                  ],
+                ),
               ),
+              const SizedBox(width: 10),
+              CGlyph(glyph, size: 18, color: t.ink, stroke: 2.1),
+            ],
+          ),
+        );
+
+    final sections = <Widget>[
+      CPanel(
+        padding: wide
+            ? const EdgeInsets.fromLTRB(22, 22, 22, 22)
+            : const EdgeInsets.fromLTRB(18, 18, 18, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CAppMark(size: wide ? 52 : 46),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('XpuPeak',
+                          style: t.wordmark.copyWith(fontSize: wide ? 24 : 22)),
+                      const SizedBox(height: 2),
+                      Text('v$version',
+                          style: line.copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ])),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'CPU, GPU and NPU peaks: the compute throughput, memory bandwidth and latency each one actually reaches. '
+              "Small, tight kernels run alongside each vendor's own tuned libraries, through every API that exposes a device, so the results line up side by side.",
+              style: t.body.copyWith(
+                  fontSize: wide ? 15 : 14, height: 1.55, color: t.muted),
             ),
           ],
         ),
+      ),
+      CFormSection(
+        label: 'Project',
+        child: CPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              link(
+                title: 'Source code',
+                detail: 'github.com/krrishnarraj/xpupeak',
+                glyph: CGlyphs.external,
+                onTap: () =>
+                    launchUrl(_repoUrl, mode: LaunchMode.externalApplication),
+              ),
+              link(
+                title: 'Open-source licenses',
+                detail: 'The packages XpuPeak is built with, and the Sora '
+                    'typeface',
+                glyph: CGlyphs.forward,
+                rule: false,
+                onTap: () =>
+                    Navigator.of(context).push(LicensesScreen.route(version)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+
+    return Scaffold(
+      body: SafeArea(
+        child: CFormPage(title: 'About', sections: sections),
       ),
     );
   }

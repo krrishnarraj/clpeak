@@ -1,0 +1,41 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000011",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [],
+  "system": {
+    "manufacturer": "Example",
+    "model": "Phone B",
+    "soc_model": "Chip A",
+    "os": {
+      "name": "Android"
+    }
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "soc",
+      "vendor": "mediatek"
+    }
+  ],
+  "processors": [
+    {
+      "id": "cpu0",
+      "kind": "cpu",
+      "package": "pkg0",
+      "vendor": "arm",
+      "clusters": [
+        {
+          "cores": 4,
+          "microarch": "Cortex-A78",
+          "midr": "411fd410"
+        }
+      ]
+    }
+  ]
+}

@@ -1,10 +1,11 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <common/common.h>
 #include <common/dynlib.h>
+#include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
+#include <common/text.h>
+#include <common/vocabulary.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -24,7 +25,7 @@ OneapiPeak::~OneapiPeak() {}
 static std::vector<cl_platform_id> openclPlatformIds()
 {
   static const auto getPlatformIds = [] {
-    void *icd = clpeak::dynOpen({
+    void *icd = xpupeak::dynOpen({
 #if defined(_WIN32)
         "OpenCL.dll",
 #else
@@ -32,7 +33,7 @@ static std::vector<cl_platform_id> openclPlatformIds()
 #endif
     });
     return reinterpret_cast<decltype(&::clGetPlatformIDs)>(
-        clpeak::dynSym(icd, "clGetPlatformIDs"));
+        xpupeak::dynSym(icd, "clGetPlatformIDs"));
   }();
 
   cl_uint count = 0;
@@ -62,8 +63,8 @@ static std::vector<sycl::platform> syclPlatforms()
   }
   catch (const sycl::exception &e)
   {
-    CLPEAK_LOG(Warning, "oneAPI: sycl::platform::get_platforms failed: %s; "
-               "listing the OpenCL platforms instead", e.what());
+    XPUPEAK_LOG(Warning, "oneAPI: sycl::platform::get_platforms failed: %s; "
+                "listing the OpenCL platforms instead", e.what());
   }
 
   std::vector<sycl::platform> out;
@@ -75,14 +76,14 @@ static std::vector<sycl::platform> syclPlatforms()
     }
     catch (const sycl::exception &e)
     {
-      CLPEAK_VLOG("oneAPI: an OpenCL platform SYCL does not drive was skipped: %s\n",
-                  e.what());
+      XPUPEAK_VLOG("oneAPI: an OpenCL platform SYCL does not drive was skipped: %s\n",
+                   e.what());
     }
   }
   return out;
 }
 
-// Pick the SYCL devices to benchmark.  clpeak is primarily a GPU tool, so we
+// Pick the SYCL devices to benchmark.  XpuPeak is primarily a GPU tool, so we
 // prefer GPUs and (on a typical machine) leave the SYCL CPU device out so it
 // doesn't clutter the matrix alongside the iGPU.  But SYCL kernels also run
 // fine on the CPU/accelerator runtime, so if there is NO GPU visible (e.g.
@@ -101,7 +102,7 @@ static std::vector<sycl::device> enumerateDevices()
       }
       catch (const sycl::exception &e)
       {
-        CLPEAK_LOG(Error, "oneAPI: sycl::platform::get_devices failed: %s", e.what());
+        XPUPEAK_LOG(Error, "oneAPI: sycl::platform::get_devices failed: %s", e.what());
       }
     }
   };
@@ -116,12 +117,110 @@ static std::vector<sycl::device> enumerateDevices()
   return out;
 }
 
-static const char *deviceTypeStr(const sycl::device &d)
+static DeviceType oneapiDeviceType(const sycl::device &d)
 {
-  if (d.is_gpu())         return "GPU";
-  if (d.is_cpu())         return "CPU";
-  if (d.is_accelerator()) return "Accelerator";
-  return "Other";
+  return d.is_gpu()           ? DeviceType::Gpu
+       : d.is_cpu()           ? DeviceType::Cpu
+       : d.is_accelerator()   ? DeviceType::Accelerator
+                              : DeviceType::Unknown;
+}
+
+// The API under SYCL that reaches the device, as a NativeApi word: "" for a
+// backend that has none (the offload adapter).
+static std::string oneapiNativeApi(sycl::backend b)
+{
+  using xpupeak::NativeApi;
+  switch (b)
+  {
+#if defined(SYCL_EXT_ONEAPI_BACKEND_LEVEL_ZERO) || defined(SYCL_BACKEND_LEVEL_ZERO)
+    case sycl::backend::ext_oneapi_level_zero: return xpupeak::toString(NativeApi::LevelZero);
+#endif
+    case sycl::backend::opencl:                return xpupeak::toString(NativeApi::Opencl);
+#if defined(SYCL_EXT_ONEAPI_BACKEND_CUDA)
+    case sycl::backend::ext_oneapi_cuda:       return xpupeak::toString(NativeApi::Cuda);
+#endif
+#if defined(SYCL_EXT_ONEAPI_BACKEND_HIP)
+    case sycl::backend::ext_oneapi_hip:        return xpupeak::toString(NativeApi::Hip);
+#endif
+#if defined(__LIBSYCL_MAJOR_VERSION) && __LIBSYCL_MAJOR_VERSION >= 8
+    case sycl::backend::ext_oneapi_native_cpu: return xpupeak::toString(NativeApi::NativeCpu);
+#endif
+    default:                                   return std::string();
+  }
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()).
+static DeviceDescription oneapiDescribe(int index, const sycl::device &d)
+{
+  DeviceDescription desc;
+  desc.index = index;
+  desc.type  = oneapiDeviceType(d);
+  try { desc.name = d.get_info<sycl::info::device::name>(); }
+  catch (const sycl::exception &) { desc.name = "<unknown>"; }
+
+  // Who the device is, as SYCL's Intel extensions say -- its PCI address and
+  // its UUID, where the device offers them (include/common/hardware_link.h).
+  // A CPU device is the host CPU.  Then what it says of the hardware.
+  DeviceIdentity &id = desc.identity;
+  HardwareFacts &facts = desc.facts;
+  id.host = desc.type == DeviceType::Cpu;
+  try
+  {
+    if (d.has(sycl::aspect::ext_intel_pci_address))
+      id.pciBus = xpupeak::pciBusFromText(
+          d.get_info<sycl::ext::intel::info::device::pci_address>());
+    if (d.has(sycl::aspect::ext_intel_device_info_uuid))
+    {
+      const auto uuid = d.get_info<sycl::ext::intel::info::device::uuid>();
+      id.uuid = xpupeak::uuidText(uuid.data());
+    }
+    if (d.has(sycl::aspect::ext_intel_device_id))
+      facts.deviceId = xpupeak::pciIdText(d.get_info<sycl::ext::intel::info::device::device_id>());
+    facts.vendorId   = xpupeak::pciIdText(d.get_info<sycl::info::device::vendor_id>());
+    if (!id.pciBus.empty()) xpupeak::qualifyPciPair(facts);
+    facts.vendorName = d.get_info<sycl::info::device::vendor>();
+    const unsigned cus = (unsigned)d.get_info<sycl::info::device::max_compute_units>();
+    if (cus)
+    {
+      facts.computeUnits = cus;
+      facts.computeUnit  = xpupeak::computeUnitName(facts, desc.type);
+    }
+    facts.clockMhz = (unsigned)d.get_info<sycl::info::device::max_clock_frequency>();
+#if defined(SYCL_EXT_ONEAPI_DEVICE_IS_INTEGRATED_GPU)
+    // A discrete GPU's memory is its own; an integrated one's is the
+    // system's, and a CPU device's too.
+    if (desc.type == DeviceType::Gpu)
+    {
+      facts.integrated = d.has(sycl::aspect::ext_oneapi_is_integrated_gpu) ? 1 : 0;
+      if (!facts.integrated)
+        facts.memoryBytes = d.get_info<sycl::info::device::global_mem_size>();
+      if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
+    }
+#endif
+  }
+  catch (const sycl::exception &)
+  {
+    // What was read stands; a runtime may decline any of these.
+  }
+
+  // The path to it: the API SYCL runs on, and that driver's version.
+  desc.software.nativeApi = oneapiNativeApi(d.get_backend());
+  try { desc.software.driver = d.get_info<sycl::info::device::driver_version>(); }
+  catch (const sycl::exception &) {}
+
+  // What only SYCL has, and what explains its kernels' numbers: the
+  // sub-group sizes the device offers (the largest is what they run at).
+  try
+  {
+    std::vector<std::string> sizes;
+    for (size_t n : d.get_info<sycl::info::device::sub_group_sizes>())
+      sizes.push_back(std::to_string(n));
+    if (!sizes.empty())
+      desc.properties.push_back({"Sub-group sizes", xpupeak::joined(sizes)});
+  }
+  catch (const sycl::exception &) {}
+  return desc;
 }
 
 bool OneapiPeak::initRuntime()
@@ -154,7 +253,7 @@ float OneapiPeak::runKernel(OneapiDevice &dev,
     }
     catch (const std::exception &e)
     {
-      CLPEAK_VLOG("SYCL submit failed: %s\n", e.what());
+      XPUPEAK_VLOG("SYCL submit failed: %s\n", e.what());
       // A failed submission can leave the in-order queue in a permanent error
       // state; recreate it so the next benchmark isn't a false-failure cascade.
       dev.resetQueue();
@@ -170,7 +269,7 @@ float OneapiPeak::runKernel(OneapiDevice &dev,
   }
   catch (const std::exception &e)
   {
-    CLPEAK_VLOG("SYCL warmup failed: %s\n", e.what());
+    XPUPEAK_VLOG("SYCL warmup failed: %s\n", e.what());
     dev.resetQueue();
     return -1.0f;
   }
@@ -187,22 +286,17 @@ float OneapiPeak::runKernel(OneapiDevice &dev,
 int OneapiPeak::runAll()
 {
   if (!initRuntime())
-  {
-    log->note("oneAPI: runtime init failed\n");
-    return -1;
-  }
+    return unavailable(xpupeak::BackendStatus::Failed, "runtime init failed");
   if (devices.empty())
-  {
-    log->note("oneAPI: no SYCL devices found (no GPU, CPU, or accelerator "
-              "visible to the SYCL runtime)\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice,
+                       "no SYCL devices found (no GPU, CPU, or accelerator "
+                       "visible to the SYCL runtime)");
 
   auto backendScope = log->beginBackend("oneAPI");
 
   for (int idx = 0; idx < (int)devices.size(); idx++)
   {
-    if (clpeak::cancelRequested())
+    if (xpupeak::cancelRequested())
       break;
     if (!isDeviceSelected(idx))
       continue;
@@ -219,22 +313,8 @@ int OneapiPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",
-      dev.info.driverVersion,
-      {
-        {"Vendor",  dev.info.vendor},
-        {"Type",    deviceTypeStr(devices[idx])},
-        {"Backend", dev.info.backendName},
-        {"CUs",     std::to_string(dev.info.numCUs)},
-        {"SG",      std::to_string(dev.info.preferredSubGroupSize)},
-        {"VRAM",    std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-      },
-      -1,
-      idx,
-      dev.info.deviceType
-    });
+    const DeviceDescription desc = oneapiDescribe(idx, devices[idx]);
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -261,6 +341,23 @@ int OneapiPeak::runAll()
   return 0;
 }
 
+// The compiler the build used ("DPC++ 2026.2.1"), from icpx's own version
+// (__INTEL_LLVM_COMPILER, year * 10000 + minor * 100 + update):
+// build.backends[].sdk.
+std::string OneapiPeak::buildSdk()
+{
+#if defined(__INTEL_LLVM_COMPILER)
+  const int v = __INTEL_LLVM_COMPILER;
+  std::string out = "DPC++ " + std::to_string(v / 10000) + "." + std::to_string((v / 100) % 100);
+  if (v % 100)
+    out += "." + std::to_string(v % 100);
+  return out;
+#else
+  return "";
+#endif
+}
+
+// The listing: --list-devices and the app's catalog.
 BackendInventory OneapiPeak::enumerate()
 {
   BackendInventory inv;
@@ -269,27 +366,24 @@ BackendInventory OneapiPeak::enumerate()
   auto devs = enumerateDevices();
   if (devs.empty())
   {
-    inv.unavailableReason = "no SYCL devices found";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice, "no SYCL devices found");
     return inv;
   }
   inv.available = true;
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "oneAPI/SYCL";
-
   for (int i = 0; i < (int)devs.size(); i++)
   {
+    // The device as a run's beginDevice() describes it, so a listing reads
+    // and links like a run.
     InventoryDevice d;
-    d.index = i;
-    try { d.name = devs[i].get_info<sycl::info::device::name>(); }
-    catch (...) { d.name = "<unknown>"; }
-    d.typeStr = deviceTypeStr(devs[i]);
-    plat.devices.push_back(std::move(d));
+    static_cast<DeviceDescription &>(d) = oneapiDescribe(i, devs[i]);
+    inv.devices.push_back(std::move(d));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
-#endif // ENABLE_ONEAPI
+BackendEntry oneapiBackend()
+{
+  return backendEntry<OneapiPeak>();
+}

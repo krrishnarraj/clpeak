@@ -1,5 +1,5 @@
-#ifndef CLPEAK_JSON_H
-#define CLPEAK_JSON_H
+#ifndef XPUPEAK_JSON_H
+#define XPUPEAK_JSON_H
 
 #include <map>
 #include <string>
@@ -7,12 +7,12 @@
 
 // ── Minimal JSON DOM ───────────────────────────────────────────────────────
 //
-// Just enough to read a clpeak result document back (run_document.cpp) and
-// nothing more.  Hand-rolled on purpose: it is the only parser clpeak needs,
-// it is smaller than the XML/CSV line scanners it replaces, and it lets the
-// classic-locale rule for numbers live in one place -- the GUI hosts this
-// code inside toolkits that call setlocale(LC_ALL, "") (GTK's gtk_init does),
-// and a comma decimal separator would silently mis-read every value.
+// Just enough to read an XpuPeak result document back
+// (run_document_reader.cpp) and nothing more.  Hand-rolled on purpose: it is
+// the only parser XpuPeak needs, and it lets the classic-locale rule for
+// numbers live in one place -- the GUI hosts this code inside toolkits that
+// call setlocale(LC_ALL, "") (GTK's gtk_init does), and a comma decimal
+// separator would silently mis-read every value.
 //
 // Writing is not here: the writers stream JSON text directly, so nothing has
 // to build a document in memory just to serialize it.
@@ -63,4 +63,9 @@ public:
 // is non-null, fills it with a human-readable message including the offset.
 JsonValue jsonParse(const std::string &text, std::string *error = nullptr);
 
-#endif  // CLPEAK_JSON_H
+// A value back to compact JSON text, numbers in the classic locale with
+// enough digits to round-trip a double.  What keeps a field this build does
+// not interpret -- an `ext` object -- whole across a read and a write.
+std::string jsonSerialize(const JsonValue &v);
+
+#endif  // XPUPEAK_JSON_H

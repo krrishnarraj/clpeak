@@ -1,18 +1,40 @@
+/// History: every saved run, newest first by month, the runs the app died
+/// in among them -- and the one way into a compare of runs: Compare runs,
+/// which turns the list into a pick of two to four runs (the first A, then
+/// B, C and D) under a floating bar that says what kind of compare they
+/// make.  A row's menu compares that one run's backends.
+library;
+
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../model/compare.dart';
+import '../../model/device_text.dart';
+import '../../model/headlines.dart';
 import '../../model/run_summary.dart';
 import '../../services/benchmark_service.dart';
+import '../../services/compare_loading.dart';
 import '../../services/export_service.dart';
 import '../../services/resume_offer.dart';
 import '../../services/run_history_store.dart';
-import '../../theme/clpeak_theme.dart';
+import '../../services/settings_service.dart';
+import '../../theme/xpupeak_theme.dart';
 import '../common/format.dart';
 import '../common/kit.dart';
+import '../common/run_route.dart';
+import '../compare/compare_screen.dart';
+import '../compare/compare_words.dart';
 import '../results/results_screen.dart';
+import 'details_editor.dart';
+
+part 'history_bars.dart';
+part 'history_rows.dart';
+
+/// Which runs the list shows.
+enum _Filter { all, mine, imported }
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -29,10 +51,37 @@ class _HistoryScreenState extends State<HistoryScreen> {
   /// forever.
   int _seenRunsEnded = 0;
 
+  _Filter _filter = _Filter.all;
+  final _search = TextEditingController();
+  String _query = '';
+
+  /// Picking runs to compare, and those picked, by letter: A first, then B,
+  /// C and D.  A null is a letter left to choose again (a run unpicked, or
+  /// Change on its card), which the next pick fills.
+  bool _picking = false;
+  final _picks = <RunSummary?>[];
+
+  /// Selecting runs to delete, and those selected, by id (a saved run's or
+  /// a run that did not finish: one id names one row).
+  bool _selecting = false;
+  final _selected = <String>{};
+
+  /// The compare of the picks, read as soon as two or more are picked with
+  /// no letter left empty: it is what says whether they are one machine's.
+  String? _preparedFor;
+  Future<ManyCompare?>? _prepared;
+  ManyCompare? _ready;
+
   @override
   void initState() {
     super.initState();
     _contents = _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   Future<_HistoryContents> _load() async {
@@ -53,6 +102,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       crashLogs:
           await history.listCrashLogs(inFlightId: service.inFlightRunId),
       kept: kept,
+      origins: await history.origins(),
     );
   }
 
@@ -62,11 +112,188 @@ class _HistoryScreenState extends State<HistoryScreen> {
     });
   }
 
+  // ── Picking two runs ─────────────────────────────────────────────────────
+
+  /// The picks, ready to compare: two or more, none left empty.
+  List<RunSummary>? get _picked {
+    if (_picks.length < 2 || _picks.contains(null)) return null;
+    return [for (final p in _picks) p!];
+  }
+
+  String? get _pickKey => _picked?.map((p) => p.id).join('\u0000');
+
+  /// [run]'s letter in the pick; null where it is not picked.
+  String? _letterOf(RunSummary run) {
+    final i = _picks.indexWhere((p) => p?.id == run.id);
+    return i < 0 ? null : runLetter(i);
+  }
+
+  void _startPicking() => setState(() {
+        _picking = true;
+        _selecting = false;
+        _selected.clear();
+      });
+
+  void _startSelecting() => setState(() {
+        _selecting = true;
+        _selected.clear();
+        _picking = false;
+        _picks.clear();
+      });
+
+  void _stopSelecting() => setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
+
+  void _toggleSelect(String id) => setState(() {
+        if (!_selected.remove(id)) _selected.add(id);
+      });
+
+  /// Delete every selected row, after one confirmation.  A run being
+  /// continued is left alone: its continuation rewrites its file.
+  Future<void> _deleteSelected(List<_Entry> shown) async {
+    final history = context.read<RunHistoryStore>();
+    final service = context.read<BenchmarkService>();
+    final messenger = ScaffoldMessenger.of(context);
+    final chosen = [
+      for (final e in shown)
+        if (_selected.contains(e.run?.id ?? e.log!.id)) e,
+    ];
+    final doomed = [
+      for (final e in chosen)
+        if ((e.run?.id ?? e.log!.id) != service.inFlightRunId) e,
+    ];
+    final skipped = chosen.length - doomed.length;
+    if (doomed.isEmpty) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('A run being continued cannot be deleted.')));
+      return;
+    }
+    final confirmed = await _confirmDelete(context,
+        title: 'Delete ${plural(doomed.length, 'run')}?',
+        text: 'This permanently removes the saved results'
+            '${doomed.any((e) => e.log != null) ? ', and the logs of runs that did not finish,' : ''}'
+            ' of the ${plural(doomed.length, 'selected run')}.'
+            '${skipped > 0 ? ' A run being continued is kept.' : ''}');
+    if (!confirmed || !mounted) return;
+    for (final e in doomed) {
+      final log = e.log;
+      if (log != null) {
+        await history.deleteCrashLog(log);
+      } else {
+        await history.delete(e.run!);
+      }
+    }
+    if (!mounted) return;
+    _stopSelecting();
+    _refresh();
+    messenger.showSnackBar(
+        SnackBar(content: Text('Deleted ${plural(doomed.length, 'run')}.')));
+  }
+
+  void _stopPicking() => setState(() {
+        _picking = false;
+        _picks.clear();
+      });
+
+  /// A tap on a row while picking: unpicks a picked one, leaving its letter
+  /// to choose again; fills the first letter left empty, else the next; and
+  /// past [maxCompareRuns], says so.
+  void _togglePick(RunSummary run) {
+    final i = _picks.indexWhere((p) => p?.id == run.id);
+    if (i < 0 && !_picks.contains(null) && _picks.length >= maxCompareRuns) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Up to $maxCompareRuns runs. Unpick one to pick '
+              'another.')));
+      return;
+    }
+    setState(() {
+      if (i >= 0) {
+        _picks[i] = null;
+      } else {
+        final hole = _picks.indexOf(null);
+        if (hole >= 0) {
+          _picks[hole] = run;
+        } else {
+          _picks.add(run);
+        }
+      }
+      while (_picks.isNotEmpty && _picks.last == null) {
+        _picks.removeLast();
+      }
+    });
+    _prepare();
+  }
+
+  /// Read the picks into a compare, once per set of picks.
+  Future<ManyCompare?>? _prepare() {
+    final key = _pickKey;
+    final picked = _picked;
+    if (key == null || picked == null) return null;
+    if (key == _preparedFor && _prepared != null) return _prepared;
+    final history = context.read<RunHistoryStore>();
+    _preparedFor = key;
+    _ready = null;
+    final future = () async {
+      try {
+        final catalog = await HeadlineCatalog.bundled();
+        return await history.compareRuns(picked, catalog: catalog);
+      } catch (_) {
+        return null;
+      }
+    }();
+    _prepared = future;
+    future.then((c) {
+      if (mounted && _preparedFor == key) setState(() => _ready = c);
+    });
+    return future;
+  }
+
+  Future<void> _compare() async {
+    final prepared = _prepare();
+    if (prepared == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final compare = await prepared;
+    if (!mounted) return;
+    if (compare == null) {
+      // Reading it failed: let the next press try again.
+      _preparedFor = null;
+      messenger.showSnackBar(const SnackBar(
+          content: Text('One of these runs can no longer be read.')));
+      return;
+    }
+    final origins = (await _contents).origins;
+    if (!mounted) return;
+    final change = await navigator.push<CompareChange>(MaterialPageRoute(
+        builder: (_) => CompareScreen(compare: compare, origins: origins)));
+    if (!mounted) return;
+    if (change == null) {
+      _stopPicking();
+      return;
+    }
+    // Change on a run card: back to the pick, the other runs kept in their
+    // places, this one's to choose again; Add a run: all kept, and the next
+    // letter to choose.
+    setState(() {
+      _picking = true;
+      _picks
+        ..clear()
+        ..addAll(change.keep);
+      while (_picks.isNotEmpty && _picks.last == null) {
+        _picks.removeLast();
+      }
+    });
+  }
+
+  // ── Import ───────────────────────────────────────────────────────────────
+
   Future<void> _import() async {
     try {
       const typeGroup = XTypeGroup(
-        label: 'clpeak results',
-        extensions: ['clpeak.json', 'json'],
+        label: 'XpuPeak results',
+        extensions: ['xpupeak.json', 'json'],
       );
       final file = await openFile(acceptedTypeGroups: [typeGroup]);
       if (file == null) return;
@@ -141,11 +368,26 @@ class _HistoryScreenState extends State<HistoryScreen> {
         child: Text(
           'A run named "$fileName" already exists in history. '
           'Overwrite it or import as a new file?',
-          style: CP.of(context).body,
+          style: CP.of(context).prose,
         ),
       ),
     );
     return result ?? _ImportConflictChoice.cancel;
+  }
+
+  // ── The list ─────────────────────────────────────────────────────────────
+
+  bool _shows(_Entry e, _HistoryContents contents) {
+    final origin = e.run == null ? RunOrigin.measured : contents.origins[e.run!.id];
+    final keep = switch (_filter) {
+      _Filter.all => true,
+      _Filter.mine => origin == RunOrigin.measured,
+      _Filter.imported => origin == RunOrigin.imported,
+    };
+    if (!keep) return false;
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return e.searchText.toLowerCase().contains(q);
   }
 
   @override
@@ -165,105 +407,301 @@ class _HistoryScreenState extends State<HistoryScreen> {
     context.select<BenchmarkService, bool>(
         (s) => s.catalogReady && !s.isRunning);
     final service = context.read<BenchmarkService>();
+    final t = CP.of(context);
+    final wide = cIsWide(context);
+    final pad = wide ? 34.0 : 16.0;
 
     return Scaffold(
+      backgroundColor: t.ground,
       body: SafeArea(
-        child: Column(
-          children: [
-            CHeader(
-              title: 'History',
-              subtitle: 'saved runs',
-              actions: [
-                CButton(
-                  label: 'Import',
-                  icon: Icons.file_upload,
-                  onPressed: _import,
-                ),
-              ],
-            ),
-            Expanded(
-              child: FutureBuilder<_HistoryContents>(
-                // Recreate the future on every finished run / manual refresh.
-                future: _contents,
-                builder: (context, snapshot) {
-                  final contents = snapshot.data;
-                  if (contents == null) {
-                    // Static text, not a spinner — nothing in this app spins.
-                    return const CEmpty(title: 'Reading index…');
-                  }
-                  final runs = contents.runs;
-                  final crashLogs = contents.crashLogs;
-                  if (runs.isEmpty && crashLogs.isEmpty) {
-                    return Center(
+        child: FutureBuilder<_HistoryContents>(
+          // Recreate the future on every finished run / manual refresh.
+          future: _contents,
+          builder: (context, snapshot) {
+            final contents = snapshot.data;
+            if (contents == null) {
+              return Column(
+                children: [
+                  _header(context, null, wide),
+                  // Static text, not a spinner — nothing in this app spins.
+                  const Expanded(child: CEmpty(title: 'Reading index…')),
+                ],
+              );
+            }
+            // One list, newest first: a run that did not finish sits where
+            // it started, among the runs that did.  A cancelled run that was
+            // continued and died in turn is the one run that did not finish,
+            // its first part's result included.
+            final unfinished = {for (final log in contents.crashLogs) log.id};
+            final entries = <_Entry>[
+              for (final log in contents.crashLogs) _Entry.crash(log),
+              for (final run in contents.runs)
+                if (!unfinished.contains(run.id)) _Entry.run(run),
+            ]..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+            if (entries.isEmpty) {
+              return Column(
+                children: [
+                  _header(context, contents, wide),
+                  Expanded(
+                    child: Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const CEmpty(
-                            icon: Icons.history,
                             title: 'No saved runs yet',
-                            detail:
-                                'Every benchmark run is saved here automatically.',
+                            detail: 'Every benchmark run is saved here '
+                                'automatically.',
                           ),
-                          const SizedBox(height: 16),
                           CButton(
-                            label: 'Import',
-                            icon: Icons.file_upload,
+                            label: 'Import run…',
+                            glyph: CGlyphs.download,
                             onPressed: _import,
                           ),
                         ],
                       ),
-                    );
-                  }
-                  // One list, newest first: a run that did not finish sits
-                  // where it started, among the runs that did.  A cancelled
-                  // run that was continued and died in turn is the one run
-                  // that did not finish, its first part's result included.
-                  final unfinished = {for (final log in crashLogs) log.id};
-                  final items = <(DateTime, Widget)>[
-                    for (final log in crashLogs)
-                      (
-                        log.startedAt,
-                        _CrashLogTile(
-                          log: log,
-                          offer: service.isRunning
-                              ? null
-                              : service.decideResume(log),
-                          onChanged: _refresh,
-                        ),
-                      ),
-                    for (final run in runs)
-                      if (!unfinished.contains(run.id))
-                        (
-                          run.startedAt,
-                          _RunTile(
-                            summary: run,
-                            offer: _offerFor(service, contents, run),
-                            onChanged: _refresh,
-                          ),
-                        ),
-                  ]..sort((a, b) => b.$1.compareTo(a.$1));
-                  final tiles = [
-                    for (final (_, tile) in items)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: tile,
-                      ),
-                  ];
-                  return RefreshIndicator(
-                    onRefresh: () async => _refresh(),
-                    child: ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
-                      itemCount: tiles.length,
-                      itemBuilder: (context, i) => tiles[i],
                     ),
-                  );
-                },
+                  ),
+                ],
+              );
+            }
+
+            final shown = [for (final e in entries) if (_shows(e, contents)) e];
+            final months = <_Month>[];
+            for (final e in shown) {
+              final m = DateTime(e.startedAt.year, e.startedAt.month);
+              if (months.isEmpty || months.last.month != m) {
+                months.add(_Month(m, []));
+              }
+              months.last.entries.add(e);
+            }
+
+            Widget entryRow(_Entry e) {
+              final log = e.log;
+              if (log != null) {
+                return _CrashRow(
+                  log: log,
+                  offer: service.isRunning ? null : service.decideResume(log),
+                  onChanged: _refresh,
+                  picking: _picking,
+                  selecting: _selecting,
+                  selected: _selected.contains(log.id),
+                  onSelect: () => _toggleSelect(log.id),
+                  wide: wide,
+                );
+              }
+              final run = e.run!;
+              final letter = _letterOf(run);
+              return _RunRow(
+                summary: run,
+                origin: contents.origins[run.id],
+                offer: _offerFor(service, contents, run),
+                picking: _picking,
+                letter: letter,
+                onPick: () => _togglePick(run),
+                selecting: _selecting,
+                selected: _selected.contains(run.id),
+                onSelect: () => _toggleSelect(run.id),
+                onChanged: _refresh,
+                wide: wide,
+              );
+            }
+
+            final items = <Widget Function(BuildContext)>[
+              (c) => _header(c, contents, wide),
+              (c) => Padding(
+                    padding: EdgeInsets.fromLTRB(pad, wide ? 8 : 2, pad, 0),
+                    child: _Filters(
+                      search: _search,
+                      filter: _filter,
+                      counts: _counts(entries, contents),
+                      wide: wide,
+                      onQuery: (q) => setState(() => _query = q),
+                      onFilter: (f) => setState(() => _filter = f),
+                    ),
+                  ),
+              if (_picking)
+                (c) => Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(pad, wide ? 20 : 14, pad, 0),
+                      child: _PickHint(wide: wide),
+                    ),
+              for (final m in months)
+                (c) => Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(pad, wide ? 20 : 14, pad, 0),
+                      child: _MonthGroup(
+                        key: ValueKey('month:${m.month}'),
+                        title: monthTitle(m.month),
+                        count: plural(m.entries.length, 'run'),
+                        wide: wide,
+                        rows: [for (final e in m.entries) entryRow(e)],
+                      ),
+                    ),
+              if (months.isEmpty)
+                (c) => Padding(
+                      padding:
+                          EdgeInsets.fromLTRB(pad, wide ? 20 : 14, pad, 0),
+                      child: CEmptyBox(
+                        text: 'No saved run matches.',
+                        radius: wide ? CP.rCard : 22,
+                      ),
+                    ),
+            ];
+
+            final list = RefreshIndicator(
+              onRefresh: () async => _refresh(),
+              child: ListView.builder(
+                key: const ValueKey('history-list'),
+                padding: EdgeInsets.only(bottom: _picking || _selecting ? 150 : 40),
+                itemCount: items.length,
+                itemBuilder: (context, i) => items[i](context),
               ),
-            ),
-          ],
+            );
+            if (_selecting) {
+              final ids = {for (final e in shown) e.run?.id ?? e.log!.id};
+              final all = ids.isNotEmpty && ids.every(_selected.contains);
+              return Stack(
+                children: [
+                  Positioned.fill(child: list),
+                  Positioned(
+                    left: pad,
+                    right: pad,
+                    bottom: wide ? 20 : 16,
+                    child: _SelectBar(
+                      count: _selected.where(ids.contains).length,
+                      allSelected: all,
+                      onToggleAll: () => setState(() {
+                        if (all) {
+                          _selected.removeAll(ids);
+                        } else {
+                          _selected.addAll(ids);
+                        }
+                      }),
+                      onCancel: _stopSelecting,
+                      onDelete: _selected.any(ids.contains)
+                          ? () => _deleteSelected(shown)
+                          : null,
+                      wide: wide,
+                    ),
+                  ),
+                ],
+              );
+            }
+            if (!_picking) return list;
+            final key = _pickKey;
+            final ready = key != null && key == _preparedFor ? _ready : null;
+            return Stack(
+              children: [
+                Positioned.fill(child: list),
+                Positioned(
+                  left: pad,
+                  right: pad,
+                  bottom: wide ? 20 : 16,
+                  child: _PickBar(
+                    picks: _picks,
+                    hint: ready == null
+                        ? 'The first run you pick is A, the second B; up '
+                            'to $maxCompareRuns runs'
+                        : allSameHardware(ready)
+                            ? 'Same hardware: compared reading by reading, '
+                                'backend by backend'
+                            : 'Different hardware: compared by processor, '
+                                'and by backend',
+                    onCancel: wide ? _stopPicking : null,
+                    onCompare: key == null ? null : _compare,
+                    wide: wide,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
+  }
+
+  Widget _header(BuildContext context, _HistoryContents? contents, bool wide) {
+    final saved = contents == null
+        ? 0
+        : contents.runs.length -
+            contents.runs
+                .where((r) => contents.crashLogs.any((l) => l.id == r.id))
+                .length;
+    final imported = contents == null
+        ? 0
+        : contents.runs
+            .where((r) => contents.origins[r.id] == RunOrigin.imported)
+            .length;
+    final dead = contents?.crashLogs.length ?? 0;
+    final count = contents == null
+        ? ''
+        : [
+            plural(saved, 'saved run'),
+            '$imported imported',
+            if (dead > 0) '$dead did not finish',
+          ].join(' · ');
+    final canPick = (contents?.runs.length ?? 0) >= 2;
+    final pick = CButton(
+      key: const ValueKey('history-compare'),
+      label: _picking ? 'Cancel' : 'Compare runs',
+      kind: CButtonKind.primary,
+      onPressed: _picking ? _stopPicking : (canPick ? _startPicking : null),
+    );
+    final selectable = (contents?.runs.isNotEmpty ?? false) ||
+        (contents?.crashLogs.isNotEmpty ?? false);
+    final select = CButton(
+      key: const ValueKey('history-select'),
+      label: _selecting ? 'Cancel' : 'Select',
+      onPressed:
+          _selecting ? _stopSelecting : (selectable ? _startSelecting : null),
+    );
+    return CHeader(
+      title: 'History',
+      subtitle: count,
+      actions: [
+        if (wide)
+          CButton(
+            label: 'Import run…',
+            glyph: CGlyphs.download,
+            onPressed: _import,
+          )
+        else
+          CIconButton(
+            glyph: CGlyphs.download,
+            tooltip: 'Import run',
+            filled: true,
+            onPressed: _import,
+          ),
+        if (wide)
+          select
+        else
+          CIconButton(
+            key: const ValueKey('history-select'),
+            glyph: CGlyphs.check,
+            tooltip: _selecting ? 'Cancel selecting' : 'Select runs',
+            filled: _selecting,
+            onPressed: _selecting
+                ? _stopSelecting
+                : (selectable ? _startSelecting : null),
+          ),
+        if (!_selecting) pick,
+      ],
+    );
+  }
+
+  Map<_Filter, int> _counts(List<_Entry> entries, _HistoryContents contents) {
+    var mine = 0, imported = 0;
+    for (final e in entries) {
+      final origin =
+          e.run == null ? RunOrigin.measured : contents.origins[e.run!.id];
+      if (origin == RunOrigin.measured) mine++;
+      if (origin == RunOrigin.imported) imported++;
+    }
+    return {
+      _Filter.all: entries.length,
+      _Filter.mine: mine,
+      _Filter.imported: imported,
+    };
   }
 
   /// Whether a cancelled run can be continued; null for any other run, and
@@ -279,513 +717,55 @@ class _HistoryScreenState extends State<HistoryScreen> {
 enum _ImportConflictChoice { overwrite, rename, cancel }
 
 class _HistoryContents {
-  const _HistoryContents(
-      {required this.runs, required this.crashLogs, required this.kept});
+  const _HistoryContents({
+    required this.runs,
+    required this.crashLogs,
+    required this.kept,
+    required this.origins,
+  });
   final List<RunSummary> runs;
   final List<CrashLog> crashLogs;
 
   /// By id, what each cancelled run kept to be continued.
   final Map<String, (RunCheckpointInfo, RunResumeState?)> kept;
+
+  /// By id, where each saved run came from.
+  final Map<String, RunOrigin> origins;
 }
 
-/// A run the process died in: the run log the native side streamed while it
-/// ran, and what it finished when it left a checkpoint.  The log exports, so
-/// it can go on a bug report; what was saved opens as results; and while
-/// the run can be continued, Continue runs the rest into the same result.
-class _CrashLogTile extends StatelessWidget {
-  const _CrashLogTile(
-      {required this.log, required this.offer, required this.onChanged});
+/// One row of the list: a saved run, or a run the app died in.
+class _Entry {
+  _Entry.run(RunSummary this.run)
+      : log = null,
+        startedAt = run.startedAt;
+  _Entry.crash(CrashLog this.log)
+      : run = null,
+        startedAt = log.startedAt;
 
-  final CrashLog log;
+  final RunSummary? run;
+  final CrashLog? log;
+  final DateTime startedAt;
 
-  /// Whether it can be continued; null while another run is in flight.
-  final ResumeOffer? offer;
-  final VoidCallback onChanged;
-
-  Future<void> _export(BuildContext context) async {
-    final history = context.read<RunHistoryStore>();
-    final export = context.read<ExportService>();
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final file = await history.crashLogFile(log);
-      await export.exportRunLog(file, suggestedName: log.fileName);
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Export failed: $e')));
+  /// What the search reads: the run's name and its processors (or
+  /// devices); a dead run's id and backends.
+  String get searchText {
+    final r = run;
+    if (r != null) {
+      return [
+        runName(r),
+        r.id,
+        for (final p in r.processors) p.name,
+        ...r.devices,
+      ].join('\n');
     }
-  }
-
-  Future<void> _delete(BuildContext context) async {
-    final t = CP.of(context);
-    final history = context.read<RunHistoryStore>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CDialog(
-        title: 'Delete run log?',
-        actions: [
-          CButton(
-              label: 'Cancel',
-              kind: CButtonKind.quiet,
-              onPressed: () => Navigator.pop(context, false)),
-          CButton(
-              label: 'Delete',
-              danger: true,
-              onPressed: () => Navigator.pop(context, true)),
-        ],
-        child: Text(
-          log.checkpoint == null
-              ? 'This permanently removes the only record of the run from '
-                  '${formatDate(log.startedAt)}.'
-              : 'This permanently removes the run from '
-                  '${formatDate(log.startedAt)}: its log and what it saved.',
-          style: t.body,
-        ),
-      ),
-    );
-    if (confirmed == true) {
-      await history.deleteCrashLog(log);
-      onChanged();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final last = log.lastEntry;
-    final exit = log.processExit;
-    final checkpoint = log.checkpoint;
-    final saved = checkpoint?.tests ?? 0;
-    final offer = this.offer;
-    return CPanel(
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 11, 8, 12),
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: t.danger, width: 2)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    log.id,
-                    style: t.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                CTag(text: 'did not finish', color: t.danger),
-                const SizedBox(width: 6),
-                PopupMenuButton<String>(
-                  tooltip: 'Run log actions',
-                  icon: Icon(Icons.more_horiz, size: 17, color: t.dim),
-                  iconSize: 17,
-                  splashRadius: 1,
-                  position: PopupMenuPosition.under,
-                  onSelected: (action) => switch (action) {
-                    'export' => _export(context),
-                    'delete' => _delete(context),
-                    _ => null,
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                        value: 'export',
-                        height: 38,
-                        child: Text('Export log', style: t.monoSmall)),
-                    PopupMenuItem(
-                        value: 'delete',
-                        height: 38,
-                        child: Text('Delete',
-                            style: t.monoSmall.copyWith(color: t.danger))),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 7),
-            Text(
-              checkpoint == null
-                  ? 'The app stopped before this run finished. Its results '
-                      'were never written; the run log recorded up to that '
-                      'point is what to attach to a bug report.'
-                  : 'The app stopped before this run finished. '
-                      '$saved ${saved == 1 ? 'test was' : 'tests were'} saved; '
-                      'the run log is what to attach to a bug report.',
-              style: t.monoSmallDim,
-            ),
-            if (offer != null &&
-                checkpoint != null &&
-                !offer.canContinue &&
-                offer.whyNot.isNotEmpty) ...[
-              const SizedBox(height: 7),
-              Text("Can't be continued: ${offer.whyNot}.",
-                  style: t.monoSmallDim),
-            ],
-            if (exit != null) ...[
-              const SizedBox(height: 7),
-              Text(
-                exit.message.split('\n').first,
-                style: t.monoSmall.copyWith(color: t.danger),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-            if (last != null) ...[
-              const SizedBox(height: 7),
-              Text(
-                'last line: ${last.message}',
-                style: t.monoSmall,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-            if ((offer?.canContinue ?? false) || saved > 0) ...[
-              const SizedBox(height: 11),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  if (offer != null && offer.canContinue)
-                    CButton(
-                      label: 'Continue',
-                      icon: Icons.play_arrow,
-                      kind: CButtonKind.primary,
-                      onPressed: () =>
-                          context.read<BenchmarkService>().resume(offer),
-                    ),
-                  if (saved > 0)
-                    CButton(
-                      label: "View what's saved",
-                      icon: Icons.visibility_outlined,
-                      onPressed: () => openCheckpoint(context,
-                          id: log.id, startedAt: log.startedAt),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 9),
-            // A Wrap, not a Row with an inflexible metadata Text: date +
-            // line count + version alone can outgrow a phone, and then the
-            // metadata sits on its own line instead of overflowing.
-            Wrap(
-              spacing: 10,
-              runSpacing: 6,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (log.backends.isNotEmpty || log.verbose)
-                  Wrap(
-                    spacing: 5,
-                    runSpacing: 5,
-                    children: [
-                      for (final backend in log.backends)
-                        CTag(text: backend, upper: false),
-                      if (log.verbose) const CTag(text: 'verbose'),
-                    ],
-                  ),
-                Text(
-                  [
-                    formatDate(log.startedAt),
-                    '${log.entries} log lines',
-                    if (log.clpeakVersion.isNotEmpty) 'v${log.clpeakVersion}',
-                  ].join('  ·  '),
-                  style: t.micro,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
+    return [log!.id, ...log!.backends.map(backendTitle), log!.lastTestTitle]
+        .join('\n');
   }
 }
 
-class _RunTile extends StatelessWidget {
-  const _RunTile(
-      {required this.summary, required this.offer, required this.onChanged});
+class _Month {
+  _Month(this.month, this.entries);
 
-  final RunSummary summary;
-
-  /// For a cancelled run, whether it can be continued; null otherwise.
-  final ResumeOffer? offer;
-  final VoidCallback onChanged;
-
-  Future<void> _open(BuildContext context) async {
-    final history = context.read<RunHistoryStore>();
-    final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final doc = await history.load(summary);
-    if (doc == null) {
-      messenger.showSnackBar(
-          const SnackBar(content: Text('Could not read this result file.')));
-      return;
-    }
-    await navigator.push(MaterialPageRoute(
-        builder: (_) => SavedResultsScreen(document: doc, summary: summary)));
-  }
-
-  Future<void> _rename(BuildContext context) async {
-    final t = CP.of(context);
-    final history = context.read<RunHistoryStore>();
-    final controller = TextEditingController(text: summary.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => CDialog(
-        title: 'Rename run',
-        actions: [
-          CButton(
-              label: 'Cancel',
-              kind: CButtonKind.quiet,
-              onPressed: () => Navigator.pop(context)),
-          CButton(
-              label: 'Save',
-              kind: CButtonKind.primary,
-              onPressed: () => Navigator.pop(context, controller.text)),
-        ],
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: controller,
-              autofocus: true,
-              style: t.mono,
-              cursorWidth: 1.5,
-              cursorRadius: Radius.zero,
-              decoration: InputDecoration(
-                isDense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-                hintText: summary.id,
-                hintStyle: t.mono.copyWith(color: t.faint),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(CP.rControl),
-                  borderSide: BorderSide(color: t.line),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(CP.rControl),
-                  borderSide: BorderSide(color: t.line),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(CP.rControl),
-                  borderSide: BorderSide(color: t.text, width: 1.5),
-                ),
-              ),
-              onSubmitted: (v) => Navigator.pop(context, v),
-            ),
-            const SizedBox(height: 10),
-            Text('Leave empty to use the run timestamp', style: t.micro),
-          ],
-        ),
-      ),
-    );
-    if (name != null) {
-      await history.rename(summary, name);
-      onChanged();
-    }
-  }
-
-  Future<void> _delete(BuildContext context) async {
-    final t = CP.of(context);
-    final history = context.read<RunHistoryStore>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CDialog(
-        title: 'Delete run?',
-        actions: [
-          CButton(
-              label: 'Cancel',
-              kind: CButtonKind.quiet,
-              onPressed: () => Navigator.pop(context, false)),
-          CButton(
-              label: 'Delete',
-              danger: true,
-              onPressed: () => Navigator.pop(context, true)),
-        ],
-        child: Text(
-          'This permanently removes the saved results from '
-          '${formatDate(summary.startedAt)}.',
-          style: t.body,
-        ),
-      ),
-    );
-    if (confirmed == true) {
-      await history.delete(summary);
-      onChanged();
-    }
-  }
-
-  Future<void> _export(BuildContext context) async {
-    final history = context.read<RunHistoryStore>();
-    final export = context.read<ExportService>();
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final file = await history.documentFile(summary);
-      await export.exportRun(file, suggestedName: summary.fileName);
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Export failed: $e')));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final offer = this.offer;
-    return CPanel(
-      child: CTap(
-        onTap: () => _open(context),
-        builder: (context, hovered, pressed) => Container(
-          color: hovered || pressed ? t.hover : Colors.transparent,
-          padding: const EdgeInsets.fromLTRB(12, 11, 8, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      summary.displayTitle,
-                      style: t.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (summary.cancelled) ...[
-                    CTag(text: 'cancelled', color: t.danger),
-                    const SizedBox(width: 6),
-                  ],
-                  _Menu(
-                    onRename: () => _rename(context),
-                    onExport: () => _export(context),
-                    onDelete: () => _delete(context),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 7),
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Text(
-                  [
-                    // The title is a name or a timestamp id, so the devices
-                    // always belong here.
-                    if (summary.devices.isNotEmpty) summary.devices.join(', '),
-                  ].join(),
-                  style: t.monoSmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (offer != null && offer.canContinue) ...[
-                const SizedBox(height: 11),
-                // Into this result: only what the run had not finished.
-                CButton(
-                  label: 'Continue',
-                  icon: Icons.play_arrow,
-                  kind: CButtonKind.primary,
-                  onPressed: () =>
-                      context.read<BenchmarkService>().resume(offer),
-                ),
-              ],
-              if (summary.clpeakVersion.isNotEmpty ||
-                  summary.hostOs.isNotEmpty ||
-                  summary.hostArch.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Text(
-                    [
-                      if (summary.hostOs.isNotEmpty)
-                        [
-                          summary.hostOs,
-                          summary.hostOsVersion,
-                        ].where((s) => s.isNotEmpty).join(' '),
-                      if (summary.hostArch.isNotEmpty) summary.hostArch,
-                      if (summary.clpeakVersion.isNotEmpty)
-                        'v${summary.clpeakVersion}',
-                    ].join('  ·  '),
-                    style: t.monoSmallDim,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 9),
-              // Same Wrap as the unfinished-run tile above: the metadata
-              // Text must be allowed its own line on a narrow screen.
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (summary.backends.isNotEmpty)
-                    Wrap(
-                      spacing: 5,
-                      runSpacing: 5,
-                      children: [
-                        for (final backend in summary.backends)
-                          CTag(text: backend, upper: false),
-                      ],
-                    ),
-                  Text(
-                    [
-                      formatDate(summary.startedAt),
-                      if (summary.durationMs > 0)
-                        formatDuration(
-                            Duration(milliseconds: summary.durationMs)),
-                    ].join('  ·  '),
-                    style: t.micro,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Menu extends StatelessWidget {
-  const _Menu({
-    required this.onRename,
-    required this.onExport,
-    required this.onDelete,
-  });
-
-  final VoidCallback onRename;
-  final VoidCallback onExport;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return PopupMenuButton<String>(
-      tooltip: 'Run actions',
-      icon: Icon(Icons.more_horiz, size: 17, color: t.dim),
-      iconSize: 17,
-      splashRadius: 1,
-      position: PopupMenuPosition.under,
-      onSelected: (action) => switch (action) {
-        'rename' => onRename(),
-        'export' => onExport(),
-        'delete' => onDelete(),
-        _ => null,
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem(
-            value: 'rename',
-            height: 38,
-            child: Text('Rename', style: t.monoSmall)),
-        PopupMenuItem(
-            value: 'export',
-            height: 38,
-            child: Text('Export JSON', style: t.monoSmall)),
-        PopupMenuItem(
-            value: 'delete',
-            height: 38,
-            child: Text('Delete',
-                style: t.monoSmall.copyWith(color: t.danger))),
-      ],
-    );
-  }
+  final DateTime month;
+  final List<_Entry> entries;
 }

@@ -1,0 +1,46 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000007",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "Vulkan",
+      "device_index": 0,
+      "type": "gpu",
+      "name": "Example",
+      "processor": "gpu0",
+      "tests": [],
+      "facts": {
+        "memory_bytes": 8420000000,
+        "memory_bytes_from": "local_heap"
+      }
+    }
+  ],
+  "packages": [
+    {
+      "id": "pkg1",
+      "kind": "discrete"
+    }
+  ],
+  "processors": [
+    {
+      "id": "gpu0",
+      "kind": "gpu",
+      "package": "pkg1",
+      "name": "Example",
+      "vendor_id": "10de",
+      "device_id": "2882",
+      "memory_kind": "dedicated",
+      "memory_bytes": 8420000000,
+      "memory_bytes_from": "local_heap",
+      "memory_type": "gddr6",
+      "memory_bus_width_bits": 128,
+      "dedicated_memory_bytes": 8589934592
+    }
+  ]
+}

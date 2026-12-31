@@ -1,6 +1,7 @@
-#ifndef CLPEAK_JSON_WRITER_H
-#define CLPEAK_JSON_WRITER_H
+#ifndef XPUPEAK_JSON_WRITER_H
+#define XPUPEAK_JSON_WRITER_H
 
+#include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <locale>
@@ -8,29 +9,30 @@
 #include <sstream>
 #include <string>
 
-#include <common/common.h>  // jsonEscape
+// Escape a string for embedding in a JSON string literal (quotes, backslash,
+// \n \r \t, and \u%04x for remaining control chars).  Shared by the result
+// dump and the device-inventory JSON emitters.  Defined in json.cpp.
+std::string jsonEscape(const std::string &s);
 
 // ── Streaming JSON emitter ─────────────────────────────────────────────────
 //
-// Indent-tracking writer shared by the result document (run_document.cpp),
-// the device inventory (inventory.cpp) and the run-log sidecar (run_log.cpp),
-// so one shape has one serializer.  Nothing is built in memory: the caller
-// walks its own structures and the writer punctuates.
+// Indent-tracking writer shared by the result document
+// (run_document_writer.cpp), the device inventory (inventory.cpp) and the
+// run-log sidecar (run_log.cpp).  Nothing is built in memory: the caller walks
+// its own structures and the writer punctuates.
 //
 // Three layouts, all valid JSON:
 //
-//   Pretty   -- one key per line, two-space indent.  The document is read,
-//               diffed and pasted into bug reports, so it is laid out for
-//               people.
-//   Inline   -- one line, ", " and ": " separators.  A record that reads as
-//               one line of a transcript (a log entry) starts one with
-//               beginObjectInline(); everything up to its endObject() stays
-//               on that line.
+//   Pretty   -- one key per line, two-space indent: the document, which people
+//               read and diff.
+//   Inline   -- one line, ", " and ": " separators: a log entry.
+//               beginObjectInline() starts one, and everything up to its
+//               endObject() stays on that line.
 //   Compact  -- no whitespace at all: interchange payloads (the GUI catalog).
 //
 // Every number goes through the classic locale.  The GUI hosts this code
-// inside toolkits that call setlocale(LC_ALL, "") -- GTK's gtk_init does --
-// and a comma decimal separator produces a file that is not JSON at all.
+// inside toolkits that call setlocale(LC_ALL, "") (GTK's gtk_init does), and
+// a comma decimal separator produces a file that is not JSON at all.
 class JsonWriter
 {
 public:
@@ -55,6 +57,14 @@ public:
         out << "{";
         open();
     }
+    // The same as the value of key `k`.
+    void beginObjectInline(const char *k)
+    {
+        key(k);
+        if (inlineFrom < 0) inlineFrom = depth;
+        out << "{";
+        open();
+    }
 
     void num(const char *k, double v)         { key(k); out << fmtNum(v); }
     void uint(const char *k, std::uint64_t v) { key(k); out << v; }
@@ -75,13 +85,24 @@ public:
         out << "\"" << jsonEscape(v) << "\"";
     }
 
+    // A value that is already JSON text (jsonSerialize), written as it is,
+    // on one line: a field kept whole across a read and a write.
+    void raw(const char *k, const std::string &json)
+    {
+        key(k);
+        out << json;
+    }
+
     // Seven significant digits: enough to round-trip a float's worth of
-    // precision (measurements are floats), enough to keep a six-digit GFLOPS
-    // reading whole, and -- unlike the fixed four decimals this replaced --
-    // it does not flatten the ONNX numeric-error readings, which are parts
-    // per million and used to be written as 0.0000.
+    // precision (measurements are floats), and enough to keep a six-digit
+    // GFLOPS reading whole.  Fixed decimals would not do: four of them write
+    // the numeric-error readings, which are parts per million, as 0.0000.
     static std::string fmtNum(double v)
     {
+        // JSON has no NaN or infinity, so a non-finite number is written as
+        // null and the file still parses.  emit() keeps measurements from
+        // getting here; this covers every other number in the file.
+        if (!std::isfinite(v)) return "null";
         std::ostringstream ss;
         ss.imbue(std::locale::classic());
         ss << std::setprecision(7) << v;
@@ -124,4 +145,4 @@ private:
     int  inlineFrom = -1;  // depth at which an inline record began, or -1
 };
 
-#endif  // CLPEAK_JSON_WRITER_H
+#endif  // XPUPEAK_JSON_WRITER_H

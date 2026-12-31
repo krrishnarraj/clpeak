@@ -1,48 +1,53 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
 #include <common/common.h>
 #include <common/form_race.h>
+#include <common/reading_id.h>
 #include <cstdio>
 #include <string>
 
+using xpupeak::Dim;
+
 // ---------------------------------------------------------------------------
-// Unified compute benchmark -- replaces compute_sp/hp/dp/integer/intfast/char/short
+// The compute families: float, integer and int8 dot product, one test each
 // ---------------------------------------------------------------------------
 
 int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
                            const std::string &buildError,
                            device_info_t &devInfo, benchmark_config_t &cfg,
                            Benchmark which,
-                           const std::string &displayName, const std::string &resultTag,
-                           const std::string &kernelPrefix, const std::string &typeName,
-                           const std::string &unit, const std::string &description,
-                           unsigned int workPerWI,
+                           const std::string &kernelPrefix, const std::string &unit, const std::string &description,
+                           const Dims &dims, unsigned int workPerWI,
                            unsigned int wgsPerCU, size_t elemSize)
 {
   auto run = admit(which);
   if (!run)
     return 0;
 
-  // Vector width suffixes and display labels
+  // Vector width suffixes
   const int widths[] = {1, 2, 4, 8, 16};
   const char *suffixes[] = {"_v1", "_v2", "_v4", "_v8", "_v16"};
 
-  // Build display names: "float", "float2", ... or "int", "int2", ...
+  // int8_dp's widths are independent chains, not vectors (see its kernels):
+  // its rows are `chains`, as the Vulkan backend's are, and every other
+  // family's `width`.
+  const bool chains = which == Benchmark::ComputeInt8DP;
+  auto rowNote = [&](int w) {
+    return chains ? clChainNote(widths[w]) : clWidthNote(widths[w]);
+  };
+  auto rowDims = [&](int w) -> Dims {
+    return {{chains ? Dim::Chains : Dim::Width, widths[w]}};
+  };
+  // Each row's id is its dims' words: `x1` ... `x16`.
   std::string labels[5];
   for (int w = 0; w < 5; w++)
-  {
-    labels[w] = typeName;
-    if (widths[w] > 1)
-      labels[w] += std::to_string(widths[w]);
-  }
-  // int8_dp's widths are independent chains, not vectors (see its kernels).
-  auto rowNote = [&](int w) {
-    return which == Benchmark::ComputeInt8DP ? clChainNote(widths[w]) : clWidthNote(widths[w]);
-  };
+    labels[w] = xpupeak::readingId(rowDims(w), {Dim::Width, Dim::Chains});
 
-  auto test = currentDeviceScope->beginTest(
-    {resultTag, displayName, unit, Category::Unknown, description,
-     // Every test routed through here is one kernel at five vector widths.
-     TestShape::Homogeneous, "vector width"});
+  // Every test routed through here is one kernel at five vector widths, or
+  // int8_dp's five chain counts.
+  logger::TestSpec spec = {unit, description, TestShape::Homogeneous,
+                           chains ? "chains in flight" : "vector width"};
+  spec.dims = dims;
+  auto test = currentDeviceScope->beginTest(spec);
 
   // Feature gates
   if (which == Benchmark::ComputeHP && !devInfo.halfSupported)
@@ -188,8 +193,8 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
 
     // Which width the compiler built a kernel at.  On Intel GPUs the preferred
     // multiple is the SIMD width it chose, and the chain shapes' rates depend
-    // on it (the MAD chain block in include/common/common.h), so the --verbose
-    // race line carries it.
+    // on it (*The second float shape* in include/common/kernel-rules.md), so the
+    // --verbose race line carries it.
     cl::Device device = queue.getInfo<CL_QUEUE_DEVICE>();
     auto simdHint = [&](cl::Kernel &k) -> size_t
     {
@@ -208,7 +213,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
     // nothing about the next, because the register allocator lays every width
     // out afresh -- that is how Alchemist's mixed-precision chain tied at width
     // 4 and then read 16-28% low at 8 and 16.  See kernels/mad_chain.cl.
-    clpeak::FormRace widthRace;
+    xpupeak::FormRace widthRace;
 
     // Run each vector width. run_kernel clamps the local size to each kernel's
     // own work-group limit (wide vector widths can be capped by register
@@ -246,7 +251,7 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
           twin[0] = timeTwin(altKernels[w]);
         if (hasSg16[w] && widthRace.runs(true))
           twin[1] = timeTwin(sg16Kernels[w]);
-        if (clpeak::verboseEnabled() && (twin[0] > 0.0 || twin[1] > 0.0))
+        if (xpupeak::verboseEnabled() && (twin[0] > 0.0 || twin[1] > 0.0))
         {
           std::string alts;
           for (int f = 0; f < 2; f++)
@@ -262,10 +267,10 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
                                   std::to_string(simdHint(altKernels[w]));
           if (hasSg16[w])
             multiples += "/" + std::to_string(simdHint(sg16Kernels[w]));
-          CLPEAK_VLOG("%s %s: squaring chain %.1f, alt chain %s %s; work-group "
-                      "multiples %s\n",
-                      resultTag.c_str(), labels[w].c_str(), throughput, alts.c_str(),
-                      unit.c_str(), multiples.c_str());
+          XPUPEAK_VLOG("%s %s: squaring chain %.1f, alt chain %s %s; work-group "
+                       "multiples %s\n",
+                       openFamily(), labels[w].c_str(), throughput, alts.c_str(),
+                       unit.c_str(), multiples.c_str());
         }
         // The fold guard first, so a reading it rejects cannot decide the race.
         const float squaring = throughput;
@@ -274,9 +279,9 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
         {
           if (twin[f] > squaring * MAX_ALT_CHAIN_RATIO)
           {
-            CLPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
-                        "compiler fold\n", resultTag.c_str(), labels[w].c_str(),
-                        twin[f] / squaring);
+            XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
+                         "compiler fold\n", openFamily(), labels[w].c_str(),
+                         twin[f] / squaring);
             raced[f] = 0.0;
           }
           else if (twin[f] > throughput)
@@ -290,21 +295,21 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
           {
             widthRace.dropTrailing(raced);
             if (!widthRace.runs(false) || !widthRace.runs(true))
-              CLPEAK_VLOG("%s %s: alt chain at the %s sub-group trails by %.1fx -- "
-                          "dropped from here\n",
-                          resultTag.c_str(), labels[w].c_str(),
-                          widthRace.runs(true) ? "compiler's" : "16",
-                          widthRace.runs(true) ? twin[1] / twin[0] : twin[0] / twin[1]);
+              XPUPEAK_VLOG("%s %s: alt chain at the %s sub-group trails by %.1fx -- "
+                           "dropped from here\n",
+                           openFamily(), labels[w].c_str(),
+                           widthRace.runs(true) ? "compiler's" : "16",
+                           widthRace.runs(true) ? twin[1] / twin[0] : twin[0] / twin[1]);
           }
         }
 
-        test.emit(labels[w], throughput, rowNote(w));
+        test.emit(labels[w], throughput, rowNote(w), rowDims(w));
 
       }
       catch (cl::Error &error)
       {
         std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-        test.skip(labels[w], ResultStatus::Error, reason, rowNote(w));
+        test.skip(labels[w], ResultStatus::Error, reason, rowNote(w), rowDims(w));
       }
     }
   }
@@ -321,18 +326,18 @@ int clPeak::runComputeTest(cl::CommandQueue &queue, cl::Program &prog,
       for (int w = 0; w < 5; w++)
         test.skip(labels[w], ResultStatus::Unsupported,
                   "device's OpenCL compiler did not build these kernels",
-                  rowNote(w));
+                  rowNote(w), rowDims(w));
       return 0;
     }
     std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
     for (int w = 0; w < 5; w++)
-      test.skip(labels[w], ResultStatus::Error, reason, rowNote(w));
+      test.skip(labels[w], ResultStatus::Error, reason, rowNote(w), rowDims(w));
     return -1;
   }
   catch (std::exception &e)
   {
     for (int w = 0; w < 5; w++)
-      test.skip(labels[w], ResultStatus::Error, e.what(), rowNote(w));
+      test.skip(labels[w], ResultStatus::Error, e.what(), rowNote(w), rowDims(w));
     return -1;
   }
 

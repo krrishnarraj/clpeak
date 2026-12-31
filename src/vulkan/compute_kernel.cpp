@@ -1,8 +1,7 @@
-#ifdef ENABLE_VULKAN
-
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/common.h>
 #include <common/form_race.h>
+#include <common/reading_id.h>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -31,14 +30,13 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   if (!d.scope)
   {
     logger::TestSpec testSpec;
-    testSpec.tag = d.resultTag;
-    testSpec.display = d.title;
     testSpec.unit = d.unit;
     if (d.description)
       testSpec.description = d.description;
     testSpec.shape = d.shape;
     if (d.axis)
       testSpec.axis = d.axis;
+    testSpec.dims = d.dims;
     ownTest.reset(new logger::TestScope(currentDeviceScope->beginTest(testSpec)));
   }
   logger::TestScope &test = d.scope ? *d.scope : *ownTest;
@@ -48,48 +46,79 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   // single-variant benchmarks materialize a one-entry list.
   struct Variant
   {
-    const char *label;
+    std::string label;
     const uint32_t *spirv;
     size_t spirvSize;
     const char *description;
+    Dims dims;
     const uint32_t *altSpirv;
     size_t altSpirvSize;
+    const uint32_t *noSatSpirv = nullptr;
+    size_t noSatSpirvSize = 0;
+  };
+  // A row's id is its own dims' words: a vector width or a chain count
+  // (`x4`), a coopmat row's data type and unusual accumulator (`fp16
+  // acc_fp16`).
+  auto idOf = [&](const Dims &dims) {
+    return xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc,
+                                     xpupeak::Dim::Width, xpupeak::Dim::Chains},
+                              openFamily());
   };
   std::vector<Variant> variants;
   if (d.variants && d.numVariants > 0)
   {
     for (uint32_t i = 0; i < d.numVariants; i++)
-      variants.push_back({d.variants[i].label, d.variants[i].spirv,
+      variants.push_back({idOf(d.variants[i].dims), d.variants[i].spirv,
                           d.variants[i].spirvSize, d.variants[i].description,
-                          d.variants[i].altSpirv, d.variants[i].altSpirvSize});
+                          d.variants[i].dims,
+                          d.variants[i].altSpirv, d.variants[i].altSpirvSize,
+                          d.variants[i].noSatSpirv, d.variants[i].noSatSpirvSize});
   }
   else
   {
     // Single-variant tests: one reading, documented by d.metricDescription.
     // Coopmat uses this path once per data type, all into the same test.
-    variants.push_back({d.metricLabel, d.spirv, d.spirvSize,
-                        d.metricDescription, d.altSpirv, d.altSpirvSize});
+    variants.push_back({idOf(d.metricDims), d.spirv, d.spirvSize,
+                        d.metricDescription, d.metricDims,
+                        d.altSpirv, d.altSpirvSize});
   }
 
   auto note = [](const char *text)
   { return text ? std::string(text) : std::string(); };
 
-  // Unit override for the single-variant path: an integer member of an
+  // A reading's note and dims, on its row and on any skip standing in for
+  // it, and the single-variant path's unit override: an integer member of an
   // otherwise floating-point family carries its own.
-  auto emitOpts = [&](const char *description)
+  auto emitOpts = [&](const Variant &v)
   {
     logger::EmitOptions o;
-    o.description = note(description);
+    o.description = note(v.description);
+    o.dims = v.dims;
     if (d.metricUnit)
       o.unit = d.metricUnit;
     return o;
+  };
+
+  // A reading this run could not take: its row's error, or, for a caller
+  // racing builds of one reading, a 0 and the reason, which it reports if
+  // none of them ran.
+  auto failReading = [&](const Variant &v, const char *reason)
+  {
+    if (d.reading)
+    {
+      *d.reading = 0.0f;
+      if (d.failure)
+        *d.failure = reason;
+    }
+    else
+      test.skip(v.label, ResultStatus::Error, reason, emitOpts(v));
   };
 
   if (d.skip)
   {
     const char *msg = d.skipMsg ? d.skipMsg : "Skipped";
     for (const auto &v : variants)
-      test.skip(v.label, ResultStatus::Unsupported, msg, emitOpts(v.description));
+      test.skip(v.label, ResultStatus::Unsupported, msg, emitOpts(v));
     return 0;
   }
 
@@ -123,16 +152,27 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   globalWIs = (uint64_t)numGroups * wgSize;
   uint64_t bufferBytes = (uint64_t)numGroups * bytesPerWG;
 
+  // A setup failure measures no variant, and every one takes failReading's
+  // path.  What setup made until then is freed on the way out, by the
+  // ScopeExit beside each object.
+  auto fail = [&](const char *reason)
+  {
+    for (const auto &v : variants)
+      failReading(v, reason);
+    return -1;
+  };
+
   VkBuffer outputBuf;
   VkDeviceMemory outputMem;
   if (!dev.createBuffer(bufferBytes,
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                         outputBuf, outputMem))
-  {
-    log->note("Failed to allocate buffer\n");
-    return -1;
-  }
+    return fail("Failed to allocate buffer");
+  ScopeExit freeOutput([&] {
+    vkDestroyBuffer(dev.device, outputBuf, nullptr);
+    vkFreeMemory(dev.device, outputMem, nullptr);
+  });
 
   VkDescriptorSetLayoutBinding binding = {};
   binding.binding = 0;
@@ -146,7 +186,11 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   dsLayoutCI.pBindings = &binding;
 
   VkDescriptorSetLayout dsLayout;
-  vkCreateDescriptorSetLayout(dev.device, &dsLayoutCI, nullptr, &dsLayout);
+  if (vkCreateDescriptorSetLayout(dev.device, &dsLayoutCI, nullptr, &dsLayout) != VK_SUCCESS)
+    return fail("Descriptor set layout creation failed");
+  ScopeExit freeDsLayout([&] {
+    vkDestroyDescriptorSetLayout(dev.device, dsLayout, nullptr);
+  });
 
   VkPushConstantRange pushRange = {};
   pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -164,7 +208,11 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   }
 
   VkPipelineLayout pipeLayout;
-  vkCreatePipelineLayout(dev.device, &pipeLayoutCI, nullptr, &pipeLayout);
+  if (vkCreatePipelineLayout(dev.device, &pipeLayoutCI, nullptr, &pipeLayout) != VK_SUCCESS)
+    return fail("Pipeline layout creation failed");
+  ScopeExit freePipeLayout([&] {
+    vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
+  });
 
   VkDescriptorPoolSize poolSize = {};
   poolSize.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -177,7 +225,11 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   dpCI.pPoolSizes = &poolSize;
 
   VkDescriptorPool descPool;
-  vkCreateDescriptorPool(dev.device, &dpCI, nullptr, &descPool);
+  if (vkCreateDescriptorPool(dev.device, &dpCI, nullptr, &descPool) != VK_SUCCESS)
+    return fail("Descriptor pool creation failed");
+  ScopeExit freeDescPool([&] {
+    vkDestroyDescriptorPool(dev.device, descPool, nullptr);
+  });
 
   VkDescriptorSetAllocateInfo dsAI = {};
   dsAI.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -185,8 +237,10 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   dsAI.descriptorSetCount = 1;
   dsAI.pSetLayouts = &dsLayout;
 
+  // Freed with its pool.
   VkDescriptorSet descSet;
-  vkAllocateDescriptorSets(dev.device, &dsAI, &descSet);
+  if (vkAllocateDescriptorSets(dev.device, &dsAI, &descSet) != VK_SUCCESS)
+    return fail("Descriptor set allocation failed");
 
   VkDescriptorBufferInfo bufInfo = {};
   bufInfo.buffer = outputBuf;
@@ -206,13 +260,10 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
   // Every pipeline here asks for a subgroup width: the desc's when it names
   // one (coopmat names its tile's), else the width the device reports.  Left
   // to choose, Intel's Windows driver compiles compute shaders at SIMD16, and
-  // Alchemist runs fp16 at double rate only at SIMD32: an Arc A380's half
-  // read 4.93 TFLOPS unpinned and at SIMD16, 2.47 at SIMD8 and 9.50 at SIMD32
-  // (half2/half4 9.46) against a 10.04 peak, whatever the chain shape, chain
-  // count, work-group size or MAD spelling.  vkpeak reads 9.49 because ncnn
-  // pins every pipeline to the reported width.  A no-op on NVIDIA, which
-  // offers only 32, and wherever the device has no subgroup-size control.  A
-  // group that would need more subgroups than the device allows runs unpinned.
+  // Alchemist runs fp16 at double rate only at SIMD32: an Arc A380's half read
+  // 4.93 TFLOPS unpinned and 9.50 at SIMD32.  A no-op wherever the device has
+  // no subgroup-size control.  A group that would need more subgroups than the
+  // device allows runs unpinned.
   uint32_t subgroup = d.requiredSubgroupSize ? d.requiredSubgroupSize
                                              : dev.info.subgroupSize;
   if (subgroup && dev.info.maxComputeWorkgroupSubgroups &&
@@ -230,33 +281,31 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
                        size_t spirvSize, uint32_t width, bool *built) -> float
   {
     VkPipeline pipeline;
+    const uint32_t fullWg = d.requireFullSubgroups ? wgSize : 0;
     *built = dev.createComputePipeline(spirv, spirvSize, dsLayout, pipeLayout,
-                                       pipeline, d.specInfo, width);
+                                       pipeline, d.specInfo, width, fullWg);
     // A pinned subgroup width is a preference, not a requirement: if the
-    // driver won't build the stage pinned, build it unpinned and let it
-    // choose rather than drop the row.  Worth knowing about, though -- a
-    // coopmat shader that lands on several subgroups per work-group has every
-    // one of them recompute the same tile, so the reading comes out divided
-    // by that factor (see coopmatRequiredSubgroupSize() in vk_peak.h).  The
-    // half-width contender (below) is the exception: unpinned it would only
-    // time another case, so a refusal there just drops it.
+    // driver won't build the stage pinned, build it unpinned rather than drop
+    // the row.  Said under --verbose, because a coopmat shader that lands on
+    // several subgroups per work-group reads low by that factor
+    // (coopmatSubgroupWidth() in vk_peak.h).
     //
-    // Only where unpinned can differ, though: the pin has to have been
-    // applied (createComputePipeline drops one the device cannot take) and
-    // the device has to have another width to choose.  An Adreno 840 offers
-    // 64 alone, so retrying there built the same pipeline twice.  And a
-    // refusal of a pinned build does not say the width was refused -- only
-    // what the retry does says anything about that.  Nor for a width a caller
-    // is racing (d.pinOnly), which unpinned would only time another case.
+    // Only where unpinned can differ, though: the pin has to have been applied
+    // (createComputePipeline drops one the device cannot take), and the device
+    // has to have another width to choose.  Nor for a width that is being
+    // raced -- the half-width contender below, or a caller's (d.pinOnly) --
+    // which unpinned would only time another case.  A refusal of the pinned
+    // build does not say the width was refused; only what the retry does says
+    // anything about that.
     if (!*built && width == subgroup && !d.pinOnly && dev.canPinSubgroupSize(width) &&
         dev.info.minSubgroupSize < dev.info.maxSubgroupSize)
     {
       *built = dev.createComputePipeline(spirv, spirvSize, dsLayout, pipeLayout,
-                                         pipeline, d.specInfo, 0);
-      CLPEAK_VLOG("%s %s: the driver refused the pipeline pinned to subgroup "
-                  "%u and %s\n",
-                  d.resultTag, label, width,
-                  *built ? "built it unpinned" : "unpinned as well");
+                                         pipeline, d.specInfo, 0, fullWg);
+      XPUPEAK_VLOG("%s %s: the driver refused the pipeline pinned to subgroup "
+                   "%u and %s\n",
+                   openFamily(), label, width,
+                   *built ? "built it unpinned" : "unpinned as well");
     }
     if (!*built)
       return -1.0f;
@@ -276,14 +325,12 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
     return (float)((double)globalWIs * (double)d.workPerWI * 1e6 / timed);
   };
 
-  // The alt build again at half the pinned width, where the device offers it.
-  // At SIMD32 Alchemist's register banks catch the affine chain's operands
-  // lined up more often than not -- an Arc A380 read it at 3.44-4.83 TFLOPS
-  // there and 4.60-4.88 pinned to 16 -- while this driver keeps fp16's double
-  // rate only at SIMD32, so neither width is right for every family and both
-  // are timed.  A clear loser drops out (FormRace::dropTrailing); a tie does
-  // not settle it, because the allocator lays out every vector width afresh.
-  // See shaders/mad_chain.glsl.
+  // The alt build again at half the pinned width, where the device offers it:
+  // on Alchemist fp32 wants SIMD16 and fp16 SIMD32, so neither width is right
+  // for every family (*The second float shape* in
+  // include/common/kernel-rules.md).  A clear loser drops out
+  // (FormRace::dropTrailing); a tie does not settle it, because the allocator
+  // lays out every vector width afresh.
   uint32_t halfSubgroup = 0;
   if (d.raceHalfSubgroup && subgroup && dev.info.subgroupSizeControl &&
       dev.info.minSubgroupSize <= subgroup / 2 &&
@@ -291,14 +338,19 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
       (!dev.info.maxComputeWorkgroupSubgroups ||
        (uint64_t)wgSize <= (uint64_t)(subgroup / 2) * dev.info.maxComputeWorkgroupSubgroups))
     halfSubgroup = subgroup / 2;
-  clpeak::FormRace widthRace;
+  xpupeak::FormRace widthRace;
   if (!halfSubgroup)
     widthRace.drop(true);
+
+  // The dot without its saturation, against the best saturating reading.  What
+  // the driver makes of the saturation is the same at every chain count, so the
+  // first row where dropping it gains nothing ends this race.
+  bool raceNoSat = true;
 
   for (const auto &v : variants)
   {
     bool built = false;
-    float timed = timeShape(v.label, v.spirv, v.spirvSize, subgroup, &built);
+    float timed = timeShape(v.label.c_str(), v.spirv, v.spirvSize, subgroup, &built);
     if (!built)
     {
       // A caller with another shape to offer -- coopmat's next tile -- takes
@@ -306,17 +358,12 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
       if (d.refused)
         *d.refused = true;
       else
-        test.skip(v.label, ResultStatus::Error, "Pipeline creation failed",
-                  emitOpts(v.description));
+        test.skip(v.label, ResultStatus::Error, "Pipeline creation failed", emitOpts(v));
       continue;
     }
     if (timed <= 0.0f)
     {
-      if (d.reading)
-        *d.reading = 0.0f;
-      else
-        test.skip(v.label, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
-                  emitOpts(v.description));
+      failReading(v, "vkQueueSubmit/WaitIdle failed");
       continue;
     }
     float value = toValue(timed);
@@ -333,14 +380,14 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
         if (!widthRace.runs(f == 1))
           continue;
         bool altBuilt = false;
-        float altTimed = timeShape(v.label, v.altSpirv, v.altSpirvSize,
+        float altTimed = timeShape(v.label.c_str(), v.altSpirv, v.altSpirvSize,
                                    altWidth[f], &altBuilt);
         if (altBuilt && altTimed > 0.0f)
           altValue[f] = toValue(altTimed);
         else if (f == 1)
           widthRace.drop(true);
       }
-      if (clpeak::verboseEnabled() && (altValue[0] > 0.0 || altValue[1] > 0.0))
+      if (xpupeak::verboseEnabled() && (altValue[0] > 0.0 || altValue[1] > 0.0))
       {
         std::string alts;
         for (int f = 0; f < 2; f++)
@@ -355,8 +402,8 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
             snprintf(reading, sizeof(reading), "%.1f", altValue[f]);
           alts += reading;
         }
-        CLPEAK_VLOG("%s %s: first shape %.1f, alt shape %s %s\n",
-                    d.resultTag, v.label, value, alts.c_str(), d.unit);
+        XPUPEAK_VLOG("%s %s: first shape %.1f, alt shape %s %s\n",
+                     openFamily(), v.label.c_str(), value, alts.c_str(), d.unit);
       }
       // The fold guard first, so a reading it rejects cannot decide the race.
       const double first = value;
@@ -365,9 +412,9 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
       {
         if (altValue[f] > first * MAX_ALT_CHAIN_RATIO)
         {
-          CLPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
-                      "compiler fold\n",
-                      d.resultTag, v.label, altValue[f] / first);
+          XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
+                       "compiler fold\n",
+                       openFamily(), v.label.c_str(), altValue[f] / first);
           raced[f] = 0.0;
         }
         else if (altValue[f] > value)
@@ -377,27 +424,36 @@ int vkPeak::runComputeKernel(VulkanDevice &dev, benchmark_config_t &cfg,
       {
         widthRace.dropTrailing(raced);
         if (!widthRace.runs(false) || !widthRace.runs(true))
-          CLPEAK_VLOG("%s %s: alt shape at subgroup %u trails by %.1fx -- "
-                      "dropped from here\n", d.resultTag, v.label,
-                      widthRace.runs(true) ? subgroup : halfSubgroup,
-                      widthRace.runs(true) ? altValue[1] / altValue[0]
-                                           : altValue[0] / altValue[1]);
+          XPUPEAK_VLOG("%s %s: alt shape at subgroup %u trails by %.1fx -- "
+                       "dropped from here\n", openFamily(), v.label.c_str(),
+                       widthRace.runs(true) ? subgroup : halfSubgroup,
+                       widthRace.runs(true) ? altValue[1] / altValue[0]
+                                            : altValue[0] / altValue[1]);
       }
+    }
+
+    if (raceNoSat && v.noSatSpirv)
+    {
+      bool plainBuilt = false;
+      const float plainTimed = timeShape(v.label.c_str(), v.noSatSpirv, v.noSatSpirvSize,
+                                         subgroup, &plainBuilt);
+      const float plain = (plainBuilt && plainTimed > 0.0f) ? toValue(plainTimed) : 0.0f;
+      XPUPEAK_VLOG("%s %s: without saturation %.1f %s, with it %.1f\n",
+                   openFamily(), v.label.c_str(), plain, d.unit, value);
+      raceNoSat = plain > value * xpupeak::kFormRaceTie;
+      if (plain > value * MAX_ALT_CHAIN_RATIO)
+        XPUPEAK_VLOG("%s %s: %.1fx faster without saturation -- rejecting it as "
+                     "a compiler fold\n",
+                     openFamily(), v.label.c_str(), plain / value);
+      else if (plain > value)
+        value = plain;
     }
 
     if (d.reading)
       *d.reading = value;
     else
-      test.emit(v.label, value, emitOpts(v.description));
+      test.emit(v.label, value, emitOpts(v));
   }
-
-  vkDestroyDescriptorPool(dev.device, descPool, nullptr);
-  vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
-  vkDestroyDescriptorSetLayout(dev.device, dsLayout, nullptr);
-  vkDestroyBuffer(dev.device, outputBuf, nullptr);
-  vkFreeMemory(dev.device, outputMem, nullptr);
 
   return 0;
 }
-
-#endif // ENABLE_VULKAN

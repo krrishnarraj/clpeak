@@ -9,29 +9,30 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:clpeak/src/ffi/clpeak_events.dart';
-import 'package:clpeak/src/model/run_document.dart';
-import 'package:clpeak/src/services/process_exit.dart';
-import 'package:clpeak/src/services/run_history_store.dart';
-import 'package:clpeak/src/services/settings_service.dart';
-import 'package:clpeak/src/theme/clpeak_theme.dart';
-import 'package:clpeak/src/ui/results/results_body.dart';
+import 'package:xpupeak/src/ffi/xpupeak_events.dart';
+import 'package:xpupeak/src/model/run_document.dart';
+import 'package:xpupeak/src/services/process_exit.dart';
+import 'package:xpupeak/src/services/run_history_store.dart';
+import 'package:xpupeak/src/services/settings_service.dart';
+import 'package:xpupeak/src/theme/xpupeak_theme.dart';
+import 'package:xpupeak/src/ui/results/results_body.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Widget _host(RunDocument doc) => MaterialApp(
-      theme: ClpeakTheme.dark(),
-      home: Scaffold(body: ResultsBody(document: doc)),
+Widget _host(RunDocument doc, {bool diagnostics = true}) => MaterialApp(
+      theme: XpuPeakTheme.dark(),
+      home: Scaffold(
+          body: ResultsBody(document: doc, showDiagnostics: diagnostics)),
     );
 
 String _header({bool verbose = false}) => jsonEncode({
-      'schema': 'clpeak/run-log',
-      'format_version': 3,
-      'clpeak_version': '3.0.0',
+      'schema': 'xpupeak/run-log',
+      'format_version': 4,
+      'generator': {'name': 'XpuPeak', 'version': '4.0.0'},
       'generated_at': '2026-09-15T06:05:57Z',
       'invocation': {
-        'argv': ['clpeak', if (verbose) '--verbose'],
+        'argv': ['xpupeak', if (verbose) '--verbose'],
         if (verbose) 'verbose': true,
       },
     });
@@ -76,7 +77,7 @@ Uint8List _pb(Map<int, Object> fields) {
 void main() {
   group('log events', () {
     test('decode into the entry the file records', () {
-      final event = ClpeakEvent.fromJson({
+      final event = XpuPeakEvent.fromJson({
         't': 'log',
         'backend': 'Vulkan',
         'platform': 'Vulkan',
@@ -86,7 +87,7 @@ void main() {
         'level': 'warning',
         'source': 'vulkan',
         'elapsed_s': 4.25,
-        'test': 'kernel_latency',
+        'test': 'kernel-launch-latency',
         'variant': '',
         'message': 'query timeout (VK_ERROR_DEVICE_LOST)',
       }) as LogEntryEvent;
@@ -95,25 +96,25 @@ void main() {
       expect(e.source, 'vulkan');
       expect(e.elapsedSeconds, 4.25);
       expect(e.deviceIndex, 1);
-      expect(e.test, 'kernel_latency');
-      expect(e.scope, 'Vulkan · Apple M1 Pro · kernel_latency');
+      expect(e.test, 'kernel-launch-latency');
+      expect(e.scope, 'Vulkan · Apple M1 Pro · kernel-launch-latency');
       expect(e.level.isProblem, isTrue);
     });
 
     test('a variant joins the test key, as on metric events', () {
-      final event = ClpeakEvent.fromJson({
+      final event = XpuPeakEvent.fromJson({
         't': 'log',
         'level': 'debug',
-        'test': 'single_precision_compute',
+        'test': 'single-precision-compute',
         'variant': 'NEON',
         'message': 'x',
       }) as LogEntryEvent;
-      expect(event.entry.test, 'single_precision_compute@NEON');
+      expect(event.entry.test, 'single-precision-compute@NEON');
       expect(event.entry.level.isProblem, isFalse);
     });
 
     test('an unknown event kind becomes a warning, not a crash', () {
-      final event = ClpeakEvent.fromJson({'t': 'brand_new'}) as LogEntryEvent;
+      final event = XpuPeakEvent.fromJson({'t': 'brand_new'}) as LogEntryEvent;
       expect(event.entry.level, LogLevel.warning);
       expect(event.entry.message, contains('unknown event'));
     });
@@ -123,7 +124,7 @@ void main() {
     testWidgets('diagnostics are counts-only; contents stay in the file',
         (tester) async {
       final doc = RunDocument();
-      doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+      doc.runFor('CPU', 'CPU', 'M1 Pro');
       doc.log.addAll(const [
         LogEntry(
             level: LogLevel.warning,
@@ -146,9 +147,20 @@ void main() {
       expect(find.text('FULL LOG (2)'), findsNothing);
     });
 
+    testWidgets('no section unless verbose diagnostics are on',
+        (tester) async {
+      final doc = RunDocument();
+      doc.runFor('CPU', 'CPU', 'M1 Pro');
+      doc.log.add(const LogEntry(
+          level: LogLevel.warning, backend: 'CPU', message: 'a warning'));
+      await tester.pumpWidget(_host(doc, diagnostics: false));
+      await tester.pump();
+      expect(find.text('DIAGNOSTICS'), findsNothing);
+    });
+
     testWidgets('a run with no diagnostics shows no section', (tester) async {
       final doc = RunDocument();
-      doc.runFor('CPU', 'CPU', 'M1 Pro', '');
+      doc.runFor('CPU', 'CPU', 'M1 Pro');
       await tester.pumpWidget(_host(doc));
       await tester.pump();
       expect(find.text('DIAGNOSTICS'), findsNothing);
@@ -158,12 +170,12 @@ void main() {
   group('crashed runs', () {
     late Directory dir;
     setUp(() {
-      dir = Directory.systemTemp.createTempSync('clpeak_crashlog');
+      dir = Directory.systemTemp.createTempSync('xpupeak_crashlog');
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
     test('a sidecar without its document is a crashed run', () async {
-      await File('${dir.path}/20260915_120000.clpeak.log').writeAsString([
+      await File('${dir.path}/20260915_120000.xpupeak.log').writeAsString([
         _header(verbose: true),
         _line('debug', 'Vulkan: working set 512 MB', backend: 'Vulkan'),
         _line('warning', 'query timeout', backend: 'Vulkan', source: 'vulkan'),
@@ -176,8 +188,8 @@ void main() {
       expect(logs, hasLength(1));
       final log = logs.single;
       expect(log.id, '20260915_120000');
-      expect(log.fileName, '20260915_120000.clpeak.log');
-      expect(log.clpeakVersion, '3.0.0');
+      expect(log.fileName, '20260915_120000.xpupeak.log');
+      expect(log.generator.version, '4.0.0');
       expect(log.verbose, isTrue);
       expect(log.entries, 2);
       expect(log.backends, ['Vulkan']);
@@ -192,21 +204,21 @@ void main() {
     });
 
     test('the in-flight run and a stale sidecar are not crashes', () async {
-      await File('${dir.path}/live.clpeak.log').writeAsString(_header());
-      await File('${dir.path}/done.clpeak.log').writeAsString(_header());
-      await File('${dir.path}/done.clpeak.json')
-          .writeAsString(jsonEncode({'format_version': 3, 'devices': []}));
+      await File('${dir.path}/live.xpupeak.log').writeAsString(_header());
+      await File('${dir.path}/done.xpupeak.log').writeAsString(_header());
+      await File('${dir.path}/done.xpupeak.json')
+          .writeAsString(jsonEncode({'format_version': 4, 'devices': []}));
 
       final store = RunHistoryStore(directoryOverride: dir);
       final logs = await store.listCrashLogs(inFlightId: 'live');
       expect(logs, isEmpty);
       // A sidecar whose run did finish is cleaned up; the live one is left.
-      expect(File('${dir.path}/done.clpeak.log').existsSync(), isFalse);
-      expect(File('${dir.path}/live.clpeak.log').existsSync(), isTrue);
+      expect(File('${dir.path}/done.xpupeak.log').existsSync(), isFalse);
+      expect(File('${dir.path}/live.xpupeak.log').existsSync(), isTrue);
     });
 
     test('a file that is not a run log is ignored', () async {
-      await File('${dir.path}/junk.clpeak.log').writeAsString('not json');
+      await File('${dir.path}/junk.xpupeak.log').writeAsString('not json');
       final store = RunHistoryStore(directoryOverride: dir);
       expect(await store.listCrashLogs(), isEmpty);
     });
@@ -229,15 +241,15 @@ void main() {
 
     test('how Android says the process ended is appended to its run, once',
         () async {
-      final log = File('${dir.path}/20260915_060557.clpeak.log');
+      final log = File('${dir.path}/20260915_060557.xpupeak.log');
       await log.writeAsString([
         _header(),
         _line('info', 'Backend: ONNX', backend: 'ONNX'),
         '{"elapsed_s": 9.1, "level": "info", "mes',
       ].join('\n'));
-      await File('${dir.path}/done.clpeak.log').writeAsString(_header());
-      await File('${dir.path}/done.clpeak.json')
-          .writeAsString(jsonEncode({'format_version': 3, 'devices': []}));
+      await File('${dir.path}/done.xpupeak.log').writeAsString(_header());
+      await File('${dir.path}/done.xpupeak.json')
+          .writeAsString(jsonEncode({'format_version': 4, 'devices': []}));
 
       final store = RunHistoryStore(
         directoryOverride: dir,
@@ -284,7 +296,7 @@ void main() {
         6: '/apex/com.android.runtime/lib64/bionic/libc.so',
         8: 'abc123',
       });
-      final thread = _pb({1: 4242, 2: 'clpeak-run', 4: frame});
+      final thread = _pb({1: 4242, 2: 'xpupeak-run', 4: frame});
       final tombstone = _pb({
         6: 4242,
         10: _pb({1: 6, 2: 'SIGABRT', 3: -6, 4: 'SI_TKILL'}),
@@ -315,7 +327,7 @@ void main() {
           'process ended: CRASH_NATIVE (signal 6, foreground)\n'
           'signal 6 (SIGABRT), code -6 (SI_TKILL)\n'
           "Abort message: 'QNN graph execute error'\n"
-          'backtrace (thread 4242 "clpeak-run"):\n'
+          'backtrace (thread 4242 "xpupeak-run"):\n'
           '  #00 pc 000000000004e8cc  '
           '/apex/com.android.runtime/lib64/bionic/libc.so (abort+164) '
           '(BuildId: abc123)\n'

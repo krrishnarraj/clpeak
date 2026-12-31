@@ -1,19 +1,18 @@
-#ifdef ENABLE_COREML
-
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
 #include "coreml_internal.h"
 #include "coreml_session.h"
 
 #include <common/coreml_cache.h>
+#include <common/hardware_link.h>
+#include <common/hardware_names.h>
 #include <common/options.h>
 
 #import <CoreML/CoreML.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include <algorithm>
-#include <ostream>
-#include <sstream>
+#include <string>
+#include <vector>
 
 // ---------------------------------------------------------------------------
 // Devices
@@ -22,21 +21,6 @@
 // compute plan -- the per-operation placement this backend's honesty rests on
 // -- since 14.4 / 17.4.  Below that the backend declines to run rather than
 // publish Neural Engine rows it cannot verify.
-
-std::string coremlOsVersionString()
-{
-  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
-  std::ostringstream ss;
-#if TARGET_OS_IPHONE
-  ss << "iOS ";
-#else
-  ss << "macOS ";
-#endif
-  ss << v.majorVersion << "." << v.minorVersion;
-  if (v.patchVersion)
-    ss << "." << v.patchVersion;
-  return ss.str();
-}
 
 int coremlOsMajorVersion()
 {
@@ -50,6 +34,14 @@ int coremlSpecVersion()
   if (@available(macOS 15.0, iOS 18.0, *))
     return 9;
   return 8;
+}
+
+// Why coremlDevices() gave none: an OS without the API it needs, or no device.
+static xpupeak::BackendStatus coremlGap()
+{
+  if (@available(macOS 14.4, iOS 17.4, *))
+    return xpupeak::BackendStatus::NoDevice;
+  return xpupeak::BackendStatus::NoRuntime;
 }
 
 std::vector<coreml_device_info_t> coremlDevices(std::string *why)
@@ -77,24 +69,25 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why)
       {
       case CoremlDeviceKind::NeuralEngine:
         dev.coreCount = (int)[(MLNeuralEngineComputeDevice *)d totalCoreCount];
-        dev.displayName = "Apple Neural Engine";
+        dev.displayName = xpupeak::npuUnitOf(xpupeak::Vendor::Apple)->name;
         dev.typeStr = "NPU";
-        dev.deviceType = DeviceType::Accelerator;
+        dev.deviceType = DeviceType::Npu;
         out.push_back(dev);   // accelerators first
         break;
       case CoremlDeviceKind::Gpu:
       {
         id<MTLDevice> mtl = [(MLGPUComputeDevice *)d metalDevice];
         dev.gpuIndex = gpuIndex++;
-        dev.gpuName = mtl && mtl.name ? mtl.name.UTF8String : "GPU";
-        dev.displayName = "GPU via Core ML (" + dev.gpuName + ")";
+        dev.displayName = mtl && mtl.name ? mtl.name.UTF8String : xpupeak::kindName(DeviceType::Gpu);
+        dev.gpuRegistryId = mtl ? (uint64_t)mtl.registryID : 0;
+        dev.gpuUnifiedMemory = mtl && mtl.hasUnifiedMemory;
         dev.typeStr = "GPU";
         dev.deviceType = DeviceType::Gpu;
         gpus.push_back(dev);
         break;
       }
       case CoremlDeviceKind::Cpu:
-        dev.displayName = "CPU via Core ML";
+        dev.displayName = xpupeak::kindName(DeviceType::Cpu);
         dev.typeStr = "CPU";
         dev.deviceType = DeviceType::Cpu;
         cpus.push_back(dev);
@@ -107,6 +100,57 @@ std::vector<coreml_device_info_t> coremlDevices(std::string *why)
   if (out.empty() && why)
     *why = "Core ML reports no compute devices";
   return out;
+}
+
+// A compute device as the listing and a run both describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+//
+// Who it is (include/common/hardware_link.h): the Neural Engine is the SoC's
+// NPU, the GPU the Metal device Core ML names -- by its registry ID, which
+// the Metal backend reports for the same GPU -- and the CPU the host.  What
+// Core ML says of the hardware: the Neural Engine's cores, whether the GPU's
+// memory is unified.
+//
+// How it is reached: the compute device is `software.accelerator`, and
+// there is no driver -- the OS is Core ML's, and `system.os` holds its
+// release.  The one property is the newest model specification this OS
+// accepts, which decides which operations, and so which data types, a model
+// may use: what explains a row that is not there.
+static DeviceDescription coremlDescribe(const coreml_device_info_t &dev, int index)
+{
+  DeviceDescription d;
+  d.name  = dev.displayName;
+  d.index = index;
+  d.type  = dev.deviceType;
+  switch (dev.kind)
+  {
+  case CoremlDeviceKind::NeuralEngine:
+    d.identity.socNpu = true;
+    d.facts.vendorId  = xpupeak::pciIdText(0x106b);   // Apple's, as for its GPU
+    if (dev.coreCount > 0)
+    {
+      d.facts.computeUnits = (unsigned)dev.coreCount;
+      d.facts.computeUnit  = "core";
+    }
+    d.software.accelerator = "neural_engine";
+    break;
+  case CoremlDeviceKind::Gpu:
+    d.identity.registryId = xpupeak::registryText(dev.gpuRegistryId);
+    d.identity.defaultGpu = d.identity.registryId.empty();
+    d.facts.vendorId      = xpupeak::pciIdText(0x106b);
+    d.facts.integrated    = dev.gpuUnifiedMemory ? 1 : 0;
+    if (dev.gpuUnifiedMemory) d.facts.memoryKind = "shared";
+    d.software.accelerator = "gpu";
+    break;
+  case CoremlDeviceKind::Cpu:
+    d.identity.host = true;
+    d.software.accelerator = "cpu";
+    break;
+  }
+  const int spec = coremlSpecVersion();
+  d.properties.push_back(
+      {"Newest model spec", "version " + std::to_string(spec) + " (" + coremlOpsetName(spec) + ")"});
+  return d;
 }
 
 // ---------------------------------------------------------------------------
@@ -129,23 +173,18 @@ int CoreMLPeak::runAll()
   std::string why;
   auto devs = coremlDevices(&why);
   if (devs.empty())
-  {
-    log->note("Core ML: " + why + "\n");
-    return 0;
-  }
+    return unavailable(coremlGap(), why);
 
   // Whatever earlier runs left in Core ML's compile cache -- a crashed run's
   // models, or the ONNX backend's CoreML sessions -- goes before the first
   // model of this one is built.
-  clpeak::purgeCoreMLCompileCache();
+  xpupeak::purgeCoreMLCompileCache();
 
   auto backendScope = log->beginBackend("CoreML");
-  const std::string os = coremlOsVersionString();
-  const int spec = coremlSpecVersion();
 
   for (int idx = 0; idx < (int)devs.size(); idx++)
   {
-    if (clpeak::cancelRequested())
+    if (xpupeak::cancelRequested())
       break;
     if (!isDeviceSelected(idx))
       continue;
@@ -155,27 +194,11 @@ int CoreMLPeak::runAll()
     benchmark_config_t cfg = benchmark_config_t::forDevice(dev.deviceType);
     cfg.targetTimeUs = targetTimeUs;
 
-    const char *units = dev.kind == CoremlDeviceKind::NeuralEngine ? "cpuAndNeuralEngine"
-                        : dev.kind == CoremlDeviceKind::Gpu        ? "cpuAndGPU"
-                                                                   : "cpuOnly";
-    std::vector<DeviceProp> details = {
-        {"Compute units", units},
-        {"Type", dev.typeStr},
-        {"Newest model spec", "version " + std::to_string(spec) + " (" + coremlOpsetName(spec) + ")"},
-    };
-    if (dev.coreCount > 0)
-      details.push_back({"Neural Engine cores", std::to_string(dev.coreCount)});
-
-    auto deviceScope = backendScope.beginDevice({
-        dev.displayName,
-        "",   // platform defaults to the backend name
-        os,
-        details,
-        -1,
-        idx,
-        dev.deviceType,
-    });
+    const DeviceDescription desc = coremlDescribe(dev, idx);
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
+    // Every session this compute unit builds, for the rest of its run.
+    xpupeak::MlBuildDevice buildDevice(dev.displayName);
 
     // ---- Compute (FLOPS + OPS) ---------------------------------------------
     if (auto run = admit(Benchmark::Gemm))
@@ -192,10 +215,8 @@ int CoreMLPeak::runAll()
       runBlock(dev, cfg);
 
     // ---- Bandwidth ---------------------------------------------------------
-    if (auto run = admit(Benchmark::Activation))
-      runActivation(dev, cfg);
-    if (auto run = admit(Benchmark::TensorBW))
-      runTensorBandwidth(dev, cfg);
+    if (auto run = admit(Benchmark::GlobalBW))
+      runMemoryBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::TransferBW))
       runTransferBandwidth(dev, cfg);
 
@@ -213,31 +234,28 @@ BackendInventory CoreMLPeak::enumerate()
 {
   BackendInventory inv;
   inv.id = kBackend;
-  inv.info = coremlOsVersionString();
 
   std::string why;
   auto devs = coremlDevices(&why);
   if (devs.empty())
   {
-    inv.unavailableReason = why.empty() ? "no compute devices" : why;
+    inv.unavailable(coremlGap(), why);
     return inv;
   }
   inv.available = true;
 
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "Core ML";
   for (int i = 0; i < (int)devs.size(); i++)
   {
+    // The run's description of the same device, so a listing links like a
+    // run and reads like one.
     InventoryDevice d;
-    d.index = i;
-    d.name = devs[i].displayName;
-    d.typeStr = devs[i].typeStr;
-    d.numComputeUnits = devs[i].coreCount > 0 ? (unsigned)devs[i].coreCount : 0;
-    plat.devices.push_back(std::move(d));
+    static_cast<DeviceDescription &>(d) = coremlDescribe(devs[i], i);
+    inv.devices.push_back(std::move(d));
   }
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
-#endif // ENABLE_COREML
+BackendEntry coremlBackend()
+{
+  return backendEntry<CoreMLPeak>();
+}

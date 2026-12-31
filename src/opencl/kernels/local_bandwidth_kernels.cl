@@ -66,7 +66,13 @@ __kernel void local_bandwidth_v4(__global float* output, __local float4* scratch
 }
 
 
-__kernel void local_bandwidth_v8(__global float* output, __local float8* scratch)
+// The float8 travels as two float4 planes, lo at [lid] and hi at [lsize + lid]
+// (the host sizes scratch at 8 floats per work-item).  One float8 per slot
+// puts neighbouring work-items 32 B apart, so each 16-byte half of the access
+// touches every other bank: two passes where banks are 4 B wide, as NVIDIA's
+// are.  That times the conflict, not the memory: 5.05 against 9.75 TB/s on an
+// RTX 5060.
+__kernel void local_bandwidth_v8(__global float* output, __local float4* scratch)
 {
     uint lid   = get_local_id(0);
     uint lsize = get_local_size(0);
@@ -79,9 +85,11 @@ __kernel void local_bandwidth_v8(__global float* output, __local float8* scratch
                           (float)(gid + 6), (float)(gid + 7));
 
     for (int i = 0; i < 64; i++) {
-        scratch[lid] = sum;
+        scratch[lid]         = sum.lo;
+        scratch[lsize + lid] = sum.hi;
         barrier(CLK_LOCAL_MEM_FENCE);
-        sum = scratch[next];
+        sum.lo = scratch[next];
+        sum.hi = scratch[lsize + next];
         barrier(CLK_LOCAL_MEM_FENCE);
     }
 

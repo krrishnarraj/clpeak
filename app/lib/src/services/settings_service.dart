@@ -4,10 +4,11 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../ffi/clpeak_bindings.dart' show OnnxEpLibrary;
+import '../ffi/xpupeak_bindings.dart' show OnnxEpLibrary;
 
-/// App settings: the theme mode, which ONNX Runtime and LiteRT libraries the
-/// two backends load, and whether runs record verbose diagnostics.
+/// App settings: the theme mode, which ONNX Runtime, LiteRT and WebGPU
+/// libraries those backends load, whether runs record verbose diagnostics -- and, kept
+/// with them, the runs opened last, which the sidebar lists.
 ///
 /// Loaded synchronously from an already-read [SharedPreferences] so main()
 /// can apply the ONNX library before the first enumeration — enumeration is
@@ -23,7 +24,11 @@ class SettingsService extends ChangeNotifier {
         _onnxWinml = _prefs.getBool(_onnxWinmlKey) ?? false,
         _onnxWinmlPath = _prefs.getString(_onnxWinmlPathKey) ?? '',
         _litertLibraryPath = _prefs.getString(_litertLibKey) ?? '',
-        _verbose = _prefs.getBool(_verboseKey) ?? false;
+        _webgpuLibraryPath = _prefs.getString(_webgpuLibKey) ?? '',
+        _verbose = _prefs.getBool(_verboseKey) ?? false,
+        _recentRunIds = List.unmodifiable(
+            (_prefs.getStringList(_recentRunsKey) ?? const <String>[])
+                .take(recentRunsKept));
 
   static Future<SettingsService> load() async =>
       SettingsService._(await SharedPreferences.getInstance());
@@ -34,7 +39,9 @@ class SettingsService extends ChangeNotifier {
   static const _onnxWinmlKey = 'onnxWinml';
   static const _onnxWinmlPathKey = 'onnxWinmlPath';
   static const _litertLibKey = 'litertLibraryPath';
+  static const _webgpuLibKey = 'webgpuLibraryPath';
   static const _verboseKey = 'verbose';
+  static const _recentRunsKey = 'recentRuns';
 
   final SharedPreferences _prefs;
 
@@ -55,7 +62,7 @@ class SettingsService extends ChangeNotifier {
   List<OnnxEpLibrary> get onnxEpLibraries => List.unmodifiable(_onnxEpLibraries);
 
   /// The saved libraries plus the platform's implicit ones: on Android the
-  /// Qualcomm QNN plugin the APK may carry (`tools/fetch_android_npu.sh`
+  /// Qualcomm QNN plugin the APK may carry (`tools/fetch_android_libs.sh`
   /// stages it beside the QNN runtime), registered by its bare
   /// soname.  The native side registers it only when the file is there; a
   /// build without it says "not packaged with this app" in the verbose
@@ -85,6 +92,11 @@ class SettingsService extends ChangeNotifier {
   String _litertLibraryPath;
   String get litertLibraryPath => _litertLibraryPath;
 
+  /// And for WebGPU: a webgpu.h implementation (wgpu-native, Dawn) to load
+  /// ahead of the conventional names, or empty.
+  String _webgpuLibraryPath;
+  String get webgpuLibraryPath => _webgpuLibraryPath;
+
   /// Pass `--verbose` to every run: the saved document (and so the exported
   /// file) then carries the backends' debug output, the device inventory and
   /// whatever the runtimes had to say — what a maintainer needs to analyse a
@@ -92,6 +104,27 @@ class SettingsService extends ChangeNotifier {
   /// file larger, and the extra lines are for reading with a bug report.
   bool _verbose;
   bool get verbose => _verbose;
+
+  /// How many [recentRunIds] are kept.
+  static const recentRunsKept = 3;
+
+  /// The ids of the runs opened last -- from History, from the sidebar's
+  /// recent runs, or a run that just finished -- the newest first.  A
+  /// deleted run's id stays until newer ones push it out: whoever lists
+  /// them skips the ids no saved run has.
+  List<String> _recentRunIds;
+  List<String> get recentRunIds => _recentRunIds;
+
+  Future<void> noteRunOpened(String id) async {
+    if (id.isEmpty ||
+        (_recentRunIds.isNotEmpty && _recentRunIds.first == id)) {
+      return;
+    }
+    _recentRunIds = List.unmodifiable(
+        [id, ..._recentRunIds.where((r) => r != id)].take(recentRunsKept));
+    notifyListeners();
+    await _prefs.setStringList(_recentRunsKey, _recentRunIds);
+  }
 
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
@@ -162,6 +195,17 @@ class SettingsService extends ChangeNotifier {
       await _prefs.remove(_litertLibKey);
     } else {
       await _prefs.setString(_litertLibKey, path);
+    }
+  }
+
+  Future<void> setWebgpuLibraryPath(String path) async {
+    if (path == _webgpuLibraryPath) return;
+    _webgpuLibraryPath = path;
+    notifyListeners();
+    if (path.isEmpty) {
+      await _prefs.remove(_webgpuLibKey);
+    } else {
+      await _prefs.setString(_webgpuLibKey, path);
     }
   }
 }

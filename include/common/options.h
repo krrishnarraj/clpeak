@@ -1,12 +1,13 @@
-#ifndef CLPEAK_OPTIONS_H
-#define CLPEAK_OPTIONS_H
+#ifndef XPUPEAK_OPTIONS_H
+#define XPUPEAK_OPTIONS_H
 
 #include <bitset>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 #include <common/benchmark_enums.h>  // Backend, Benchmark, Category
-#include <common/common.h>           // DEFAULT_TARGET_TIME_US
+#include <common/calibration.h>      // DEFAULT_TARGET_TIME_US
 #include <common/run_document.h>     // Invocation
 
 // One backend as the command line and the result document know it.  The
@@ -26,16 +27,12 @@ const BackendInfo &backendInfo(Backend b);
 // One item of --devices, `backend:index`, exactly as --list-devices prints
 // it.  The list is an allow-list: when it is given, only the devices on it
 // run, and a backend with none of its devices listed does not run at all.
+// An item may also name a processor (`gpu0`), which stands for every device
+// on it: CliOptions::deviceProcessors, resolved into these before a run.
 struct DeviceSelector {
   Backend backend = Backend::COUNT;
   int     index   = 0;
 };
-
-// The flag a Benchmark is selected by ("single-precision-compute" for
-// --single-precision-compute), and back: the name a run's checkpoint records
-// a finished Benchmark under.
-const char *benchmarkFlag(Benchmark b);
-bool        benchmarkFromFlag(const std::string &flag, Benchmark &out);
 
 // A backend by the name the document records it under ("OpenCL").
 bool backendFromName(const std::string &name, Backend &out);
@@ -67,6 +64,13 @@ struct CliOptions {
   // --devices: the devices that run.  Empty = every device of every enabled
   // backend.
   std::vector<DeviceSelector> devices;
+  // --devices items that name a processor ("gpu0", "cpu0", "npu0",
+  // "accelerator0": any id xpupeak::parseProcessorId() reads), meaning every
+  // device on it, as --list-devices with the same backend flags links them.
+  // A host resolves them into `devices` before the run
+  // (resolveProcessorSelectors, include/common/inventory.h), from a listing
+  // of the backends the flags leave on.
+  std::vector<std::string> deviceProcessors;
 
   // --onnx-lib: absolute path to the onnxruntime shared library to load,
   // overriding the platform's conventional names.  Empty = search the
@@ -122,11 +126,21 @@ struct CliOptions {
   std::bitset<static_cast<size_t>(Benchmark::COUNT)>  enabledTests;
   std::bitset<static_cast<size_t>(Category::Unknown)> enabledCategories;
 
-  // Output / compare.  One format, one flag: `-o file` writes the v3 JSON
-  // document (run_document.h).
+  // Output / compare.  One format, one flag: `-o file` writes the run as a
+  // JSON document (run_document.h).
   bool        enableOutput = false;
   std::string outputFile;
   std::string compareFile;
+
+  // --summary: after the run, each processor's headlines -- the catalog's
+  // measures, app/assets/measures.json -- as the app's Summary shows them
+  // (include/common/measures.h).
+  bool summary = false;
+
+  // --annotate key=value (repeatable): the run's `annotations`, facts only a
+  // person knows (docs/format-v4.md, Annotations).  A later value for a key
+  // replaces an earlier one.
+  std::map<std::string, std::string> annotations;
 
   // Listing mode (no benchmarks run; just print devices).
   bool listDevices = false;
@@ -134,6 +148,12 @@ struct CliOptions {
   // Verbose diagnostics: print backend debug logs (kernel build logs, API /
   // launch errors, library exceptions) that are suppressed by default.
   bool verbose = false;
+
+  // --in-process: every backend in this one process, for a debugger.  By
+  // default each backend's device scan, and its run, is a worker process of
+  // its own (include/common/run_workers.h); this is the CLI's to decide, at
+  // its start, and the app's runs never take it.
+  bool inProcess = false;
 
   // Print, alongside the readings, what each test and each reading measures
   // (the descriptions authored at the beginTest()/emit() call sites).  Off by
@@ -143,7 +163,8 @@ struct CliOptions {
   // --resume FILE: continue the run whose -o file FILE was, after the
   // process it ran in ended part-way, with the options it started with --
   // read back from its checkpoint, so the parser takes no other option
-  // beside it but --skip-crashed (include/common/run_resume.h).
+  // beside it but --skip-crashed and --in-process
+  // (include/common/run_resume.h).
   std::string resumeFile;
   // --skip-crashed: that process crashed, so the Benchmark it died in is
   // recorded as where it died instead of run again.
@@ -180,12 +201,19 @@ struct CliOptions {
   std::vector<Backend> requestedButNotBuilt() const;
 };
 
-// Describe how clpeak was asked to run, for the result document's `invocation`
+// Describe how XpuPeak was asked to run, for the result document's `invocation`
 // block.  Every number in a run is sensitive to this -- a shorter --max-time-gpu
 // measures a different thing, and a selective run is not a full one even though
 // the file looks the same shape -- so it is recorded rather than inferred.
 // Lives here because the category and test flag-name tables do.
 Invocation invocationFrom(const CliOptions &opts, int argc, char **argv);
+
+// The name help, usage and error messages give the program: the one it was
+// started as (argv[0]'s file name, less .exe), so `clpeak` says `clpeak` and
+// `xpupeak` says `xpupeak`.  The CLI sets it before parsing; anything that
+// never does, xpupeak_ffi among them, keeps "xpupeak".
+void setProgramName(const char *argv0);
+const char *programName();
 
 // Parse argv into out.  On --help / --version / parse error this calls
 // exit() directly.  Returns 0 on success.
@@ -194,8 +222,8 @@ int parseCliOptions(int argc, char **argv, CliOptions &out);
 // Embedding-safe variant: never calls exit().  Returns true on success;
 // on failure (parse error, or --help/--version which have no meaning when
 // embedded) returns false with a human-readable message in errorMsg.
-// Used by clpeak_ffi so a bad argv can't kill the host GUI process.
+// Used by xpupeak_ffi so a bad argv can't kill the host GUI process.
 bool parseCliOptionsNoExit(int argc, char **argv, CliOptions &out,
                            std::string &errorMsg);
 
-#endif // CLPEAK_OPTIONS_H
+#endif // XPUPEAK_OPTIONS_H

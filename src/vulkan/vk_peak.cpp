@@ -1,13 +1,13 @@
-#ifdef ENABLE_VULKAN
-
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/options.h>
 #include <common/inventory.h>
 #include <common/common.h>
+#include <common/hardware_link.h>
+#include <common/vocabulary.h>
 #include <algorithm>
 #include <tuple>
+#include <cstdio>
 #include <cstring>
-#include <sstream>
 #include <utility>
 #include <chrono>
 #include <cfloat>
@@ -51,18 +51,18 @@ static void logPickedTiles(const char *label, const coopmat_tiles_t &tiles,
 {
   if (tiles.empty())
   {
-    CLPEAK_VLOG("  picked %-8s (none)\n", label);
+    XPUPEAK_VLOG("  picked %-8s (none)\n", label);
     return;
   }
   const coopmat_tile_t &t = tiles.front();
   std::string then;
   for (size_t i = 1; i < tiles.size(); i++)
     then += (i == 1 ? "; then " : ", ") + coopmatTileName(tiles[i]);
-  CLPEAK_VLOG("  picked %-8s %ux%ux%u, running subgroup %u (%s)%s\n", label,
-              t.M, t.N, t.K,
-              coopmatSubgroupWidth(info, t.subgroupSize),
-              t.subgroupSize ? "advertised at this width" : "width unknown",
-              then.c_str());
+  XPUPEAK_VLOG("  picked %-8s %ux%ux%u, running subgroup %u (%s)%s\n", label,
+               t.M, t.N, t.K,
+               coopmatSubgroupWidth(info, t.subgroupSize),
+               t.subgroupSize ? "advertised at this width" : "width unknown",
+               then.c_str());
 }
 #endif
 
@@ -113,42 +113,232 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugMessage(
 {
   if (!data || !data->pMessage)
     return VK_FALSE;
-  clpeak::LogLevel level = clpeak::LogLevel::Debug;
+  xpupeak::LogLevel level = xpupeak::LogLevel::Debug;
   if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
-    level = clpeak::LogLevel::Error;
+    level = xpupeak::LogLevel::Error;
   else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
-    level = clpeak::LogLevel::Warning;
-  if (level == clpeak::LogLevel::Debug && !clpeak::verboseEnabled())
+    level = xpupeak::LogLevel::Warning;
+  if (level == xpupeak::LogLevel::Debug && !xpupeak::verboseEnabled())
     return VK_FALSE;
   std::string message;
   if (data->pMessageIdName)
     message = std::string(data->pMessageIdName) + ": ";
   message += data->pMessage;
-  clpeak::logMessage(level, "vulkan", message);
+  xpupeak::logMessage(level, "vulkan", message);
   return VK_FALSE;
 }
 
 } // namespace
 
+// The driver's version as its vendor writes it.  VK_VERSION_* reads only the
+// drivers that pack it the standard way, which Mesa's do: NVIDIA's packs
+// 10.8.8.6 bits, so 616.92 read back as "616.368.0", and Intel's Windows
+// driver 18.14, so 101.8993 read back as "0.406.801".  Without a driverID (a
+// pre-1.2 driver with no VK_KHR_driver_properties) NVIDIA is told by its PCI
+// vendor ID: Mesa's NVK reports a driverID, so a driver without one there is
+// NVIDIA's own.
+static std::string driverVersionString(uint32_t v, uint32_t vendorID, VkDriverId driverID)
+{
+  char buf[32];
+  const bool nvidia = driverID ? driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY
+                               : vendorID == 0x10DE;
+  if (nvidia)
+  {
+    const unsigned secondary = (v >> 6) & 0xff;
+    if (secondary)
+      snprintf(buf, sizeof(buf), "%u.%02u.%02u", v >> 22, (v >> 14) & 0xff, secondary);
+    else
+      snprintf(buf, sizeof(buf), "%u.%02u", v >> 22, (v >> 14) & 0xff);
+  }
+  else if (driverID == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS)
+    snprintf(buf, sizeof(buf), "%u.%u", v >> 14, v & 0x3fff);
+  else
+    snprintf(buf, sizeof(buf), "%u.%u.%u", VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v),
+             VK_VERSION_PATCH(v));
+  return buf;
+}
+
+// The API a driver that is itself a translation runs on: KosmicKrisp and
+// MoltenVK on Metal, Dozen on Direct3D 12, and the two that hand a guest's
+// calls to the host's Vulkan (Venus over virtio-gpu, gfxstream in the Android
+// emulator).  Every other driver runs on its hardware, or on the CPU
+// (llvmpipe), and names none.  The newer ids by value: the headers some
+// builds take predate them.
+static const char *vulkanNativeApi(VkDriverId driverID)
+{
+  switch (static_cast<uint32_t>(driverID))
+  {
+  case VK_DRIVER_ID_MOLTENVK:
+  case 28:   // VK_DRIVER_ID_MESA_KOSMICKRISP
+    return xpupeak::toString(xpupeak::NativeApi::Metal);
+  case 23:   // VK_DRIVER_ID_MESA_DOZEN
+    return xpupeak::toString(xpupeak::NativeApi::D3d12);
+  case 22:   // VK_DRIVER_ID_MESA_VENUS
+  case 29:   // VK_DRIVER_ID_MESA_GFXSTREAM
+    return xpupeak::toString(xpupeak::NativeApi::Vulkan);
+  default:
+    return "";
+  }
+}
+
+// One device, as both the listing and the run describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).
+// What goes where for Vulkan: src/vulkan/AGENTS.md § Identity and description.
+// It takes only the VkPhysicalDevice, so enumerate() calls it with what it
+// holds.
+static DeviceDescription vulkanDescribe(VkPhysicalDevice pd, int index)
+{
+  DeviceDescription desc;
+  logger::Identity &id = desc.identity;
+  HardwareFacts &facts = desc.facts;
+
+  VkPhysicalDeviceProperties props;
+  vkGetPhysicalDeviceProperties(pd, &props);
+  desc.name  = props.deviceName;
+  desc.index = index;
+  switch (props.deviceType)
+  {
+  case VK_PHYSICAL_DEVICE_TYPE_CPU:            desc.type = DeviceType::Cpu; break;
+  case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+  case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+  case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    desc.type = DeviceType::Gpu; break;
+  default:                                     break;   // _OTHER: the driver won't say
+  }
+  facts.vendorId = xpupeak::pciIdText(props.vendorID);
+  facts.deviceId = xpupeak::pciIdText(props.deviceID);
+  xpupeak::makerFromName(facts, desc.name);
+  switch (props.deviceType)
+  {
+  case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: facts.integrated = 1; break;
+  case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   facts.integrated = 0; break;
+  case VK_PHYSICAL_DEVICE_TYPE_CPU:            id.host = true; break;
+  default:                                     break;
+  }
+
+  uint32_t extCount = 0;
+  vkEnumerateDeviceExtensionProperties(pd, nullptr, &extCount, nullptr);
+  std::vector<VkExtensionProperties> exts(extCount);
+  if (extCount)
+    vkEnumerateDeviceExtensionProperties(pd, nullptr, &extCount, exts.data());
+  auto hasExt = [&](const char *name) {
+    for (const auto &e : exts)
+      if (strcmp(e.extensionName, name) == 0) return true;
+    return false;
+  };
+
+  desc.software.apiVersion = std::to_string(VK_VERSION_MAJOR(props.apiVersion)) + "." +
+                             std::to_string(VK_VERSION_MINOR(props.apiVersion)) + "." +
+                             std::to_string(VK_VERSION_PATCH(props.apiVersion));
+
+  // Which driver: core from 1.2 and an extension before it, as
+  // queryDriverInfo (vulkan_device.cpp) asks for the run's crash gates.
+  VkDriverId driverID = (VkDriverId)0;
+  if (props.apiVersion >= VK_API_VERSION_1_2 || hasExt(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))
+  {
+    VkPhysicalDeviceDriverProperties drv = {};
+    drv.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2 = {};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &drv;
+    vkGetPhysicalDeviceProperties2(pd, &p2);
+    driverID = drv.driverID;
+    desc.software.implementation = drv.driverName;
+    desc.software.nativeApi      = vulkanNativeApi(driverID);
+  }
+  desc.software.driver = driverVersionString(props.driverVersion, props.vendorID, driverID);
+
+  if (props.apiVersion >= VK_API_VERSION_1_1)
+  {
+    VkPhysicalDeviceIDProperties ids = {};
+    ids.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDevicePCIBusInfoPropertiesEXT pci = {};
+    pci.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT;
+    const bool hasPci = hasExt(VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
+    if (hasPci)
+      ids.pNext = &pci;
+    VkPhysicalDeviceProperties2 p2 = {};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &ids;
+    vkGetPhysicalDeviceProperties2(pd, &p2);
+    id.uuid = xpupeak::uuidText(ids.deviceUUID);
+    if (ids.deviceLUIDValid)
+      id.luid = xpupeak::luidText(ids.deviceLUID);
+    if (hasPci)
+      id.pciBus = xpupeak::pciBusText(pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
+  }
+
+  // Compute units as the vendor's own extension counts them, and names them.
+  VkPhysicalDeviceProperties2 p2 = {};
+  p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  if (hasExt("VK_NV_shader_sm_builtins"))
+  {
+    VkPhysicalDeviceShaderSMBuiltinsPropertiesNV sm = {};
+    sm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SM_BUILTINS_PROPERTIES_NV;
+    p2.pNext = &sm;
+    vkGetPhysicalDeviceProperties2(pd, &p2);
+    facts.computeUnits = sm.shaderSMCount;
+    facts.computeUnit  = "SM";
+  }
+  else if (hasExt("VK_AMD_shader_core_properties2"))
+  {
+    VkPhysicalDeviceShaderCoreProperties2AMD core = {};
+    core.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CORE_PROPERTIES_2_AMD;
+    p2.pNext = &core;
+    vkGetPhysicalDeviceProperties2(pd, &p2);
+    facts.computeUnits = core.activeComputeUnitCount;
+    facts.computeUnit  = "CU";
+  }
+  else if (hasExt("VK_ARM_shader_core_builtins"))
+  {
+    VkPhysicalDeviceShaderCoreBuiltinsPropertiesARM core = {};
+    core.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CORE_BUILTINS_PROPERTIES_ARM;
+    p2.pNext = &core;
+    vkGetPhysicalDeviceProperties2(pd, &p2);
+    facts.computeUnits = core.shaderCoreCount;
+    facts.computeUnit  = "core";
+  }
+  if (!facts.computeUnits)
+    facts.computeUnit.clear();
+
+  // A discrete part's own memory: its largest device-local heap.
+  if (facts.integrated == 0)
+  {
+    VkPhysicalDeviceMemoryProperties mem;
+    vkGetPhysicalDeviceMemoryProperties(pd, &mem);
+    for (uint32_t i = 0; i < mem.memoryHeapCount; i++)
+      if (mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+        facts.memoryBytes = std::max<std::uint64_t>(facts.memoryBytes, mem.memoryHeaps[i].size);
+    if (facts.memoryBytes) facts.memoryBytesFrom = "local_heap";
+  }
+  if (!facts.vendorId.empty() && !facts.deviceId.empty())
+  {
+    if (props.vendorID >= 0x10000 && props.vendorID <= 0x1ffff) facts.idScheme = "khronos";
+    else if (props.vendorID == 0x13b5 && props.deviceID > 0xffff) facts.idScheme = "arm_gpu";
+    else if (!id.pciBus.empty()) xpupeak::qualifyPciPair(facts);
+  }
+  return desc;
+}
+
 bool vkPeak::initInstance()
 {
   VkApplicationInfo appInfo = {};
   appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-  appInfo.pApplicationName = "clpeak-vulkan";
+  appInfo.pApplicationName = "xpupeak-vulkan";
   appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-  appInfo.pEngineName = "clpeak";
-  // Only request 1.1 when we compiled in code that actually needs 1.1-core
-  // symbols (e.g. vkGetPhysicalDeviceFeatures2 for INT8 DP feature query).
-  // Otherwise request 1.0 so we work on older drivers / Android API levels
-  // where libvulkan only exposes 1.0.
-  // 1.1 gets us vkGetPhysicalDeviceFeatures2; cooperative matrix brings its
-  // own extension + VK_KHR_vulkan_memory_model, so 1.1 is sufficient as the
-  // instance version (MoltenVK 1.2 headers reject some older loaders).
-#if defined(VK_HAS_COMPUTE_INT8_DP_V1) || defined(VK_HAS_COMPUTE_MP_V1) || defined(VK_HAS_COMPUTE_BF16_V1) || defined(VK_HAS_ANY_COOPMAT)
-  appInfo.apiVersion = VK_API_VERSION_1_1;
-#else
-  appInfo.apiVersion = VK_API_VERSION_1_0;
-#endif
+  appInfo.pEngineName = "xpupeak";
+  // Vulkan 1.2, the version the shaders are built for: CompileShaders.cmake
+  // targets vulkan1.2, and a SPIR-V 1.5 module is valid only on a device used
+  // at 1.2 or later.  A device is used at the lower of this and its own
+  // version, so a 1.0 or 1.1 driver still runs, at its own.  1.2 also makes
+  // valid the 1.2 structs the device setup uses without their extension, while
+  // a later version's still takes its extension, as maintenance4 takes
+  // VK_KHR_maintenance4.  A device-version check above 1.2 would have to take
+  // the lower of the two; vulkanDescribe's and queryDriverInfo's stop at 1.2.
+  //
+  // No vkEnumerateInstanceVersion first: it only tells a 1.0 loader apart,
+  // which must refuse anything above 1.0, and this backend could not use a 1.0
+  // instance -- it calls 1.1 entry points directly.
+  appInfo.apiVersion = VK_API_VERSION_1_2;
 
   VkInstanceCreateInfo instCI = {};
   instCI.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -256,7 +446,7 @@ float vkPeak::runKernel(VulkanDevice &dev, VkPipeline pipeline,
     // two passes over the same buffer or image in flight at once, walking it in
     // the same order, so the trailing pass reads from cache rather than memory
     // and the "every element is read exactly once" premise the byte count rests
-    // on no longer holds.  CUDA and OpenCL cannot hit this -- one stream and an
+    // on does not hold.  CUDA and OpenCL cannot hit this -- one stream and an
     // in-order queue both serialise -- which is a large part of why Vulkan is
     // the odd one out on image bandwidth.  Barrier between dispatches where the
     // caller asks for it; see the runKernel comment in vk_peak.h.
@@ -322,29 +512,37 @@ float vkPeak::runKernel(VulkanDevice &dev, VkPipeline pipeline,
   return timed / static_cast<float>(iters);
 }
 
+// What an instance the loader would not make comes to, the same for a run
+// and the listing: INCOMPATIBLE_DRIVER is its answer where no driver is
+// installed.
+struct VulkanGap
+{
+  xpupeak::BackendStatus status;
+  std::string reason;
+};
+
+static VulkanGap vulkanGap(VkResult r)
+{
+  if (r == VK_ERROR_INCOMPATIBLE_DRIVER)
+    return {xpupeak::BackendStatus::NoRuntime, "no compatible driver found"};
+  return {xpupeak::BackendStatus::Failed,
+          "failed to create an instance (VkResult " + std::to_string(r) + ")"};
+}
+
 int vkPeak::runAll()
 {
   auto backendScope = log->beginBackend("Vulkan");
   if (!initInstance())
   {
-    if (m_instanceResult == VK_ERROR_INCOMPATIBLE_DRIVER)
-    {
-      log->note("Vulkan: no compatible driver found\n");
-      return 0;
-    }
-    log->note("Vulkan: failed to create instance (VkResult " +
-              std::to_string(m_instanceResult) + ")\n");
-    return -1;
+    const VulkanGap gap = vulkanGap(m_instanceResult);
+    return unavailable(gap.status, gap.reason);
   }
   if (physicalDevices.empty())
-  {
-    log->note("Vulkan: no devices found\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
 
   for (size_t d = 0; d < physicalDevices.size(); d++)
   {
-    if (clpeak::cancelRequested())
+    if (xpupeak::cancelRequested())
       break;
     if (!isDeviceSelected(static_cast<int>(d)))
       continue;
@@ -399,20 +597,20 @@ int vkPeak::runAll()
           uint32_t n2 = 0;
           if (pfn2(physicalDevices[d], &info2, &n2, nullptr) != VK_SUCCESS)
           {
-            CLPEAK_VLOG("  at subgroup %u: query failed\n", sg);
+            XPUPEAK_VLOG("  at subgroup %u: query failed\n", sg);
             continue;
           }
           std::vector<VkCooperativeMatrixProperties2EXT> p2(n2);
           for (auto &q : p2) q.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_2_EXT;
           if (n2 && pfn2(physicalDevices[d], &info2, &n2, p2.data()) != VK_SUCCESS)
             continue;
-          CLPEAK_VLOG("  at subgroup %u: %u tile(s)\n", sg, n2);
+          XPUPEAK_VLOG("  at subgroup %u: %u tile(s)\n", sg, n2);
           for (auto &q : p2)
           {
-            CLPEAK_VLOG("    %ux%ux%u  A=%s B=%s C=%s D=%s\n",
-                        q.MGranularity, q.NGranularity, q.KGranularity,
-                        coopmatComponentName(q.AType), coopmatComponentName(q.BType),
-                        coopmatComponentName(q.CType), coopmatComponentName(q.ResultType));
+            XPUPEAK_VLOG("    %ux%ux%u  A=%s B=%s C=%s D=%s\n",
+                         q.MGranularity, q.NGranularity, q.KGranularity,
+                         coopmatComponentName(q.AType), coopmatComponentName(q.BType),
+                         coopmatComponentName(q.CType), coopmatComponentName(q.ResultType));
             cands.push_back({q.MGranularity, q.NGranularity, q.KGranularity, sg,
                              q.AType, q.BType, q.CType, q.ResultType});
           }
@@ -422,9 +620,9 @@ int vkPeak::runAll()
 
       if (cands.empty())
       {
-        CLPEAK_VLOG("  no per-subgroup-width tile list (%s); falling back to the "
-                    "width-agnostic KHR query\n",
-                    dev.info.coopmatMaintenance1Supported
+        XPUPEAK_VLOG("  no per-subgroup-width tile list (%s); falling back to the "
+                     "width-agnostic KHR query\n",
+                     dev.info.coopmatMaintenance1Supported
                         ? "query returned nothing"
                         : "VK_EXT_cooperative_matrix_maintenance1 not available");
         auto pfn = (PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR)
@@ -436,17 +634,17 @@ int vkPeak::runAll()
           for (auto &p : props) p.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
           if (pfn(physicalDevices[d], &propCount, props.data()) == VK_SUCCESS)
           {
-            CLPEAK_VLOG("Vulkan: device %zu advertises %u cooperative-matrix "
-                        "properties\n", d, propCount);
+            XPUPEAK_VLOG("Vulkan: device %zu advertises %u cooperative-matrix "
+                         "properties\n", d, propCount);
             for (auto &p : props)
             {
-              CLPEAK_VLOG("  %ux%ux%u  A=%s B=%s C=%s D=%s  scope=%s%s\n",
-                          p.MSize, p.NSize, p.KSize,
-                          coopmatComponentName(p.AType), coopmatComponentName(p.BType),
-                          coopmatComponentName(p.CType), coopmatComponentName(p.ResultType),
-                          p.scope == VK_SCOPE_SUBGROUP_KHR  ? "subgroup" :
-                          p.scope == VK_SCOPE_WORKGROUP_KHR ? "workgroup" : "other",
-                          p.saturatingAccumulation ? "  saturating (unusable)" : "");
+              XPUPEAK_VLOG("  %ux%ux%u  A=%s B=%s C=%s D=%s  scope=%s%s\n",
+                           p.MSize, p.NSize, p.KSize,
+                           coopmatComponentName(p.AType), coopmatComponentName(p.BType),
+                           coopmatComponentName(p.CType), coopmatComponentName(p.ResultType),
+                           p.scope == VK_SCOPE_SUBGROUP_KHR  ? "subgroup" :
+                           p.scope == VK_SCOPE_WORKGROUP_KHR ? "workgroup" : "other",
+                           p.saturatingAccumulation ? "  saturating (unusable)" : "");
               if (p.scope != VK_SCOPE_SUBGROUP_KHR) continue;
               // The shaders emit OpCooperativeMatrixMulAddKHR *without* the
               // SaturatingAccumulationKHR operand, and that operand is required
@@ -462,17 +660,11 @@ int vkPeak::runAll()
       }
 
       // Rank every tile advertised for one input/accumulator dtype, best
-      // first.  We don't assume a shape -- among the advertised tiles prefer
-      // a square 16x16 face (fewer, larger MMAs per output element), then the
-      // largest volume (M*N*K) to minimize loop overhead.  Whatever K the
-      // hardware wants (16 for fp16/bf16, 32 for 8-bit types, ...) flows
-      // through to the shader as a specialization constant, and so does the
-      // width.
-      //
-      // Among widths for the same shape, prefer the device's native subgroup
-      // size, then the widest available: native is what every device measured
-      // so far wants, and falling to a narrower one is what lets a tile run at
-      // all when the driver does not offer it at the native width.
+      // first: a square 16x16 face (fewer, larger MMAs per output element),
+      // then the largest volume (M*N*K), which has the least loop overhead.
+      // Among widths for the same shape, the device's native subgroup size,
+      // then the widest, so that a tile the driver does not offer at the
+      // native width still runs.
       //
       // The first tile is the one that runs.  The rest are kept because a
       // driver can advertise a tile and then refuse to build it -- an Adreno
@@ -512,22 +704,28 @@ int vkPeak::runAll()
       dev.info.coopmatFP16    = rankTiles(VK_COMPONENT_TYPE_FLOAT16_KHR,     VK_COMPONENT_TYPE_FLOAT32_KHR);
       dev.info.coopmatFP16F16 = rankTiles(VK_COMPONENT_TYPE_FLOAT16_KHR,     VK_COMPONENT_TYPE_FLOAT16_KHR);
       dev.info.coopmatBF16    = rankTiles(VK_COMPONENT_TYPE_BFLOAT16_KHR,    VK_COMPONENT_TYPE_FLOAT32_KHR);
+      dev.info.coopmatBF16BF16 = rankTiles(VK_COMPONENT_TYPE_BFLOAT16_KHR,   VK_COMPONENT_TYPE_BFLOAT16_KHR);
       dev.info.coopmatFP8E4M3 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR);
+      dev.info.coopmatFP8E4M3F16 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR);
       dev.info.coopmatFP8E5M2 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT32_KHR);
+      dev.info.coopmatFP8E5M2F16 = rankTiles(VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT, VK_COMPONENT_TYPE_FLOAT16_KHR);
       dev.info.coopmatINT8    = rankTiles(VK_COMPONENT_TYPE_SINT8_KHR,       VK_COMPONENT_TYPE_SINT32_KHR);
 
       logPickedTiles("fp32",    dev.info.coopmatFP32,    dev.info);
       logPickedTiles("fp16",    dev.info.coopmatFP16,    dev.info);
       logPickedTiles("fp16+f16", dev.info.coopmatFP16F16, dev.info);
       logPickedTiles("bf16",    dev.info.coopmatBF16,    dev.info);
+      logPickedTiles("bf16+bf16", dev.info.coopmatBF16BF16, dev.info);
       logPickedTiles("fp8e4m3", dev.info.coopmatFP8E4M3, dev.info);
+      logPickedTiles("fp8e4m3+f16", dev.info.coopmatFP8E4M3F16, dev.info);
       logPickedTiles("fp8e5m2", dev.info.coopmatFP8E5M2, dev.info);
+      logPickedTiles("fp8e5m2+f16", dev.info.coopmatFP8E5M2F16, dev.info);
       logPickedTiles("int8",    dev.info.coopmatINT8,    dev.info);
 
-      CLPEAK_VLOG("  subgroup: device reports %u, range %u..%u, size control %s\n",
-                  dev.info.subgroupSize, dev.info.minSubgroupSize,
-                  dev.info.maxSubgroupSize,
-                  dev.info.subgroupSizeControl ? "yes" : "no");
+      XPUPEAK_VLOG("  subgroup: device reports %u, range %u..%u, size control %s\n",
+                   dev.info.subgroupSize, dev.info.minSubgroupSize,
+                   dev.info.maxSubgroupSize,
+                   dev.info.subgroupSizeControl ? "yes" : "no");
     }
 #endif
 
@@ -543,21 +741,8 @@ int vkPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    std::vector<logger::Prop> deviceProps;
-    deviceProps.push_back({"API version", dev.info.apiVersion});
-    deviceProps.push_back({"VRAM", std::to_string(dev.info.heapSize / (1024*1024)) + " MB"});
-    if (dev.info.numCUs > 0)
-      deviceProps.push_back({"Compute units", std::to_string(dev.info.numCUs)});
-
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",   // platform defaults to "Vulkan"
-      dev.info.driverVersion,
-      deviceProps,
-      -1,
-      static_cast<int>(d),
-      dev.info.deviceType
-    });
+    const DeviceDescription desc = vulkanDescribe(physicalDevices[d], static_cast<int>(d));
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -584,13 +769,13 @@ int vkPeak::runAll()
     if (auto run = admit(Benchmark::MatrixCompute))
         runCoopMatrix(dev, cfg);
 #endif
-    // ---- Phase 3: bandwidth (GBPS) ---------------------------------
+    // ---- Bandwidth (GBPS) ----------------------------------------------
     if (auto run = admit(Benchmark::GlobalBW))        runGlobalBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::LocalBW))         runLocalBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::ImageBW))         runImageBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::TransferBW))      runTransferBandwidth(dev, cfg);
 
-    // ---- Phase 4: latency (us) -------------------------------------
+    // ---- Latency (us) --------------------------------------------------
     if (auto run = admit(Benchmark::KernelLatency))   runKernelLatency(dev, cfg);
 
     currentDeviceScope = nullptr;
@@ -601,17 +786,9 @@ int vkPeak::runAll()
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Benchmark methods live in separate files:
-//   vulkan_device.cpp     compute_kernel.cpp
-//   compute_float.cpp     compute_int.cpp       coopmat.cpp
-//   global_bandwidth.cpp  local_bandwidth.cpp   image_bandwidth.cpp
-//   transfer_bandwidth.cpp kernel_latency.cpp
-// ---------------------------------------------------------------------------
-
-// Free-function enumeration used by --list-devices (desktop) and the Android
-// JNI surface. Spins up a throwaway VkInstance just long enough to read
-// physical-device properties, then tears it down.
+// The listing: --list-devices and the app's catalog.  Spins up a throwaway
+// VkInstance just long enough to read physical-device properties, then
+// tears it down.
 BackendInventory vkPeak::enumerate()
 {
   BackendInventory inv;
@@ -620,42 +797,29 @@ BackendInventory vkPeak::enumerate()
   vkPeak vk;
   if (!vk.initInstance())
   {
-    inv.unavailableReason = "failed to create a Vulkan instance";
+    const VulkanGap gap = vulkanGap(vk.m_instanceResult);
+    inv.unavailable(gap.status, gap.reason);
     return inv;  // available stays false
   }
 
   inv.available = !vk.physicalDevices.empty();
   if (!inv.available)
-    inv.unavailableReason = "no devices found";
-
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name  = "Vulkan";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
 
   for (size_t i = 0; i < vk.physicalDevices.size(); i++)
   {
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(vk.physicalDevices[i], &props);
-
+    // The description a run's beginDevice() gets (vulkanDescribe), so a
+    // listing shows and links its devices as a run would.
     InventoryDevice dev;
-    dev.index   = static_cast<int>(i);
-    dev.name    = props.deviceName;
-    dev.typeStr = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)   ? "Discrete GPU"
-                : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? "Integrated GPU"
-                : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)            ? "CPU"
-                                                                               : "Other";
-    {
-      std::ostringstream api;
-      api << VK_VERSION_MAJOR(props.apiVersion) << "."
-          << VK_VERSION_MINOR(props.apiVersion) << "."
-          << VK_VERSION_PATCH(props.apiVersion);
-      dev.apiVersion = api.str();
-    }
-    plat.devices.push_back(std::move(dev));
+    static_cast<DeviceDescription &>(dev) =
+        vulkanDescribe(vk.physicalDevices[i], static_cast<int>(i));
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
-#endif // ENABLE_VULKAN
+BackendEntry vulkanBackend()
+{
+  return backendEntry<vkPeak>();
+}

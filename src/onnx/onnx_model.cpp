@@ -1,47 +1,16 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_model.h"
+
+#include <common/ml/protobuf_writer.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
-// ---------------------------------------------------------------------------
-// Minimal protobuf wire-format writer.  Everything a GraphProto needs is
-// varints (wire type 0) and length-delimited fields (wire type 2).
-// ---------------------------------------------------------------------------
+using xpupeak::Pb;
 
 namespace
 {
-
-struct Pb
-{
-  std::string b;
-
-  void varint(uint64_t v)
-  {
-    while (v >= 0x80)
-    {
-      b.push_back((char)(0x80 | (v & 0x7f)));
-      v >>= 7;
-    }
-    b.push_back((char)v);
-  }
-  void tag(int field, int wire) { varint(((uint64_t)field << 3) | wire); }
-
-  void vint(int field, uint64_t v)
-  {
-    tag(field, 0);
-    varint(v);
-  }
-  void str(int field, const std::string &s)
-  {
-    tag(field, 2);
-    varint(s.size());
-    b += s;
-  }
-};
 
 // TypeProto for a static-shape tensor.  A scalar (empty dims) still carries a
 // TensorShapeProto, just an empty one -- that is how ONNX spells rank 0.
@@ -272,15 +241,13 @@ void OnnxGraph::reduceRows(const std::string &in, const std::string &out,
 std::string OnnxGraph::build()
 {
   // A chain's initializers run to a gigabyte, so they are never copied: the
-  // model is assembled in their own storage, the header written into the
-  // room kept in front of them and the rest of the graph appended after.
-  // Field order means nothing to protobuf, so the graph carries its
-  // initializers first.  Copied out into a model of its own, the weights sat
-  // in memory three times over -- the caller's operands, here, and the model
-  // -- and on a Threadripper's CPU provider that, not ONNX Runtime, set a
-  // gemm rung's peak.
+  // model is assembled in their own storage, the header written into the room
+  // kept in front of them and the rest of the graph appended after.  A copy
+  // holds the weights in memory three times over, and that, not ONNX Runtime,
+  // sets a gemm rung's peak on the CPU provider.  Field order means nothing to
+  // protobuf, so the graph carries its initializers first.
   Pb gname;
-  gname.str(2, "clpeak");           // GraphProto.name
+  gname.str(2, "xpupeak");           // GraphProto.name
 
   const size_t graphSize = (m_inits.size() - kHeaderRoom) + m_nodes.size() +
                            gname.b.size() + m_inputs.size() + m_outputs.size();
@@ -300,7 +267,7 @@ std::string OnnxGraph::build()
 
   Pb head;
   head.vint(1, irVersion);          // ModelProto.ir_version
-  head.str(2, "clpeak");            // producer_name
+  head.str(2, "xpupeak");           // producer_name
   head.tag(7, 2);                   // ModelProto.graph, length-delimited
   head.varint(graphSize);
   Pb tail;
@@ -387,6 +354,23 @@ struct LayerForm
 };
 } // namespace
 
+OnnxDims onnxActivationDims(int64_t M, int64_t cols, bool conv1x1)
+{
+  return LayerForm(M, conv1x1).act(cols);
+}
+
+const char *onnxLiveShapeName(OnnxLiveShape s)
+{
+  switch (s)
+  {
+  case OnnxLiveShape::ResultScaled:  return "result-scaled";
+  case OnnxLiveShape::OperandScaled: return "operand-scaled";
+  case OnnxLiveShape::Add0:          return "add-0";
+  case OnnxLiveShape::QdqAdd0:       return "qdq-add-0";
+  }
+  return "?";
+}
+
 std::string onnxMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
                             const std::string &weightRaw, bool conv1x1)
 {
@@ -428,33 +412,13 @@ std::string onnxTrivialMulModel(int64_t width)
   {
     uint16_t *h = reinterpret_cast<uint16_t *>(&k[0]);
     for (int64_t i = 0; i < width; i++)
-      h[i] = floatToHalf(1.0009765625f);   // not 1.0: nothing to fold away
+      h[i] = xpupeak::floatToHalf(1.0009765625f);   // not 1.0: nothing to fold away
   }
   g.initializer("K", ONNX_DT_FLOAT16, {1, width}, k);
 
   g.node("Mul", {"X", "K"}, {"Y"});
   g.output("Y", ONNX_DT_FLOAT16, {1, width});
   return g.build();
-}
-
-// A [count] vector of one value in `dtype` (fp32 or fp16), as raw bytes.
-static std::string constVector(int64_t count, float v, int dtype)
-{
-  std::string raw((size_t)onnxElemBytes(dtype, count), '\0');
-  if (dtype == ONNX_DT_FLOAT)
-  {
-    float *f = reinterpret_cast<float *>(&raw[0]);
-    for (int64_t i = 0; i < count; i++)
-      f[i] = v;
-  }
-  else
-  {
-    uint16_t *h = reinterpret_cast<uint16_t *>(&raw[0]);
-    const uint16_t hv = floatToHalf(v);
-    for (int64_t i = 0; i < count; i++)
-      h[i] = hv;
-  }
-  return raw;
 }
 
 // Zero point for a quantized element type, as its own one-byte encoding.
@@ -466,6 +430,11 @@ static std::string quantZeroPoint(int dtype)
   if (dtype == ONNX_DT_UINT8)
     return std::string(1, (char)(unsigned char)128);
   return std::string(1, '\0');
+}
+
+uint8_t onnxLiveZero(int actDtype, OnnxLiveShape shape)
+{
+  return shape == OnnxLiveShape::QdqAdd0 ? (uint8_t)quantZeroPoint(actDtype)[0] : (uint8_t)0;
 }
 
 std::string onnxQdqMatMulModel(int64_t M, int64_t K, int64_t N,
@@ -582,7 +551,7 @@ std::string onnxResidentWeightOnlyMatMulModel(
     const std::string &aRaw, const std::string &wPacked,
     const std::string &wScalesRaw, OnnxLiveShape shape, OnnxReduceView view,
     const std::vector<std::pair<std::string, std::string>> *chain,
-    const OnnxLiveSeed *seed)
+    const OnnxLiveSeed *seed, bool wholeProduct)
 {
   OnnxGraph g;
   uint64_t bytes = aRaw.size() + wPacked.size() + wScalesRaw.size();
@@ -628,8 +597,16 @@ std::string onnxResidentWeightOnlyMatMulModel(
   // model groups on.  No zero point -- the quantization is symmetric.
   g.node("DequantizeLinear", {"B_q", "b_scale"}, {"B_f"},
          {OnnxAttr::num("axis", 0), OnnxAttr::num("block_size", blockSize)});
-  g.node("MatMul", {"A", "B_f"}, {"C"});
-  std::string product = "C";
+  // A live product that leaves whole is the graph's output as it stands.
+  std::string product = wholeProduct && live ? "Y" : "C";
+  g.node("MatMul", {"A", "B_f"}, {product});
+  if (wholeProduct)
+  {
+    if (!live)
+      g.node("Mul", {product, "S"}, {"Y"});
+    g.output("Y", ONNX_DT_FLOAT16, {M, N});
+    return g.build();
+  }
   if (chain)
     for (size_t l = 0; l < chain->size(); l++)
     {
@@ -657,7 +634,7 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
                                      bool reduceInFloat,
                                      OnnxReduceView view,
                                      const std::vector<std::string> *chain,
-                                     const OnnxLiveSeed *seed)
+                                     const OnnxLiveSeed *seed, bool wholeProduct)
 {
   OnnxGraph g;
   uint64_t bytes = aRaw.size() + bRaw.size() + (seed ? seed->proj.size() : 0);
@@ -672,21 +649,18 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
   // the product to fp32 means everything downstream of it is fp32 too.
   const int tailDtype = reduceInFloat ? ONNX_DT_FLOAT : dtype;
 
-  // OperandScaled: the runtime scalar multiplies A before the matmul, so
-  // nothing downstream is constant and no compiler can evaluate the multiply
-  // at build time.  It costs one elementwise pass over A per run -- and on a
-  // provider without an elementwise kernel for the datatype it costs an
-  // inserted Cast that runs the whole matmul in the wrong width (the CPU EP
-  // on fp16 came back equal to its fp32 row, 0.41 against 0.40).  The probe
-  // profiles for that and falls back to ResultScaled there.
+  // OperandScaled: the runtime scalar multiplies A before the matmul, so no
+  // compiler can evaluate the multiply at build time.  It costs one elementwise
+  // pass over A per run -- and on a provider without an elementwise kernel for
+  // the datatype it costs an inserted Cast that runs the whole matmul in the
+  // wrong width (the CPU EP on fp16 came back equal to its fp32 row).  The
+  // probe profiles for that and falls back to ResultScaled there.
   //
   // ResultScaled: the scalar multiplies the reduced result instead, which
-  // leaves the matmul a product of two constants.  Correct only while
-  // constant folding stays disabled, and only on providers whose compiler
-  // does not fold on its own -- QNN and OpenVINO both did, leaving the timed
-  // runs flat at ~170 us from 1024 to 2048 (98 "TFLOPS" fp32 against a 45
-  // TOPS spec).  gemm.cpp guards this form by checking the timings scale
-  // with the size.
+  // leaves the matmul a product of two constants.  Correct only while constant
+  // folding stays disabled, and only on providers whose compiler does not fold
+  // on its own, as QNN's and OpenVINO's do.  gemm.cpp guards this form by
+  // checking the timings scale with the size.
   g.input("S", live ? dtype : tailDtype, {});
   g.initializer(live ? "A0" : "A", dtype, {M, seeded ? seed->width : K},
                 aRaw);
@@ -704,8 +678,10 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
   // summed rows of A, a rewrite an optimiser is free to make and which would
   // quietly turn this matrix multiply into a matrix-vector one.  Max does not
   // distribute over the product, so the full result has to be computed.
-  g.node("MatMul", {"A", "B"}, {"C"});
-  std::string product = "C";
+  //
+  // A live product that leaves whole is the graph's output as it stands.
+  std::string product = wholeProduct && live && !reduceInFloat ? "Y" : "C";
+  g.node("MatMul", {"A", "B"}, {product});
   if (chain)
     for (size_t l = 0; l < chain->size(); l++)
     {
@@ -721,8 +697,15 @@ std::string onnxResidentMatMulModel(int64_t M, int64_t K, int64_t N, int dtype,
   std::string reduceIn = product;
   if (reduceInFloat)
   {
-    g.node("Cast", {product}, {"Cf"}, {OnnxAttr::num("to", ONNX_DT_FLOAT)});
-    reduceIn = "Cf";
+    reduceIn = wholeProduct && live ? "Y" : "Cf";
+    g.node("Cast", {product}, {reduceIn}, {OnnxAttr::num("to", ONNX_DT_FLOAT)});
+  }
+  if (wholeProduct)
+  {
+    if (!live)
+      g.node("Mul", {reduceIn, "S"}, {"Y"});
+    g.output("Y", tailDtype, {M, N});
+    return g.build();
   }
   g.reduceRows(reduceIn, live ? "Y" : "R", M, N, view);
   if (!live)
@@ -739,7 +722,8 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
                                        OnnxReduceView view,
                                        const std::vector<std::string> *chain,
                                        float chainWScale,
-                                       const OnnxLiveSeed *seed, bool conv1x1)
+                                       const OnnxLiveSeed *seed, bool conv1x1,
+                                       bool wholeProduct)
 {
   // Signed activations are symmetric (zero point 0); unsigned ones centre on
   // 128.  TensorRT accepts only the former, x86 MLAS only fuses the latter.
@@ -760,15 +744,12 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
       bytes += w.size();
   g.reserveInitializers(bytes);
   // Every quantization scale is a build-time constant, and the runtime
-  // dependency enters elsewhere.  A runtime scale looks tidier, since it keeps
-  // the dequantize out of constant folding's reach without disabling anything,
-  // and ONNX Runtime is happy with it: QLinearMatMul takes its scales as
-  // inputs.  TensorRT is not.  It bakes quantization into the engine at build
-  // time, and a scale it cannot see until the run means it cannot commit to
-  // integer arithmetic.  On an RTX 5060 that showed as 20 TOPS --
-  // indistinguishable from the same card's fp32 and a third of its fp16.
-  // With constant scales the same test reads 125 TOPS, 1.9x the fp16 rate,
-  // which is what int8 tensor cores are supposed to do.
+  // dependency enters elsewhere.  ONNX Runtime is happy with a runtime scale,
+  // which keeps the dequantize out of constant folding's reach without
+  // disabling anything.  TensorRT is not: it bakes quantization into the engine
+  // at build time, and a scale it cannot see until the run means it cannot
+  // commit to integer arithmetic.  An RTX 5060 read 20 TOPS so, and 125 with
+  // constant scales.
   g.setOpset(std::max(onnxOpsetForDtype(actDtype), onnxOpsetForDtype(wDtype)));
   const LayerForm form(M, conv1x1);
   const bool resultScaled = (shape == OnnxLiveShape::ResultScaled);
@@ -812,8 +793,9 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
     break;
 
   case OnnxLiveShape::QdqAdd0:
-    // The same zero, added as a quantized op: both operands dequantized by
-    // the activation scale, the sum requantized by it.  Requantizing a+0
+    // A zero added as a quantized op: both operands dequantized by the
+    // activation scale, the sum requantized by it.  ZA holds the code that
+    // dequantizes to zero, the zero point (onnxLiveZero).  Requantizing a+0
     // with the scale a was quantized by returns a's own code, so the values
     // are still bit-identical, and this is the shape a quantized model uses
     // for an elementwise op -- ORT fuses it to QLinearAdd on the CPU and a
@@ -838,14 +820,18 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
     const int64_t count = M * aCols;
     std::string af((size_t)count * 4, '\0');
     float *f = reinterpret_cast<float *>(&af[0]);
-    const bool unsigned8 = (actDtype == ONNX_DT_UINT8);
+    // What a stored code dequantizes to, before the scale.
+    auto valueOf = [actDtype](uint8_t code) -> float {
+      switch (actDtype)
+      {
+      case ONNX_DT_UINT8: return (float)((int)code - 128);
+      case ONNX_DT_FLOAT8E4M3FN: return xpupeak::fp8E4M3ToFloat(code);
+      case ONNX_DT_FLOAT8E5M2: return xpupeak::fp8E5M2ToFloat(code);
+      default: return (float)(int8_t)code;
+      }
+    };
     for (int64_t i = 0; i < count; i++)
-    {
-      const int code = unsigned8
-          ? (int)(unsigned char)aRaw[(size_t)i] - 128
-          : (int)(signed char)aRaw[(size_t)i];
-      f[i] = (float)code * aScale;
-    }
+      f[i] = valueOf((uint8_t)aRaw[(size_t)i]) * aScale;
     g.initializer("A_f0", ONNX_DT_FLOAT, form.act(aCols), af);
     g.node("Mul",            {"A_f0", "S"},               {"A_fs"});
     g.node("QuantizeLinear", {"A_fs", "a_scale", "a_zp"}, {liveCodes});
@@ -896,6 +882,14 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
   // outright: "Node n4 cannot be quantized by n3.  You might want to add a DQ
   // node before n4."  The standard pattern costs one full-width pass, about a
   // fifth of the measured rate, and is what real quantized layers do anyway.
+  if (wholeProduct)
+  {
+    g.node("DequantizeLinear", {codes, "c_scale", "c_zp"}, {resultScaled ? "C_d" : "Y"});
+    if (resultScaled)
+      g.node("Mul", {"C_d", "S"}, {"Y"});
+    g.output("Y", ONNX_DT_FLOAT, form.act(N));
+    return g.build();
+  }
   g.node("DequantizeLinear", {codes, "c_scale", "c_zp"}, {"C_d"});
   // The result-scaled form needs the tail multiply to depend on S; the live
   // forms already do (through the operand, or through ZA) and reduce
@@ -909,19 +903,18 @@ std::string onnxResidentQdqMatMulModel(int64_t M, int64_t K, int64_t N,
 }
 
 std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
-                                  int64_t kernel, int64_t stride, int64_t group,
+                                  int64_t kernel, int64_t stride,
                                   int dtype, const std::string &xRaw,
-                                  const std::string &wRaw)
+                                  const std::string &wRaw, bool wholeProduct)
 {
   const int64_t pad = (kernel - 1) / 2;   // an output side of spatial / stride
-  const int64_t inPerGroup = channels / group;
 
   OnnxGraph g;
   g.reserveInitializers(xRaw.size() + wRaw.size());
   g.setOpset(onnxOpsetForDtype(dtype));
   g.input("S", dtype, {});
   g.initializer("X0", dtype, {1, channels, spatial, spatial}, xRaw);
-  g.initializer("W",  dtype, {channels, inPerGroup, kernel, kernel}, wRaw);
+  g.initializer("W",  dtype, {channels, channels, kernel, kernel}, wRaw);
 
   g.node("Mul", {"X0", "S"}, {"X"});
   g.node("Conv", {"X", "W"}, {"Y"},
@@ -929,65 +922,35 @@ std::string onnxResidentConvModel(int64_t channels, int64_t spatial,
           OnnxAttr::list("pads", {pad, pad, pad, pad}),
           OnnxAttr::list("strides", {stride, stride}),
           OnnxAttr::list("dilations", {1, 1}),
-          OnnxAttr::num("group", group)});
+          OnnxAttr::num("group", 1)});
 
   // Down to one value per output channel: the result is otherwise as large as
   // the input and would be measured crossing the host boundary rather than
   // being computed.
+  if (wholeProduct)
+  {
+    g.output("Y", dtype, {1, channels, spatial / stride, spatial / stride});
+    return g.build();
+  }
   g.reduceMax("Y", "R", {0, 2, 3});
   g.output("R", dtype, {channels});
   return g.build();
 }
 
-std::string onnxResidentActivationModel(int64_t rows, int64_t cols, int dtype,
-                                        OnnxActivation act,
-                                        const std::string &xRaw,
-                                        OnnxReduceView view)
+std::string onnxResidentReduceModel(int64_t rows, int64_t cols, int dtype,
+                                    const std::string &xRaw, OnnxReduceView view)
 {
   OnnxGraph g;
   g.reserveInitializers(xRaw.size());
-  // The runtime scalar scales the resident tensor *before* the operation.
+  // The runtime scalar scales the resident tensor *before* the reduction.
   // Scaling the reduced result instead leaves everything up to the reduction
   // a constant expression, and a vendor compiler evaluates it at build time
-  // -- OpenVINO did, and so did Core ML for the reference graph (a flat
-  // 46 us at every size), which left the rows measuring dispatch against
-  // dispatch.  The multiply is in the reference graph too, so it subtracts
-  // out of every row along with the read and the reduction.
+  // -- OpenVINO did, and so did Core ML (a flat 46 us at every size).
   g.input("S", dtype, {});
   g.initializer("X0", dtype, {rows, cols}, xRaw);
   g.node("Mul", {"X0", "S"}, {"X"});
 
-  std::string out = "X";
-  switch (act)
-  {
-  case OnnxActivation::None:
-    break;
-
-  case OnnxActivation::Silu:
-    // x * sigmoid(x): the gate in a SwiGLU feed-forward.
-    g.node("Sigmoid", {"X"}, {"Sg"});
-    g.node("Mul", {"X", "Sg"}, {"A"});
-    out = "A";
-    break;
-
-  case OnnxActivation::Softmax:
-    g.node("Softmax", {"X"}, {"A"}, {OnnxAttr::num("axis", -1)});
-    out = "A";
-    break;
-
-  case OnnxActivation::LayerNorm:
-  {
-    // Opset 17 has LayerNormalization as one node, scale and bias supplied.
-    g.initializer("Ln_scale", dtype, {cols}, constVector(cols, 1.0f, dtype));
-    g.initializer("Ln_bias",  dtype, {cols}, constVector(cols, 0.0f, dtype));
-    g.node("LayerNormalization", {"X", "Ln_scale", "Ln_bias"}, {"A"},
-           {OnnxAttr::num("axis", -1)});
-    out = "A";
-    break;
-  }
-  }
-
-  g.reduceRows(out, "Y", rows, cols, view);
+  g.reduceRows("X", "Y", rows, cols, view);
   g.output("Y", dtype, onnxReducedDims(view, cols));
   return g.build();
 }
@@ -1000,14 +963,9 @@ std::string onnxTransferModel(OnnxTransfer dir, int64_t elems)
   switch (dir)
   {
   case OnnxTransfer::ToDevice:
-    // Everything arrives; one row goes back.  Gather rather than a
-    // reduction: a reduction reads the whole tensor on the device, and on a
-    // provider with no real host transfer that read *is* the measurement --
-    // the CPU EP reported 4 GB/s for a "transfer" that never happens, which
-    // was its fp16 reduction rate and nothing else.  Picking one row still
-    // forces the whole input across, because a graph input is materialised
-    // in full before any kernel sees it; 8 KB back against 16 MB and more
-    // in cannot be seen.
+    // Everything arrives; one row goes back, gathered and never reduced
+    // (onnx_model.h says why).  8 KB back against 16 MB and more in cannot be
+    // seen.
     g.input("X", ONNX_DT_FLOAT16, {rows, cols});
     {
       std::string idx(sizeof(int64_t), '\0');
@@ -1052,31 +1010,22 @@ std::string onnxTransferModel(OnnxTransfer dir, int64_t elems)
 namespace
 {
 
-// Deterministic weights in [-0.25, 0.25), halved from the GEMM recipe's
-// [-0.5, 0.5).  A single projection is fine with the full range, but the
-// block chains seven of them and downstream of attention the SwiGLU squares
-// the magnitudes (`G * sigmoid(G) * U`): at [-0.5, 0.5) the 5504-deep down
-// projection overflows fp16 at every prompt length, and every
-// fp16-arithmetic variant (fp16, int4_weight, int8_weight, fp4_weight) would
-// ReduceMax into inf.  The deterministic generator makes the absmax walk
-// exhaustive rather than sampled: at the halved range the largest value
-// anywhere in the block is 1954, at the 64-token prompt (1156 at 512 tokens
-// and 1150 at 2048, whose input is a seed's rank-64 widening, and 22 while
-// decoding), 33x under fp16's 65504.  Small magnitudes remain the point --
-// accumulation over thousands of terms stays away from the NaN/denormal slow
-// paths raw random bit patterns would hit.  What does land under fp16's
-// smallest normal is the tail of three reads and what they feed: sigmoid(G),
-// where the gate runs widest at 64 tokens (9%, and 5% and 3% of the SiLU and
-// the SwiGLU product after it) and 2-3% of it at 512 and 2048, the softmax at
-// 2048 tokens (3%), and the attention average over a long context (3% at
-// 8192).  Nothing else reaches 1%.
+// Deterministic weights in [-0.25, 0.25), halved from the GEMM recipe's [-0.5,
+// 0.5).  A single projection is fine with the full range, but the block chains
+// seven of them and downstream of attention the SwiGLU squares the magnitudes
+// (`G * sigmoid(G) * U`): at [-0.5, 0.5) the 5504-deep down projection
+// overflows fp16 at every prompt length, and every fp16-arithmetic variant
+// (fp16, int4_weight, int8_weight) would ReduceMax into inf.  At the halved
+// range the largest value anywhere in the block is 1954, at the 64-token
+// prompt, 33x under fp16's 65504.  Nor do they sit on the denormal slow paths
+// raw random bit patterns would hit: at most 9% of any tensor lands under
+// fp16's smallest normal.
 //
-// Position-hashed rather than a running sequence, because onnxFillBlockedWeights
-// has to visit each block twice -- once for its maximum, once to quantize
-// against it -- and drawing from the same generator is what makes every
-// precision row multiply the *same* matrix, differing only in how it is stored.
-// `spread` is the width of the range; only the prompt's seed widening asks for
-// another.
+// Position-hashed rather than a running sequence, because
+// onnxFillBlockedWeights has to visit each block twice, and drawing from the
+// same generator is what makes every precision row multiply the *same* matrix,
+// differing only in how it is stored.  `spread` is the width of the range; only
+// the prompt's seed widening asks for another.
 std::string blockWeights(int64_t rows, int64_t cols, uint32_t seed, int dtype,
                          float spread = 0.5f)
 {
@@ -1091,8 +1040,8 @@ std::string blockWeights(int64_t rows, int64_t cols, uint32_t seed, int dtype,
       switch (dtype)
       {
       case ONNX_DT_FLOAT:    f[k] = v; break;
-      case ONNX_DT_BFLOAT16: h[k] = floatToBf16(v); break;
-      default:               h[k] = floatToHalf(v); break;
+      case ONNX_DT_BFLOAT16: h[k] = xpupeak::floatToBf16(v); break;
+      default:               h[k] = xpupeak::floatToHalf(v); break;
       }
     }
   return raw;
@@ -1108,38 +1057,17 @@ std::string floatScalar(float v, int dtype)
     return s;
   }
   std::string s(2, '\0');
-  uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? floatToBf16(v) : floatToHalf(v);
+  uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? xpupeak::floatToBf16(v) : xpupeak::floatToHalf(v);
   std::memcpy(&s[0], &h, 2);
   return s;
 }
 
-// The KV cache, quantized per tensor.  Values are stored spending the whole
-// range and the scale quarters them back, so the dequantized cache holds the
-// same [-0.25, 0.25) the floating-point one does -- the row then differs from
-// its fp16 sibling in how the cache was *stored* and in nothing else.
-std::string quantBlockWeights(int64_t rows, int64_t cols, uint32_t seed,
-                              int dtype)
-{
-  std::string raw((size_t)onnxElemBytes(dtype, rows * cols), '\0');
-  for (int64_t i = 0; i < rows; i++)
-    for (int64_t j = 0; j < cols; j++)
-      onnxStoreQuantElem(&raw[0], i * cols + j, dtype,
-                         onnxMixedWeightAt(i, j, seed) * 2.0f);
-  return raw;
-}
-
 // Quantization scale for a K-deep dot product's result: four sigma of the sum
-// mapped onto the widest 8-bit code, exactly as gemm.cpp's qdqOutputScale
-// does.  Each projection has its own K, so each gets its own.  Like gemm's,
-// it assumes operands in [-1, 1], which the block's are not.  Most of its
-// products are far smaller, so their codes are coarse; the down projection's
-// output is the exception.  At 512 tokens 60% of it lies beyond
-// 127 * blockQdqScale(5504) on fp32 values (10% before the prompt entered
-// through the seed, whose rank-64 input widens it), and in the int8 graph
-// itself -- fake quantization at every QuantizeLinear/DequantizeLinear
-// boundary, inputs at blockQdqScale(d), outputs at blockQdqScale(K) -- 8% of
-// it saturates (0% before the seed).  The two methods differ and neither
-// number is the other's.
+// mapped onto the widest 8-bit code, exactly as gemm_setup.cpp's qdqOutputScale
+// does.  Each projection has its own K, so each gets its own.  Like gemm's, it
+// assumes operands in [-1, 1], which the block's are not.  Most of its products
+// are far smaller, so their codes are coarse; the down projection's output is
+// the exception, and 8% of it saturates in the int8 graph at 512 tokens.
 float blockQdqScale(int64_t K)
 {
   return (float)(4.0 * std::sqrt((double)K) / 3.0 / 127.0);
@@ -1167,19 +1095,6 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
     int opset = std::max(onnxOpsetForDtype(act), onnxOpsetForDtype(sh.wDtype));
     if (sh.qdq)
       opset = std::max(opset, onnxOpsetForDtype(sh.qActDtype));
-    // A quantized cache dequantized by a *half-precision* scale needs opset 19
-    // on the strength of the scale alone.  int8 is expressible at 17 and
-    // onnxOpsetForDtype says so, but DequantizeLinear did not accept anything
-    // but an fp32 scale until 19, and a graph that declares 17 is refused with
-    // "Type 'tensor(float16)' of input parameter (kv_scale) ... is invalid" --
-    // a message about the scale, in a graph whose point is the cache.  The
-    // weight-only path never hit this because its own block_size attribute
-    // already forces 21.
-    if (sh.kvDtype)
-    {
-      opset = std::max(opset, onnxOpsetForDtype(sh.kvDtype));
-      if (act != ONNX_DT_FLOAT) opset = std::max(opset, 19);
-    }
     if (sh.wBlock > 0) opset = std::max(opset, 21);
     g.setOpset(opset);
   }
@@ -1187,24 +1102,21 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
   // The activations are a constant scaled by a runtime scalar, and the result
   // leaves as one reduced row.  Passing a [S, d] tensor in and out each run
   // costs a discrete GPU two host transfers it does not otherwise need -- 4 MB
-  // against a 1.9 ms layer on an RTX 5060, about 15% -- while the weights, the
-  // thing the layer is actually made of, are resident either way.  Scaling by
-  // a runtime value also keeps every node downstream of it non-constant, which
-  // is what the floating-point variants rely on.  The quantized ones need more
-  // than that -- a weight dequantize has nothing but constants on its inputs --
-  // so block.cpp disables constant folding for all of them alike.
+  // against a 1.9 ms layer on an RTX 5060, about 15%.  Scaling by a runtime
+  // value also keeps every node downstream of it non-constant, which is what
+  // the floating-point variants rely on.  The quantized ones need more than
+  // that -- a weight dequantize has nothing but constants on its inputs -- so
+  // block.cpp disables constant folding for all of them alike.
   //
-  // A long prompt scales a [S, seedWidth] seed rather than its whole input,
-  // and one more multiply widens the seed into the [S, d] activations: the
-  // GEMM chains' narrow way in (OnnxLiveSeed), for the same reason.  Over the
-  // whole input the scaling was the largest single node in QNN's fp16 layer
-  // at 512 tokens -- a quarter of its cycles, 6.4 an element on the vector
-  // units -- and a real layer does not have it.  The widening is
-  // seedWidth / d of one projection, a quarter of a percent of the layer, and
-  // is not counted.  Its weights spread over [-a, a), a = sqrt(3 / seedWidth),
-  // so seedWidth products of the seed's [-0.25, 0.25) values sum to the plain
-  // input's rms of 0.144; the input is rank seedWidth all the same, which is
-  // what moves the magnitudes quoted at blockWeights and blockQdqScale.
+  // A long prompt scales a [S, seedWidth] seed rather than its whole input, and
+  // one more multiply widens the seed into the [S, d] activations: the GEMM
+  // chains' narrow way in (OnnxLiveSeed), for the same reason.  Over the whole
+  // input the scaling was a quarter of the cycles of QNN's fp16 layer at 512
+  // tokens.  The widening is a quarter of a percent of the layer, and is not
+  // counted.  Its weights spread over [-a, a), a = sqrt(3 / seedWidth), so
+  // seedWidth products of the seed's [-0.25, 0.25) values sum to the plain
+  // input's rms of 0.144; the input is rank seedWidth all the same, which moves
+  // the magnitudes downstream (blockWeights, blockQdqScale).
   g.input("S", act, {});
   if (sh.seedWidth > 0)
   {
@@ -1224,45 +1136,31 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
 
   // ---- Quantization constants, shared by every projection ----------------
   //
-  // Present only in the W8A8 form.  Every scale is a build-time constant: a
-  // runtime one keeps the dequantize out of constant folding's reach without
-  // disabling an optimizer, and ONNX Runtime accepts it, but TensorRT bakes
-  // quantization into the engine when it builds and a scale it cannot see
-  // until the run leaves it unable to commit to integer arithmetic.  See
-  // onnxResidentQdqMatMulModel, where the same choice cost 6x.
+  // Present only in the W8A8 form.  Every scale is a build-time constant, as in
+  // onnxResidentQdqMatMulModel, which says why.
   if (sh.qdq)
   {
     // One activation scale for all seven projections: blockQdqScale(d), which
-    // is four sigma of a d-deep product of [-1, 1] operands.  No one scale
-    // fits every input here -- their rms runs from 0.003 (the attention
-    // average while decoding) to 18 (the SwiGLU product at 512 tokens) --
-    // and this one takes the side where little saturates, 2% of that SwiGLU
-    // product: most codes are zero instead, 90% of the layer input's and 95%
-    // of the attention average's at 512 tokens.  Sized for the block's own
-    // [-0.25, 0.25) operands, a sixteenth of this, it would saturate a third
-    // of the SwiGLU product and still round the decoding attention average to
-    // zero.
-    // Neither costs a rate anything on integer units that do not skip zeros,
-    // and this row measures rate, not accuracy; what a real deployment does
-    // instead is calibrate per tensor.
+    // is four sigma of a d-deep product of [-1, 1] operands.  No one scale fits
+    // every input here -- their rms runs from 0.003 (the attention average
+    // while decoding) to 18 (the SwiGLU product at 512 tokens) -- and this one
+    // takes the side where little saturates and most codes are zero.  Neither
+    // costs a rate anything on integer units that do not skip zeros, and this
+    // row measures rate, not accuracy; what a real deployment does instead is
+    // calibrate per tensor.
     //
     // **The scales are fp32 and cannot be anything else.**  QuantizeLinear has
-    // taken half-precision scales since opset 19, and spelling them that way
-    // in a half-precision block is the obvious move -- it keeps the whole graph
-    // at one width.  It produces a model that is valid right up until ORT
-    // rewrites it: the QDQ selector fuses DequantizeLinear/MatMul/Quantize into
-    // QLinearMatMul, which carries fp32 scales and nothing else, and the
-    // rewritten graph then fails its own type check with "Type
-    // 'tensor(float16)' of input parameter (U_cs) of operator (QLinearMatMul)
-    // is invalid".  The message reads as though the emitted graph were broken
-    // and it was not -- the same trap float8 hit from the other direction, and
-    // the same lesson: check what ORT rewrote the graph into.
+    // taken half-precision scales since opset 19, and a graph spelled that way
+    // is valid right up until ORT rewrites it: the QDQ selector fuses
+    // DequantizeLinear/MatMul/QuantizeLinear into QLinearMatMul, which carries
+    // fp32 scales and nothing else, and the rewritten graph fails its own type
+    // check with "Type 'tensor(float16)' of input parameter (U_cs) of operator
+    // (QLinearMatMul) is invalid".
     //
-    // Holding the fusion off with keepQdqUnfused is the wrong answer here.
-    // Fusing is the entire point of an int8 row; a graph that stays unfused
-    // dequantizes and multiplies in float, which the caller's fusion check
-    // rejects anyway.  So the scales are fp32 and `projection` casts across
-    // the boundary instead.
+    // Holding the fusion off with keepQdqUnfused is the wrong answer here: a
+    // graph that stays unfused multiplies in float, which the caller's fusion
+    // check rejects.  So the scales are fp32 and `projection` casts across the
+    // boundary instead.
     g.initializer("qa_scale", ONNX_DT_FLOAT, {},
                   floatScalar(blockQdqScale(d), ONNX_DT_FLOAT));
     g.initializer("qa_zp", sh.qActDtype, {}, quantZeroPoint(sh.qActDtype));
@@ -1280,10 +1178,8 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
   // ---- One projection, in whichever precision the shape asks for ---------
   //
   // The three forms differ here and nowhere else.  Attention, softmax, the
-  // SwiGLU and the residuals stay in `actDtype` in all of them, which is both
-  // what quantized inference does in practice and what keeps the rows
-  // comparable: whatever separates two of them is the projection precision,
-  // because nothing else moved.
+  // SwiGLU and the residuals stay in `actDtype` in all of them, so whatever
+  // separates two rows is the projection precision.
   //
   // Distinct seeds so no two projections share a matrix; a repeated weight
   // would let a runtime cache or fold work that a real model cannot.
@@ -1312,16 +1208,15 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
                     floatScalar(blockQdqScale(K), ONNX_DT_FLOAT));
 
       // The quantization boundary is fp32 because QLinearMatMul's scales are
-      // (see above), so a half-precision block casts into it and back out.
-      // The casts sit *outside* the Q/DQ pattern -- before the first
-      // QuantizeLinear and after the last DequantizeLinear -- so the
+      // (see above), so a half-precision block casts into it and back out.  The
+      // casts sit *outside* the Q/DQ pattern -- before the first QuantizeLinear
+      // and after the last DequantizeLinear -- so the
       // DequantizeLinear-to-MatMul adjacency ORT matches on is untouched.
       //
-      // They are two passes over an activation tensor per projection, which is
-      // 2 MB at the 512-token prompt against 54 GFLOP of layer, and 4 KB while
-      // decoding -- nothing to a GPU or a CPU, and the prompt's fp32 form in
-      // block.cpp has none.  Casting the *weights* would cost everywhere, and
-      // is why they are quantized offline into the initializer instead.
+      // They are two passes over an activation tensor per projection, 2 MB at
+      // the 512-token prompt against 54 GFLOP of layer.  Casting the *weights*
+      // would cost everywhere, and is why they are quantized offline into the
+      // initializer instead.
       const std::string src = (act == ONNX_DT_FLOAT) ? in : out + "_i32";
       if (act != ONNX_DT_FLOAT)
         g.node("Cast", {in}, {src}, {OnnxAttr::num("to", ONNX_DT_FLOAT)});
@@ -1357,7 +1252,7 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
         uint16_t *sc = reinterpret_cast<uint16_t *>(&scales[0]);
         const size_t n = (size_t)(K / sh.wBlock) * (size_t)N;
         for (size_t i = 0; i < n; i++)
-          sc[i] = floatToHalf(halfToFloat(sc[i]) * 0.5f);
+          sc[i] = xpupeak::floatToHalf(xpupeak::halfToFloat(sc[i]) * 0.5f);
       }
       g.initializer(w + "_q", sh.wDtype, {K, N}, packed);
       g.initializer(w + "_s", act, {K / sh.wBlock, N}, scales);
@@ -1391,30 +1286,8 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
   // K side is stored/produced already transposed to [H, Dh, ctx] so the
   // score matmul needs no extra transpose at run time.
   //
-  // The cache stays in `actDtype` in every variant.  Quantizing it is a third
-  // axis and a different measurement -- an unfused dequantize would read the
-  // whole cache back at full width on every token, which is the shape nobody
-  // deploys.
-  if (decode && sh.kvDtype && sh.kvDtype != act)
-  {
-    // A quantized cache, dequantized on the way into attention.  Nothing sits
-    // between the DequantizeLinear and the MatMul, the arrangement ORT needs
-    // to recognise a quantized matmul at all -- but there is no quantized
-    // *batched* matmul for it to recognise, which is the question this row
-    // exists to ask rather than an oversight.  Whether the provider folds the
-    // dequantize into its attention kernel or reads the whole cache back at
-    // full width every token is what the caller's fusion check reports.
-    g.initializer("kv_scale", act, {},
-                  floatScalar(onnxQuantScaleFor(sh.kvDtype) / 4.0f, act));
-    g.initializer("kv_zp", sh.kvDtype, {}, quantZeroPoint(sh.kvDtype));
-    g.initializer("Kc_q", sh.kvDtype, {H, Dh, ctx},
-                  quantBlockWeights(H * Dh, ctx, 0x88888888u, sh.kvDtype));
-    g.initializer("Vc_q", sh.kvDtype, {H, ctx, Dh},
-                  quantBlockWeights(H * ctx, Dh, 0x99999999u, sh.kvDtype));
-    g.node("DequantizeLinear", {"Kc_q", "kv_scale", "kv_zp"}, {"Kc"});
-    g.node("DequantizeLinear", {"Vc_q", "kv_scale", "kv_zp"}, {"Vc"});
-  }
-  else if (decode)
+  // The cache stays in `actDtype` in every variant.
+  if (decode)
   {
     g.initializer("Kc", act, {H, Dh, ctx},
                   blockWeights(H * Dh, ctx, 0x88888888u, act));
@@ -1466,40 +1339,6 @@ std::string onnxBlockModel(const OnnxBlockShape &sh)
 // ---------------------------------------------------------------------------
 // Scalar conversions
 // ---------------------------------------------------------------------------
-
-uint16_t floatToHalf(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  uint32_t sign = (x >> 16) & 0x8000u;
-  int32_t  exp  = (int32_t)((x >> 23) & 0xff) - 127 + 15;
-  uint32_t man  = x & 0x7fffffu;
-
-  if (exp <= 0)
-    return (uint16_t)sign;                      // flush to zero (inputs are ~1)
-  if (exp >= 31)
-    return (uint16_t)(sign | 0x7c00u);          // inf
-  return (uint16_t)(sign | ((uint32_t)exp << 10) | (man >> 13));
-}
-
-float halfToFloat(uint16_t h)
-{
-  uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
-  uint32_t exp  = (h >> 10) & 0x1fu;
-  uint32_t man  = h & 0x3ffu;
-  uint32_t x;
-
-  if (exp == 0)
-    x = sign;                                   // zero / denormal -> zero
-  else if (exp == 31)
-    x = sign | 0x7f800000u | (man << 13);       // inf / NaN
-  else
-    x = sign | ((exp - 15 + 127) << 23) | (man << 13);
-
-  float f;
-  std::memcpy(&f, &x, 4);
-  return f;
-}
 
 void onnxStoreNibble(void *dst, int64_t index, uint8_t nib)
 {
@@ -1560,10 +1399,9 @@ void onnxFillBlockedWeights(std::string &packed, std::string &scales,
                             uint32_t seed, int wDtype)
 {
   // Each format spends its block on its own widest magnitude: int4 reaches 7,
-  // int8 reaches 127, and float4's largest code is 6.
-  const bool  isFp4 = (wDtype == ONNX_DT_FLOAT4E2M1);
+  // int8 reaches 127.
   const bool  isI4  = (wDtype == ONNX_DT_INT4);
-  const float top   = isFp4 ? 6.0f : (isI4 ? 7.0f : 127.0f);
+  const float top   = isI4 ? 7.0f : 127.0f;
 
   packed.assign((size_t)onnxElemBytes(wDtype, K * N), '\0');
   const int64_t blocks = K / blockSize;
@@ -1584,7 +1422,7 @@ void onnxFillBlockedWeights(std::string &packed, std::string &scales,
       // A block of identical zeros cannot happen with this generator, but a
       // zero scale would produce NaNs on dequantize rather than a bad number.
       const float scale = (maxAbs > 0.0f) ? maxAbs / top : 1.0f;
-      sc[b * N + j] = floatToHalf(scale);
+      sc[b * N + j] = xpupeak::floatToHalf(scale);
 
       for (int64_t r = 0; r < blockSize; r++)
       {
@@ -1592,9 +1430,7 @@ void onnxFillBlockedWeights(std::string &packed, std::string &scales,
         const float   w = onnxMixedWeightAt(i, j, seed);
         const float   t = w / scale;
         const int     q = (int)(t + (t < 0.0f ? -0.5f : 0.5f));
-        if (isFp4)
-          onnxStoreNibble(&packed[0], i * N + j, floatToFp4E2M1(t));
-        else if (isI4)
+        if (isI4)
           onnxStoreInt4(&packed[0], i * N + j, q);
         else
           packed[(size_t)(i * N + j)] =
@@ -1637,9 +1473,9 @@ void onnxFillNvfp4(std::string &packed, std::string &blockScales,
       // quantized against the value that will actually be recovered rather
       // than the one that was intended.
       const float wanted = (maxAbs > 0.0f) ? maxAbs / 6.0f : 1.0f;
-      const uint8_t stored = floatToFp8E4M3(wanted / globalScale);
+      const uint8_t stored = xpupeak::floatToFp8E4M3(wanted / globalScale);
       bs[sr * sCols + sc] = stored;
-      const float scale = fp8E4M3ToFloat(stored) * globalScale;
+      const float scale = xpupeak::fp8E4M3ToFloat(stored) * globalScale;
       const float inv   = (scale > 0.0f) ? 1.0f / scale : 0.0f;
 
       for (int64_t b = 0; b < blockSize; b++)
@@ -1662,7 +1498,7 @@ std::string onnxFloatScalar(float v, int dtype)
     return s;
   }
   std::string s(2, '\0');
-  const uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? floatToBf16(v) : floatToHalf(v);
+  const uint16_t h = (dtype == ONNX_DT_BFLOAT16) ? xpupeak::floatToBf16(v) : xpupeak::floatToHalf(v);
   std::memcpy(&s[0], &h, 2);
   return s;
 }
@@ -1681,10 +1517,16 @@ bool onnxQdqFusionIsLegal(int dtype)
 
 float onnxQuantScaleFor(int dtype)
 {
-  // int8 stores [-127, 127] and needs 1/127 to come back to [-1, 1]; the
-  // float8 types store the value itself, so their scale is one.  Both land in
-  // the same dequantized range on purpose -- the accuracy rows then differ
-  // only by how each format rounded, which is the comparison worth having.
+  // int8 stores [-127, 127] and needs 1/127 to come back to [-1, 1]; the float8
+  // types store the value itself, so their scale is one.  Both land in the same
+  // dequantized range on purpose -- the accuracy rows then differ only by how
+  // each format rounded.
+  //
+  // The int8 codes span the whole range, never the narrower one ONNX Runtime's
+  // quantizer offers for x86 without VNNI (`reduce_range`).  There MLAS's U8S8
+  // kernel sums pairs of products in int16, which saturates on full-range
+  // weights -- 18% RMS error on a Zen 2 -- and that cost is what the int8 rows
+  // exist to report.
   switch (dtype)
   {
   case ONNX_DT_FLOAT8E4M3FN:
@@ -1709,10 +1551,10 @@ void onnxStoreQuantElem(void *dst, int64_t index, int dtype, float v)
     static_cast<uint8_t *>(dst)[index] = (uint8_t)(v * 127.0f + 128.0f);
     break;
   case ONNX_DT_FLOAT8E4M3FN:
-    static_cast<uint8_t *>(dst)[index] = floatToFp8E4M3(v);
+    static_cast<uint8_t *>(dst)[index] = xpupeak::floatToFp8E4M3(v);
     break;
   case ONNX_DT_FLOAT8E5M2:
-    static_cast<uint8_t *>(dst)[index] = floatToFp8E5M2(v);
+    static_cast<uint8_t *>(dst)[index] = xpupeak::floatToFp8E5M2(v);
     break;
   case ONNX_DT_FLOAT4E2M1:
     onnxStoreNibble(dst, index, floatToFp4E2M1(v * 6.0f));
@@ -1723,9 +1565,6 @@ void onnxStoreQuantElem(void *dst, int64_t index, int dtype, float v)
   }
 }
 
-// E4M3FN: sign, 4 exponent bits biased by 7, 3 mantissa bits, no infinity.
-// Exponent 15 with mantissa 7 is the only NaN, so the largest finite value is
-// 2^8 * 1.75 = 448.
 // Float4 E2M1 has eight magnitudes and nothing else, so rounding is a search
 // over them rather than bit surgery.  Ties go to the even code, as IEEE
 // rounding does: 0.25 lands on 0 rather than 0.5, and 5.0 on 4 rather than 6.
@@ -1763,101 +1602,3 @@ float fp4E2M1ToFloat(uint8_t code)
   const float mag = kFp4Magnitudes[code & 0x7u];
   return (code & 0x8u) ? -mag : mag;
 }
-
-uint8_t floatToFp8E4M3(float f)
-{
-  uint32_t b;
-  std::memcpy(&b, &f, 4);
-  const uint32_t sign = (b >> 31) & 1u;
-  const uint32_t rawE = (b >> 23) & 0xFFu;
-  const uint32_t man  = b & 0x7FFFFFu;
-
-  if (rawE == 0xFFu)                       // inf or NaN: E4M3FN has only NaN
-    return (uint8_t)((sign << 7) | 0x7Fu);
-
-  int32_t  e = (int32_t)rawE - 127 + 7;
-  uint32_t m;
-  if (e >= 1)
-  {
-    m = man >> 20;                         // keep 3 mantissa bits
-    const uint32_t rem = man & 0xFFFFFu;
-    if (rem > 0x80000u || (rem == 0x80000u && (m & 1u)))
-    {
-      if (++m == 8u) { m = 0; e++; }
-    }
-  }
-  else
-  {
-    // Subnormal: shift the implicit one down into the stored mantissa.
-    const int32_t shift = 1 - e;
-    if (shift > 24)
-      return (uint8_t)(sign << 7);         // underflows to a signed zero
-    const uint32_t full  = (1u << 23) | man;
-    const uint32_t drop  = (uint32_t)(20 + shift);
-    m = (drop >= 32) ? 0u : (full >> drop);
-    const uint32_t rem   = (drop >= 32) ? full : (full & ((1u << drop) - 1u));
-    const uint32_t half  = (drop >= 32) ? 0u : (1u << (drop - 1));
-    if (rem > half || (rem == half && (m & 1u)))
-      m++;
-    e = 0;
-    if (m == 8u) { m = 0; e = 1; }
-  }
-
-  if (e > 15 || (e == 15 && m > 6))        // saturate rather than signal
-    return (uint8_t)((sign << 7) | 0x7Eu); // 448, the largest finite
-  return (uint8_t)((sign << 7) | ((uint32_t)e << 3) | m);
-}
-
-float fp8E4M3ToFloat(uint8_t v)
-{
-  const uint32_t sign = (v >> 7) & 1u;
-  const uint32_t e    = (v >> 3) & 0xFu;
-  const uint32_t m    = v & 0x7u;
-  float mag;
-  if (e == 0)
-    mag = std::ldexp((float)m, -9);        // 2^-6 * m/8
-  else if (e == 15u && m == 7u)
-    mag = std::numeric_limits<float>::quiet_NaN();
-  else
-    mag = std::ldexp((float)(8u + m), (int)e - 10);   // 2^(e-7) * (8+m)/8
-  return sign ? -mag : mag;
-}
-
-// E5M2 has fp16's exponent field exactly, so it is fp16 with eight mantissa
-// bits rounded away -- no separate exponent handling needed.
-uint8_t floatToFp8E5M2(float f)
-{
-  const uint16_t h  = floatToHalf(f);
-  const uint16_t lo = h & 0xFFu;
-  uint8_t        hi = (uint8_t)(h >> 8);
-  const bool     isNaNOrInf = ((h & 0x7C00u) == 0x7C00u);
-  if (!isNaNOrInf && (lo > 0x80u || (lo == 0x80u && (hi & 1u))))
-    hi++;                                  // may carry into the exponent, correctly
-  return hi;
-}
-
-float fp8E5M2ToFloat(uint8_t v)
-{
-  return halfToFloat((uint16_t)((uint16_t)v << 8));
-}
-
-float bf16ToFloat(uint16_t h)
-{
-  // bfloat16 is the top half of an fp32, so widening is a shift -- exact for
-  // every value including the NaNs and infinities.
-  const uint32_t bits = (uint32_t)h << 16;
-  float f;
-  std::memcpy(&f, &bits, 4);
-  return f;
-}
-
-uint16_t floatToBf16(float f)
-{
-  uint32_t x;
-  std::memcpy(&x, &f, 4);
-  // Round to nearest even on the truncated 16 bits.
-  x += 0x7fffu + ((x >> 16) & 1u);
-  return (uint16_t)(x >> 16);
-}
-
-#endif // ENABLE_ONNX

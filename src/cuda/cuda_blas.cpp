@@ -1,5 +1,3 @@
-#ifdef ENABLE_CUDA
-
 // cuBLASLt-based GEMM peak benchmark.
 //
 // Uses NVIDIA's high-level cuBLASLt matmul API rather than hand-written WMMA
@@ -7,34 +5,40 @@
 // are excluded from timing; we measure only the kernel launch + execution
 // window via cuEvents.
 //
-// Note on GeForce parts (measured on an RTX 5060, sm_120):
-// NVIDIA runs tensor-core math with an fp32 accumulator at half the rate of
-// an fp16 one, as product segmentation vs the datacenter dies (B100 / B200),
-// which run both alike.  The cap is on the accumulator, not the input type --
-// at equal accumulators fp16 and bf16 match (wmma: 42.6 both) -- and it sets
+// Don't try to "fix" bf16 ~ 1/2 fp16 on GeForce parts.  NVIDIA runs their
+// tensor-core math with an fp32 accumulator at half the rate of an fp16 one,
+// whatever the input type (the datacenter dies run both alike), and that sets
 // this test's ratios:
-//   * fp16 asks for CUBLAS_COMPUTE_16F, so it runs at the full rate (79).
+//   * fp16 asks for CUBLAS_COMPUTE_16F, so it runs at the full rate (79 TFLOPS
+//     on an RTX 5060).
 //   * bf16 has no fp16-accumulate mode, so it always pays the cap: 1/2 fp16.
 //   * tf32 is tensor-core only (the ALUs have no tf32 op) and accumulates in
-//     fp32: half the capped fp16 rate, 21, which merely coincides with the
-//     FP32 ALU peak.  The fp32 row is the real SGEMM on the ALUs (15).
-//   * fp8 reads 2x fp16 although it asks for CUBLAS_COMPUTE_32F: near the
-//     fp16-accumulate mma.sync ceiling (167), not the fp32-accumulate one
-//     (85, wmma_fp8_e4m3.cu).  How cuBLASLt's fp8 kernels escape the cap is
-//     not established.
-// This is intentional, not a kernel-selection bug -- the numbers are at peak
-// once the dtype/algo combo is correct.  Don't try to "fix" bf16 ~ 1/2 fp16
-// on these cards.  It is also why fp16 through a framework that keeps an fp32
-// accumulator -- ONNX Runtime's CUDA provider does by default -- reads at the
-// bf16 row's rate, not the fp16 row's.
+//     fp32: half the capped fp16 rate, which merely coincides with the FP32 ALU
+//     peak.
+//   * fp8 asks for CUBLAS_COMPUTE_32F and still reads 2x fp16, near the
+//     fp16-accumulate mma.sync ceiling (wmma_fp8_f16.cu), although its answers
+//     show totals wider than fp16.  How is not known, but a rate is no evidence
+//     of an accumulator: every row's answer is checked instead
+//     (common/gemm_proof.h).
+// It is also why fp16 through a framework that keeps an fp32 accumulator --
+// ONNX Runtime's CUDA provider does by default -- reads at the bf16 row's
+// rate, not the fp16 row's.
 
-#include <cuda/cuda_peak.h>
+#include "cuda_peak.h"
 #include <cublasLt.h>
 #include <common/common.h>
+#include <common/gemm_proof.h>
+#include <common/reading_id.h>
 #include <common/dynlib.h>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <memory>
 #include <sstream>
 #include <vector>
+
+using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 // ---------------------------------------------------------------------------
 // Optional cuBLASLt loader.  cuBLASLt is not part of the NVIDIA driver, so it
@@ -68,29 +72,29 @@ namespace
     {
         if (lib)
             return true;
-        lib = clpeak::dynOpen({"libcublasLt.so", "libcublasLt.so.13",
-                               "libcublasLt.so.12", "libcublasLt.so.11",
-                               "cublasLt64_13.dll", "cublasLt64_12.dll",
-                               "cublasLt64_11.dll"});
+        lib = xpupeak::dynOpen({"libcublasLt.so", "libcublasLt.so.13",
+                                "libcublasLt.so.12", "libcublasLt.so.11",
+                                "cublasLt64_13.dll", "cublasLt64_12.dll",
+                                "cublasLt64_11.dll"});
         if (!lib)
             return false;
         bool ok = true;
-#define CLPEAK_LT_SYM(member, name)                                         \
-    member = reinterpret_cast<decltype(member)>(clpeak::dynSym(lib, name)); \
+#define XPUPEAK_LT_SYM(member, name)                                        \
+    member = reinterpret_cast<decltype(member)>(xpupeak::dynSym(lib, name)); \
     ok = ok && (member != nullptr)
-        CLPEAK_LT_SYM(Create, "cublasLtCreate");
-        CLPEAK_LT_SYM(Destroy, "cublasLtDestroy");
-        CLPEAK_LT_SYM(Matmul, "cublasLtMatmul");
-        CLPEAK_LT_SYM(AlgoGetHeuristic, "cublasLtMatmulAlgoGetHeuristic");
-        CLPEAK_LT_SYM(DescCreate, "cublasLtMatmulDescCreate");
-        CLPEAK_LT_SYM(DescDestroy, "cublasLtMatmulDescDestroy");
-        CLPEAK_LT_SYM(DescSetAttribute, "cublasLtMatmulDescSetAttribute");
-        CLPEAK_LT_SYM(PrefCreate, "cublasLtMatmulPreferenceCreate");
-        CLPEAK_LT_SYM(PrefDestroy, "cublasLtMatmulPreferenceDestroy");
-        CLPEAK_LT_SYM(PrefSetAttribute, "cublasLtMatmulPreferenceSetAttribute");
-        CLPEAK_LT_SYM(LayoutCreate, "cublasLtMatrixLayoutCreate");
-        CLPEAK_LT_SYM(LayoutDestroy, "cublasLtMatrixLayoutDestroy");
-#undef CLPEAK_LT_SYM
+        XPUPEAK_LT_SYM(Create, "cublasLtCreate");
+        XPUPEAK_LT_SYM(Destroy, "cublasLtDestroy");
+        XPUPEAK_LT_SYM(Matmul, "cublasLtMatmul");
+        XPUPEAK_LT_SYM(AlgoGetHeuristic, "cublasLtMatmulAlgoGetHeuristic");
+        XPUPEAK_LT_SYM(DescCreate, "cublasLtMatmulDescCreate");
+        XPUPEAK_LT_SYM(DescDestroy, "cublasLtMatmulDescDestroy");
+        XPUPEAK_LT_SYM(DescSetAttribute, "cublasLtMatmulDescSetAttribute");
+        XPUPEAK_LT_SYM(PrefCreate, "cublasLtMatmulPreferenceCreate");
+        XPUPEAK_LT_SYM(PrefDestroy, "cublasLtMatmulPreferenceDestroy");
+        XPUPEAK_LT_SYM(PrefSetAttribute, "cublasLtMatmulPreferenceSetAttribute");
+        XPUPEAK_LT_SYM(LayoutCreate, "cublasLtMatrixLayoutCreate");
+        XPUPEAK_LT_SYM(LayoutDestroy, "cublasLtMatrixLayoutDestroy");
+#undef XPUPEAK_LT_SYM
         if (!ok)
         {
             // Forgotten, not unloaded: common/dynlib.h explains why no handle is
@@ -121,57 +125,6 @@ namespace
     // Helpers
     // ---------------------------------------------------------------------------
 
-    const char *cuErrStrLocal(CUresult r)
-    {
-        const char *s = nullptr;
-        cuGetErrorString(r, &s);
-        return s ? s : "unknown CUDA error";
-    }
-
-#define CU_TRY(call)                                                                         \
-    do                                                                                       \
-    {                                                                                        \
-        CUresult _r = (call);                                                                \
-        if (_r != CUDA_SUCCESS)                                                              \
-        {                                                                                    \
-            CLPEAK_VLOG("CUDA error at %s:%d: %s\n", __FILE__, __LINE__, cuErrStrLocal(_r)); \
-            return -1;                                                                       \
-        }                                                                                    \
-    } while (0)
-
-#define LT_TRY(call)                                                                          \
-    do                                                                                        \
-    {                                                                                         \
-        cublasStatus_t _s = (call);                                                           \
-        if (_s != CUBLAS_STATUS_SUCCESS)                                                      \
-        {                                                                                     \
-            CLPEAK_VLOG("cuBLASLt error at %s:%d: status=%d\n", __FILE__, __LINE__, (int)_s); \
-            return -1;                                                                        \
-        }                                                                                     \
-    } while (0)
-
-    // Pick a square GEMM dim that scales with the device's compute budget so
-    // small / large GPUs land in similar wall-clock windows.  Same shape as the
-    // Metal version: 2048 + numSMs*256, clamped to [2048, 16384], 256-aligned,
-    // then capped to 25% of VRAM (worst-case fp32 = 4 bytes / element).
-    uint32_t pickGemmDim(const cuda_device_info_t &info)
-    {
-        uint32_t sms = (uint32_t)(info.numSMs > 0 ? info.numSMs : 16);
-        uint64_t D = 2048 + (uint64_t)sms * 256;
-        D = (D + 255) & ~uint64_t(255);
-        if (D < 2048)
-            D = 2048;
-        if (D > 16384)
-            D = 16384;
-
-        uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-        // Worst-case element size is fp64 = 8 bytes (DGEMM); shrink D if the
-        // 3*D*D*8 footprint won't fit in 1/4 VRAM.
-        while (D > 1024 && 3ULL * D * D * 8 > budget)
-            D /= 2;
-        return (uint32_t)D;
-    }
-
     // One-shot timing helper: run `n` cublasLtMatmul calls between an event pair.
     // Returns mean per-iter time in microseconds (or <0 on error).
     double timeCublasLt(cublasLtHandle_t lt, CUstream stream,
@@ -200,7 +153,7 @@ namespace
             {
                 cuEventDestroy(start);
                 cuEventDestroy(stop);
-                CLPEAK_VLOG("cublasLtMatmul failed: status=%d\n", (int)s);
+                XPUPEAK_VLOG("cublasLtMatmul failed: status=%d\n", (int)s);
                 return -1.0;
             }
         }
@@ -214,6 +167,52 @@ namespace
         return (double)ms * 1000.0 / (double)n; // -> microseconds / iter
     }
 
+    // The type a product comes back in.
+    DType productType(cudaDataType_t t)
+    {
+        switch (t)
+        {
+        case CUDA_R_64F: return DType::Fp64;
+        case CUDA_R_16F: return DType::Fp16;
+        case CUDA_R_16BF: return DType::Bf16;
+        case CUDA_R_32I: return DType::Int32;
+        default: return DType::Fp32;
+        }
+    }
+
+    // 1.0 and the like in the scale type of a block-scaled `type`: UE4M3 (e4m3,
+    // bias 7) for nvfp4, UE8M0 (an exponent alone, bias 127) for mxfp4.
+    uint8_t scaleByte(DType type, double v)
+    {
+        return type == DType::Nvfp4 ? xpupeak::floatToFp8E4M3((float)v) : (uint8_t)(std::ilogb(v) + 127);
+    }
+
+    // A block-scaled operand's scales (B's where `ofB`), as cuBLASLt reads
+    // them: in tiles of 128 vectors by 4 scales, tile after tile along K
+    // and then along the vectors, the last of either padded.  In a tile's
+    // 512 bytes the four groups of 32 vectors are interleaved: vector v's
+    // four scales are at 16 * (v % 32) + 4 * (v / 32).
+    //
+    // cublasLt.h says only that there is one scale per block.  This was
+    // read off an RTX 5060 (CUDA 13.4) with nvfp4 scales that each spell
+    // out their own offset, for A and for B, at 4864 and at 4160 vectors.
+    // mxfp4's are taken to lie alike, which no card here can show; where
+    // they did not, the large values would not cancel and the total would
+    // read unknown, not narrow.
+    std::vector<uint8_t> blockScales(const xpupeak::AbsorbProbe &probe, bool ofB)
+    {
+        const xpupeak::AbsorbSpec &spec = probe.spec();
+        const int64_t vectors = ofB ? spec.cols : spec.rows, blocks = spec.depth / probe.blockSize();
+        const size_t tiles = (size_t)(blocks + 3) / 4;
+        std::vector<uint8_t> s((size_t)(vectors + 127) / 128 * tiles * 512, scaleByte(spec.act, 1.0));
+        for (int64_t v = 0; v < vectors; v++)
+            for (int64_t b = 0; b < blocks; b++)
+                s[((size_t)(v / 128) * tiles + (size_t)(b / 4)) * 512 +
+                  (size_t)(v % 32 * 16 + v % 128 / 32 * 4 + b % 4)] =
+                    scaleByte(spec.act, ofB ? probe.bScale(v, b) : probe.aScale(b));
+        return s;
+    }
+
 } // namespace
 
 int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
@@ -222,21 +221,23 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // cuBLASLt is an optional runtime dependency (not part of the driver).
     if (!g_lt.load())
     {
-        auto t = currentDeviceScope->beginTest(
-            {"cublas_gemm", "cuBLASLt GEMM peak",
-             "flops", Category::Unknown,
-             "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large "
-             "square problem.",
-             TestShape::Heterogeneous, "data type"});
-        t.skip("fp32", ResultStatus::Unsupported,
-                "cuBLASLt library not found; GEMM skipped");
-        logger::EmitOptions o; o.unit = "ops";
-        t.skip("int8", ResultStatus::Unsupported,
+        logger::TestSpec spec{"flops",
+                              "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large "
+                              "square problem.",
+                              TestShape::Heterogeneous, "data type"};
+        spec.variant = "cuBLASLt";
+        spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
+        auto t = currentDeviceScope->beginTest(spec);
+        const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
+        t.skip(xpupeak::readingId(fp32Dims, {Dim::Dtype}), ResultStatus::Unsupported,
+               "cuBLASLt library not found; GEMM skipped", "", fp32Dims);
+        logger::EmitOptions o; o.unit = "ops"; o.dims = {{Dim::Dtype, DType::Int8}};
+        t.skip(xpupeak::readingId(o.dims, {Dim::Dtype}), ResultStatus::Unsupported,
                "cuBLASLt library not found; GEMM skipped", o);
         return 0;
     }
 
-    const uint32_t D = pickGemmDim(dev.info);
+    const uint32_t D = xpupeak::gemmDim(dev.info.numSMs, 256, dev.info.totalGlobalMem);
     const uint32_t M = D, N = D, K = D;
     const double flops_per_iter = 2.0 * (double)M * (double)N * (double)K;
 
@@ -274,12 +275,18 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         return -1;
     }
 
-    // Fill A, B with non-zero garbage once (excluded from timing).  cuMemsetD32
+    // Fill A, B with non-zero garbage (excluded from timing).  cuMemsetD32
     // is the fastest device-side fill that sticks with reasonable bit pattern;
     // 0x3f800000 == fp32 1.0f, so the GEMM produces deterministic finite output.
-    cuMemsetD32(dA, 0x3f800000, aBytes / 4);
-    cuMemsetD32(dB, 0x3f800000, bBytes / 4);
-    cuMemsetD8(dC, 0, cBytes);
+    // Once for all rows, and again after a row's check put its own operands
+    // there: every row is timed on this fill.
+    auto fillOperands = [&]
+    {
+        cuMemsetD32Async(dA, 0x3f800000, aBytes / 4, dev.stream);
+        cuMemsetD32Async(dB, 0x3f800000, bBytes / 4, dev.stream);
+    };
+    fillOperands();
+    cuMemsetD8Async(dC, 0, cBytes, dev.stream);
 
     // -----------------------------------------------------------------------
     // cuBLASLt handle
@@ -297,65 +304,144 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
 
     logger::TestScope *blasTest = nullptr;
 
-    auto blasOpts = [&](const char *note)
+    // A row's id is its data type, and its accumulator where that is not the
+    // usual one (`fp16 acc_fp16`); a row's weights, where they are another
+    // encoding of the same width, are its dims' to say (`fp8_e5m2`).
+    auto rowId = [&](const Dims &dims)
+    { return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc}, openFamily()); };
+
+    // A row's words: its operands' name, which its description opens with, and
+    // a sentence to follow what the check found, or "".  The sentence stands
+    // beside a refusal too, so it says nothing of what the kernel did.
+    struct RowText
     {
-        logger::EmitOptions o;
-        if (note)
-            o.description = note;
-        return o;
+        const char *operands;
+        const char *note;
     };
-    auto intOpts = [&](const char *note)
+    // A row's description, dims and unit, on every emit and skip path below.
+    // `claim` is what its answer showed (GemmAnswer::claim); a row that has none
+    // claims its operands alone.
+    auto rowOpts = [&](const RowText &text, const Dims &dims, const std::string &claim = std::string())
     {
         logger::EmitOptions o;
-        if (note)
-            o.description = note;
-        o.unit = "ops";
+        o.description = (claim.empty() ? std::string(text.operands) + " operands" : claim) + "." +
+                        (*text.note ? "  " : "") + text.note;
+        o.dims = dims;
+        if (xpupeak::isInteger(xpupeak::dimType(dims, Dim::Dtype, DType::Fp32)))
+            o.unit = "ops";
         return o;
     };
 
-    auto runVariantAB = [&](const char *label, const char *note,
-                            cudaDataType_t aType, cudaDataType_t bType,
-                            cudaDataType_t cType,
-                            cublasComputeType_t computeType,
-                            cudaDataType_t scaleType,
-                            const void *alphaPtr, const void *betaPtr,
-                            bool useTN) -> int
+    // One row's matmul once its descriptors are built; the caller destroys
+    // them.  alpha's and beta's widths are scaleType's.
+    struct Matmul
     {
-        const bool isIntLabel = (label[0]=='i' && label[1]=='n' && label[2]=='t');
-        auto curOpts = isIntLabel ? intOpts(note) : blasOpts(note);
-        cublasLtMatmulDesc_t opDesc = nullptr;
-        cublasLtMatrixLayout_t Adesc = nullptr, Bdesc = nullptr, Cdesc = nullptr;
+        cublasLtMatmulDesc_t op = nullptr;
+        cublasLtMatrixLayout_t a = nullptr, b = nullptr, c = nullptr;
+        cudaDataType_t cType = CUDA_R_32F;
+        const void *alpha = nullptr, *beta = nullptr;
+        bool tn = true;
+        // A block-scaled row's scale tensors, their size, and 1.0 as a scale.
+        CUdeviceptr scaleA = 0, scaleB = 0;
+        size_t scaleABytes = 0, scaleBBytes = 0;
+        uint8_t neutralScale = 0;
+    };
+    auto timeMatmul = [&](const Matmul &mm, const cublasLtMatmulAlgo_t &algo, unsigned int iters)
+    {
+        return timeCublasLt(lt, dev.stream, mm.op,
+                            mm.alpha, (void *)dA, mm.a, (void *)dB, mm.b,
+                            mm.beta, (void *)dC, mm.c, (void *)dC, mm.c,
+                            &algo, (void *)dWS, wsBytes, iters);
+    };
 
-        // TN (TRANSA=T, TRANSB=N) puts the K axis on the contiguous side of
-        // both stored A and stored B -- the MMA load pattern tensor-core
-        // kernels are tuned around.  Stored A is K x M col-major, B is K x N
-        // col-major.  NN is kept for fp32 because cuBLASLt's CUDA-core fp32
-        // kernels are better tuned for the NN layout (TN measured ~50% slower
-        // for fp32 on RTX 5060).
-        const uint64_t Arows = useTN ? K : M;
-        const uint64_t Acols = useTN ? M : K;
-        const uint64_t Ald = Arows;
-        if (cublasLtMatmulDescCreate(&opDesc, computeType, scaleType) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&Adesc, aType, Arows, Acols, Ald) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&Bdesc, bType, K, N, K) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&Cdesc, cType, M, N, M) != CUBLAS_STATUS_SUCCESS)
+    // Run the row's probe once with each algorithm of `order`, the fastest
+    // first, until one's answer is not refused, and leave that one at the front
+    // of `order`; with none left `order` is empty and the answer is the
+    // fastest's.  The operands are the row's own size and go in the row's own
+    // buffers, so the device holds nothing more for it; the host holds one
+    // buffer, for A, B and the product in turn.  A probe that could not run
+    // refuses an integer row, whose sum must be shown, and no float one.
+    auto checkAnswer = [&](const GemmProbe &probe, const Matmul &mm, const std::string &label,
+                           const cublasLtMatmulHeuristicResult_t *heurs, std::vector<int> &order) -> GemmAnswer
+    {
+        const DType product = productType(mm.cType);
+        std::string why;
+        const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(product, why);
+
+        auto failed = [&](CUresult r)
         {
-            blasTest->skip(label, ResultStatus::Error, "descriptor create failed", curOpts);
-            if (opDesc)
-                cublasLtMatmulDescDestroy(opDesc);
-            if (Adesc)
-                cublasLtMatrixLayoutDestroy(Adesc);
-            if (Bdesc)
-                cublasLtMatrixLayoutDestroy(Bdesc);
-            if (Cdesc)
-                cublasLtMatrixLayoutDestroy(Cdesc);
-            return -1;
+            if (r != CUDA_SUCCESS && why.empty())
+                why = std::string("CUDA refused it: ") + cudaErrStr(r);
+            return r != CUDA_SUCCESS;
+        };
+        // On the matmul's own stream, and waited for.  cuMemcpyHtoD can return
+        // once the host's copy is staged, and dev.stream, which is non-blocking,
+        // does not wait for it to land: a matmul launched right after one read
+        // the end of nvfp4's scales as they were before it.
+        auto upload = [&](CUdeviceptr to, const void *from, size_t bytes)
+        {
+            if (!failed(cuMemcpyHtoDAsync(to, from, bytes, dev.stream)))
+                failed(cuStreamSynchronize(dev.stream));
+        };
+        if (host)
+        {
+            probe.writeA(host.get(), mm.tn ? K : 1, mm.tn ? 1 : M);
+            upload(dA, host.get(), probe.aBytes());
+            probe.writeB(host.get(), K, 1);
+            upload(dB, host.get(), probe.bBytes());
+            for (bool ofB : {false, true})
+                if (const CUdeviceptr to = ofB ? mm.scaleB : mm.scaleA)
+                {
+                    const std::vector<uint8_t> scales = blockScales(*probe.total(), ofB);
+                    upload(to, scales.data(), scales.size());
+                }
         }
 
-        cublasOperation_t opA = useTN ? CUBLAS_OP_T : CUBLAS_OP_N;
-        cublasOperation_t opN = CUBLAS_OP_N;
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_TRANSA, &opA, sizeof(opA));
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_TRANSB, &opN, sizeof(opN));
+        GemmAnswer answer;
+        for (bool fastest = true; !order.empty(); fastest = false)
+        {
+            if (why.empty())
+            {
+                const cublasStatus_t s = cublasLtMatmul(lt, mm.op, mm.alpha, (void *)dA, mm.a, (void *)dB, mm.b,
+                                                        mm.beta, (void *)dC, mm.c, (void *)dC, mm.c,
+                                                        &heurs[order.front()].algo, (void *)dWS, wsBytes, dev.stream);
+                if (s != CUBLAS_STATUS_SUCCESS)
+                    why = "cuBLASLt refused it with status " + std::to_string((int)s);
+                else if (!failed(cuStreamSynchronize(dev.stream)))
+                    failed(cuMemcpyDtoH(host.get(), dC, probe.productBytes(product)));
+            }
+            const GemmAnswer got =
+                why.empty() ? probe.judge(xpupeak::ProductView::colMajor(host.get(), product, M, N)) : probe.unknown(why);
+            got.log("cuBLASLt " + label + ", algorithm " + std::to_string(order.front()));
+            const bool stands = got.refusal.empty();
+            if (fastest || stands)
+                answer = got;
+            if (stands)
+                break;
+            // What kept one algorithm's check from running keeps the others'
+            // from it.
+            if (!got.known)
+                order.clear();
+            else
+                order.erase(order.begin());
+        }
+
+        if (host)
+        {
+            fillOperands();
+            if (mm.scaleA)
+                cuMemsetD8Async(mm.scaleA, mm.neutralScale, mm.scaleABytes, dev.stream);
+            if (mm.scaleB)
+                cuMemsetD8Async(mm.scaleB, mm.neutralScale, mm.scaleBBytes, dev.stream);
+        }
+        return answer;
+    };
+
+    // Race the algorithms cuBLASLt offers for `mm`, check the fastest one's
+    // answer, time it and emit the row.
+    auto runMatmul = [&](const RowText &text, const Dims &dims, const Matmul &mm) -> int
+    {
+        const std::string label = rowId(dims);
 
         // Heuristic: ask cuBLASLt for its top-K algo candidates.  The top-1
         // result is an estimator pick, not a measured pick; for some dtypes
@@ -372,66 +458,57 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         cublasLtMatmulHeuristicResult_t heurs[kCandidates] = {};
         int returnedResults = 0;
         cublasStatus_t hs = cublasLtMatmulAlgoGetHeuristic(
-            lt, opDesc, Adesc, Bdesc, Cdesc, Cdesc,
+            lt, mm.op, mm.a, mm.b, mm.c, mm.c,
             pref, kCandidates, heurs, &returnedResults);
         cublasLtMatmulPreferenceDestroy(pref);
 
         if (hs != CUBLAS_STATUS_SUCCESS || returnedResults == 0)
         {
             blasTest->skip(label, ResultStatus::Unsupported,
-                           std::string("unsupported on ") + dev.info.archName, curOpts);
-            cublasLtMatmulDescDestroy(opDesc);
-            cublasLtMatrixLayoutDestroy(Adesc);
-            cublasLtMatrixLayoutDestroy(Bdesc);
-            cublasLtMatrixLayoutDestroy(Cdesc);
+                           std::string("unsupported on ") + dev.info.archName, rowOpts(text, dims));
             return 0;
         }
 
-        // Measured algo selection.  4 iters per candidate is enough to filter
-        // out estimator outliers without burning a noticeable wall-clock budget
-        // (top-K total is ~4 * K * per_iter_us; on a fast dtype that's well
-        // under a second).  Skip candidates that fail to launch (CUBLAS_STATUS
-        // not SUCCESS within timeCublasLt -- it returns a negative time).
-        const unsigned int probeIters = 4;
-        int bestIdx = -1;
-        double bestProbeUs = 1e30;
+        // Measured algo selection.  An algorithm's first launch is untimed: it
+        // also pays for loading the kernel, which on the fast dtypes costs more
+        // than the matmul and is each algorithm's own (RTX 5060, int8: one that
+        // sustains 149 TOPS raced at 54 with it counted).  Three launches
+        // after it rank them as 2.5 s of each does, and the four stay well under
+        // a second for all K on a fast dtype.  Skip candidates that fail to
+        // launch (CUBLAS_STATUS not SUCCESS within timeCublasLt -- it returns a
+        // negative time).
+        const unsigned int raceIters = 3;
+        double raceUs[kCandidates] = {};
+        std::vector<int> order;
         for (int i = 0; i < returnedResults; i++)
         {
-            double t = timeCublasLt(lt, dev.stream, opDesc,
-                                    alphaPtr, (void *)dA, Adesc, (void *)dB, Bdesc,
-                                    betaPtr, (void *)dC, Cdesc, (void *)dC, Cdesc,
-                                    &heurs[i].algo, (void *)dWS, wsBytes, probeIters);
-            if (t > 0.0 && t < bestProbeUs)
-            {
-                bestProbeUs = t;
-                bestIdx = i;
-            }
+            if (timeMatmul(mm, heurs[i].algo, 1) <= 0.0)
+                continue;
+            raceUs[i] = timeMatmul(mm, heurs[i].algo, raceIters);
+            if (raceUs[i] > 0.0)
+                order.push_back(i);
         }
-        if (bestIdx < 0)
+        if (order.empty())
         {
-            blasTest->skip(label, ResultStatus::Error, "all candidate algos failed", curOpts);
-            cublasLtMatmulDescDestroy(opDesc);
-            cublasLtMatrixLayoutDestroy(Adesc);
-            cublasLtMatrixLayoutDestroy(Bdesc);
-            cublasLtMatrixLayoutDestroy(Cdesc);
+            blasTest->skip(label, ResultStatus::Error, "all candidate algos failed", rowOpts(text, dims));
             return -1;
         }
+        std::stable_sort(order.begin(), order.end(), [&](int x, int y) { return raceUs[x] < raceUs[y]; });
 
-        // alpha / beta scalar bit-widths must match `scaleType`; the caller
-        // supplies them by pointer so we don't have to fan out a switch here.
+        const GemmAnswer answer =
+            checkAnswer(GemmProbe("cuBLASLt", text.operands, dims, M, K, N), mm, label, heurs, order);
+        if (order.empty())
+        {
+            blasTest->skip(label, ResultStatus::Unsupported, answer.refusal, rowOpts(text, dims));
+            return 0;
+        }
+        const cublasLtMatmulAlgo_t &best = heurs[order.front()].algo;
+
         unsigned int warmup = warmupCount > 0 ? warmupCount : 2;
-        double per_iter_us = timeCublasLt(lt, dev.stream, opDesc,
-                                          alphaPtr, (void *)dA, Adesc, (void *)dB, Bdesc,
-                                          betaPtr, (void *)dC, Cdesc, (void *)dC, Cdesc,
-                                          &heurs[bestIdx].algo, (void *)dWS, wsBytes, warmup);
-
+        double per_iter_us = timeMatmul(mm, best, warmup);
         if (per_iter_us <= 0.0)
         {
-            blasTest->skip(label, ResultStatus::Error, "timing probe failed", curOpts);
-            cublasLtMatmulDescDestroy(opDesc);
-            cublasLtMatrixLayoutDestroy(Adesc);
-            cublasLtMatrixLayoutDestroy(Bdesc);
-            cublasLtMatrixLayoutDestroy(Cdesc);
+            blasTest->skip(label, ResultStatus::Error, "timing probe failed", rowOpts(text, dims));
             return -1;
         }
 
@@ -440,19 +517,74 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // budget, and the longer window stabilises tensor-core throughput.
         unsigned int iters = pickIters(per_iter_us, 5000000u,
                                        forceIters ? specifiedIters : 0);
-        double mean_us = timeCublasLt(lt, dev.stream, opDesc,
-                                      alphaPtr, (void *)dA, Adesc, (void *)dB, Bdesc,
-                                      betaPtr, (void *)dC, Cdesc, (void *)dC, Cdesc,
-                                      &heurs[bestIdx].algo, (void *)dWS, wsBytes, iters);
+        double mean_us = timeMatmul(mm, best, iters);
 
         double rate = flops_per_iter * 1.0e6 / mean_us;
-        blasTest->emit(label, (float)rate, curOpts);
-
-        cublasLtMatmulDescDestroy(opDesc);
-        cublasLtMatrixLayoutDestroy(Adesc);
-        cublasLtMatrixLayoutDestroy(Bdesc);
-        cublasLtMatrixLayoutDestroy(Cdesc);
+        blasTest->emit(rowId(answer.dims), (float)rate, rowOpts(text, answer.dims, answer.claim));
         return 0;
+    };
+
+    auto destroyDescriptors = [&](Matmul &mm)
+    {
+        if (mm.op)
+            cublasLtMatmulDescDestroy(mm.op);
+        if (mm.a)
+            cublasLtMatrixLayoutDestroy(mm.a);
+        if (mm.b)
+            cublasLtMatrixLayoutDestroy(mm.b);
+        if (mm.c)
+            cublasLtMatrixLayoutDestroy(mm.c);
+    };
+    // Build `mm`'s descriptors and set which operand is transposed; false where
+    // cuBLASLt refuses, with nothing left to destroy.
+    //
+    // TN (TRANSA=T, TRANSB=N) puts the K axis on the contiguous side of
+    // both stored A and stored B -- the MMA load pattern tensor-core
+    // kernels are tuned around.  Stored A is K x M col-major, B is K x N
+    // col-major.  NN is kept for fp32 because cuBLASLt's CUDA-core fp32
+    // kernels are better tuned for the NN layout (TN measured ~50% slower
+    // for fp32 on RTX 5060).
+    auto createDescriptors = [&](Matmul &mm, cudaDataType_t aType, cudaDataType_t bType,
+                                 cublasComputeType_t computeType, cudaDataType_t scaleType)
+    {
+        const uint64_t Arows = mm.tn ? K : M;
+        const uint64_t Acols = mm.tn ? M : K;
+        if (cublasLtMatmulDescCreate(&mm.op, computeType, scaleType) != CUBLAS_STATUS_SUCCESS ||
+            cublasLtMatrixLayoutCreate(&mm.a, aType, Arows, Acols, Arows) != CUBLAS_STATUS_SUCCESS ||
+            cublasLtMatrixLayoutCreate(&mm.b, bType, K, N, K) != CUBLAS_STATUS_SUCCESS ||
+            cublasLtMatrixLayoutCreate(&mm.c, mm.cType, M, N, M) != CUBLAS_STATUS_SUCCESS)
+        {
+            destroyDescriptors(mm);
+            return false;
+        }
+        cublasOperation_t opA = mm.tn ? CUBLAS_OP_T : CUBLAS_OP_N;
+        cublasOperation_t opN = CUBLAS_OP_N;
+        cublasLtMatmulDescSetAttribute(mm.op, CUBLASLT_MATMUL_DESC_TRANSA, &opA, sizeof(opA));
+        cublasLtMatmulDescSetAttribute(mm.op, CUBLASLT_MATMUL_DESC_TRANSB, &opN, sizeof(opN));
+        return true;
+    };
+
+    auto runVariantAB = [&](const RowText &text, const Dims &dims,
+                            cudaDataType_t aType, cudaDataType_t bType,
+                            cudaDataType_t cType,
+                            cublasComputeType_t computeType,
+                            cudaDataType_t scaleType,
+                            const void *alphaPtr, const void *betaPtr,
+                            bool useTN) -> int
+    {
+        Matmul mm;
+        mm.cType = cType;
+        mm.alpha = alphaPtr;
+        mm.beta = betaPtr;
+        mm.tn = useTN;
+        if (!createDescriptors(mm, aType, bType, computeType, scaleType))
+        {
+            blasTest->skip(rowId(dims), ResultStatus::Error, "descriptor create failed", rowOpts(text, dims));
+            return -1;
+        }
+        const int rc = runMatmul(text, dims, mm);
+        destroyDescriptors(mm);
+        return rc;
     };
 
     // -----------------------------------------------------------------------
@@ -463,14 +595,14 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // -----------------------------------------------------------------------
 
     // Convenience wrapper: most variants use the same dtype for A and B.
-    auto runVariant = [&](const char *label, const char *note,
+    auto runVariant = [&](const RowText &text, const Dims &dims,
                           cudaDataType_t abType, cudaDataType_t cType,
                           cublasComputeType_t computeType,
                           cudaDataType_t scaleType,
                           const void *alphaPtr, const void *betaPtr,
                           bool useTN) -> int
     {
-        return runVariantAB(label, note, abType, abType, cType, computeType,
+        return runVariantAB(text, dims, abType, abType, cType, computeType,
                             scaleType, alphaPtr, betaPtr, useTN);
     };
 
@@ -484,182 +616,106 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     const uint16_t alpha16 = 0x3c00, beta16 = 0x0000;
     const int32_t alpha32i = 1, beta32i = 0;
 
-#if defined(CLPEAK_CUBLASLT_HAS_FP4)
+#if defined(XPUPEAK_CUBLASLT_HAS_FP4)
     // Block-scaled FP4 GEMM (Blackwell, CUDA 12.8+).  Both operands are
     // CUDA_R_4F_E2M1 (4-bit e2m1) and carry a companion per-block scale tensor:
     //   * mxfp4 -> 1 UE8M0 scale per 32 elements (OCP MX)
     //   * nvfp4 -> 1 UE4M3 scale per 16 elements (NVIDIA NVFP4)
-    // Output is bf16, compute + scale are fp32.  We bind neutral (==1.0) scale
-    // tensors filled once -- their values affect numerics, not throughput.  The
-    // scale buffers are over-allocated to the operand element count (always >=
-    // the padded scale-tensor size cuBLASLt expects) to stay safe regardless of
-    // the exact block-scale layout.  TN layout, like the fp8 path.
-    auto runVariantFp4 = [&](const char *label, const char *note,
+    // Output is bf16, compute + scale are fp32.  The timed runs bind neutral
+    // (==1.0) scale tensors -- their values affect numerics, not throughput.
+    // The scale buffers are over-allocated to the operand element count, many
+    // times what cuBLASLt reads (blockScales).  TN layout, like the fp8
+    // path.
+    auto runVariantFp4 = [&](const RowText &text, const Dims &dims,
                              cublasLtMatmulMatrixScale_t scaleMode,
                              uint8_t neutralScaleByte) -> int
     {
-        const size_t scaleABytes = (size_t)M * K; // upper bound, 1 byte/scale
-        const size_t scaleBBytes = (size_t)K * N;
-        CUdeviceptr dSA = 0, dSB = 0;
-        if (cuMemAlloc(&dSA, scaleABytes) != CUDA_SUCCESS ||
-            cuMemAlloc(&dSB, scaleBBytes) != CUDA_SUCCESS)
+        Matmul mm;
+        mm.cType = CUDA_R_16BF;
+        mm.alpha = &alpha32;
+        mm.beta = &beta32;
+        mm.scaleABytes = (size_t)M * K; // upper bound, 1 byte/scale
+        mm.scaleBBytes = (size_t)K * N;
+        mm.neutralScale = neutralScaleByte;
+        auto freeScales = [&]
         {
-            blasTest->skip(label, ResultStatus::Error, "scale buffer alloc failed", blasOpts(note));
-            if (dSA)
-                cuMemFree(dSA);
-            if (dSB)
-                cuMemFree(dSB);
+            if (mm.scaleA)
+                cuMemFree(mm.scaleA);
+            if (mm.scaleB)
+                cuMemFree(mm.scaleB);
+        };
+        if (cuMemAlloc(&mm.scaleA, mm.scaleABytes) != CUDA_SUCCESS ||
+            cuMemAlloc(&mm.scaleB, mm.scaleBBytes) != CUDA_SUCCESS)
+        {
+            blasTest->skip(rowId(dims), ResultStatus::Error, "scale buffer alloc failed", rowOpts(text, dims));
+            freeScales();
             return -1;
         }
-        cuMemsetD8(dSA, neutralScaleByte, scaleABytes);
-        cuMemsetD8(dSB, neutralScaleByte, scaleBBytes);
+        cuMemsetD8Async(mm.scaleA, mm.neutralScale, mm.scaleABytes, dev.stream);
+        cuMemsetD8Async(mm.scaleB, mm.neutralScale, mm.scaleBBytes, dev.stream);
 
-        cublasLtMatmulDesc_t opDesc = nullptr;
-        cublasLtMatrixLayout_t Adesc = nullptr, Bdesc = nullptr, Cdesc = nullptr;
-        // TN: stored A is K x M col-major, B is K x N col-major, C/D are M x N.
-        if (cublasLtMatmulDescCreate(&opDesc, CUBLAS_COMPUTE_32F, CUDA_R_32F) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&Adesc, CUDA_R_4F_E2M1, K, M, K) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&Bdesc, CUDA_R_4F_E2M1, K, N, K) != CUBLAS_STATUS_SUCCESS ||
-            cublasLtMatrixLayoutCreate(&Cdesc, CUDA_R_16BF, M, N, M) != CUBLAS_STATUS_SUCCESS)
+        if (!createDescriptors(mm, CUDA_R_4F_E2M1, CUDA_R_4F_E2M1, CUBLAS_COMPUTE_32F, CUDA_R_32F))
         {
-            blasTest->skip(label, ResultStatus::Error, "descriptor create failed", blasOpts(note));
-            if (opDesc)
-                cublasLtMatmulDescDestroy(opDesc);
-            if (Adesc)
-                cublasLtMatrixLayoutDestroy(Adesc);
-            if (Bdesc)
-                cublasLtMatrixLayoutDestroy(Bdesc);
-            if (Cdesc)
-                cublasLtMatrixLayoutDestroy(Cdesc);
-            cuMemFree(dSA);
-            cuMemFree(dSB);
+            blasTest->skip(rowId(dims), ResultStatus::Error, "descriptor create failed", rowOpts(text, dims));
+            freeScales();
             return -1;
         }
-
-        cublasOperation_t opA = CUBLAS_OP_T, opN = CUBLAS_OP_N;
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_TRANSA, &opA, sizeof(opA));
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_TRANSB, &opN, sizeof(opN));
 
         // Bind the per-block scale tensors + their mode for A and B.
-        CUdeviceptr saPtr = dSA, sbPtr = dSB;
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER, &saPtr, sizeof(saPtr));
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &sbPtr, sizeof(sbPtr));
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_A_SCALE_MODE, &scaleMode, sizeof(scaleMode));
-        cublasLtMatmulDescSetAttribute(opDesc, CUBLASLT_MATMUL_DESC_B_SCALE_MODE, &scaleMode, sizeof(scaleMode));
+        cublasLtMatmulDescSetAttribute(mm.op, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER, &mm.scaleA, sizeof(mm.scaleA));
+        cublasLtMatmulDescSetAttribute(mm.op, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER, &mm.scaleB, sizeof(mm.scaleB));
+        cublasLtMatmulDescSetAttribute(mm.op, CUBLASLT_MATMUL_DESC_A_SCALE_MODE, &scaleMode, sizeof(scaleMode));
+        cublasLtMatmulDescSetAttribute(mm.op, CUBLASLT_MATMUL_DESC_B_SCALE_MODE, &scaleMode, sizeof(scaleMode));
 
-        cublasLtMatmulPreference_t pref = nullptr;
-        cublasLtMatmulPreferenceCreate(&pref);
-        cublasLtMatmulPreferenceSetAttribute(pref,
-                                             CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &wsBytes, sizeof(wsBytes));
-
-        const int kCandidates = 8;
-        cublasLtMatmulHeuristicResult_t heurs[kCandidates] = {};
-        int returnedResults = 0;
-        cublasStatus_t hs = cublasLtMatmulAlgoGetHeuristic(
-            lt, opDesc, Adesc, Bdesc, Cdesc, Cdesc,
-            pref, kCandidates, heurs, &returnedResults);
-        cublasLtMatmulPreferenceDestroy(pref);
-
-        auto cleanup = [&]()
-        {
-            cublasLtMatmulDescDestroy(opDesc);
-            cublasLtMatrixLayoutDestroy(Adesc);
-            cublasLtMatrixLayoutDestroy(Bdesc);
-            cublasLtMatrixLayoutDestroy(Cdesc);
-            cuMemFree(dSA);
-            cuMemFree(dSB);
-        };
-
-        if (hs != CUBLAS_STATUS_SUCCESS || returnedResults == 0)
-        {
-            blasTest->skip(label, ResultStatus::Unsupported,
-                           std::string("unsupported on ") + dev.info.archName, blasOpts(note));
-            cleanup();
-            return 0;
-        }
-
-        const unsigned int probeIters = 4;
-        int bestIdx = -1;
-        double bestProbeUs = 1e30;
-        for (int i = 0; i < returnedResults; i++)
-        {
-            double t = timeCublasLt(lt, dev.stream, opDesc,
-                                    &alpha32, (void *)dA, Adesc, (void *)dB, Bdesc,
-                                    &beta32, (void *)dC, Cdesc, (void *)dC, Cdesc,
-                                    &heurs[i].algo, (void *)dWS, wsBytes, probeIters);
-            if (t > 0.0 && t < bestProbeUs)
-            {
-                bestProbeUs = t;
-                bestIdx = i;
-            }
-        }
-        if (bestIdx < 0)
-        {
-            blasTest->skip(label, ResultStatus::Error, "all candidate algos failed", blasOpts(note));
-            cleanup();
-            return -1;
-        }
-
-        unsigned int warmup = warmupCount > 0 ? warmupCount : 2;
-        double per_iter_us = timeCublasLt(lt, dev.stream, opDesc,
-                                          &alpha32, (void *)dA, Adesc, (void *)dB, Bdesc,
-                                          &beta32, (void *)dC, Cdesc, (void *)dC, Cdesc,
-                                          &heurs[bestIdx].algo, (void *)dWS, wsBytes, warmup);
-        if (per_iter_us <= 0.0)
-        {
-            blasTest->skip(label, ResultStatus::Error, "timing probe failed", blasOpts(note));
-            cleanup();
-            return -1;
-        }
-
-        unsigned int iters = pickIters(per_iter_us, 5000000u,
-                                       forceIters ? specifiedIters : 0);
-        double mean_us = timeCublasLt(lt, dev.stream, opDesc,
-                                      &alpha32, (void *)dA, Adesc, (void *)dB, Bdesc,
-                                      &beta32, (void *)dC, Cdesc, (void *)dC, Cdesc,
-                                      &heurs[bestIdx].algo, (void *)dWS, wsBytes, iters);
-
-        double rate = flops_per_iter * 1.0e6 / mean_us;
-        blasTest->emit(label, (float)rate, blasOpts(note));
-        cleanup();
-        return 0;
+        const int rc = runMatmul(text, dims, mm);
+        destroyDescriptors(mm);
+        freeScales();
+        return rc;
     };
-#endif // CLPEAK_CUBLASLT_HAS_FP4
+#endif // XPUPEAK_CUBLASLT_HAS_FP4
 
     // One test for all data types -- integer readings carry their own unit.
-    auto test = currentDeviceScope->beginTest(
-        {"cublas_gemm", "cuBLASLt GEMM peak", "flops", Category::Unknown,
-         "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large "
-         "square problem.",
-         TestShape::Heterogeneous, "data type"});
+    logger::TestSpec spec{"flops",
+                          "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large "
+                          "square problem.",
+                          TestShape::Heterogeneous, "data type"};
+    spec.variant = "cuBLASLt";
+    spec.dims = {{Dim::Impl, dim::Impl::Cublaslt}};
+    auto test = currentDeviceScope->beginTest(spec);
     blasTest = &test;
 
-        // fp32: full-precision GEMM on CUDA cores.  NN layout -- TN measured ~50%
-        // slower for fp32 on RTX 5060 because cuBLASLt's heuristic falls off the
-        // tuned kernel set for fp32 + TN.
-        runVariant("fp32", "fp32 inputs and accumulator, without the tensor cores.",
+        // fp32: full-precision GEMM on CUDA cores, in the NN layout
+        // (createDescriptors has why).  The tensor cores multiply fp32 only as
+        // tf32, and a kernel that used them would fail the row's check.
+        runVariant({"fp32", "The tensor cores take fp32 only as tf32, which is the tf32 row."},
+                   {{Dim::Dtype, DType::Fp32}},
                    CUDA_R_32F, CUDA_R_32F, CUBLAS_COMPUTE_32F,
                    CUDA_R_32F, &alpha32, &beta32, /*useTN=*/false);
 
         // fp64: DGEMM on CUDA cores (tensor-core fp64 acceleration kicks in
         // automatically on sm_80+; the heuristic picks the right algo).  NN
         // layout matches fp32 -- DGEMM kernels are tuned for that shape.
-        runVariant("fp64", "fp64 inputs and accumulator.  Consumer GPUs run it "
-                           "at a small fraction of their fp32 rate.",
+        runVariant({"fp64", "Consumer GPUs run it at a small fraction of their fp32 rate."},
+                   {{Dim::Dtype, DType::Fp64}},
                    CUDA_R_64F, CUDA_R_64F, CUBLAS_COMPUTE_64F,
                    CUDA_R_64F, &alpha64, &beta64, /*useTN=*/false);
 
         // tf32: fp32 inputs, but cuBLASLt internally rounds to TF32 and runs on
-        // tensor cores (Ampere+).  Inputs/outputs stay fp32.
+        // tensor cores (Ampere+).  Inputs/outputs stay fp32.  Some algorithms it
+        // offers for this keep the operands at fp32 (one of eight on an RTX 5060,
+        // the slowest); the row's check refuses those.
         if (dev.info.tf32GemmSupported)
-            runVariant("tf32", "fp32 inputs rounded to tf32, fp32 accumulator.",
+            runVariant({"tf32", "They come in as fp32, for cuBLASLt to round."},
+                       {{Dim::Dtype, DType::Tf32}},
                        CUDA_R_32F, CUDA_R_32F, CUBLAS_COMPUTE_32F_FAST_TF32,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
 
         // fp16: half inputs + half output + half compute.  scaleType is R_16F so
         // alpha/beta must be 16-bit half values, not float.
         if (dev.info.fp16Supported)
-            runVariant("fp16", "fp16 inputs and accumulator.",
+            // CUBLAS_COMPUTE_16F: an fp16 accumulator, not the usual fp32.
+            runVariant({"fp16", ""},
+                       {{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}},
                        CUDA_R_16F, CUDA_R_16F, CUBLAS_COMPUTE_16F,
                        CUDA_R_16F, &alpha16, &beta16, /*useTN=*/true);
 
@@ -668,71 +724,74 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
         // R_32F output matches the dtype combo NVIDIA's published bf16 GEMM
         // peaks are quoted against.
         if (dev.info.bf16Supported)
-            runVariant("bf16", "bf16 inputs, fp32 accumulator.",
+            runVariant({"bf16", ""},
+                       {{Dim::Dtype, DType::Bf16}},
                        CUDA_R_16BF, CUDA_R_32F, CUBLAS_COMPUTE_32F,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
 
-        // fp8: cuBLASLt's fp8 matmul requires TN layout; inputs are 1-byte fp8,
-        // accumulator + output are bf16, scale is fp32.  Gated on cc >= 8.9
+        // fp8: cuBLASLt's fp8 matmul requires TN layout; inputs are 1-byte
+        // fp8, output is bf16, compute + scale are fp32.  Gated on cc >= 8.9
         // (Ada / Hopper / Blackwell).
         //
         // cuBLASLt does NOT support both A and B being E5M2 -- the heuristic
         // returns 0 results for that combo on every CUDA version we've tested
-        // (incl. 13.2 on sm_120).  The supported pairs are:
-        //     E4M3 x E4M3   -- canonical "training" fp8 path
-        //     E4M3 x E5M2   -- mixed
-        //     E5M2 x E4M3   -- mixed (typical inference: e5m2 activations,
-        //                              e4m3 weights)
-        // We label the second variant "fp8_e5m2" and run E5M2 x E4M3 to measure
-        // the throughput of fp8 paths that include an E5M2 input.  Hardware
-        // throughput is the same as E4M3 x E4M3; the asymmetry comes from
-        // cuBLASLt's algorithm coverage, not the tensor cores.
+        // (incl. 13.2 on sm_120).  It takes E4M3 x E4M3 and either mix, so the
+        // second variant, its id `fp8_e5m2`, runs E5M2 x E4M3, typical
+        // inference (e5m2 activations, e4m3 weights).  The gap is cuBLASLt's
+        // coverage, not the tensor cores'.
         if (dev.info.fp8MmaSupported)
         {
-            runVariant("fp8_e4m3", "fp8 E4M3 inputs (more precision, less range), "
-                                   "fp32 accumulator.",
+            runVariant({"fp8 E4M3", "E4M3 has more precision than E5M2, and less range."},
+                       {{Dim::Dtype, DType::Fp8E4m3}},
                        CUDA_R_8F_E4M3, CUDA_R_16BF, CUBLAS_COMPUTE_32F,
                        CUDA_R_32F, &alpha32, &beta32, /*useTN=*/true);
-            runVariantAB("fp8_e5m2", "fp8 E5M2 x E4M3 inputs, fp32 accumulator.  "
-                                     "cuBLASLt has no E5M2 x E5M2 GEMM.",
+            // A is E5M2 and B E4M3: the activations' type and the weights'.
+            runVariantAB({"fp8 E5M2 x E4M3", "cuBLASLt has no E5M2 x E5M2 GEMM."},
+                         {{Dim::Dtype, DType::Fp8E5m2}, {Dim::Weights, DType::Fp8E4m3}},
                          CUDA_R_8F_E5M2, CUDA_R_8F_E4M3, CUDA_R_16BF,
                          CUBLAS_COMPUTE_32F, CUDA_R_32F,
                          &alpha32, &beta32, /*useTN=*/true);
         }
 
         // mxfp4 / nvfp4: block-scaled 4-bit GEMM on Blackwell tensor cores.
-        // Same dtypes the wmma microbench measures (mxf4_e2m1 / nvf4_e2m1), so
-        // the cublas_gemm rows line up against the wmma rows.  Gated on
+        // Same dtypes the wmma microbench measures (mxfp4 / nvfp4), so
+        // gemm@cuBLASLt lines up against matrix-compute@WMMA / mma.sync.  Gated on
         // fp4GemmSupported (all Blackwell) rather than fp4MmaSupported (the
         // consumer-only raw-mma microbench): the library FP4 path runs on
         // datacenter sm_100/103 as well, and self-skips where it can't.
         // Declared outside the #if: both branches below use them.
-        const char *mxf4Note = "fp4 E2M1 inputs, one shared scale per 32 values "
-                               "(OCP MX).";
-        const char *nvf4Note = "fp4 E2M1 inputs, one shared scale per 16 values "
-                               "(NVFP4).";
-#if defined(CLPEAK_CUBLASLT_HAS_FP4)
+        const RowText mxf4Text = {"block-scaled fp4 E2M1", "Every 32 values share one scale (OCP MX)."};
+        const RowText nvf4Text = {"block-scaled fp4 E2M1", "Every 16 values share one scale (NVFP4)."};
+        const Dims mxf4Dims = {{Dim::Dtype, DType::Mxfp4}};
+        const Dims nvf4Dims = {{Dim::Dtype, DType::Nvfp4}};
+#if defined(XPUPEAK_CUBLASLT_HAS_FP4)
         if (dev.info.fp4GemmSupported)
         {
             // 0x7F = 1.0 in UE8M0 (exponent-only, bias 127);
             // 0x38 = 1.0 in UE4M3 (e4m3, bias 7).
-            runVariantFp4("mxf4_e2m1", mxf4Note,
+            runVariantFp4(mxf4Text, mxf4Dims,
                           CUBLASLT_MATMUL_MATRIX_SCALE_VEC32_UE8M0, 0x7F);
-            runVariantFp4("nvf4_e2m1", nvf4Note,
+            runVariantFp4(nvf4Text, nvf4Dims,
                           CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3, 0x38);
         }
         else
         {
-            blasTest->skip("mxf4_e2m1", ResultStatus::Unsupported,
-                           std::string("FP4 tensor cores require Blackwell -- unsupported on ") + dev.info.archName, blasOpts(mxf4Note));
-            blasTest->skip("nvf4_e2m1", ResultStatus::Unsupported,
-                           std::string("FP4 tensor cores require Blackwell -- unsupported on ") + dev.info.archName, blasOpts(nvf4Note));
+            blasTest->skip(rowId(mxf4Dims), ResultStatus::Unsupported,
+                           std::string("FP4 tensor cores require Blackwell -- unsupported on ") +
+                               dev.info.archName,
+                           rowOpts(mxf4Text, mxf4Dims));
+            blasTest->skip(rowId(nvf4Dims), ResultStatus::Unsupported,
+                           std::string("FP4 tensor cores require Blackwell -- unsupported on ") +
+                               dev.info.archName,
+                           rowOpts(nvf4Text, nvf4Dims));
         }
 #else
-        blasTest->skip("mxf4_e2m1", ResultStatus::Unsupported,
-                       "block-scaled FP4 GEMM API not in this cuBLASLt (needs CUDA 12.8+)", blasOpts(mxf4Note));
-        blasTest->skip("nvf4_e2m1", ResultStatus::Unsupported,
-                       "block-scaled FP4 GEMM API not in this cuBLASLt (needs CUDA 12.8+)", blasOpts(nvf4Note));
+        blasTest->skip(rowId(mxf4Dims), ResultStatus::Unsupported,
+                       "block-scaled FP4 GEMM API not in this cuBLASLt (needs CUDA 12.8+)",
+                       rowOpts(mxf4Text, mxf4Dims));
+        blasTest->skip(rowId(nvf4Dims), ResultStatus::Unsupported,
+                       "block-scaled FP4 GEMM API not in this cuBLASLt (needs CUDA 12.8+)",
+                       rowOpts(nvf4Text, nvf4Dims));
 #endif
 
     // Integer variants -- same test, each reading carries its own unit (ops).
@@ -740,7 +799,8 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // int8: 1-byte signed inputs, int32 accumulator + output, int32 compute
     // and scale.  cc >= 7.5 (Turing) for IMMA tensor cores.
     if (dev.info.int8GemmSupported)
-        runVariant("int8", "int8 inputs, int32 accumulator.",
+        runVariant({"int8", ""},
+                   {{Dim::Dtype, DType::Int8}},
                    CUDA_R_8I, CUDA_R_32I, CUBLAS_COMPUTE_32I,
                    CUDA_R_32I, &alpha32i, &beta32i, /*useTN=*/true);
 
@@ -750,8 +810,8 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     // returning 0 results is the canonical "unsupported" signal and we report
     // that line cleanly.
     if (dev.info.int4GemmSupported)
-        runVariant("int4", "int4 inputs, int32 accumulator.  cuBLASLt may refuse "
-                           "it even where the hardware claims it.",
+        runVariant({"int4", "cuBLASLt may refuse it even where the hardware claims it."},
+                   {{Dim::Dtype, DType::Int4}},
                    CUDA_R_4I, CUDA_R_32I, CUBLAS_COMPUTE_32I,
                    CUDA_R_32I, &alpha32i, &beta32i, /*useTN=*/true);
 
@@ -762,5 +822,3 @@ int CudaPeak::runCublas(CudaDevice &dev, benchmark_config_t &cfg)
     cuMemFree(dWS);
     return 0;
 }
-
-#endif // ENABLE_CUDA

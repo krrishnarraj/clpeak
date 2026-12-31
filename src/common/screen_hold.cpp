@@ -1,12 +1,13 @@
 #include <common/screen_hold.h>
-#include <common/common.h>
+#include <common/diagnostics.h>
+#include <common/run_cancel.h>
 #include <common/run_log.h>
 
 #include <atomic>
 #include <chrono>
 #include <thread>
 
-namespace clpeak {
+namespace xpupeak {
 namespace {
 
 std::atomic<bool> onScreen{true};
@@ -50,6 +51,11 @@ void setRunPaused(bool on)
     RunLog::hostNote(LogLevel::Info, "app", "the run was resumed after a pause");
 }
 
+bool runPaused()
+{
+  return paused.load();
+}
+
 bool holdGate(const std::function<void()> &beforeWaiting)
 {
   // The run's own line, in the scope of the test it stopped in -- again
@@ -70,4 +76,4 @@ bool holdGate(const std::function<void()> &beforeWaiting)
   return said != nullptr;
 }
 
-} // namespace clpeak
+} // namespace xpupeak

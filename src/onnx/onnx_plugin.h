@@ -1,31 +1,24 @@
-#ifndef CLPEAK_ONNX_PLUGIN_H
-#define CLPEAK_ONNX_PLUGIN_H
+#ifndef XPUPEAK_ONNX_PLUGIN_H
+#define XPUPEAK_ONNX_PLUGIN_H
 
-// Plugin execution providers (ONNX Runtime 1.22+).
+// Plugin execution providers (ONNX Runtime 1.22+): a separately shipped shared
+// library exporting CreateEpFactories is registered on the environment by path,
+// and the runtime then enumerates every hardware device it can serve through
+// GetEpDevices.  Qualcomm's QNN EP has had only this shape since its 2.0
+// (Microsoft's built-in QNN packages stop at ORT 1.24), and it is how Windows
+// ML hands out the vendor providers it installs from the Store.
 //
-// A provider no longer has to be compiled into the runtime: a separately
-// shipped shared library exporting CreateEpFactories is registered on the
-// environment by path, and the runtime then enumerates every hardware
-// device it can serve through GetEpDevices.  Qualcomm's QNN EP moved to
-// this shape with its 2.0 (Microsoft's built-in QNN packages stop at ORT
-// 1.24), and it is how Windows ML hands out the vendor providers it
-// installs from the Store -- so without it, a stock runtime on a Snapdragon
-// laptop reaches the CPU and DirectML and nothing else.
-//
-// Two things differ from a built-in provider, and both are kept in this
-// file rather than spread through the session code: the libraries are
-// registered on the environment (onnxEnv() syncs them when it creates the
-// launch's one environment, and again whenever the configured set changes:
-// what went is unregistered, what came is registered), and a session is
-// attached through the OrtEpDevice-based append
-// (SessionOptionsAppendExecutionProvider_V2) -- the string-keyed append
-// knows only the built-in names and answers "not supported in this build"
-// for a plugin, whatever was registered.
-
-#ifdef ENABLE_ONNX
+// Two things differ from a built-in provider, and both are kept in this file:
+// the libraries are registered on the environment (onnxEnv() syncs them when it
+// creates the launch's one environment, and again whenever the configured set
+// changes: what went is unregistered, what came is registered), and a session
+// is attached through the OrtEpDevice-based append
+// (SessionOptionsAppendExecutionProvider_V2).  The string-keyed append knows
+// only the built-in names and answers "not supported in this build" for a
+// plugin, whatever was registered.
 
 #include "onnx_runtime.h"
-#include <onnx/onnx_peak.h>
+#include "onnx_peak.h"
 
 #include <cstdint>
 #include <string>
@@ -52,28 +45,31 @@ uint64_t onnxEpConfigGeneration();
 // runs only: a library in use by a session cannot be unregistered.
 void onnxSyncEpLibraries(const OrtRuntime &rt, OrtEnv *env);
 
-// What identifies a plugin device's origin: the provider's own name plus
-// the version it reports, when it reports one.  Not the registration name:
-// that is whatever the person registering the library typed (the GUI
-// suggests the provider's name, the CLI takes any), so one library would
-// read differently in the two.  The listing wraps it as
-// "EP plugin (<here>)" (InventoryDevice::origin); the run reports it as the
-// value of its "EP plugin" prop.  One helper so the two never drift apart.
-inline std::string onnxPluginOrigin(const onnx_ep_info_t &ep)
-{
-  if (!ep.epDevicePtr)
-    return std::string();
-  if (ep.pluginVersion.empty())
-    return ep.providerKey;
-  return ep.providerKey + " " + ep.pluginVersion;
-}
-
 // One entry per (plugin provider, hardware device) a registered library
 // added to the environment, with `library` the registration it came from;
-// accelerators first, CPU-class devices last, named from what the runtime
+// accelerators first, CPU-class devices last, labelled from what the runtime
 // reports.  Empty when no plugin registered, or the runtime predates the
 // API.
 std::vector<onnx_ep_info_t> onnxPluginDevices(const OrtRuntime &rt);
+
+// The built-in provider `ep` as one device per adapter, when it is one that
+// can be pointed at an adapter and the environment pairs it with several:
+// DirectML, whose `device_id` is the DXGI adapter number the environment
+// gives each of its hardware devices (onnx_ep_info_t::dxgiAdapter) -- what
+// ONNX Runtime's own DirectML factory does with that device.  Each carries
+// its hardware device, as onnxAttachBuiltinHardware attaches one.  Empty
+// otherwise, and `ep` stays the one device it was.  Needs the 1.22 API.
+std::vector<onnx_ep_info_t> onnxSplitByAdapter(const OrtRuntime &rt, const onnx_ep_info_t &ep);
+
+// For each built-in provider in `eps` (no OrtEpDevice behind it), the
+// hardware device the environment pairs with it, when it pairs exactly one
+// of the provider's kind: its ids, vendor and metadata, which are what link
+// the device to the other backends' views of it.  The WebGPU provider takes
+// no adapter from its device, only Dawn's high-performance choice, so of
+// several it is attached to the one discrete GPU where there is exactly one.
+// Any other provider the environment pairs with several is left without.
+// Needs the 1.22 API and an environment; a no-op otherwise.
+void onnxAttachBuiltinHardware(const OrtRuntime &rt, std::vector<onnx_ep_info_t> &eps);
 
 // Attach the plugin provider behind `ep` to `so` with `kv` as its options.
 // Empty on success, otherwise the runtime's one-line reason.
@@ -87,10 +83,9 @@ std::string onnxAppendPluginDevice(
 // the plugin to search for it.
 std::string onnxEpLibraryPath(const std::string &registrationName);
 
-// kEpTable lookup (onnx_peak.cpp): the display name, type label and device
-// class clpeak gives a provider it knows.  False for a provider it does not.
+// kEpTable lookup (onnx_peak.cpp): the log label, type label and device
+// class XpuPeak gives a provider it knows.  False for a provider it does not.
 bool onnxEpTableEntry(const std::string &providerKey, std::string &display,
                       std::string &typeStr, DeviceType &deviceType);
 
-#endif // ENABLE_ONNX
-#endif // CLPEAK_ONNX_PLUGIN_H
+#endif // XPUPEAK_ONNX_PLUGIN_H

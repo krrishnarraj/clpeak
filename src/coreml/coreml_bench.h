@@ -1,22 +1,21 @@
-#ifndef CLPEAK_COREML_BENCH_H
-#define CLPEAK_COREML_BENCH_H
+#ifndef XPUPEAK_COREML_BENCH_H
+#define XPUPEAK_COREML_BENCH_H
 
-// The measurement shape every timed test in this backend follows -- the one
-// the GPU backends use and the ONNX backend documents (src/onnx/AGENTS.md,
-// "Three phases per rung"):
+// The measurement shape every timed test in this backend follows, which the
+// three ML-runtime backends share (include/common/ml/AGENTS.md):
 //
-//   1. warmup   1 + warmupCount untimed predictions.  The extra one is not a
-//               spare: the Neural Engine finishes specialising on the first
-//               prediction, so run one is a different event from run two.
-//               A prediction of a second or more is its own warm-up
-//               (warmAndProbe, include/common/common.h).
+//   1. warmup   1 + warmupCount untimed predictions (warmAndProbe,
+//               ml_ladder.h).  The extra one is not a spare: the Neural
+//               Engine finishes specialising on the first prediction.
 //   2. probe    exactly one timed prediction, to size the batch.
-//   3. timed    pickIters(probe, budget, forced, kCoremlMaxIters) predictions;
+//   3. timed    pickIters(probe, budget, forced, kMlMaxIters) predictions;
 //               when the budget affords only one, the probe already is the
 //               measurement.
 
+#include <common/ml/answer_check.h>
 #include <common/form_race.h>
-#include <coreml/coreml_peak.h>
+#include "coreml_peak.h"
+#include "coreml_model.h"
 #include "coreml_session.h"
 
 #include <chrono>
@@ -48,7 +47,7 @@ struct CoremlMeasurement
 
 inline CoremlMeasurement coremlMeasure(CoremlSession &s, unsigned warmupCount,
                                        unsigned budgetUs, bool forceIters, unsigned forced,
-                                       unsigned maxIters = kCoremlMaxIters)
+                                       unsigned maxIters = xpupeak::kMlMaxIters)
 {
   CoremlMeasurement m;
   m.probeUs = warmAndProbe([&](unsigned n) { return s.timeRuns(n, m.error); }, warmupCount);
@@ -118,6 +117,13 @@ inline double coremlCreateUs(const CoremlSession &s)
   return s.compileUs + s.loadUs + s.planUs;
 }
 
+// Narrow weights in a 16-bit float graph: a unit may widen them or quantize
+// the activations as it goes (CoreMLPeak::weightOnlyKernel).
+inline bool coremlWeightOnly(CoremlWeight w)
+{
+  return w == CoremlWeight::Int8Channel || w == CoremlWeight::Int4Block || w == CoremlWeight::Int4Lut;
+}
+
 // The two orders a model can store a weight in (coremlEmitWeight): W[K, N]
 // as it multiplies, [in, out], or its transpose [N, K] -- the [out, in]
 // layout a converted Linear layer carries -- read with transpose_y.
@@ -126,29 +132,24 @@ inline const char *coremlLayoutName(bool transposed)
   return transposed ? "[out, in]" : "[in, out]";
 }
 
-// Which of the two a compute unit runs faster depends on the unit, the
-// format and the shape, in ways no rule written here would carry to the
-// next chip.  On an M1 Pro the CPU runs blockwise int4 at 5.0 TFLOPS
-// stored [out, in] and at 0.74 stored [in, out]; the GPU runs per-channel
-// int8 at 4.7 stored [in, out] and at 0.4 stored [out, in], yet decodes a
-// blockwise int4 block at 48 GB/s stored [out, in] against 20; the Neural
-// Engine runs the two at one rate, and compiles [in, out] ten times
-// slower, rearranging every weight first.  So the gemm chain races the two
-// at every width and the block at every point, each row reporting the
-// faster and saying which, and the accuracy matmul reads the faster one --
-// `false` is [in, out], `true` [out, in], and clpeak::FormRace has the rule
-// that closes a race.
-using CoremlLayoutRace = clpeak::FormRace;
+// Which of the two a compute unit runs faster depends on the unit, the format
+// and the shape, in ways no rule written here would carry to the next chip: an
+// M1 Pro's CPU runs blockwise int4 at 5.0 TFLOPS stored [out, in] and at 0.74
+// stored [in, out], and its GPU per-channel int8 at 0.4 and at 4.7.  Its Neural
+// Engine runs the two at one rate, and compiles [in, out] ten times slower.
+//
+// So the gemm chain races the two at every width and the block at every point,
+// each row reporting the faster and saying which, and the accuracy matmul reads
+// the faster one -- `false` is [in, out], `true` [out, in], and
+// xpupeak::FormRace has the rule that closes a race.
+using CoremlLayoutRace = xpupeak::FormRace;
 
-// What the timed runs computed, read once they are over: a NaN or an
-// infinity in the row `output` reduces to withholds the timing as an error,
-// the ONNX backend's rule (onnxNonFiniteReason, src/onnx/onnx_session.cpp).
-// Nothing in these graphs can overflow -- the gemm chains keep each layer's
-// magnitude and the block's largest value sits 31x under fp16's -- so either
-// one says the unit computed something other than the graph.  Only the
-// reduced row is read, so a wrong but finite answer passes: a tripwire, not
-// an accuracy test.  `dtype` is the output's (fp16 or fp32); empty when the
-// row is finite or cannot be read.
+// What the timed runs computed, read once they are over: the row `output`
+// reduces to, under xpupeak::nonFiniteReason (include/common/ml/answer_check.h),
+// naming Core ML and the compute unit.  The gemm chains keep each layer's
+// magnitude and the block's largest value sits 31x under fp16's, which the
+// rule rests on.  `dtype` is the output's (fp16 or fp32); empty when the row
+// is finite or cannot be read.
 inline std::string coremlNonFiniteReason(CoremlSession &s, const std::string &output, int dtype,
                                          const std::string &where)
 {
@@ -157,33 +158,8 @@ inline std::string coremlNonFiniteReason(CoremlSession &s, const std::string &ou
   const size_t es = (size_t)coremlElemBytes(dtype, 1);
   if (!s.outputBytes(output, raw, err) || raw.empty() || raw.size() % es != 0)
     return std::string();
-  // Every exponent bit set is an infinity or a NaN; read as bits, so no
-  // floating-point mode can compile the test away.
-  const size_t n = raw.size() / es;
-  size_t bad = 0;
-  for (size_t i = 0; i < n; i++)
-  {
-    if (es == 4)
-    {
-      uint32_t x;
-      std::memcpy(&x, &raw[4 * i], 4);
-      bad += (x & 0x7f800000u) == 0x7f800000u;
-    }
-    else
-    {
-      uint16_t h;
-      std::memcpy(&h, &raw[2 * i], 2);
-      bad += (h & 0x7c00u) == 0x7c00u;
-    }
-  }
-  if (bad == 0)
-    return std::string();
-  const std::string count = std::to_string(n);
-  return "Core ML returned NaN or infinity " + where + " (" +
-         (bad == n ? "all " + count : std::to_string(bad) + " of the " + count) +
-         " values of the row the graph reduces to), and every value in this graph stays far "
-         "inside its type's range: the compute unit computed something other than this graph, "
-         "so its timing is withheld";
+  const xpupeak::RowFormat f = (es == 4) ? xpupeak::RowFormat::Fp32 : xpupeak::RowFormat::Fp16;
+  return xpupeak::nonFiniteReason(raw.data(), raw.size() / es, f, "Core ML", "the compute unit", where);
 }
 
-#endif // CLPEAK_COREML_BENCH_H
+#endif // XPUPEAK_COREML_BENCH_H

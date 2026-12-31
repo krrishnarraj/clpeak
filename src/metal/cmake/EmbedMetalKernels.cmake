@@ -1,25 +1,23 @@
 # EmbedMetalKernels.cmake
 #
-# Embeds .metal source files into the binary as C++ raw-string-literal
-# externs.  MTLDevice newLibraryWithSource: compiles them at runtime, so the
-# build never invokes `xcrun metal` and never emits a .metallib.  Mirrors
-# EmbedCudaKernels.cmake exactly; only the file extension and namespace
-# differ.
+# Embeds .metal source files into the binary as C++ raw-string-literal externs.
+# MTLDevice newLibraryWithSource: compiles them at runtime, so the build never
+# invokes `xcrun metal` and never emits a .metallib.
 #
 # Usage:
 #   embed_metal_kernels(TARGET <target> [PRELUDE <shared.metal>]
 #                       KERNELS <a.metal> <b.metal> ...)
 #
-# PRELUDE names a source that is prepended to every embedded kernel rather
-# than embedded on its own.  newLibraryWithSource compiles the string as-is
-# and cannot resolve #include of a sibling file, so a shared MSL header has
-# to be spliced in here (mad_chain.metal).
-# Generates ${CMAKE_CURRENT_BINARY_DIR}/mtl_kernels_generated.cpp with
-# `extern const char *<name>_src;` and `<name>_name;` per kernel, in the
-# mtl_kernels namespace declared in include/mtl_peak.h.
+# PRELUDE names a source that is prepended to every embedded kernel rather than
+# embedded on its own.  newLibraryWithSource compiles the string as-is and
+# cannot resolve #include of a sibling file, so a shared MSL header has to be
+# spliced in here (mad_chain.metal).
 #
-# Defines CLPEAK_MTL_HAS_<NAME> on the target so per-kernel host code can
-# be conditionally compiled.
+# Generates ${CMAKE_CURRENT_BINARY_DIR}/mtl_kernels_generated.cpp with `const
+# char *<name>_src;` and `<name>_name;` per kernel, in the mtl_kernels
+# namespace declared in src/metal/mtl_peak.h, and defines
+# XPUPEAK_MTL_HAS_<NAME> on the target so per-kernel host code can be
+# conditionally compiled.
 
 function(embed_metal_kernels)
   cmake_parse_arguments(EM "" "TARGET;PRELUDE" "KERNELS" ${ARGN})
@@ -47,7 +45,7 @@ function(embed_metal_kernels)
       APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KERNEL}")
 
     file(READ "${KERNEL}" KSRC)
-    set(DELIM "CLPEAK_MDELIM")
+    set(DELIM "XPUPEAK_MDELIM")
     string(APPEND CPP_CONTENT "// from ${KERNEL_NAME}.metal\n")
     # No `extern` keyword: `const char *X = ...` has external linkage at
     # namespace scope (only top-level const objects default to internal),
@@ -59,7 +57,7 @@ function(embed_metal_kernels)
     string(APPEND CPP_CONTENT ")${DELIM}\";\n\n")
 
     string(TOUPPER "${KERNEL_NAME}" KU)
-    target_compile_definitions(${EM_TARGET} PRIVATE CLPEAK_MTL_HAS_${KU})
+    target_compile_definitions(${EM_TARGET} PRIVATE XPUPEAK_MTL_HAS_${KU})
   endforeach()
 
   string(APPEND CPP_CONTENT "} // namespace mtl_kernels\n")

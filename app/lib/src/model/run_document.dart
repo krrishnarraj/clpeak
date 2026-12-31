@@ -1,5 +1,8 @@
+import 'device_info.dart';
+import 'hardware.dart';
 import 'result_model.dart';
 
+export 'hardware.dart';
 export 'result_model.dart' show formatValue;
 
 /// One test's readings on one device.
@@ -13,6 +16,11 @@ class TestResult {
   final TestHeader header;
   final List<MetricResult> metrics = [];
 
+  /// Seconds the test was open, and of those, the ones spent building an ML
+  /// runtime's sessions: a saved run's, 0 while a run is live.
+  double durationSeconds = 0;
+  double buildSeconds = 0;
+
   String get id => header.id;
   String get key => header.key;
   String get title => header.title;
@@ -22,18 +30,11 @@ class TestResult {
   TestShape get shape => header.shape;
   Units get units => header.units;
 
-  /// Title plus the runtime qualifier that distinguishes two variants of the
-  /// same test — a CPU test measured on SSE2 and on AVX2 is two rows, and
-  /// without this they read as duplicates.
+  /// Title plus the mechanism that distinguishes two variants of the same
+  /// test — a CPU test measured on SSE2 and on AVX2 is two rows, and without
+  /// this they read as duplicates.
   String get displayTitle =>
       variant.isEmpty ? title : '$title  ·  $variant';
-
-  bool get hasInfo => description.isNotEmpty;
-
-  /// Whether any reading is documented — the breakdown reserves its glyph
-  /// column per test, so the meters of undocumented rows stay aligned with
-  /// the documented ones.
-  bool get hasMetricNotes => metrics.any((m) => m.description.isNotEmpty);
 
   /// Readings that produced a measurement.
   List<MetricResult> get okMetrics => metrics.where((m) => m.isOk).toList();
@@ -44,9 +45,6 @@ class TestResult {
       metrics.where((m) => !m.isOk).toList();
 
   bool get allSkipped => okMetrics.isEmpty;
-
-  /// The reason shown for a fully-unavailable test.
-  String get skipReason => metrics.isEmpty ? '' : metrics.first.reason;
 
   /// Unit for one reading, honouring its override; the test's own when there
   /// is no reading.
@@ -63,37 +61,15 @@ class TestResult {
   /// The test's answer: best of the readings, by its own direction, or null
   /// when none was measured.  Only meaningful when [collapsible]; a
   /// heterogeneous test has no single answer, which is the whole reason for
-  /// the distinction.
+  /// the distinction.  Print it in its own unit, `unitsOf(peakMetric)`, not
+  /// the test's: a FLOPS test whose one measured row counts OPS collapses to
+  /// TOPS.
   MetricResult? get peakMetric {
     final ok = okMetrics;
     if (ok.isEmpty) return null;
     return header.direction == Direction.lowerIsBetter
         ? ok.reduce((a, b) => a.value < b.value ? a : b)
         : ok.reduce((a, b) => a.value > b.value ? a : b);
-  }
-
-  /// [peakMetric]'s value.  Print it in that reading's unit,
-  /// `unitsOf(peakMetric)`, not the test's: a FLOPS test whose one measured
-  /// row counts OPS collapses to TOPS.
-  double get peakValue => peakMetric?.value ?? 0;
-
-  /// How full to draw one reading's meter: its size relative to the largest
-  /// reading in the test, whichever direction is better.
-  ///
-  /// The meter is a picture of the number printed beside it and nothing more.
-  /// Scaling it by which reading is *best* instead was tried and is worse: on
-  /// a latency test it drew the shortest time as the longest bar, and a bar
-  /// next to a number is read as that number's size, so it looked simply
-  /// wrong.  Direction still decides what it should — which reading a
-  /// homogeneous test collapses to, and whether a `--compare` delta is
-  /// better or worse.
-  double barFraction(MetricResult m) {
-    if (!m.isOk) return 0;
-    final ok = okMetrics.map((x) => x.value).where((v) => v > 0).toList();
-    if (ok.isEmpty) return 0;
-    final largest = ok.reduce((a, b) => a > b ? a : b);
-    if (largest <= 0) return 0;
-    return (m.value / largest).clamp(0.0, 1.0);
   }
 }
 
@@ -141,14 +117,15 @@ class DeviceRun {
     required this.backend,
     required this.platform,
     required this.device,
-    required this.driver,
     this.index = -1,
   });
 
   final String backend;
+
+  /// The platform it is on for a backend with platforms (OpenCL), else the
+  /// backend's name: identity, beside the name and the index.
   final String platform;
   final String device;
-  final String driver;
 
   /// Enumeration index within the backend, or -1 where the backend reports
   /// none.  Part of the identity, because a name is not one: MoltenVK exposes
@@ -157,9 +134,62 @@ class DeviceRun {
 
   /// Device props — from the live event stream during a run, and from the
   /// file's device object when a saved run is reopened.
-  List<({String key, String value})> props = [];
+  List<DeviceProperty> props = [];
+
+  // What the file says about the device (docs/format-v4.md, Device).  A
+  // live run's device event carries its type, facts and software; its
+  // processor and link wait for the run to be linked and saved.
+
+  /// What the device is: `gpu`, `cpu`, `npu`, `accelerator`, `unknown` --
+  /// or a newer build's word, as written.  Empty where nothing said.
+  String type = '';
+
+  /// Wall-clock seconds this backend spent with the device open.
+  double durationSeconds = 0;
+
+  /// The platform's index, for a backend with platforms (OpenCL); -1
+  /// where there is none.
+  int platformIndex = -1;
+
+  /// The id of the processor ([ProcessorInfo]) this device is a view of;
+  /// empty where the file links none.
+  String processor = '';
+
+  /// What linked it there: `uuid`, `pci_bus`, `host`, `soc`, `sole`, …
+  String link = '';
+
+  /// What its own API reported.
+  HardwareFacts facts = const HardwareFacts();
+
+  /// The identity evidence that linked it: tokens, never identifiers.
+  Map<String, Object> evidence = const {};
+
+  /// The software path its backend reached it by, the driver among it.
+  SoftwareInfo software = const SoftwareInfo();
+
+  /// The driver's version: metadata, not identity.
+  String get driver => software.driver;
+
+  /// The device as the presenters read it (device_text.dart).
+  DeviceDescription get description => DeviceDescription(
+        backend: backend,
+        platform: platform,
+        platformIndex: platformIndex,
+        index: index,
+        name: device,
+        type: type,
+        processor: processor,
+        link: link,
+        facts: facts,
+        software: software,
+        properties: props,
+      );
 
   final List<CategoryGroup> categories = [];
+
+  /// Every test, in category order.
+  Iterable<TestResult> get tests =>
+      categories.expand((g) => g.tests);
 
   /// Driver is metadata, not identity — a saved run stays comparable across a
   /// driver update — but the index is, so two same-named devices stay two rows
@@ -230,7 +260,7 @@ class DeviceRun {
   }
 }
 
-/// Severity of one diagnostic line — the native clpeak::LogLevel.
+/// Severity of one diagnostic line — the native xpupeak::LogLevel.
 enum LogLevel {
   error,
   warning,
@@ -250,7 +280,7 @@ enum LogLevel {
 }
 
 /// One line of the run's diagnostic stream (the document's `log` array,
-/// docs/format-v3.md): what clpeak or a library it called had to say, at
+/// docs/format-v4.md): what XpuPeak or a library it called had to say, at
 /// what moment, inside which scope.  The whole stream in order is what a
 /// maintainer reads when a number from a device they cannot reach looks
 /// wrong; the warnings and errors in it are the only record of *why*
@@ -272,8 +302,8 @@ class LogEntry {
   final LogLevel level;
 
   /// The library a message was relayed from ("onnxruntime", "vulkan",
-  /// "opencl", "console"), or "android" for how the OS says the process
-  /// ended (ProcessExit); empty for clpeak's own.
+  /// "opencl", "webgpu", "console"), or "android" for how the OS says the
+  /// process ended (ProcessExit); empty for XpuPeak's own.
   final String source;
 
   /// The scope the line fired in; empty where no such scope was open.
@@ -286,7 +316,7 @@ class LogEntry {
 
   final String message;
 
-  /// "Vulkan · Apple M1 Pro · single_precision_compute", or as much of it
+  /// "Vulkan · Apple M1 Pro · single-precision-compute", or as much of it
   /// as the entry has.
   String get scope => [
         backend,
@@ -337,7 +367,7 @@ class RunPlace {
 
 /// One part of a run after its first: the process the run was in ended
 /// part-way and the run was continued from its checkpoint into the same
-/// document (`resumed` in docs/format-v3.md).
+/// document (`resumed` in docs/format-v4.md).
 class ResumedPart {
   const ResumedPart({
     this.at = '',
@@ -371,22 +401,111 @@ class ResumedPart {
       );
 }
 
+/// What wrote a document: its `generator` (docs/format-v4.md) -- the
+/// program, XpuPeak for every format 4 file, and the build's version.
+class GeneratorInfo {
+  const GeneratorInfo({this.name = '', this.version = ''});
+
+  final String name;
+  final String version;
+
+  bool get isEmpty => name.isEmpty && version.isEmpty;
+
+  factory GeneratorInfo.fromJson(Object? m) => m is Map<String, dynamic>
+      ? GeneratorInfo(
+          name: m['name'] as String? ?? '',
+          version: m['version'] as String? ?? '',
+        )
+      : const GeneratorInfo();
+
+  Map<String, dynamic> toJson() => {
+        if (name.isNotEmpty) 'name': name,
+        if (version.isNotEmpty) 'version': version,
+      };
+}
+
 /// How the run was invoked and what it ran on.  Present for a saved run;
 /// filled in only at the end of a live one, so null while it is in flight.
 class RunMeta {
   const RunMeta({
-    this.clpeakVersion = '',
+    this.generator = const GeneratorInfo(),
     this.generatedAt = '',
     this.durationSeconds = 0,
     this.cancelled = false,
     this.verbose = false,
     this.builtBackends = const [],
-    this.host = const {},
+    this.system = const {},
     this.argv = const [],
     this.resumed = const [],
+    this.formatMinor = 0,
+    this.runId = '',
+    this.standard = false,
+    this.buildConfig = '',
+    this.buildBackends = const [],
+    this.backends = const [],
+    this.systemInfo = const SystemInfo(),
+    this.conditions = const RunConditions(),
+    this.annotations = const {},
+    this.dimKeys = const {},
   });
 
-  final String clpeakVersion;
+  /// The class of each dim key the file uses, `identity` or `variant`
+  /// (`dim_keys`): what the measure engine takes for a key this build does
+  /// not know.
+  final Map<String, String> dimKeys;
+
+  /// The additive revision of format 4 the file was written in.
+  final int formatMinor;
+
+  /// A random id per run, kept across `--resume`.
+  final String runId;
+
+  /// The run used this build's default budgets and ran everything: the run
+  /// a ranking takes (`invocation.standard`).
+  final bool standard;
+
+  /// The CMake configuration the binary was built in, when stamped.
+  final String buildConfig;
+
+  /// [builtBackends] with their kinds.
+  final List<BuildBackend> buildBackends;
+
+  /// What became of each of them in this run: which have no devices here
+  /// because the runtime or the hardware is not there, and which were not
+  /// asked.
+  final List<BackendOutcome> backends;
+
+  /// [system], typed.
+  final SystemInfo systemInfo;
+
+  /// What the machine was doing.
+  final RunConditions conditions;
+
+  /// Facts only a person knows (`annotations`): a flat map of strings, of
+  /// which `system.name` names a machine the OS does not.
+  final Map<String, String> annotations;
+
+  /// The system as a person would name it: the `system.name` annotation,
+  /// the name its user gave it; else the marketing name the OS gave; else
+  /// the model id, the board or the SoC.  Never a name looked up from the
+  /// model id -- that map is not the app's to keep (docs/format-v4.md,
+  /// System).  Empty where the file says nothing of it.
+  String get systemName {
+    final s = systemInfo;
+    for (final name in [
+      annotations['system.name']?.trim() ?? '',
+      s.name,
+      s.model,
+      s.board,
+      s.soc,
+    ]) {
+      if (name.isNotEmpty) return name;
+    }
+    return '';
+  }
+
+  /// What wrote the file, and which version of it.
+  final GeneratorInfo generator;
   final String generatedAt;
 
   /// Seconds spent running; for a resumed run, its parts summed.
@@ -403,10 +522,21 @@ class RunMeta {
   /// reached would read as hardware that lacks the feature.
   final bool cancelled;
 
-  /// Free-form host facts (os, os_version, arch, cpu, logical_cores,
-  /// memory_bytes) — shown as-is rather than modelled field by field, since
-  /// which of them a platform can answer varies.
-  final Map<String, dynamic> host;
+  /// The machine the run happened on (`system`, docs/format-v4.md): its
+  /// OS, architecture, model and the rest, as the file has them — every
+  /// field optional, since which a platform can answer varies.
+  final Map<String, dynamic> system;
+
+  /// The OS's name and version, and the binary's architecture, from
+  /// [system]; empty where the file has none.
+  String get osName => _osField('name');
+  String get osVersion => _osField('version');
+  String get arch => (system['arch']?.toString() ?? '').trim();
+
+  String _osField(String key) {
+    final os = system['os'];
+    return os is Map ? (os[key]?.toString() ?? '').trim() : '';
+  }
 
   /// The command line the run was started with (`invocation.argv`).
   final List<String> argv;
@@ -415,30 +545,75 @@ class RunMeta {
   /// process ended part-way; empty for a run done in one go.
   final List<ResumedPart> resumed;
 
-  factory RunMeta.fromJson(Map<String, dynamic> m) => RunMeta(
-        clpeakVersion: m['clpeak_version'] as String? ?? '',
-        generatedAt: m['generated_at'] as String? ?? '',
-        durationSeconds: (m['duration_s'] as num?)?.toDouble() ?? 0,
-        cancelled: m['cancelled'] as bool? ?? false,
-        verbose: (m['invocation'] as Map<String, dynamic>?)?['verbose']
-                as bool? ??
-            false,
-        builtBackends: [
-          ...((m['build'] as Map<String, dynamic>?)?['backends'] as List? ??
-                  const [])
-              .cast<String>(),
-        ],
-        host: (m['host'] as Map<String, dynamic>?) ?? const {},
-        argv: [
-          ...((m['invocation'] as Map<String, dynamic>?)?['argv'] as List? ??
-                  const [])
-              .cast<String>(),
-        ],
-        resumed: [
-          for (final r in (m['resumed'] as List? ?? const []))
-            ResumedPart.fromJson(r as Map<String, dynamic>),
-        ],
-      );
+  factory RunMeta.fromJson(Map<String, dynamic> m) {
+    final build = m['build'] is Map ? m['build'] as Map : const {};
+    final invocation =
+        m['invocation'] is Map ? m['invocation'] as Map : const {};
+    final backends = [
+      // Each `{name, kind, portable, sdk}`.
+      for (final b in (build['backends'] is List
+          ? build['backends'] as List
+          : const []))
+        if (b is Map && b['name'] is String)
+          BuildBackend(
+            name: b['name'] as String,
+            kind: b['kind'] is String ? b['kind'] as String : '',
+            portable: b['portable'] == true,
+            sdk: b['sdk'] is String ? b['sdk'] as String : '',
+          )
+        else if (b is String)
+          BuildBackend(name: b),
+    ];
+    final annotations = m['annotations'];
+    final dimKeys = m['dim_keys'];
+    return RunMeta(
+      generator: GeneratorInfo.fromJson(m['generator']),
+      generatedAt: m['generated_at'] as String? ?? '',
+      durationSeconds: (m['duration_s'] as num?)?.toDouble() ?? 0,
+      cancelled: m['cancelled'] as bool? ?? false,
+      verbose: invocation['verbose'] == true,
+      builtBackends: [for (final b in backends) b.name],
+      system: m['system'] is Map<String, dynamic>
+          ? m['system'] as Map<String, dynamic>
+          : const {},
+      argv: [
+        for (final a in (invocation['argv'] is List
+            ? invocation['argv'] as List
+            : const []))
+          if (a is String) a,
+      ],
+      resumed: [
+        for (final r in (m['resumed'] as List? ?? const []))
+          ResumedPart.fromJson(r as Map<String, dynamic>),
+      ],
+      formatMinor: (m['format_minor'] as num?)?.toInt() ?? 0,
+      runId: m['run_id'] as String? ?? '',
+      standard: invocation['standard'] == true,
+      buildConfig: build['config'] is String ? build['config'] as String : '',
+      buildBackends: backends,
+      backends: [
+        for (final b in (m['backends'] is List ? m['backends'] as List : const []))
+          if (b is Map && b['name'] is String) BackendOutcome.fromJson(b),
+      ],
+      systemInfo: SystemInfo.fromJson(m['system']),
+      conditions: RunConditions.fromJson(m['conditions']),
+      // A flat map of strings; a value of another kind is shown as written.
+      annotations: {
+        if (annotations is Map)
+          for (final e in annotations.entries)
+            if (e.key is String && e.value != null)
+              e.key as String: e.value is String
+                  ? e.value as String
+                  : e.value.toString(),
+      },
+      dimKeys: {
+        if (dimKeys is Map)
+          for (final e in dimKeys.entries)
+            if (e.key is String && e.value is String)
+              e.key as String: e.value as String,
+      },
+    );
+  }
 }
 
 /// A whole benchmark session: one or more device runs, in emission order.
@@ -452,7 +627,40 @@ class RunDocument {
   final List<LogEntry> log = [];
   RunMeta? meta;
 
+  /// The hardware the devices are views of (docs/format-v4.md, Hardware):
+  /// the chips and cards, and the processors in them, in the file's order
+  /// -- the host package first.  Empty for a live run until it is saved,
+  /// and for a file whose devices nothing linked.
+  final List<PackageInfo> packages = [];
+  final List<ProcessorInfo> processors = [];
+
   bool get isEmpty => runs.isEmpty;
+
+  ProcessorInfo? processorById(String id) {
+    for (final p in processors) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// Seconds the run spent on [backend]; 0 while a run is live.
+  double backendSeconds(String backend) {
+    for (final b in meta?.backends ?? const <BackendOutcome>[]) {
+      if (b.name == backend) return b.durationSeconds;
+    }
+    return 0;
+  }
+
+  PackageInfo? packageById(String id) {
+    for (final p in packages) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// Every backend's view of processor [id], in run order.
+  List<DeviceRun> devicesOf(String id) =>
+      [for (final r in runs) if (r.processor == id) r];
 
   /// Tests recorded, over every device.
   int get testCount => runs.fold(
@@ -462,7 +670,7 @@ class RunDocument {
   List<LogEntry> get problems => log.where((e) => e.level.isProblem).toList();
 
   DeviceRun runFor(String backend, String platform, String device,
-      String driver, [int index = -1]) {
+      [int index = -1]) {
     final key = '$backend|$platform|$device|#$index';
     for (final r in runs) {
       if (r.key == key) return r;
@@ -471,18 +679,24 @@ class RunDocument {
         backend: backend,
         platform: platform,
         device: device,
-        driver: driver,
         index: index);
     runs.add(r);
     return r;
   }
 
-  /// Build from a saved clpeak run document (docs/format-v3.md).  A direct
+  /// Build from a saved XpuPeak run document (docs/format-v4.md).  A direct
   /// structural read: the file is already the shape the UI renders, so nothing
   /// is regrouped and no test-level field has to be recovered from its rows.
   factory RunDocument.fromJson(Map<String, dynamic> doc) {
     final out = RunDocument();
     out.meta = RunMeta.fromJson(doc);
+    for (final p in (doc['packages'] is List ? doc['packages'] as List : const [])) {
+      out.packages.add(PackageInfo.fromJson(p));
+    }
+    for (final p
+        in (doc['processors'] is List ? doc['processors'] as List : const [])) {
+      out.processors.add(ProcessorInfo.fromJson(p));
+    }
 
     for (final d in (doc['devices'] as List? ?? const [])) {
       final dm = d as Map<String, dynamic>;
@@ -490,19 +704,24 @@ class RunDocument {
         dm['backend'] as String? ?? '',
         dm['platform'] as String? ?? dm['backend'] as String? ?? '',
         dm['name'] as String? ?? '',
-        dm['driver'] as String? ?? '',
         (dm['device_index'] as num?)?.toInt() ?? -1,
       );
-      run.props = [
-        for (final p in (dm['properties'] as List? ?? const []))
-          (
-            key: (p as Map<String, dynamic>)['key'] as String? ?? '',
-            value: p['value'] as String? ?? '',
-          ),
-      ];
+      run.durationSeconds = (dm['duration_s'] as num?)?.toDouble() ?? 0;
+      run.props = propertiesFromJson(dm['properties']);
+      run.type = dm['type'] is String ? dm['type'] as String : '';
+      run.platformIndex = (dm['platform_index'] as num?)?.toInt() ?? -1;
+      run.processor = dm['processor'] is String ? dm['processor'] as String : '';
+      run.link = dm['link'] is String ? dm['link'] as String : '';
+      run.facts = HardwareFacts.fromJson(dm['facts']);
+      run.evidence = evidenceFromJson(dm['evidence']);
+      run.software = SoftwareInfo.fromJson(dm['software']);
       for (final t in (dm['tests'] as List? ?? const [])) {
         final tm = t as Map<String, dynamic>;
         final test = run.openTest(TestHeader.fromJson(tm));
+        test.durationSeconds = (tm['duration_s'] as num?)?.toDouble() ?? 0;
+        if (tm['sessions'] case final Map sessions) {
+          test.buildSeconds = (sessions['build_s'] as num?)?.toDouble() ?? 0;
+        }
         for (final m in (tm['metrics'] as List? ?? const [])) {
           test.metrics.add(MetricResult.fromJson(m as Map<String, dynamic>));
         }

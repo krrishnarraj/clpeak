@@ -1,14 +1,23 @@
+// The result model's own code (include/common/run_document.h): its words,
+// dims, facts, keys, ids and times, and one run folded into another.  Its JSON
+// is written in run_document_writer.cpp and read in run_document_reader.cpp.
+
 #include <common/run_document.h>
-#include <common/common.h>
 #include <common/json.h>
-#include <common/json_writer.h>
-#include <version.h>
+#include <common/options.h>
+#include <common/text.h>
 
 #include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <ctime>
-#include <fstream>
-#include <iostream>
+#include <locale>
+#include <random>
 #include <sstream>
+
+#include "run_document_internal.h"
 
 // ── Enum <-> string ────────────────────────────────────────────────────────
 
@@ -17,14 +26,12 @@ const char *categoryString(Category c)
     switch (c)
     {
     case Category::Compute:  return "compute";
-    case Category::Crypto:     return "crypto";
-    case Category::String:     return "string";
     case Category::Bandwidth:  return "bandwidth";
     case Category::Latency:    return "latency";
     case Category::Ai:         return "ai";
-    // Spelled out rather than left empty: the GUI's own sentinel has always
-    // been "unknown", and an empty tag meant the two vocabularies disagreed
-    // on the one value that most needed to round-trip.
+    // Spelled out rather than left empty: the GUI's own sentinel is
+    // "unknown", and with an empty tag the two vocabularies would disagree on
+    // the one value that most needs to round-trip.
     case Category::Unknown:    return "unknown";
     }
     return "unknown";
@@ -33,8 +40,6 @@ const char *categoryString(Category c)
 Category categoryFromString(const std::string &s)
 {
     if (s == "compute")     return Category::Compute;
-    if (s == "crypto")      return Category::Crypto;
-    if (s == "string")      return Category::String;
     if (s == "bandwidth")   return Category::Bandwidth;
     if (s == "latency")     return Category::Latency;
     if (s == "ai")          return Category::Ai;
@@ -79,6 +84,7 @@ const char *deviceTypeString(DeviceType t)
     case DeviceType::Cpu:         return "cpu";
     case DeviceType::Gpu:         return "gpu";
     case DeviceType::Accelerator: return "accelerator";
+    case DeviceType::Npu:         return "npu";
     case DeviceType::Unknown:     break;
     }
     return "unknown";
@@ -89,7 +95,184 @@ DeviceType deviceTypeFromString(const std::string &s)
     if (s == "cpu")         return DeviceType::Cpu;
     if (s == "gpu")         return DeviceType::Gpu;
     if (s == "accelerator") return DeviceType::Accelerator;
+    if (s == "npu")         return DeviceType::Npu;
     return DeviceType::Unknown;
+}
+
+// ── Dims ───────────────────────────────────────────────────────────────────
+
+DimValue DimValue::ofText(std::string s)
+{
+    DimValue v;
+    v.text = std::move(s);
+    return v;
+}
+
+DimValue DimValue::ofNumber(double n)
+{
+    DimValue v;
+    v.isNumber = true;
+    v.number   = n;
+    return v;
+}
+
+bool isWholeNumber(double n)
+{
+    return std::isfinite(n) && std::floor(n) == n && std::fabs(n) < 9.007199254740992e15;
+}
+
+std::string numberText(double n)
+{
+    if (isWholeNumber(n)) return std::to_string(static_cast<long long>(n));
+    std::ostringstream ss;
+    ss.imbue(std::locale::classic());
+    ss.precision(17);
+    ss << n;
+    return ss.str();
+}
+
+namespace {
+
+// A producer's value of the wrong kind for its key: a data type for
+// `level`, a word of another key's list.  Debug builds stop there, since
+// every such pairing is a slip at a call site that no reader could repair.
+void checkDim(bool ok, const char *what)
+{
+    (void)what;
+    assert(ok && what);
+}
+
+} // namespace
+
+std::string DimValue::str() const
+{
+    return isNumber ? numberText(number) : text;
+}
+
+bool DimValue::operator==(const DimValue &o) const
+{
+    if (isNumber != o.isNumber) return false;
+    return isNumber ? number == o.number : text == o.text;
+}
+
+DimEntry::DimEntry(xpupeak::Dim k, xpupeak::DType v)
+    : key(xpupeak::toString(k)), value(DimValue::ofText(xpupeak::toString(v)))
+{
+    checkDim(xpupeak::dimInfo(k).kind == xpupeak::DimKind::DataType,
+             "a data type for a key that takes none");
+}
+
+DimEntry::DimEntry(xpupeak::Dim k, const char *text)
+    : key(xpupeak::toString(k)), value(DimValue::ofText(text ? text : ""))
+{
+    // Text keys take any string; a Word key one of its words, and a data
+    // type key a data type's name, for code that walks a table of strings.
+    switch (xpupeak::dimInfo(k).kind)
+    {
+    case xpupeak::DimKind::Text:
+        break;
+    case xpupeak::DimKind::Word:
+    {
+        bool known = false;
+        for (unsigned i = 0; i < xpupeak::dimWordCount(k); i++)
+            if (value.text == xpupeak::dimWord(k, i)) known = true;
+        checkDim(known, "a word that is not in the key's list");
+        break;
+    }
+    case xpupeak::DimKind::DataType:
+    {
+        xpupeak::DType t;
+        checkDim(xpupeak::fromString(value.text, t), "a data type the vocabulary does not have");
+        break;
+    }
+    case xpupeak::DimKind::Integer:
+        checkDim(false, "text for a key that takes a number");
+        break;
+    }
+}
+
+DimEntry::DimEntry(xpupeak::Dim k, const std::string &text) : DimEntry(k, text.c_str()) {}
+
+DimEntry DimEntry::integer(xpupeak::Dim k, double v)
+{
+    checkDim(xpupeak::dimInfo(k).kind == xpupeak::DimKind::Integer,
+             "a number for a key that takes none");
+    return DimEntry(xpupeak::toString(k), DimValue::ofNumber(v));
+}
+
+DimEntry DimEntry::word(xpupeak::Dim k, xpupeak::Dim owner, unsigned index)
+{
+    checkDim(k == owner, "a word of another key's list");
+    const char *w = xpupeak::dimWord(owner, index);
+    return DimEntry(xpupeak::toString(k), DimValue::ofText(w ? w : ""));
+}
+
+Dims::Dims(std::initializer_list<DimEntry> list)
+{
+    for (const DimEntry &e : list) set(e);
+}
+
+void Dims::set(DimEntry e)
+{
+    for (DimEntry &have : entries)
+        if (have.key == e.key)
+        {
+            have.value = std::move(e.value);
+            return;
+        }
+    entries.push_back(std::move(e));
+}
+
+const DimValue *Dims::find(const std::string &key) const
+{
+    for (const DimEntry &e : entries)
+        if (e.key == key) return &e.value;
+    return nullptr;
+}
+
+Dims effectiveDims(const Dims &test, const Dims &reading)
+{
+    Dims out = test;
+    for (const DimEntry &e : reading) out.set(e);
+    return out;
+}
+
+// ── Hardware facts ─────────────────────────────────────────────────────────
+
+bool CpuFacts::empty() const
+{
+    return isa.empty() && !cores && !threads && !sockets && !coresPerSocket && !threadsAvailable &&
+           clusters.empty() &&
+           caches.empty() && cpuidVendor.empty() && cpuidFamily < 0 && cpuidModel < 0 &&
+           cpuidStepping < 0 && engines.empty() && features.empty();
+}
+
+bool HardwareFacts::empty() const
+{
+    return vendorId.empty() && deviceId.empty() && idScheme.empty() && subsystemVendorId.empty() &&
+           subsystemDeviceId.empty() && revisionId.empty() && vendorName.empty() &&
+           arch.empty() &&
+           memoryKind.empty() && memoryBytesFrom.empty() && !dedicatedMemoryBytes &&
+           memoryType.empty() && !memoryBusWidthBits &&
+           !computeUnits && computeUnit.empty() && !clockMhz && !memoryBytes && !powerLimitW &&
+           integrated < 0 &&
+           cpu.empty();
+}
+
+BuildBackend buildBackendFor(Backend b)
+{
+    BuildBackend out;
+    out.name     = backendInfo(b).name;
+    out.kind     = xpupeak::toString(xpupeak::backendKind(b));
+    out.portable = xpupeak::backendPortable(b);
+    return out;
+}
+
+std::string extFromJson(const std::string &json)
+{
+    if (json.empty()) return "";
+    const JsonValue v = jsonParse(json);
+    return v.isObject() ? jsonSerialize(v) : std::string();
 }
 
 // ── Lookup / merge ─────────────────────────────────────────────────────────
@@ -128,6 +311,8 @@ void RunDocument::append(const RunDocument &other)
         {
             TestResult *known = existing->findTest(t.key());
             if (!known) { existing->tests.push_back(t); continue; }
+            known->durationS += t.durationS;
+            known->sessions  += t.sessions;
             for (const MetricResult &m : t.metrics)
             {
                 const bool had = std::any_of(known->metrics.begin(), known->metrics.end(),
@@ -135,8 +320,50 @@ void RunDocument::append(const RunDocument &other)
                 if (!had) known->metrics.push_back(m);
             }
         }
+        existing->durationS += d.durationS;
         if (existing->properties.empty()) existing->properties = d.properties;
+        if (existing->facts.empty())      existing->facts      = d.facts;
+        if (existing->evidence.empty())   existing->evidence   = d.evidence;
+        if (existing->software.empty())   existing->software   = d.software;
+        if (existing->ext.empty())        existing->ext        = d.ext;
     }
+    for (const BackendOutcome &b : other.backends)
+    {
+        xpupeak::BackendStatus status;
+        if (fromString(b.status, status)) backendOutcome(b.name, status, b.reason);
+    }
+}
+
+void RunDocument::backendOutcome(const std::string &backend, xpupeak::BackendStatus status,
+                                 const std::string &reason)
+{
+    using xpupeak::BackendStatus;
+    if (std::any_of(devices.begin(), devices.end(),
+                    [&](const DeviceResult &d) { return d.backend == backend; }))
+    {
+        if (status == BackendStatus::NotSelected || status == BackendStatus::NotReached)
+            status = BackendStatus::Ran;
+        else if (status != BackendStatus::Ran)
+            status = BackendStatus::Failed;
+    }
+    BackendOutcome now;
+    now.name   = backend;
+    now.status = toString(status);
+    if (status != BackendStatus::Ran) now.reason = reason;
+    for (BackendOutcome &b : backends)
+        if (b.name == backend)
+        {
+            now.durationS = b.durationS;
+            b = now;
+            return;
+        }
+    backends.push_back(now);
+}
+
+void RunDocument::addBackendTime(const std::string &backend, double seconds)
+{
+    for (BackendOutcome &b : backends)
+        if (b.name == backend) b.durationS += seconds;
 }
 
 RunProgress::Device &RunProgress::device(const std::string &backend, int deviceIndex)
@@ -162,27 +389,6 @@ std::string deviceKey(const std::string &name, int deviceIndex)
     return name + "#" + std::to_string(deviceIndex);
 }
 
-std::string baselineKey(const std::string &backend, const std::string &platform,
-                        const std::string &device, const std::string &testKey,
-                        const std::string &metricId)
-{
-    return backend + "/" + platform + "/" + device + "/" + testKey + "/" +
-           metricId;
-}
-
-BaselineMap buildBaselineMap(const RunDocument &doc)
-{
-    BaselineMap m;
-    for (const DeviceResult &d : doc.devices)
-        for (const TestResult &t : d.tests)
-            for (const MetricResult &r : t.metrics)
-                if (r.status == ResultStatus::Ok)
-                    m[baselineKey(d.backend, d.platform,
-                                  deviceKey(d.name, d.deviceIndex),
-                                  t.key(), r.id)] = r.value;
-    return m;
-}
-
 // ── Time ───────────────────────────────────────────────────────────────────
 
 std::string isoTimestampUtc()
@@ -197,6 +403,49 @@ std::string isoTimestampUtc()
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm);
     return std::string(buf);
+}
+
+namespace {
+
+// Bytes for an id or a key.  random_device is mixed with the clock through a
+// generator, so a runtime whose random_device is deterministic (some MinGW
+// builds) still gives each run its own.  Nothing here is a secret that has to
+// withstand an attacker: the run id identifies a run, and the evidence key
+// only keeps one file's tokens from matching another's.
+std::vector<unsigned char> randomBytes(size_t n)
+{
+    std::random_device rd;
+    const auto now = std::chrono::high_resolution_clock::now().time_since_epoch().count();
+    std::seed_seq seed{rd(), rd(), rd(), rd(), static_cast<unsigned>(now),
+                       static_cast<unsigned>(static_cast<unsigned long long>(now) >> 32)};
+    std::mt19937_64 gen(seed);
+    std::vector<unsigned char> out(n);
+    for (unsigned char &b : out)
+        b = static_cast<unsigned char>((gen() >> 56) ^ (rd() & 0xffu));
+    return out;
+}
+
+} // namespace
+
+std::string quantityText(Quantity q, const std::string &word)
+{
+    return q == Quantity::Unknown && !word.empty() ? word : std::string(quantityString(q));
+}
+
+std::string newRunId()
+{
+    std::vector<unsigned char> b = randomBytes(16);
+    b[6] = static_cast<unsigned char>((b[6] & 0x0f) | 0x40);   // version 4
+    b[8] = static_cast<unsigned char>((b[8] & 0x3f) | 0x80);   // RFC 4122 variant
+    const std::string h = xpupeak::hexOf(b.data(), b.size());
+    return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) +
+           "-" + h.substr(20);
+}
+
+std::string newEvidenceKey()
+{
+    const std::vector<unsigned char> b = randomBytes(32);
+    return xpupeak::hexOf(b.data(), b.size());
 }
 
 bool parseIsoTimestampUtc(const std::string &iso, long long &secondsSinceEpoch)
@@ -218,581 +467,25 @@ bool parseIsoTimestampUtc(const std::string &iso, long long &secondsSinceEpoch)
     return true;
 }
 
-// ── JSON writer ────────────────────────────────────────────────────────────
+// ── A device from its description ──────────────────────────────────────────
 
-namespace {
-
-void writeHost(JsonWriter &w, const HostInfo &h)
-{
-    w.beginObject("host");
-    w.strIf("os",         h.os);
-    w.strIf("os_version", h.osVersion);
-    w.strIf("arch",       h.arch);
-    w.strIf("cpu",        h.cpu);
-    if (h.logicalCores) w.uint("logical_cores", h.logicalCores);
-    if (h.memoryBytes)  w.uint("memory_bytes",  h.memoryBytes);
-    w.endObject();
-}
-
-void writeInvocation(JsonWriter &w, const Invocation &inv)
-{
-    w.beginObject("invocation");
-    if (!inv.argv.empty())
-    {
-        w.beginArray("argv");
-        for (const std::string &a : inv.argv) w.rawString(a);
-        w.endArray();
-    }
-    if (inv.targetTimeUs)      w.uint("target_time_us",        inv.targetTimeUs);
-    if (inv.targetTimeUsCpu)   w.uint("target_time_us_cpu",    inv.targetTimeUsCpu);
-    if (inv.targetTimeUsMlGpu) w.uint("target_time_us_ml_gpu", inv.targetTimeUsMlGpu);
-    if (inv.warmup)            w.uint("warmup",                inv.warmup);
-    // Absent means "calibrated per test", which is the normal mode; a number
-    // means the run was pinned to it with -i and is not comparable to one that
-    // was not.
-    if (inv.iters)             w.uint("iters",                 inv.iters);
-    if (!inv.categories.empty())
-    {
-        w.beginArray("categories");
-        for (const std::string &c : inv.categories) w.rawString(c);
-        w.endArray();
-    }
-    if (!inv.tests.empty())
-    {
-        w.beginArray("tests");
-        for (const std::string &t : inv.tests) w.rawString(t);
-        w.endArray();
-    }
-    if (inv.verbose) w.boolean("verbose", true);
-    w.endObject();
-}
-
-void writeBuild(JsonWriter &w, const BuildInfo &b)
-{
-    if (b.backends.empty()) return;
-    w.beginObject("build");
-    w.beginArray("backends");
-    for (const std::string &name : b.backends) w.rawString(name);
-    w.endArray();
-    w.strIf("config", b.config);
-    w.endObject();
-}
-
-// One entry per line: the log reads as a transcript and greps like one,
-// while the rest of the document keeps its one-key-per-line layout.
-void writeLogEntry(JsonWriter &w, const LogEntry &e)
-{
-    w.beginObjectInline();
-    w.num("elapsed_s", e.elapsedS);
-    w.str("level", clpeak::logLevelString(e.level));
-    w.strIf("source",  e.source);
-    w.strIf("backend", e.backend);
-    w.strIf("device",  e.device);
-    if (e.deviceIndex >= 0) w.integer("device_index", e.deviceIndex);
-    w.strIf("test", e.test);
-    w.str("message", e.message);
-    w.endObject();
-}
-
-void writeMetric(JsonWriter &w, const MetricResult &m)
-{
-    w.beginObject();
-    w.str("id", m.id);
-    w.strIf("label", m.label);
-    if (m.status == ResultStatus::Ok)
-    {
-        // An omitted "status" means ok.  Every reading in a healthy file is
-        // ok, so spelling it out on each would be noise.
-        w.num("value", m.value);
-    }
-    else
-    {
-        w.str("status", statusString(m.status));
-        w.strIf("reason", m.reason);
-    }
-    if (m.hasUnit)
-    {
-        w.str("unit", m.unit);
-        w.str("quantity", quantityString(m.quantity));
-    }
-    if (m.direction != Direction::FromUnit)
-        w.str("direction", directionString(m.direction));
-    w.strIf("description", m.description);
-    w.endObject();
-}
-
-void writeTest(JsonWriter &w, const TestResult &t)
-{
-    w.beginObject();
-    w.str("id", t.id);
-    w.str("title", t.title);
-    w.strIf("variant", t.variant);
-    w.str("category", categoryString(t.category));
-    w.str("shape", shapeString(t.shape));
-    w.strIf("axis", t.axis);
-    w.str("direction", directionString(t.direction));
-    w.str("quantity", quantityString(t.quantity));
-    w.str("unit", t.unit);
-    w.strIf("description", t.description);
-    if (t.durationS > 0.0) w.num("duration_s", t.durationS);
-    w.beginArray("metrics");
-    for (const MetricResult &m : t.metrics) writeMetric(w, m);
-    w.endArray();
-    w.endObject();
-}
-
-void writeDevice(JsonWriter &w, const DeviceResult &d)
-{
-    w.beginObject();
-    w.str("backend", d.backend);
-    w.str("platform", d.platform);
-    w.str("name", d.name);
-    w.strIf("driver", d.driver);
-    w.str("type", deviceTypeString(d.type));
-    if (d.platformIndex >= 0) w.integer("platform_index", d.platformIndex);
-    if (d.deviceIndex   >= 0) w.integer("device_index",   d.deviceIndex);
-    if (!d.properties.empty())
-    {
-        w.beginArray("properties");
-        for (const DeviceProp &p : d.properties)
-        {
-            w.beginObject();
-            w.str("key", p.key);
-            w.str("value", p.value);
-            w.endObject();
-        }
-        w.endArray();
-    }
-    w.beginArray("tests");
-    for (const TestResult &t : d.tests) writeTest(w, t);
-    w.endArray();
-    w.endObject();
-}
-
-void writePlace(JsonWriter &w, const char *key, const RunPlace &p)
-{
-    if (p.empty()) return;
-    w.beginObject(key);
-    w.str("backend", p.backend);
-    w.strIf("device", p.device);
-    if (p.deviceIndex >= 0) w.integer("device_index", p.deviceIndex);
-    w.strIf("test", p.test);
-    w.endObject();
-}
-
-void writeResumed(JsonWriter &w, const std::vector<ResumeRecord> &parts)
-{
-    if (parts.empty()) return;
-    w.beginArray("resumed");
-    for (const ResumeRecord &r : parts)
-    {
-        w.beginObject();
-        w.str("at", r.at);
-        w.num("elapsed_s", r.elapsedS);
-        w.strIf("after", r.after);
-        writePlace(w, "from", r.from);
-        writePlace(w, "skipped", r.skipped);
-        w.endObject();
-    }
-    w.endArray();
-}
-
-void writeProgress(JsonWriter &w, const RunProgress &p)
-{
-    w.beginObject("progress");
-    w.beginArray("backends_done");
-    for (const std::string &b : p.backendsDone) w.rawString(b);
-    w.endArray();
-    w.beginArray("devices");
-    for (const RunProgress::Device &d : p.devices)
-    {
-        w.beginObject();
-        w.str("backend", d.backend);
-        w.integer("device_index", d.deviceIndex);
-        if (d.done)
-        {
-            w.boolean("done", true);
-        }
-        else
-        {
-            w.beginArray("benchmarks_done");
-            for (const std::string &b : d.benchmarks) w.rawString(b);
-            w.endArray();
-            if (!d.held.empty())
-            {
-                w.beginArray("held_tests");
-                for (const std::string &t : d.held) w.rawString(t);
-                w.endArray();
-            }
-        }
-        w.endObject();
-    }
-    w.endArray();
-    w.endObject();
-}
-
-// The result document, or with `progress` a run's checkpoint: the same meta
-// and devices on one line, and no log or inventory -- the sidecar holds the
-// log, and the checkpoint is rewritten whole at every boundary that adds to
-// it, so it carries nothing it does not need to.
-void writeDocument(const RunDocument &doc, std::ostream &out,
-                   const RunProgress *progress = nullptr)
-{
-    JsonWriter w(out, /*compact=*/progress != nullptr);
-    w.beginObject();
-    w.str("schema", progress ? "clpeak/run-partial" : "clpeak/run");
-    w.integer("format_version", RESULT_FORMAT_VERSION);
-    w.str("clpeak_version", doc.meta.clpeakVersion.empty()
-                                ? std::string(CLPEAK_VERSION_STR)
-                                : doc.meta.clpeakVersion);
-    w.strIf("generated_at", doc.meta.generatedAt);
-    if (doc.meta.durationS > 0.0) w.num("duration_s", doc.meta.durationS);
-    if (doc.meta.cancelled)       w.boolean("cancelled", true);
-
-    writeBuild(w, doc.meta.build);
-    writeHost(w, doc.meta.host);
-    writeInvocation(w, doc.meta.invocation);
-    writeResumed(w, doc.meta.resumed);
-    if (progress) writeProgress(w, *progress);
-
-    w.beginArray("devices");
-    for (const DeviceResult &d : doc.devices) writeDevice(w, d);
-    w.endArray();
-
-    // Results first; the two blocks a reader consults when they look wrong
-    // come after, and the log is the one that can run long.
-    if (!progress && !doc.inventory.empty())
-    {
-        w.beginArray("inventory");
-        writeInventoryBackends(w, doc.inventory);
-        w.endArray();
-    }
-    if (!progress && !doc.log.empty())
-    {
-        w.beginArray("log");
-        for (const LogEntry &e : doc.log) writeLogEntry(w, e);
-        w.endArray();
-    }
-
-    w.endObject();
-    out << "\n";
-}
-
-} // namespace
-
-std::string logEntryToJson(const LogEntry &entry)
-{
-    std::ostringstream ss;
-    JsonWriter w(ss);
-    writeLogEntry(w, entry);
-    return ss.str();
-}
-
-std::string runLogHeaderJson(const RunMeta &meta)
-{
-    std::ostringstream ss;
-    JsonWriter w(ss);
-    w.beginObjectInline();
-    w.str("schema", "clpeak/run-log");
-    w.integer("format_version", RESULT_FORMAT_VERSION);
-    w.str("clpeak_version", meta.clpeakVersion.empty()
-                                ? std::string(CLPEAK_VERSION_STR)
-                                : meta.clpeakVersion);
-    w.strIf("generated_at", meta.generatedAt);
-    writeBuild(w, meta.build);
-    writeHost(w, meta.host);
-    writeInvocation(w, meta.invocation);
-    w.endObject();
-    return ss.str();
-}
-
-bool saveRunJson(const RunDocument &doc, const std::string &filename)
-{
-    std::ofstream f(filename);
-    if (!f.is_open())
-    {
-        std::cerr << "clpeak: cannot open output file: " << filename << "\n";
-        return false;
-    }
-    writeDocument(doc, f);
-    return f.good();
-}
-
-std::string runDocumentToJson(const RunDocument &doc)
-{
-    std::ostringstream ss;
-    writeDocument(doc, ss);
-    return ss.str();
-}
-
-std::string partialRunToJson(const RunDocument &doc, const RunProgress &progress)
-{
-    std::ostringstream ss;
-    writeDocument(doc, ss, &progress);
-    return ss.str();
-}
-
-// ── JSON loader ────────────────────────────────────────────────────────────
-
-namespace {
-
-void readHost(const JsonValue &v, HostInfo &h)
-{
-    if (!v.isObject()) return;
-    h.os           = v.str("os");
-    h.osVersion    = v.str("os_version");
-    h.arch         = v.str("arch");
-    h.cpu          = v.str("cpu");
-    h.logicalCores = static_cast<unsigned>(v.num("logical_cores"));
-    h.memoryBytes  = static_cast<std::uint64_t>(v.num("memory_bytes"));
-}
-
-void readInvocation(const JsonValue &v, Invocation &inv)
-{
-    if (!v.isObject()) return;
-    if (const JsonValue *a = v.find("argv"))
-        for (const JsonValue &x : a->items()) inv.argv.push_back(x.asString());
-    inv.targetTimeUs      = static_cast<unsigned>(v.num("target_time_us"));
-    inv.targetTimeUsCpu   = static_cast<unsigned>(v.num("target_time_us_cpu"));
-    inv.targetTimeUsMlGpu = static_cast<unsigned>(v.num("target_time_us_ml_gpu"));
-    inv.warmup            = static_cast<unsigned>(v.num("warmup"));
-    inv.iters             = static_cast<unsigned>(v.num("iters"));
-    if (const JsonValue *c = v.find("categories"))
-        for (const JsonValue &x : c->items()) inv.categories.push_back(x.asString());
-    if (const JsonValue *t = v.find("tests"))
-        for (const JsonValue &x : t->items()) inv.tests.push_back(x.asString());
-    inv.verbose = v.flag("verbose");
-}
-
-LogEntry readLogEntry(const JsonValue &v)
-{
-    LogEntry e;
-    e.elapsedS    = v.num("elapsed_s");
-    e.level       = clpeak::logLevelFromString(v.str("level"));
-    e.source      = v.str("source");
-    e.backend     = v.str("backend");
-    e.device      = v.str("device");
-    e.deviceIndex = static_cast<int>(v.num("device_index", -1));
-    e.test        = v.str("test");
-    e.message     = v.str("message");
-    return e;
-}
-
-MetricResult readMetric(const JsonValue &v)
-{
-    MetricResult m;
-    m.id          = v.str("id");
-    m.label       = v.str("label");
-    m.description = v.str("description");
-    m.reason      = v.str("reason");
-    // A reading with a "value" is ok; one without carries its status.  Reading
-    // it this way keeps the writer's omit-the-obvious convention honest.
-    if (v.has("value"))
-    {
-        m.status = ResultStatus::Ok;
-        m.value  = v.num("value");
-    }
-    else
-    {
-        m.status = statusFromString(v.str("status", "ok"));
-    }
-    if (v.has("unit"))
-    {
-        m.hasUnit  = true;
-        m.unit     = v.str("unit");
-        m.quantity = quantityFromString(v.str("quantity"));
-    }
-    if (v.has("direction"))
-        m.direction = directionFromString(v.str("direction"));
-    return m;
-}
-
-TestResult readTest(const JsonValue &v)
-{
-    TestResult t;
-    t.id          = v.str("id");
-    t.title       = v.str("title", t.id);
-    t.variant     = v.str("variant");
-    t.axis        = v.str("axis");
-    t.description = v.str("description");
-    t.category    = categoryFromString(v.str("category"));
-    t.shape       = shapeFromString(v.str("shape"));
-    t.direction   = directionFromString(v.str("direction"));
-    t.quantity    = quantityFromString(v.str("quantity"));
-    t.unit        = v.str("unit");
-    t.durationS   = v.num("duration_s");
-    if (const JsonValue *ms = v.find("metrics"))
-        for (const JsonValue &m : ms->items()) t.metrics.push_back(readMetric(m));
-    return t;
-}
-
-DeviceResult readDevice(const JsonValue &v)
+DeviceResult deviceFromDescription(const std::string &backend, const DeviceDescription &desc)
 {
     DeviceResult d;
-    d.backend       = v.str("backend");
-    d.platform      = v.str("platform", d.backend);
-    d.name          = v.str("name");
-    d.driver        = v.str("driver");
-    d.type          = deviceTypeFromString(v.str("type"));
-    d.platformIndex = static_cast<int>(v.num("platform_index", -1));
-    d.deviceIndex   = static_cast<int>(v.num("device_index", -1));
-    if (const JsonValue *ps = v.find("properties"))
-        for (const JsonValue &p : ps->items())
-            d.properties.push_back({p.str("key"), p.str("value")});
-    if (const JsonValue *ts = v.find("tests"))
-        for (const JsonValue &t : ts->items()) d.tests.push_back(readTest(t));
+    d.backend         = backend;
+    // Trimmed here, once, rather than in every backend: a driver may pad a
+    // name (Intel's OpenCL runtime ends the CPU's with five spaces), and two
+    // paddings would be two names of one device.
+    d.platform        = xpupeak::trimmed(desc.platform);
+    if (d.platform.empty()) d.platform = backend;
+    d.name            = xpupeak::trimmed(desc.name);
+    d.type            = desc.type;
+    d.platformIndex   = desc.platformIndex;
+    d.deviceIndex     = desc.index;
+    d.properties      = desc.properties;
+    d.facts           = desc.facts;
+    d.software        = desc.software;
+    d.software.driver = xpupeak::trimmed(desc.software.driver);
+    d.ext             = extFromJson(desc.ext);
     return d;
-}
-
-RunPlace readPlace(const JsonValue *v)
-{
-    RunPlace p;
-    if (!v || !v->isObject()) return p;
-    p.backend     = v->str("backend");
-    p.device      = v->str("device");
-    p.deviceIndex = static_cast<int>(v->num("device_index", -1));
-    p.test        = v->str("test");
-    return p;
-}
-
-void readProgress(const JsonValue &v, RunProgress &p)
-{
-    if (const JsonValue *bs = v.find("backends_done"))
-        for (const JsonValue &b : bs->items()) p.backendsDone.push_back(b.asString());
-    if (const JsonValue *ds = v.find("devices"))
-        for (const JsonValue &d : ds->items())
-        {
-            RunProgress::Device dev;
-            dev.backend     = d.str("backend");
-            dev.deviceIndex = static_cast<int>(d.num("device_index", -1));
-            dev.done        = d.flag("done");
-            if (const JsonValue *bs = d.find("benchmarks_done"))
-                for (const JsonValue &b : bs->items()) dev.benchmarks.push_back(b.asString());
-            if (const JsonValue *hs = d.find("held_tests"))
-                for (const JsonValue &h : hs->items()) dev.held.push_back(h.asString());
-            p.devices.push_back(std::move(dev));
-        }
-}
-
-// Everything but the schema check, shared by the result loader and the
-// checkpoint's.
-void readDocument(const JsonValue &root, RunDocument &out)
-{
-    out = RunDocument();
-    out.meta.clpeakVersion = root.str("clpeak_version");
-    out.meta.generatedAt   = root.str("generated_at");
-    out.meta.durationS     = root.num("duration_s");
-    out.meta.cancelled     = root.flag("cancelled");
-    if (const JsonValue *b = root.find("build")) {
-        if (const JsonValue *names = b->find("backends"))
-            for (const JsonValue &x : names->items())
-                out.meta.build.backends.push_back(x.asString());
-        out.meta.build.config = b->str("config");
-    }
-    if (const JsonValue *h = root.find("host"))       readHost(*h, out.meta.host);
-    if (const JsonValue *i = root.find("invocation")) readInvocation(*i, out.meta.invocation);
-    if (const JsonValue *rs = root.find("resumed"))
-        for (const JsonValue &r : rs->items())
-        {
-            ResumeRecord rec;
-            rec.at       = r.str("at");
-            rec.elapsedS = r.num("elapsed_s");
-            rec.after    = r.str("after");
-            rec.from     = readPlace(r.find("from"));
-            rec.skipped  = readPlace(r.find("skipped"));
-            out.meta.resumed.push_back(std::move(rec));
-        }
-    if (const JsonValue *ds = root.find("devices"))
-        for (const JsonValue &d : ds->items()) out.devices.push_back(readDevice(d));
-    // `inventory` is not read back: this loader serves --compare, which needs
-    // readings, and the GUI reads the file with its own parser.
-    if (const JsonValue *l = root.find("log"))
-        for (const JsonValue &x : l->items()) out.log.push_back(readLogEntry(x));
-}
-
-bool readFile(const std::string &filename, std::string &text)
-{
-    std::ifstream f(filename, std::ios::binary);
-    if (!f.is_open()) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    text = ss.str();
-    return true;
-}
-
-} // namespace
-
-bool loadRunJson(const std::string &filename, RunDocument &out)
-{
-    std::string text;
-    if (!readFile(filename, text))
-    {
-        std::cerr << "clpeak: cannot open result file: " << filename << "\n";
-        return false;
-    }
-
-    std::string error;
-    JsonValue   root = jsonParse(text, &error);
-    if (!root.isObject())
-    {
-        std::cerr << "clpeak: " << filename << " is not a clpeak result file"
-                  << (error.empty() ? "" : " (" + error + ")") << "\n";
-        return false;
-    }
-    if (root.str("schema") == "clpeak/run-partial")
-    {
-        std::cerr << "clpeak: " << filename << " is the checkpoint of a run that "
-                  << "did not finish, not a result; continue the run with --resume\n";
-        return false;
-    }
-
-    const int version = static_cast<int>(root.num("format_version", 0));
-    if (version != RESULT_FORMAT_VERSION)
-    {
-        std::cerr << "clpeak: " << filename << " is format_version=" << version
-                  << "; this build expects v" << RESULT_FORMAT_VERSION
-                  << ". Regenerate the file with this version of clpeak.\n";
-        return false;
-    }
-
-    readDocument(root, out);
-    return true;
-}
-
-bool logEntryFromJson(const std::string &line, LogEntry &out)
-{
-    JsonValue v = jsonParse(line);
-    if (!v.isObject() || !v.has("message") || !v.has("level")) return false;
-    out = readLogEntry(v);
-    return true;
-}
-
-bool loadPartialJson(const std::string &filename, RunDocument &out,
-                     RunProgress &progress, std::string &error)
-{
-    std::string text;
-    if (!readFile(filename, text))
-    {
-        error = "cannot open " + filename;
-        return false;
-    }
-    std::string why;
-    JsonValue   root = jsonParse(text, &why);
-    if (!root.isObject() || root.str("schema") != "clpeak/run-partial")
-    {
-        error = filename + " is not a clpeak run checkpoint" +
-                (why.empty() ? "" : " (" + why + ")");
-        return false;
-    }
-    const int version = static_cast<int>(root.num("format_version", 0));
-    if (version != RESULT_FORMAT_VERSION)
-    {
-        error = filename + " is format_version=" + std::to_string(version) +
-                "; this build reads v" + std::to_string(RESULT_FORMAT_VERSION);
-        return false;
-    }
-    readDocument(root, out);
-    progress = RunProgress();
-    if (const JsonValue *p = root.find("progress")) readProgress(*p, progress);
-    return true;
 }

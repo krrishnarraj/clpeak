@@ -1,6 +1,4 @@
-#ifdef ENABLE_CPU
-
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/common.h>
 #include <common/options.h>
 #include <common/screen_hold.h>
@@ -47,10 +45,9 @@ static std::string fmtBytes(uint64_t b)
 }
 
 // A cache level for the header: the total, then each instance size with its
-// count, largest first -- "1.1 MB (128 KB x 8 + 64 KB x 2)".  "x N" of one
-// size would misdescribe every chip whose cores differ, as the M1 Pro's L1d
-// line once did with "128 KB x 10".  `total` stands alone where the OS listed
-// no instances.
+// count, largest first -- "1.1 MB (128 KB x 8 + 64 KB x 2)", an M1 Pro's L1d.
+// "x N" of one size would misdescribe every chip whose cores differ.  `total`
+// stands alone where the OS listed no instances.
 static std::string fmtCacheLevel(const std::vector<uint64_t> &sizes, uint64_t total)
 {
   if (sizes.empty())
@@ -139,15 +136,12 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   }
 
   // ---- Several threads ----------------------------------------------------
-  // An equal share each, timed to the slowest thread, measures the slowest
-  // core times the thread count.  On a heterogeneous chip that is the whole
-  // row: a Galaxy S24's fp32 MT read 144 GFLOPS -- eight threads at the pace
-  // of its two A520s, which share one vector unit -- against ~390 for the
-  // cores together.  And one thread the OS holds up drags every other one
-  // down with it.  So each thread claims a slice of the work at a time, sized
-  // to about `chunkUs` of its own core's time, until none is left: a fast
-  // core takes more slices than a slow one, and a stalled thread just takes
-  // fewer.
+  // Each thread claims a slice of the work at a time, sized to about `chunkUs`
+  // of its own core's time, until none is left.  An equal share each, timed to
+  // the slowest thread, would measure the slowest core times the thread count:
+  // a Galaxy S24's fp32 MT read 144 GFLOPS so, at the pace of its two A520s,
+  // against ~390 for the cores together.  One thread the OS holds up would
+  // drag down every other one.
   const double chunkUs =
       std::min(std::max((double)targetTimeUsLocal / 2000.0, 100.0), 1000.0);
 
@@ -165,21 +159,14 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   std::vector<Slot> slot((size_t)nThreads);
 
   // Settle the package into the clock/power state that belongs to THIS thread
-  // count before timing.  On parts whose boost tracks core residency this is
-  // not optional: an MT measurement taken straight after the (2 s, full-boost)
-  // single-thread phase spends part of its window still limited by the
-  // single-core boost state.  Observed on a Threadripper PRO 3955WX, where the
-  // 32-thread fp32 row read 1874 GFLOPS while the *same kernel* at 32 threads
-  // measured 2089 in the SMT test -- which runs after an all-core phase -- and
-  // 16 threads alone measured 1967.  A 32-thread result below the 16-thread
-  // one cannot be caused by SMT, so the short-warmup row was the wrong number.
+  // count before timing.  Where boost tracks core residency, an MT batch taken
+  // straight after the single-thread phase spends part of its window in the
+  // single-core boost state: a Threadripper PRO 3955WX read fp32 a tenth low.
   // The `body(tid,1)` warmup above is microseconds and cannot do this job.
   //
-  // Scale with the measurement budget: AMD's boost limits move on moving
-  // averages measured in hundreds of ms, so a fixed 100 ms was far too short
-  // (it recovered only ~1.4% of an 11% error on a 3955WX).  A quarter of the
-  // budget, capped at 500 ms, keeps the cost proportional (~10% of total run
-  // time) and scales down when the user lowers --max-time-cpu.
+  // AMD's boost limits move on averages of hundreds of ms, so a fixed 100 ms
+  // is too short.  A quarter of the budget, capped at 500 ms, keeps the cost
+  // near 10% of the run and scales down with --max-time-cpu.
   //
   // Every thread runs until the deadline rather than through a fixed share, so
   // no core idles at a barrier while the package settles, and each one sizes
@@ -233,7 +220,7 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
 
   // The timed batch.  Unforced, the clock stops the moment the counter runs
   // dry: after that point some cores have nothing left to do, and a thread the
-  // OS parked mid-slice can no longer stretch the window everyone else already
+  // OS parked mid-slice must not stretch the window everyone else already
   // finished in.  The work counted is what finished by then, plus the share of
   // each slice still running that fell inside the window -- prorated by time,
   // since leaving those slices out reads low by half a slice per thread, and a
@@ -297,6 +284,66 @@ double CpuPeak::runWorkload(int nThreads, const Workload &body,
   return wallUs > 0.0 ? finished() / (wallUs * 1e-6) : -1.0;
 }
 
+Dims CpuPeak::onOneCore(Dims own) const
+{
+  own.set({xpupeak::Dim::Scope, xpupeak::dim::Scope::Core});
+  if (info.stCluster >= 0 && (size_t)info.stCluster < info.facts.clusters.size() &&
+      pool && pool->pinned(0))
+  {
+    own.set({xpupeak::Dim::Cluster, info.stCluster});
+#if defined(__linux__) || defined(_WIN32)
+    own.set({xpupeak::Dim::ClusterFrom, xpupeak::dim::ClusterFrom::Pinned});
+#else
+    own.set({xpupeak::Dim::ClusterFrom, xpupeak::dim::ClusterFrom::Inferred});
+#endif
+  }
+  return own;
+}
+
+// The CPU as a device, for the listing and the run alike
+// (include/common/AGENTS.md § What a backend describes at beginDevice()).  Its
+// facts are the host CPU's in every run (probeHostCpu(), docs/format-v4.md,
+// Hardware), with its vendor's own string, by which an Apple CPU, with neither
+// CPUID nor a MIDR to read, is known.  The memory and an x86 binary's
+// translation on ARM64 are the system's.
+//
+// A property explains a number and only this backend knows it: the CPUs this
+// process may use where that is fewer than all (an Android app's cpuset,
+// taskset, a container); the core the single-thread rows run on, where the
+// cores differ; and a cache size the OS withheld and the probe measured
+// (probeCacheSizes), which only a run has, since a listing does not probe.
+static DeviceDescription cpuDescribe(const cpu_device_info_t &info)
+{
+  DeviceDescription d;
+  d.name             = info.name;
+  d.index            = 0;
+  d.type             = DeviceType::Cpu;
+  d.identity.host    = true;
+  d.facts.cpu        = info.facts;
+  d.facts.vendorName = info.vendor;
+
+  if (!info.cores.empty() && (int)info.cores.size() < info.logicalCores)
+    d.properties.push_back({"Usable", std::to_string(info.cores.size()) + " of " +
+                                          std::to_string(info.logicalCores) + " logical CPUs"});
+  if (!info.stCore.empty())
+    d.properties.push_back({"ST core", info.stCore});
+  const struct
+  {
+    const char *key;
+    const std::vector<uint64_t> &sizes;
+    uint64_t total;
+    bool measured;
+  } levels[] = {
+      {"Measured L1d", info.l1dSizes, info.l1dTotalBytes, info.l1dMeasured},
+      {"Measured L2", info.l2Sizes, info.l2TotalBytes, info.l2Measured},
+      {"Measured L3", info.l3Sizes, info.l3TotalBytes, info.l3Measured},
+  };
+  for (const auto &l : levels)
+    if (l.measured && l.total)
+      d.properties.push_back({l.key, fmtCacheLevel(l.sizes, l.total)});
+  return d;
+}
+
 int CpuPeak::runAll()
 {
   // The one CPU is device 0; a --devices list naming another index skips it.
@@ -314,7 +361,7 @@ int CpuPeak::runAll()
   // pool exists.  Android starts moving the app back to its foreground cpuset
   // as it resumes the activity, before the app has its window's focus, which
   // is when Flutter reports `resumed` and the app says it is on screen.
-  clpeak::holdGate();
+  xpupeak::holdGate();
   detectCpuInfo(info);
   if (!pool)
   {
@@ -324,73 +371,42 @@ int CpuPeak::runAll()
       ids.push_back(c.id);
     pool = new CpuThreadPool(ids.empty() ? info.logicalCores : (int)ids.size(), ids);
   }
+  // A worker the OS would not pin runs wherever it is put, which is no kind
+  // of core to name.
+  pool->run(1, [](int) {});
+  if (!pool->pinned(0))
+    info.stCluster = -1;
   // Sizes the OS lists a cache without -- an Android device tree with none
   // -- are measured on the pinned workers before the header names them.
   probeCacheSizes(info, *pool);
-  if (clpeak::verboseEnabled())
+  if (xpupeak::verboseEnabled())
   {
+    // What the OS says of the topology, and the clusters the facts draw
+    // from it, so a file's facts can be checked against both.
+    for (const std::string &line : info.topologyLines)
+      XPUPEAK_VLOG("[cpu] topology: %s\n", line.c_str());
     std::string order;
     for (const cpu_core_t &c : info.cores)
       order += " cpu" + std::to_string(c.id);
     if (!order.empty())
-      CLPEAK_VLOG("[cpu] workers pinned fastest first:%s\n", order.c_str());
+      XPUPEAK_VLOG("[cpu] workers pinned fastest first:%s\n", order.c_str());
     // Every worker pins on its first job; say which ones the OS refused.
     pool->run(pool->maxThreads(), [](int) {});
     for (const std::string &f : pool->pinFailures())
-      CLPEAK_VLOG("[cpu] could not pin a worker to %s\n", f.c_str());
+      XPUPEAK_VLOG("[cpu] could not pin a worker to %s\n", f.c_str());
     // Each size the OS withheld; a level it lists nowhere (no L3) is not one.
     const bool withheld[3] = {!info.l1dCacheBytes, info.l2Unsized, info.l3Unsized};
     for (int lvl = 1; lvl <= 3; lvl++)
       if (withheld[lvl - 1])
-        CLPEAK_VLOG("[cpu] %s; the cache rows that need it skip\n", cacheSizeGap(info, lvl));
+        XPUPEAK_VLOG("[cpu] %s; the cache rows that need it skip\n", cacheSizeGap(info, lvl));
   }
 
   // An Android app's cpuset, taskset or a container: the all-core rows run
   // on what this process may use, not on the whole chip.
   const bool fewerUsable = !info.cores.empty() && (int)info.cores.size() < info.logicalCores;
 
-  std::vector<logger::Prop> props;
-  props.push_back({"Vendor", info.vendor.empty() ? "Unknown" : info.vendor});
-  props.push_back({"ISA",    info.isaName});
-  // An x86 binary translated on ARM64 (Prism/Rosetta/qemu-user) reports the
-  // translator's virtual CPU, so name the translation: every row below is
-  // translated code on an ARM core, not the x86 part the header describes.
-  if (info.emulatedX86OnArm)
-    props.push_back({"Emulation", "x86 translated on ARM64"});
-  {
-    std::string cores = std::to_string(info.logicalCores) + " threads / " +
-                        std::to_string(info.physicalCores) + " cores";
-    if (info.perfCores > 0 && info.effCores > 0)
-      cores += " (" + std::to_string(info.perfCores) + "P+" +
-               std::to_string(info.effCores) + "E)";
-    if (fewerUsable)
-      cores += ", " + std::to_string(info.cores.size()) + " usable";
-    props.push_back({"Cores", cores});
-  }
-  // Which core the single-thread rows ran on, where the cores differ.  The
-  // clock and the per-core cache sizes below are that core's.
-  if (!info.stCore.empty())
-    props.push_back({"ST core", info.stCore});
-  if (info.clockMHz > 0)
-    props.push_back({"Clock", std::to_string(info.clockMHz) + " MHz"});
-  // A level with no size, the OS's or measured, is left out, as are the rows
-  // that need it; a measured one says so.
-  auto level = [](const std::vector<uint64_t> &sizes, uint64_t total, bool measured) {
-    return fmtCacheLevel(sizes, total) + (measured ? " (measured)" : "");
-  };
-  if (info.l1dTotalBytes)
-    props.push_back({"L1d", level(info.l1dSizes, info.l1dTotalBytes, info.l1dMeasured)});
-  if (info.l2TotalBytes)
-    props.push_back({"L2", level(info.l2Sizes, info.l2TotalBytes, info.l2Measured)});
-  // Omitted entirely on the many CPUs that have no L3 at all (Apple Silicon,
-  // Snapdragon X, most phone SoCs).
-  if (info.l3TotalBytes)
-    props.push_back({"L3", level(info.l3Sizes, info.l3TotalBytes, info.l3Measured)});
-  if (info.totalMemBytes)
-    props.push_back({"RAM", fmtBytes(info.totalMemBytes)});
-
-  auto deviceScope = backendScope.beginDevice({
-    info.name, "", "", props, -1, 0, DeviceType::Cpu});
+  const DeviceDescription spec = cpuDescribe(info);
+  auto deviceScope = backendScope.beginDevice(spec);
   currentDeviceScope = &deviceScope;
 
   // The header counts the usable CPUs; the run log names them.
@@ -403,9 +419,9 @@ int CpuPeak::runAll()
     std::string list;
     for (int id : ids)
       list += " cpu" + std::to_string(id);
-    CLPEAK_LOG(Info, "[cpu] this process may run on %d of the %d logical CPUs:%s; "
-               "every multi-thread row measures those alone",
-               (int)info.cores.size(), info.logicalCores, list.c_str());
+    XPUPEAK_LOG(Info, "[cpu] this process may run on %d of the %d logical CPUs:%s; "
+                "every multi-thread row measures those alone",
+                (int)info.cores.size(), info.logicalCores, list.c_str());
   }
 
   benchmark_config_t cfg = benchmark_config_t::forDevice(DeviceType::Cpu);
@@ -422,24 +438,18 @@ int CpuPeak::runAll()
   if (auto run = admit(Benchmark::ComputeFP8DP)) runComputeFP8DP(cfg);
   if (auto run = admit(Benchmark::ComputeDivSqrt)) runComputeDivSqrt(cfg);
   if (auto run = admit(Benchmark::ComputeInt))     runComputeInt32(cfg);
-  if (auto run = admit(Benchmark::ComputeInt8DP))  runComputeInt8DP(cfg);
+  if (auto run = admit(Benchmark::ComputeShort))   runComputeInt16(cfg);
   if (auto run = admit(Benchmark::ComputeInt16DP)) runComputeInt16DP(cfg);
+  // No int8 lane test on x86: it has no byte multiply (compute_int.cpp).
+#if !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
+  if (auto run = admit(Benchmark::ComputeChar))    runComputeInt8(cfg);
+#endif
+  if (auto run = admit(Benchmark::ComputeInt8DP))  runComputeInt8DP(cfg);
   if (auto run = admit(Benchmark::ComputeIntDiv))  runComputeIntDiv(cfg);
   if (auto run = admit(Benchmark::MatrixCompute)) runCpuMatrix(cfg);
 #ifdef __APPLE__
   if (auto run = admit(Benchmark::Gemm))          runAppleBlas(cfg);
 #endif
-  if (auto run = admit(Benchmark::SmtScaling)) runSmtScaling(cfg);
-
-  // ---- Crypto (dedicated AES/SHA/CRC silicon; GB/s) ----
-  if (auto run = admit(Benchmark::CryptoAes))    runCryptoAes(cfg);
-  if (auto run = admit(Benchmark::CryptoSha256)) runCryptoSha256(cfg);
-  if (auto run = admit(Benchmark::CryptoSha512)) runCryptoSha512(cfg);
-  if (auto run = admit(Benchmark::CryptoCrc32c)) runCryptoCrc32c(cfg);
-
-  // ---- String (SIMD text processing; GB/s over L1-resident buffers) ----
-  if (auto run = admit(Benchmark::StringScan))   runStringScan(cfg);
-  if (auto run = admit(Benchmark::Utf8Validate)) runUtf8Validate(cfg);
 
   // ---- Bandwidth ----
   // No TransferBW: on a CPU there is no host<->device bus, so a libc memcpy
@@ -451,7 +461,6 @@ int CpuPeak::runAll()
   if (auto run = admit(Benchmark::MemoryLatency)) runMemoryLatency(cfg);
   if (auto run = admit(Benchmark::Atomics))       runAtomics(cfg);
   if (auto run = admit(Benchmark::BranchPenalty)) runBranchPenalty(cfg);
-  if (auto run = admit(Benchmark::StoreForward))  runStoreForward(cfg);
 
   currentDeviceScope = nullptr;
   return 0;
@@ -466,21 +475,16 @@ BackendInventory CpuPeak::enumerate()
   detectCpuInfo(info);
 
   inv.available = true;
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name  = "Native CPU";
-
+  // The run's description, before its cache probe: a listing measures
+  // nothing, so a size the OS withholds is a run's property only.
   InventoryDevice d;
-  d.index           = 0;
-  d.name            = info.name;
-  d.typeStr         = "CPU";
-  d.numComputeUnits = (unsigned)info.logicalCores;
-  d.maxClockMHz     = (unsigned)info.clockMHz;
-  d.globalMemBytes  = info.totalMemBytes;
-  plat.devices.push_back(std::move(d));
+  static_cast<DeviceDescription &>(d) = cpuDescribe(info);
+  inv.devices.push_back(std::move(d));
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
-#endif // ENABLE_CPU
+BackendEntry cpuBackend()
+{
+  return backendEntry<CpuPeak>();
+}

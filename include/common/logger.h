@@ -1,55 +1,50 @@
-#ifndef LOGGER_HPP
-#define LOGGER_HPP
+#ifndef XPUPEAK_LOGGER_H
+#define XPUPEAK_LOGGER_H
 
 #include <chrono>
 #include <cstddef>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <vector>
 #include <common/run_document.h>
-#include "common.h"
+#include <common/diagnostics.h>
+
+namespace xpupeak { struct CompareBaseline; }   // run_compare.h
+namespace xpupeak { class MlBuildHistory; }     // ml/ml_build.h
 
 // ── Structured log-event stream ────────────────────────────────────────────
 //
-// Every observable moment of a benchmark run is one LogEvent.  The logger
-// base class owns result accumulation and scope bookkeeping; derived output
-// channels implement a single hook — onEvent() — and render or forward the
-// stream:
+// Every observable moment of a benchmark run is one LogEvent.  The base class
+// accumulates the results as a RunDocument (run_document.h) and keeps the
+// scopes; an output channel implements one hook, onEvent():
 //
 //   LoggerText (src/common/logger_text.cpp)  → indented CLI text
 //   LoggerFfi  (src/ffi/logger_ffi.cpp)      → JSON over a C callback (GUI)
 //
-// Backends never see LogEvent; they feed data through RAII context handles:
+// Backends never see LogEvent.  They feed data through RAII handles, which
+// close themselves:
 //
 //   auto backend = log->beginBackend("OpenCL");
-//   auto device  = backend.beginDevice({"M1 Pro", "Apple", "1.2.3",
-//                                        {{"Compute units", "16"}},
-//                                        0, 0, DeviceType::Gpu});
-//   auto test    = device.beginTest({"global_bandwidth",
-//                                    "Global memory bandwidth", "bps"});
-//   test.emit("float",  123.45f);
-//   test.emit("float2", 456.78f);
+//   auto device  = backend.beginDevice(openclDescribe(...));   // a DeviceDescription
+//   auto admission = admit(Benchmark::GlobalBW);       // Peak::admit
+//   auto test    = device.beginTest({"bps"});
+//   test.emit("x1", 394.2e9f, note, {{Dim::Width, 1}});
+//   test.emit("x2", 411.1e9f, note, {{Dim::Width, 2}});
 //
-// Handles auto-close on destruction.  The logger builds a RunDocument
-// (run_document.h) as it goes — backends never touch TAB / NEWLINE or call
-// print() for structured data, and no consumer has to regroup a flat table
-// back into tests.
+// A test's id, title and category are its family's -- the Benchmark whose
+// admission is open -- and never authored: the id above is
+// `global-memory-bandwidth`, the title "Global memory bandwidth".
 //
-// Diagnostics take the same road.  A backend's note() and every CLPEAK_LOG /
-// CLPEAK_VLOG line in the process reaches the open logger (through the run's
-// RunLog, run_log.h), which stamps it with the scope it fired in -- backend,
-// device, test -- records it on the run's `log`, and dispatches it as a Log
-// event for the channel to render.  So the file a user exports holds the
-// terminal transcript, scoped, and the GUI sees the same lines the CLI
-// prints.
+// Diagnostics take the same road.  A backend's note() and every XPUPEAK_LOG /
+// XPUPEAK_VLOG line reach the open logger through the run's RunLog
+// (run_log.h).  It stamps each with its backend, device and test, records it
+// on the run's `log`, and dispatches it as a Log event.
 //
-// Every run also records its structure on the run's `log` as `info`
-// entries -- a line as each backend, device and test starts -- so a sidecar
-// left behind by a crash ends where the run died.  With --verbose and -o the
-// metric rows join them, a canonical transcript, so a saved file reads as the
-// run looked live with diagnostics interleaved.  Device properties stay out
-// -- they already live on `devices[]` -- and diagnostics are not mirrored
-// here because they were recorded before they were rendered.
+// The run's structure is on the `log` too, an `info` line as each backend,
+// device and test starts, so a crash's sidecar ends where the run died.  With
+// --verbose and -o the readings join them.  Device properties stay out: they
+// are on `devices[]`.
 
 // Same shape the document persists (run_document.h), so device metadata
 // reaches the file without a conversion step.
@@ -58,7 +53,7 @@ using LogProp = DeviceProp;
 struct LogEvent {
   enum class Kind {
     BackendBegin,    // backend
-    DeviceBegin,     // + platform/device/driver, props, type, indices
+    DeviceBegin,     // + platform/device, props, facts, software, type, indices
     TestBegin,       // + the whole resolved test header (see below)
     Metric,          // + metric (Ok or non-Ok)
     TestSkippedAll,  // whole test unavailable: + metricNames, status, reason
@@ -71,11 +66,11 @@ struct LogEvent {
   Kind kind = Kind::Log;
 
   // Scope context — filled from the current scope state for every event
-  // (empty strings when the corresponding scope is not open).
+  // (empty strings when the corresponding scope is not open).  `platform`
+  // is the backend's name for a backend without platforms.
   std::string backend;
   std::string platform;
   std::string device;
-  std::string driver;
 
   // Open test.  Everything a live consumer needs to render the test's header
   // and resolve its unit, resolved once at beginTest() so nothing
@@ -92,13 +87,18 @@ struct LogEvent {
   Direction   direction = Direction::HigherIsBetter;
   std::string unit;                             // resolved display symbol
   Quantity    quantity  = Quantity::Unknown;
+  std::string testBenchmark;                    // the test's family, by flag name
+  Dims        testDims;                         // what its readings share
+  int         testRevision = 1;
 
   // True when this TestBegin reopened an already-recorded test to append more
   // readings to it, rather than starting a new one.
   bool reopened = false;
 
-  // DeviceBegin
+  // DeviceBegin: the device as the document records it.
   std::vector<LogProp> props;
+  HardwareFacts facts;
+  SoftwareInfo  software;
   DeviceType type              = DeviceType::Unknown;
   int        platformIndex     = -1;
   int        deviceIndex       = -1;
@@ -136,26 +136,22 @@ class logger
 public:
   // ── Types ──────────────────────────────────────────────────────────────
 
-  using Prop = LogProp;
+  // Who a device is, as its API says (include/common/device_info.h): the
+  // evidence that links it to its processor, made into tokens as the device
+  // opens under the run's key (xpupeak::evidenceFrom).
+  using Identity = DeviceIdentity;
 
-  struct DeviceSpec {
-    std::string name;
-    std::string platform;         // empty → auto-set to backend name
-    std::string driver_version;
-    std::vector<Prop> props;      // free-form properties (compute units, VRAM, …)
-    int platform_index = -1;      // if >= 0, printed as "Platform N: ..."
-    int device_index   = -1;      // if >= 0, printed as "Device N: ..."
-    // What the backend classified the device as -- the file's `type`.  Every
-    // backend knows; Unknown is only for a device its API declines to
-    // classify (Vulkan's OTHER, OpenCL's CUSTOM).
-    DeviceType type    = DeviceType::Unknown;
-  };
+  // A device as its backend describes it, the same description its listing
+  // holds (include/common/device_info.h): beginDevice() records it as the
+  // document's device.  An empty `platform` is the backend's name.
+  using DeviceSpec = DeviceDescription;
 
+  // What a backend authors about a test: what it alone knows.  The test's
+  // id, title and category are its family's -- the Benchmark admit() has
+  // open when it begins (openBenchmark()) -- and a facet's, where one
+  // device has two tests of one family that measure different quantities.
   struct TestSpec {
-    std::string tag;              // canonical tag, e.g. "global_memory_bandwidth"
-    std::string display;          // human-readable, e.g. "Global memory bandwidth"
     std::string unit;             // "flops" | "bps" | "s" | … (see units.h)
-    Category    category = Category::Unknown;  // auto-derived from unit if omitted
 
     // One or two sentences on what this test measures, for readers who don't
     // already know.  Optional: an undocumented test simply shows no info
@@ -181,16 +177,39 @@ public:
     // right for every test that measures what its unit suggests.
     Direction direction = Direction::FromUnit;
 
-    // Runtime qualifier that is not part of the test's identity — the CPU
-    // backend's detected ISA, a GPU arch, a library version.  Keeping it here
-    // rather than slugged onto `tag` is what keeps tags stable across
-    // machines, and so keeps --compare working across them.
+    // How the family was reached, where it is reached through a mechanism:
+    // the CPU's ISA ("AVX2", "NEON"), a matrix interface ("MFMA",
+    // "cooperative matrix"), a library ("cuBLASLt", "MPS").  Two mechanisms
+    // on one device are two tests of one id.  A GPU's vector families and
+    // the ML runtimes have none.  Keeping it here rather than in the id is
+    // what keeps ids one per family on every backend and machine, and so
+    // keeps --compare working across them.
     std::string variant;
+
+    // The coordinates every reading of the test shares, from the vocabulary
+    // (include/common/vocabulary.h): a vector test's data type, a CPU test's
+    // ISA.  Each reading adds its own (EmitOptions::dims).  A reopen keeps
+    // the first open's.
+    Dims dims{};
+
+    // The test's methodology version (TestResult::revision): raised, beside
+    // the change and with the commit saying why, whenever a change moves the
+    // numbers for a reason other than the hardware.
+    int revision = 1;
+
+    // The facet that sets this test apart from another of its family on the
+    // same device (xpupeak::TestFacet): the transformer block's prefill and
+    // decode, and nothing else.  It follows the family in the id
+    // (`transformer-block.decode`) and the title ("Transformer block,
+    // decode").
+    xpupeak::TestFacet facet = xpupeak::TestFacet::None;
+
+    std::string ext{};            // experimental fields: a JSON object, or ""
   };
 
   struct EmitOptions {
     // What this one reading means, for readers who don't already know the
-    // metric name ("DRAM x8", "float MT").  Authored where the reading is
+    // metric name ("DRAM x8", "fp64 fdiv MT").  Authored where the reading is
     // emitted, so a variant's note sits with the code that measures it.
     std::string description;
 
@@ -200,13 +219,20 @@ public:
 
     // Unit token for this one reading, when it differs from the test's — an
     // integer reading (`ops`) inside a GEMM test reported in `flops`.  This
-    // is what lets one heterogeneous test cover both, instead of the `-fp` /
-    // `-int` twins that exist today only because the unit string had to
-    // differ.  Empty means "the test's unit".
+    // is what lets one heterogeneous test cover both.  Empty means "the
+    // test's unit".
     std::string unit;
 
     // Direction override; FromUnit inherits the test's.
     Direction direction = Direction::FromUnit;
+
+    // This reading's coordinates, added to its test's and winning over
+    // them: `{{Dim::Width, 4}}`, `{{Dim::Level, dim::Level::L1},
+    // {Dim::Scope, dim::Scope::Core}}`.  A skipped reading carries them too:
+    // it says which measurement is missing.
+    Dims dims{};
+
+    std::string ext{};            // experimental fields: a JSON object, or ""
   };
 
   // ── RAII context handles (defined below, implemented in logger.cpp) ────
@@ -230,15 +256,23 @@ public:
   /// One diagnostic at an explicit level, scoped to whatever is open.
   /// Recorded on the run's log (when a RunLog is live) and dispatched as a
   /// Log event.  `source` names the library the message was relayed from;
-  /// empty for clpeak's own.  Free functions with no logger in reach use
-  /// CLPEAK_LOG / CLPEAK_VLOG, which arrive here through the RunLog.
-  void log(clpeak::LogLevel level, std::string message, std::string source = "");
+  /// empty for XpuPeak's own.  Free functions with no logger in reach use
+  /// XPUPEAK_LOG / XPUPEAK_VLOG, which arrive here through the RunLog.
+  void log(xpupeak::LogLevel level, std::string message, std::string source = "");
 
   /// The device open in this logger: its index as its backend numbers it --
   /// the one --devices and a run's checkpoint name it by -- or -1, and its
   /// name.
   int openDeviceIndex() const { return contextDepth >= 2 ? curDeviceIndex : -1; }
   const std::string &openDeviceName() const { return curDevice; }
+
+  /// The Benchmark the backend's admit() has open, or Benchmark::COUNT for
+  /// none.  Peak::Admission sets it for as long as its guard lives.  A test
+  /// opened while it is open is that Benchmark's: its `benchmark`, and the
+  /// family its id, title and category come from.  A test opened with none
+  /// open is a backend bug, which a debug build stops at.
+  Benchmark openBenchmark() const { return curBenchmark; }
+  void setOpenBenchmark(Benchmark b) { curBenchmark = b; }
 
   /// A test that is recorded, not measured: one reading with `status` and
   /// `reason`, on the open device -- where a resumed run's part before died
@@ -247,15 +281,31 @@ public:
   bool recordUnmeasured(const TestSpec &spec, const std::string &metric,
                         ResultStatus status, const std::string &reason);
 
-  /// Whether a log entry is a reading's transcript line ("      float :
-  /// 3.79 TFLOPS"), which a run without --verbose keeps on its sidecar and
+  /// Whether a log entry is a reading's transcript line ("      x1 : 3.79
+  /// TFLOPS"), which a run without --verbose keeps on its sidecar and
   /// off its document.
   static bool isReadingLine(const LogEntry &e);
 
   // ── Baseline compare ────────────────────────────────────────────────────
+  //
+  // --compare's baseline, reading by reading: a reading of this run meets
+  // the saved run's of the same device -- its backend, its name and which of
+  // that name it is, never its index -- the same test key and the same id
+  // (docs/format-v4.md, Two runs side by side).  One load per process,
+  // shared by every backend's logger (xpupeak::loadCompareBaseline).
 
-  bool        compareEnabled;
-  BaselineMap baseline;
+  bool compareEnabled;
+  std::shared_ptr<const xpupeak::CompareBaseline> baseline;
+
+  /// The --compare note for one reading being rendered: "  (was 4.48
+  /// TFLOPS, +3.1% better)", "  (was 4.48 TFLOPS, method changed)", or ""
+  /// where the baseline has no such reading.
+  std::string baselineNote(const LogEvent &e) const;
+
+  /// The open device's place among this logger's devices described alike
+  /// (xpupeak::describedAs()), from 0: what names it in a baseline beside
+  /// its description.
+  int openDeviceOccurrence() const;
 
   // ── Accumulated results ─────────────────────────────────────────────────
   //
@@ -286,9 +336,9 @@ protected:
   std::string curBackend;
   std::string curPlatform;
   std::string curDevice;
-  std::string curDriver;
   int         curDeviceIndex = -1;
   int         contextDepth = 0;   // 0=none, 1=backend, 2=device, 3=test
+  Benchmark   curBenchmark = Benchmark::COUNT;   // the admission open, if any
 
   // Where the open scopes live in `doc`.  Indices, not pointers: appending a
   // device or a test reallocates the vector holding it.
@@ -302,9 +352,29 @@ protected:
   unsigned long long testSeqCounter = 0;
   unsigned long long curTestSeq     = 0;
 
-  // When the open test was opened, for its `duration_s`.  The logger's own
-  // clock, so a test is timed whether or not a RunLog is live.
+  // Where the open test is timed from, for its `duration_s`: when it was
+  // opened, or last timed (timeOpenTest).  The logger's own clock, so a test
+  // is timed whether or not a RunLog is live.
   std::chrono::steady_clock::time_point testOpenedAt;
+
+  // The device's ML build history when the open test was opened, and how
+  // many builds it held at `testOpenedAt`, for the test's `sessions`: the
+  // builds after the mark are the test's.  Null on a device that builds no sessions.
+  const xpupeak::MlBuildHistory *testBuildHistory = nullptr;
+  std::size_t testBuildMark = 0;
+
+  /// When the open device is timed from, for its `duration_s`: when it was
+  /// opened, or last timed (timeOpenDevice).
+  std::chrono::steady_clock::time_point deviceOpenedAt;
+
+  /// Put the open device's time so far on it, and time on from here: as it
+  /// closes, and before a save that holds it open (boundary()).
+  void timeOpenDevice();
+
+  /// Put the open test's time and session builds so far on it, and time on
+  /// from here: as it closes, and before a save that holds it open
+  /// (boundary()), which is all a run ended there keeps of it.
+  void timeOpenTest();
 
   /// Emit TestEnd for the open test (if any) and drop back to device scope.
   void closeOpenTest();
@@ -379,12 +449,12 @@ public:
   DeviceScope(DeviceScope &&other) noexcept;
   DeviceScope &operator=(DeviceScope &&) = delete;
 
-  /// Open a test.  A tag+variant already recorded for this device reopens
-  /// that test and appends to it, which is how a backend measures the fp
-  /// readings of a GEMM test in one category phase and the int ones in
-  /// another without splitting it in two.  The first open defines the test's
-  /// header (title, shape, unit, description); a reopen only adds readings,
-  /// so a reading in another unit carries its own via EmitOptions::unit.
+  /// Open a test of the open Benchmark.  An id+variant already recorded for
+  /// this device reopens that test and appends to it, which is how a
+  /// backend measures a test's readings in two passes without splitting it
+  /// in two.  The first open defines the test's header (shape, unit,
+  /// description); a reopen only adds readings, so a reading in another
+  /// unit carries its own via EmitOptions::unit.
   TestScope beginTest(const TestSpec &spec);
   void end();
 
@@ -416,10 +486,19 @@ public:
   /// description, or use EmitOptions.
   void emit(std::string metric, float value, const char *description);
 
+  /// Same, with the reading's dims in the compact form:
+  ///   test.emit("x4", v, note, {{Dim::Width, 4}});
+  /// `description` may be nullptr.
+  void emit(std::string metric, float value, const char *description, Dims dims);
+
   /// Emit a skipped / unsupported / errored reading.  `description` documents
   /// the reading that would have been, exactly as in emit().
   void skip(std::string metric, ResultStatus status, std::string reason,
             std::string description = "");
+
+  /// Same, with the dims of the reading that would have been.
+  void skip(std::string metric, ResultStatus status, std::string reason,
+            std::string description, Dims dims);
 
   /// Same, for a reading that carries more than a note — above all the unit
   /// it would have been measured in.  A skipped integer reading inside an
@@ -441,4 +520,4 @@ private:
   unsigned long long  seq    = 0;   // matches logger::curTestSeq while open
 };
 
-#endif  // LOGGER_HPP
+#endif  // XPUPEAK_LOGGER_H

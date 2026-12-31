@@ -1,34 +1,29 @@
-#ifndef CPU_KERN_SVE_COMPUTE_H
-#define CPU_KERN_SVE_COMPUTE_H
-
-#ifdef ENABLE_CPU
+#ifndef XPUPEAK_CPU_KERN_SVE_COMPUTE_H
+#define XPUPEAK_CPU_KERN_SVE_COMPUTE_H
 
 // ===========================================================================
 // ARM SVE (vector-length-agnostic) compute + matrix kernels.  SVE registers are
 // "sizeless": svfloat32_t etc. can't be array/struct members, so the NACC
-// independent accumulator chains are declared as individual named registers via
-// the SVE_REP macros instead of the acc[NACC] loop the fixed-width kernels use.
-// The kernels are VL-agnostic (one binary runs 128-bit Oryon/Vera, 256-bit
-// Graviton3, ...); the op count is therefore VL-dependent and computed from
-// svcntw()/svcntd()/svcntb() at table-build time (only ever reached when SVE is
-// the running host's ISA).  b/c coefficients ride in loop-invariant Z registers,
-// so each svmad is one back-to-back MAD with no reload -- the SVE analogue of the
-// NEON FMLA chain.
+// independent accumulator chains are named registers via the SVE_REP macros
+// instead of the acc[NACC] loop the fixed-width kernels use.  The op count is
+// VL-dependent and computed from svcntw()/svcntd()/svcntb() at table-build time
+// (only ever reached when SVE is the running host's ISA).  b/c coefficients ride
+// in loop-invariant Z registers, so each svmad is one back-to-back MAD with no
+// reload.
 //
-// The whole set is #if-gated on __ARM_FEATURE_SVE and excluded under
-// CLPEAK_CORE_ONLY, so this header only contributes kernels in an SVE TU.
-// Also excluded when the TU has SME (__ARM_FEATURE_SME): these are
-// NON-streaming SVE kernels, and an SME TU must never pick them up -- on Apple
-// Silicon (SME without any non-streaming SVE) they would SIGILL if selected.
+// Gated on __ARM_FEATURE_SVE and excluded under XPUPEAK_CORE_ONLY.  Also
+// excluded when the TU has SME (__ARM_FEATURE_SME): these are NON-streaming SVE
+// kernels, and on Apple Silicon (SME without any non-streaming SVE) they would
+// SIGILL if selected.
 // ===========================================================================
 
 #include "cpu_kernels.h"
 #include "cpu_simd.h"
 
-#if defined(__ARM_FEATURE_SVE) && !defined(__ARM_FEATURE_SME) && !defined(CLPEAK_CORE_ONLY)
+#if defined(__ARM_FEATURE_SVE) && !defined(__ARM_FEATURE_SME) && !defined(XPUPEAK_CORE_ONLY)
 #include <arm_sve.h>
 
-namespace clpeak_cpu {
+namespace xpupeak_cpu {
 namespace {
 
 #define CPU_HAS_SVE_KERNELS 1
@@ -65,21 +60,6 @@ static double runSveFp32Chain(uint64_t outer)
   SVE_REP24(RED)
 #undef RED
   return (double)svaddv_f32(pg, s);
-}
-
-// runSveFp32Chain with ONE accumulator -- latency-bound, for the SMT scaling
-// test only (see runFp32LatChain in base_compute.h).
-static double runSveFp32LatChain(uint64_t outer)
-{
-  const svbool_t pg = svptrue_b32();
-  volatile float vb = 0.999999f, vc = 0.000001f;
-  const svfloat32_t b = svdup_f32(vb), c = svdup_f32(vc);
-  svfloat32_t a = svdup_f32(0.1f);
-  for (uint64_t o = 0; o < outer; o++)
-    CPU_UNROLL_K
-    for (int k = 0; k < INNER; k++)
-      a = svmad_f32_x(pg, a, b, c);
-  return (double)svaddv_f32(pg, a);
 }
 
 static double runSveFp64Chain(uint64_t outer)
@@ -128,6 +108,56 @@ static double runSveInt32Chain(uint64_t outer)
   return (double)svaddv_s32(pg, s);
 }
 
+// int16 / int8 lane multiply-adds: the int32 chain's MAD on 16- and 8-bit
+// lanes (low half of each product, wrapping), 2 ops per lane.  MAD is
+// destructive on the multiplicand, which is the accumulator, so the affine
+// form needs no copies here (unlike NEON's MLA, see base_compute.h).
+static double runSveInt16Chain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b16();
+  volatile int vmul = 25173, vadd = 13849;
+  const svint16_t b = svdup_s16((int16_t)vmul), c = svdup_s16((int16_t)vadd);
+#define DECL(i) svint16_t a##i = svdup_s16((i) + 1);
+  SVE_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) a##i = svmad_s16_x(pg, a##i, b, c);
+      SVE_REP24(STEP)
+#undef STEP
+    }
+  svint16_t s = svdup_s16(0);
+#define RED(i) s = svadd_s16_x(pg, s, a##i);
+  SVE_REP24(RED)
+#undef RED
+  return (double)svaddv_s16(pg, s);
+}
+
+static double runSveInt8Chain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b8();
+  volatile int vmul = 109, vadd = 89;   // odd multiplier: a full-period LCG mod 256
+  const svint8_t b = svdup_s8((int8_t)vmul), c = svdup_s8((int8_t)vadd);
+#define DECL(i) svint8_t a##i = svdup_s8((i) + 1);
+  SVE_REP24(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) a##i = svmad_s8_x(pg, a##i, b, c);
+      SVE_REP24(STEP)
+#undef STEP
+    }
+  svint8_t s = svdup_s8(0);
+#define RED(i) s = svadd_s8_x(pg, s, a##i);
+  SVE_REP24(RED)
+#undef RED
+  return (double)svaddv_s8(pg, s);
+}
+
 // FP divide / sqrt (same Moebius / sqrt-fixed-point chains as base_compute.h:
 // divisor is loop-carried so -freciprocal-math can't hoist a reciprocal, and
 // the recurrences have no closed form).  One divide or sqrt per lane per step.
@@ -135,11 +165,11 @@ static double runSveInt32Chain(uint64_t outer)
 // divider idle behind the add+divide chain latency.
 // Precise-FP region for the same reason as base_compute.h: fast-math "afn"
 // may substitute estimate+Newton (SVE has frecpe/frsqrte) for the fp32 forms.
-// CLPEAK_PRECISE_FP comes from base_compute.h (always included before this).
+// XPUPEAK_PRECISE_FP comes from base_compute.h (always included before this).
 #if defined(__clang__)
 #pragma float_control(precise, on, push)
 #endif
-static CLPEAK_PRECISE_FP double runSveFp32DivChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runSveFp32DivChain(uint64_t outer)
 {
   const svbool_t pg = svptrue_b32();
   volatile float vc1 = 1.5f, vc2 = 0.5f;
@@ -162,7 +192,7 @@ static CLPEAK_PRECISE_FP double runSveFp32DivChain(uint64_t outer)
   return (double)svaddv_f32(pg, s);
 }
 
-static CLPEAK_PRECISE_FP double runSveFp64DivChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runSveFp64DivChain(uint64_t outer)
 {
   const svbool_t pg = svptrue_b64();
   volatile double vc1 = 1.5, vc2 = 0.5;
@@ -185,7 +215,7 @@ static CLPEAK_PRECISE_FP double runSveFp64DivChain(uint64_t outer)
   return (double)svaddv_f64(pg, s);
 }
 
-static CLPEAK_PRECISE_FP double runSveFp32SqrtChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runSveFp32SqrtChain(uint64_t outer)
 {
   const svbool_t pg = svptrue_b32();
   volatile float vc = 0.75f;
@@ -208,7 +238,7 @@ static CLPEAK_PRECISE_FP double runSveFp32SqrtChain(uint64_t outer)
   return (double)svaddv_f32(pg, s);
 }
 
-static CLPEAK_PRECISE_FP double runSveFp64SqrtChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runSveFp64SqrtChain(uint64_t outer)
 {
   const svbool_t pg = svptrue_b64();
   volatile double vc = 0.75;
@@ -255,6 +285,33 @@ static double runSveInt8DpChain(uint64_t outer)
   SVE_REP16(RED)
 #undef RED
   return (double)svaddv_s32(pg, s);
+}
+
+// int16 4-way dot product into int64 lanes (SDOT .D, .H: also base SVE).  The
+// same MACs per instruction as the int8 form -- four per 64-bit lane where that
+// does four per 32-bit one -- so a core that runs both on one pipe shows half
+// the int8 rate.  The accumulator is int64: NEON has no 16-bit dot, and the
+// 2-way 16->32 form is SVE2.1 / SME2.
+static double runSveInt16DpChain(uint64_t outer)
+{
+  const svbool_t pg = svptrue_b64();
+  const svint16_t a = svdup_s16(3), b = svdup_s16(5);
+#define DECL(i) svint64_t acc##i = svdup_s64(0);
+  SVE_REP16(DECL)
+#undef DECL
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+#define STEP(i) acc##i = svdot_s64(acc##i, a, b);
+      SVE_REP16(STEP)
+#undef STEP
+    }
+  svint64_t s = svdup_s64(0);
+#define RED(i) s = svadd_s64_x(pg, s, acc##i);
+  SVE_REP16(RED)
+#undef RED
+  return (double)svaddv_s64(pg, s);
 }
 
 // SVE BF16: BFDOT (2-way bf16 dot -> fp32) and BFMMLA (2x2 matrix accumulate).
@@ -363,54 +420,9 @@ static double runSveFp8DpChain(uint64_t outer)
 }
 #endif // __ARM_FEATURE_FP8DOT4 && __ARM_FEATURE_SVE2
 
-// SVE strscan: the SVE variant of the memchr-style byte scan (buffer helpers
-// + CPU_STR_BARRIER come from string_compute.h, included before this header by
-// cpu_kernels_impl.h).  4 full vectors per step, predicate-OR tree, one
-// svptest per step; a whilelt tail covers non-power-of-two VLs.  (SVE also has
-// first-faulting loads -- the strlen facility -- but the length is known here,
-// so plain loads measure the compare machinery.)  opsPerIter is SCAN_BYTES,
-// VL-independent.
-#define CPU_HAS_SVE_STRSCAN 1
-static double runSveStrScanChain(uint64_t outer)
-{
-  const uint8_t *buf = scanBuf();
-  volatile uint8_t vneedle = SCAN_NEEDLE;
-  const uint8_t nb = vneedle;
-  const svbool_t pg = svptrue_b8();
-  const uint64_t vl = svcntb();
-  uint64_t found = 0;
-  for (uint64_t o = 0; o < outer; o++)
-  {
-    CPU_STR_BARRIER();
-    uint64_t i = 0;
-    for (; i + 4 * vl <= (uint64_t)SCAN_BYTES; i += 4 * vl)
-    {
-      svuint8_t v0 = svld1_u8(pg, buf + i);
-      svuint8_t v1 = svld1_u8(pg, buf + i + vl);
-      svuint8_t v2 = svld1_u8(pg, buf + i + 2 * vl);
-      svuint8_t v3 = svld1_u8(pg, buf + i + 3 * vl);
-      svbool_t m01 = svorr_b_z(pg, svcmpeq_n_u8(pg, v0, nb),
-                                   svcmpeq_n_u8(pg, v1, nb));
-      svbool_t m23 = svorr_b_z(pg, svcmpeq_n_u8(pg, v2, nb),
-                                   svcmpeq_n_u8(pg, v3, nb));
-      if (svptest_any(pg, svorr_b_z(pg, m01, m23)))              // never taken
-        found += i;
-    }
-    for (; i < (uint64_t)SCAN_BYTES; i += vl)
-    {
-      svbool_t lp = svwhilelt_b8(i, (uint64_t)SCAN_BYTES);
-      svuint8_t v = svld1_u8(lp, buf + i);
-      if (svptest_any(lp, svcmpeq_n_u8(lp, v, nb)))              // never taken
-        found += i;
-    }
-  }
-  return (double)found;
-}
-
 } // anonymous namespace
-} // namespace clpeak_cpu
+} // namespace xpupeak_cpu
 
-#endif // __ARM_FEATURE_SVE && !CLPEAK_CORE_ONLY
+#endif // __ARM_FEATURE_SVE && !XPUPEAK_CORE_ONLY
 
-#endif // ENABLE_CPU
-#endif // CPU_KERN_SVE_COMPUTE_H
+#endif // XPUPEAK_CPU_KERN_SVE_COMPUTE_H

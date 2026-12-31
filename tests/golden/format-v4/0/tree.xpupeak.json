@@ -1,0 +1,23 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000023",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [],
+  "system": {
+    "os": {
+      "name": "Linux"
+    },
+    "soc": "rockchip rk3588",
+    "soc_model": "rk3588",
+    "soc_manufacturer": "rockchip",
+    "soc_from": "device_tree",
+    "form_factor": "desktop",
+    "form_factor_from": "device_tree",
+    "form_factor_detail": "embedded"
+  }
+}

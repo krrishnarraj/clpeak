@@ -1,0 +1,58 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000008",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "Vulkan",
+      "processor": "gpu0",
+      "name": "UHD 630",
+      "type": "gpu",
+      "tests": []
+    }
+  ],
+  "system": {
+    "manufacturer": "Dell Inc.",
+    "model": "OptiPlex 7060",
+    "arch": "x86_64",
+    "memory_bytes": 16930963456,
+    "os": {
+      "name": "Windows"
+    }
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "soc",
+      "vendor": "intel"
+    }
+  ],
+  "processors": [
+    {
+      "id": "cpu0",
+      "kind": "cpu",
+      "package": "pkg0",
+      "vendor": "intel",
+      "name": "i5-8500T",
+      "cpuid": {
+        "family": 6,
+        "model": 158
+      },
+      "cores": 6
+    },
+    {
+      "id": "gpu0",
+      "kind": "gpu",
+      "package": "pkg0",
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "device_id": "3e92",
+      "id_scheme": "pci"
+    }
+  ]
+}

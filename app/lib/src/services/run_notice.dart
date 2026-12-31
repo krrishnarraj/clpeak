@@ -6,14 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// The notification a run posts when the app leaves the screen mid-run.
 ///
-/// Off screen a run holds at its next boundary between readings (include/
-/// common/screen_hold.h), and a phone soon freezes the app and may end it,
-/// so a run can sit there for as long as it takes the person to remember
-/// it.  The notification says it is waiting, and tapping it brings the app
+/// Off screen a run holds at its next boundary between readings
+/// (include/common/screen_hold.h), and the phone may freeze or end the app.
+/// The notification says the run is waiting, and tapping it brings the app
 /// back, which lets the run go on -- or, when the phone ended the app
 /// meanwhile, opens it on the offer to continue the run.  It is posted the
-/// moment the app is hidden, while the process still runs: a Galaxy Z Fold8
-/// froze clpeak 45 to 70 s after it left.
+/// moment the app is hidden, while the process still runs.
 ///
 /// Android and iOS only, and best effort: without the permission nothing is
 /// shown, and the run behaves the same.  The platform halves are
@@ -22,7 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class RunNotice {
   const RunNotice._();
 
-  static const _channel = MethodChannel('kr.clpeak/notify');
+  static const _channel = MethodChannel('kr.XpuPeak/notify');
   static const _askedKey = 'runNoticeAsked';
 
   static bool get _supported => Platform.isAndroid || Platform.isIOS;
@@ -39,7 +37,7 @@ class RunNotice {
       await prefs.setBool(_askedKey, true);
       await _channel.invokeMethod<bool>('ask');
     } catch (e) {
-      debugPrint('clpeak: notification permission: $e');
+      debugPrint('xpupeak: notification permission: $e');
     }
   }
 
@@ -55,7 +53,7 @@ class RunNotice {
     try {
       await _channel.invokeMethod<void>(method, args);
     } catch (e) {
-      debugPrint('clpeak: run notification: $e');
+      debugPrint('xpupeak: run notification: $e');
     }
   }
 }

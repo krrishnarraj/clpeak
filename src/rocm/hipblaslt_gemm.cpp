@@ -1,46 +1,34 @@
-#ifdef ENABLE_ROCM
-
 // hipBLASLt-based FP8 GEMM peak benchmark.
 //
 // rocBLAS (rocblas.cpp) covers fp32/fp64/fp16; FP8 GEMM on MI300 is the domain
 // of hipBLASLt, which carries the tuned fp8 (e4m3/e5m2 fnuz) matmul kernels.
 // This mirrors the CUDA cuBLASLt runner (cuda_blas.cpp): ask the library for
-// its top-K algo candidates, time a short probe on each, then run the measured
-// fastest over a 5 s budget. Transfers are excluded; only the matmul window is
-// timed via hipEvents. Result is the "achievable" FP8 GEMM peak that sits next
-// to the raw mfma_fp8 microbench (mfma.cpp).
+// its top-K algo candidates, race them, run the fastest over a 5 s budget, then
+// look at its answer (common/gemm_proof.h). Transfers are excluded; only the
+// matmul window is timed via hipEvents. Result is the "achievable" FP8 GEMM peak
+// that sits next to the raw mfma_fp8 microbench (mfma.cpp).
 
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/common.h>
-#include <common/dynlib.h>   // must stay at file scope (defines namespace clpeak)
+#include <common/reading_id.h>
+#include <common/dynlib.h>   // must stay at file scope (defines namespace xpupeak)
 
-#ifdef CLPEAK_ROCM_HAS_HIPBLASLT
+using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+
+#ifdef XPUPEAK_ROCM_HAS_HIPBLASLT
 #include <hipblaslt/hipblaslt.h>
 #include <common/console_mute.h>
+#include <common/gemm_proof.h>
+#include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
-#endif
+
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 namespace {
 
-// Same square-GEMM sizing as rocblas.cpp / cuda_blas.cpp: scale with the
-// compute budget, clamp to [2048, 16384], 256-aligned, capped to 1/4 VRAM.
-uint32_t pickGemmDim(const rocm_device_info_t &info)
-{
-  uint32_t cus = (uint32_t)(info.numCUs > 0 ? info.numCUs : 16);
-  uint64_t D = 2048 + (uint64_t)cus * 128;
-  D = (D + 255) & ~uint64_t(255);
-  if (D < 2048)  D = 2048;
-  if (D > 16384) D = 16384;
-
-  uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-  while (D > 1024 && 3ULL * D * D * 8 > budget)
-    D /= 2;
-  return (uint32_t)D;
-}
-
-#ifdef CLPEAK_ROCM_HAS_HIPBLASLT
 // Optional hipBLASLt loader -- not part of the HIP runtime, so it is resolved at
 // run time; if absent the FP8 GEMM benchmark is skipped.  Function-pointer types
 // come from the header via decltype; macros redirect the call sites unchanged.
@@ -66,26 +54,26 @@ bool HipblasLtApi::load()
 {
   if (lib)
     return true;
-  lib = clpeak::dynOpen({"libhipblaslt.so", "libhipblaslt.so.0", "hipblaslt.dll"});
+  lib = xpupeak::dynOpen({"libhipblaslt.so", "libhipblaslt.so.0", "hipblaslt.dll"});
   if (!lib)
     return false;
   bool ok = true;
-#define CLPEAK_HLT_SYM(member, name)                                      \
-  member = reinterpret_cast<decltype(member)>(clpeak::dynSym(lib, name)); \
+#define XPUPEAK_HLT_SYM(member, name)                                     \
+  member = reinterpret_cast<decltype(member)>(xpupeak::dynSym(lib, name)); \
   ok = ok && (member != nullptr)
-  CLPEAK_HLT_SYM(Create,           "hipblasLtCreate");
-  CLPEAK_HLT_SYM(Destroy,          "hipblasLtDestroy");
-  CLPEAK_HLT_SYM(Matmul,           "hipblasLtMatmul");
-  CLPEAK_HLT_SYM(AlgoGetHeuristic, "hipblasLtMatmulAlgoGetHeuristic");
-  CLPEAK_HLT_SYM(DescCreate,       "hipblasLtMatmulDescCreate");
-  CLPEAK_HLT_SYM(DescDestroy,      "hipblasLtMatmulDescDestroy");
-  CLPEAK_HLT_SYM(DescSetAttribute, "hipblasLtMatmulDescSetAttribute");
-  CLPEAK_HLT_SYM(PrefCreate,       "hipblasLtMatmulPreferenceCreate");
-  CLPEAK_HLT_SYM(PrefDestroy,      "hipblasLtMatmulPreferenceDestroy");
-  CLPEAK_HLT_SYM(PrefSetAttribute, "hipblasLtMatmulPreferenceSetAttribute");
-  CLPEAK_HLT_SYM(LayoutCreate,     "hipblasLtMatrixLayoutCreate");
-  CLPEAK_HLT_SYM(LayoutDestroy,    "hipblasLtMatrixLayoutDestroy");
-#undef CLPEAK_HLT_SYM
+  XPUPEAK_HLT_SYM(Create,           "hipblasLtCreate");
+  XPUPEAK_HLT_SYM(Destroy,          "hipblasLtDestroy");
+  XPUPEAK_HLT_SYM(Matmul,           "hipblasLtMatmul");
+  XPUPEAK_HLT_SYM(AlgoGetHeuristic, "hipblasLtMatmulAlgoGetHeuristic");
+  XPUPEAK_HLT_SYM(DescCreate,       "hipblasLtMatmulDescCreate");
+  XPUPEAK_HLT_SYM(DescDestroy,      "hipblasLtMatmulDescDestroy");
+  XPUPEAK_HLT_SYM(DescSetAttribute, "hipblasLtMatmulDescSetAttribute");
+  XPUPEAK_HLT_SYM(PrefCreate,       "hipblasLtMatmulPreferenceCreate");
+  XPUPEAK_HLT_SYM(PrefDestroy,      "hipblasLtMatmulPreferenceDestroy");
+  XPUPEAK_HLT_SYM(PrefSetAttribute, "hipblasLtMatmulPreferenceSetAttribute");
+  XPUPEAK_HLT_SYM(LayoutCreate,     "hipblasLtMatrixLayoutCreate");
+  XPUPEAK_HLT_SYM(LayoutDestroy,    "hipblasLtMatrixLayoutDestroy");
+#undef XPUPEAK_HLT_SYM
   if (!ok)
   {
     // Forgotten, not unloaded: common/dynlib.h explains why no handle is
@@ -115,12 +103,9 @@ bool HipblasLtApi::load()
 // per-candidate diagnostics straight to the console while walking instruction
 // tables (e.g. FP4 on gfx942: pages of "Warning: Latency not found" and
 // rocRoller XCC FatalError lines), bypassing the HIPBLASLT_LOG_* mechanism.
-// hipBLASLt is muted through clpeak::ScopedConsoleMute (common/console_mute.h)
-// while querying algorithms: its Tensile/rocRoller internals print
-// per-candidate diagnostics straight to the console (e.g. FP4 on gfx942:
-// pages of "Warning: Latency not found" and rocRoller XCC FatalError lines),
-// bypassing the HIPBLASLT_LOG_* mechanism.  The returned status and algo
-// count still tell the truth.
+// So the console is muted while it is asked (xpupeak::ScopedConsoleMute,
+// common/console_mute.h); the returned status and algorithm count still tell
+// the truth.
 
 // Run `n` hipblasLtMatmul calls between an event pair; return mean us/iter.
 double timeHipblasLt(hipStream_t stream, hipblasLtHandle_t lt,
@@ -168,41 +153,88 @@ double timeHipblasLt(hipStream_t stream, hipblasLtHandle_t lt,
   (void)hipEventDestroy(stop);
   return (double)ms * 1000.0 / (double)n;
 }
-#endif // CLPEAK_ROCM_HAS_HIPBLASLT
+
+// mxfp4's block scales (B's where `ofB`), UE8M0 (an exponent alone, bias 127),
+// one per block of 32 along K and then along the vectors, which is how
+// hipblaslt.h describes them.  No card here has run it: were they laid out
+// another way, the large values would not cancel and the total would read
+// unknown, never narrow.
+std::vector<uint8_t> blockScales(const xpupeak::AbsorbProbe &probe, bool ofB)
+{
+  const int64_t vectors = ofB ? probe.spec().cols : probe.spec().rows;
+  const int64_t blocks = probe.spec().depth / probe.blockSize();
+  std::vector<uint8_t> s((size_t)(vectors * blocks));
+  for (int64_t v = 0; v < vectors; v++)
+    for (int64_t b = 0; b < blocks; b++)
+      s[(size_t)(v * blocks + b)] = (uint8_t)(std::ilogb(ofB ? probe.bScale(v, b) : probe.aScale(b)) + 127);
+  return s;
+}
 
 } // namespace
+#endif // XPUPEAK_ROCM_HAS_HIPBLASLT
 
 int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
 {
-  auto test = currentDeviceScope->beginTest(
-    {"hipblaslt-fp8", "hipBLASLt FP8 GEMM peak", "flops", Category::Unknown,
-     "Peak fp8 and fp4 GEMM rate through AMD's hipBLASLt library, on a large "
-     "square problem.",
-     TestShape::Heterogeneous, "data type"});
+  logger::TestSpec spec{"flops",
+                        "Peak fp8 and fp4 GEMM rate through AMD's hipBLASLt library, on a large "
+                        "square problem.",
+                        TestShape::Heterogeneous, "data type"};
+  spec.variant = "hipBLASLt";
+  spec.dims = {{Dim::Impl, dim::Impl::Hipblaslt}};
+  auto test = currentDeviceScope->beginTest(spec);
 
-  // One note per dtype row, shared by every emit and skip path below.
-  const char *e4m3Note = "fp8 E4M3 FNUZ inputs (more precision, less range), "
-                         "fp32 accumulator.";
-  // E5M2 x E5M2 is not what runs: B stays E4M3 (see runVariant below).
-  const char *e5m2Note = "fp8 E5M2 x E4M3 inputs (FNUZ), fp32 accumulator.";
-  const char *mxf4Note = "fp4 E2M1 inputs, one shared scale per 32 values (OCP "
-                         "MX), fp32 accumulator.";
+  // A row's words: its operands' name, which its description opens with, and a
+  // sentence to follow what the check found, or "".  The sentence stands
+  // beside a skip too, so it says nothing of what the kernel did.
+  struct RowText
+  {
+    const char *operands;
+    const char *note;
+  };
+  const RowText e4m3Text = {"fp8 E4M3 FNUZ", "E4M3 has more precision than E5M2, and less range."};
+  // E5M2 x E5M2 is not what runs: B stays E4M3 (see the calls below).
+  const RowText e5m2Text = {"fp8 E5M2 x E4M3 FNUZ", ""};
+  const RowText mxf4Text = {"block-scaled fp4 E2M1", "Every 32 values share one scale (OCP MX)."};
+  // And its coordinates.  The fp8 rows ask for the FNUZ encodings on every
+  // arch, so that is what they measure where they run; e5m2's B operand, the
+  // weights, stays E4M3.
+  const Dims e4m3Dims = {{Dim::Dtype, DType::Fp8E4m3Fnuz}};
+  const Dims e5m2Dims = {{Dim::Dtype, DType::Fp8E5m2Fnuz}, {Dim::Weights, DType::Fp8E4m3Fnuz}};
+  const Dims mxf4Dims = {{Dim::Dtype, DType::Mxfp4}};
+  // A row's id is its data type (`fp8_e4m3fnuz`), and its accumulator where
+  // that is not the usual one; e5m2's weights are another fp8 encoding, which
+  // its dims say (`fp8_e5m2fnuz`).
+  auto rowId = [&](const Dims &dims)
+  { return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc}, openFamily()); };
+  // A row's description and dims, on every emit and skip path below.  `claim`
+  // is what its answer showed (GemmAnswer::claim); a row that has none claims
+  // its operands alone.
+  auto rowOpts = [&](const RowText &text, const Dims &dims, const std::string &claim = std::string())
+  {
+    logger::EmitOptions o;
+    o.description = (claim.empty() ? std::string(text.operands) + " operands" : claim) + "." +
+                    (*text.note ? "  " : "") + text.note;
+    o.dims = dims;
+    return o;
+  };
+  auto skipRow = [&](const RowText &text, const Dims &dims, ResultStatus status, const std::string &why)
+  { test.skip(rowId(dims), status, why, rowOpts(text, dims)); };
 
-#ifndef CLPEAK_ROCM_HAS_HIPBLASLT
-  test.skip("fp8_e4m3", ResultStatus::Unsupported, "hipBLASLt not found at configure time", e4m3Note);
-  test.skip("fp8_e5m2", ResultStatus::Unsupported, "hipBLASLt not found at configure time", e5m2Note);
-  test.skip("mxf4_e2m1", ResultStatus::Unsupported, "hipBLASLt not found at configure time", mxf4Note);
+#ifndef XPUPEAK_ROCM_HAS_HIPBLASLT
+  skipRow(e4m3Text, e4m3Dims, ResultStatus::Unsupported, "hipBLASLt not found at configure time");
+  skipRow(e5m2Text, e5m2Dims, ResultStatus::Unsupported, "hipBLASLt not found at configure time");
+  skipRow(mxf4Text, mxf4Dims, ResultStatus::Unsupported, "hipBLASLt not found at configure time");
   return 0;
 #else
   // hipBLASLt is an optional runtime dependency (not part of the HIP runtime).
   if (!g_hlt.load())
   {
-    test.skip("fp8_e4m3", ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped", e4m3Note);
-    test.skip("fp8_e5m2", ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped", e5m2Note);
+    skipRow(e4m3Text, e4m3Dims, ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped");
+    skipRow(e5m2Text, e5m2Dims, ResultStatus::Unsupported, "hipBLASLt library not found; GEMM skipped");
     return 0;
   }
 
-  const uint32_t D = pickGemmDim(dev.info);
+  const uint32_t D = xpupeak::gemmDim(dev.info.numCUs, 128, dev.info.totalGlobalMem);
   const int64_t M = (int64_t)D, N = (int64_t)D, K = (int64_t)D;
   const double flops = 2.0 * (double)M * (double)N * (double)K;
 
@@ -218,55 +250,144 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
       hipMalloc(&dC, cBytes)  != hipSuccess ||
       hipMalloc(&dWS, wsBytes) != hipSuccess)
   {
-    test.skip("fp8_e4m3", ResultStatus::Error, "Failed to allocate GEMM buffers", e4m3Note);
-    test.skip("fp8_e5m2", ResultStatus::Error, "Failed to allocate GEMM buffers", e5m2Note);
+    skipRow(e4m3Text, e4m3Dims, ResultStatus::Error, "Failed to allocate GEMM buffers");
+    skipRow(e5m2Text, e5m2Dims, ResultStatus::Error, "Failed to allocate GEMM buffers");
     if (dA) (void)hipFree(dA);
     if (dB) (void)hipFree(dB);
     if (dC) (void)hipFree(dC);
     if (dWS) (void)hipFree(dWS);
     return -1;
   }
-  // 0x38 ~ 1.0 in e4m3 fnuz; value is irrelevant for throughput.
-  (void)hipMemset(dA, 0x38, abBytes);
-  (void)hipMemset(dB, 0x38, abBytes);
-  (void)hipMemset(dC, 0, cBytes);
+  // 0x38 is 0.5 in e4m3 fnuz; the value is irrelevant for throughput.  Once
+  // for all rows, and again after a row's check put its own operands there:
+  // every row is timed on this fill.
+  auto fillOperands = [&]
+  {
+    (void)hipMemsetAsync(dA, 0x38, abBytes, dev.stream);
+    (void)hipMemsetAsync(dB, 0x38, abBytes, dev.stream);
+  };
+  fillOperands();
+  (void)hipMemsetAsync(dC, 0, cBytes, dev.stream);
 
   hipblasLtHandle_t lt = nullptr;
   if (hipblasLtCreate(&lt) != HIPBLAS_STATUS_SUCCESS)
   {
-    test.skip("fp8_e4m3", ResultStatus::Error, "hipblasLtCreate failed", e4m3Note);
-    test.skip("fp8_e5m2", ResultStatus::Error, "hipblasLtCreate failed", e5m2Note);
+    skipRow(e4m3Text, e4m3Dims, ResultStatus::Error, "hipblasLtCreate failed");
+    skipRow(e5m2Text, e5m2Dims, ResultStatus::Error, "hipblasLtCreate failed");
     (void)hipFree(dA); (void)hipFree(dB); (void)hipFree(dC); (void)hipFree(dWS);
     return -1;
   }
 
   const float alpha = 1.0f, beta = 0.0f;
 
-  // TN layout (op(A)=T, op(B)=N) keeps K contiguous for both operands, matching
-  // the fp8 MFMA load pattern -- same choice as the cuBLASLt fp8 path.
-  auto runVariant = [&](const char *label, const char *note,
-                        hipDataType aType, hipDataType bType)
+  // One row's matmul once its descriptors are built, with a block-scaled row's
+  // scale tensors and their size.
+  struct Matmul
   {
-    hipblasLtMatmulDesc_t opDesc = nullptr;
-    hipblasLtMatrixLayout_t Adesc = nullptr, Bdesc = nullptr, Cdesc = nullptr;
-
-    // Stored A is K x M (col-major) for the T op; B is K x N; C is M x N.
-    if (hipblasLtMatmulDescCreate(&opDesc, HIPBLAS_COMPUTE_32F, HIP_R_32F) != HIPBLAS_STATUS_SUCCESS ||
-        hipblasLtMatrixLayoutCreate(&Adesc, aType, K, M, K) != HIPBLAS_STATUS_SUCCESS ||
-        hipblasLtMatrixLayoutCreate(&Bdesc, bType, K, N, K) != HIPBLAS_STATUS_SUCCESS ||
-        hipblasLtMatrixLayoutCreate(&Cdesc, HIP_R_16BF, M, N, M) != HIPBLAS_STATUS_SUCCESS)
+    hipblasLtMatmulDesc_t op = nullptr;
+    hipblasLtMatrixLayout_t a = nullptr, b = nullptr, c = nullptr;
+    void *scaleA = nullptr, *scaleB = nullptr;
+    size_t scaleABytes = 0, scaleBBytes = 0;
+  };
+  auto destroyDescriptors = [](Matmul &mm)
+  {
+    if (mm.op) (void)hipblasLtMatmulDescDestroy(mm.op);
+    if (mm.a)  (void)hipblasLtMatrixLayoutDestroy(mm.a);
+    if (mm.b)  (void)hipblasLtMatrixLayoutDestroy(mm.b);
+    if (mm.c)  (void)hipblasLtMatrixLayoutDestroy(mm.c);
+  };
+  // Build `mm`'s descriptors; false where hipBLASLt refuses, with nothing left
+  // to destroy.  TN layout (op(A)=T, op(B)=N) keeps K contiguous for both
+  // operands, matching the fp8 MFMA load pattern -- same choice as the cuBLASLt
+  // fp8 path.  Stored A is K x M (col-major) for the T op; B is K x N; C is
+  // M x N.
+  auto createDescriptors = [&](Matmul &mm, hipDataType aType, hipDataType bType)
+  {
+    if (hipblasLtMatmulDescCreate(&mm.op, HIPBLAS_COMPUTE_32F, HIP_R_32F) != HIPBLAS_STATUS_SUCCESS ||
+        hipblasLtMatrixLayoutCreate(&mm.a, aType, K, M, K) != HIPBLAS_STATUS_SUCCESS ||
+        hipblasLtMatrixLayoutCreate(&mm.b, bType, K, N, K) != HIPBLAS_STATUS_SUCCESS ||
+        hipblasLtMatrixLayoutCreate(&mm.c, HIP_R_16BF, M, N, M) != HIPBLAS_STATUS_SUCCESS)
     {
-      test.skip(label, ResultStatus::Error, "descriptor create failed", note);
-      if (opDesc) (void)hipblasLtMatmulDescDestroy(opDesc);
-      if (Adesc)  (void)hipblasLtMatrixLayoutDestroy(Adesc);
-      if (Bdesc)  (void)hipblasLtMatrixLayoutDestroy(Bdesc);
-      if (Cdesc)  (void)hipblasLtMatrixLayoutDestroy(Cdesc);
-      return;
+      destroyDescriptors(mm);
+      return false;
     }
-
     const hipblasOperation_t opA = HIPBLAS_OP_T, opB = HIPBLAS_OP_N;
-    (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_TRANSA, &opA, sizeof(opA));
-    (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_TRANSB, &opB, sizeof(opB));
+    (void)hipblasLtMatmulDescSetAttribute(mm.op, HIPBLASLT_MATMUL_DESC_TRANSA, &opA, sizeof(opA));
+    (void)hipblasLtMatmulDescSetAttribute(mm.op, HIPBLASLT_MATMUL_DESC_TRANSB, &opB, sizeof(opB));
+    return true;
+  };
+  auto timeMatmul = [&](const Matmul &mm, const hipblasLtMatmulAlgo_t &algo, unsigned int iters)
+  {
+    return timeHipblasLt(dev.stream, lt, mm.op, &alpha, dA, mm.a, dB, mm.b, &beta, dC, mm.c, dC, mm.c,
+                         &algo, dWS, wsBytes, iters);
+  };
+
+  // Run the row's probe once with `algo`.  The operands are the row's own size
+  // and go in the row's own buffers, so the device holds nothing more for it;
+  // the host holds one buffer, for A, B and the product in turn.  A probe that
+  // could not run only leaves the total unnamed.
+  auto checkAnswer = [&](const GemmProbe &probe, const Matmul &mm, const std::string &label,
+                         const hipblasLtMatmulAlgo_t &algo) -> GemmAnswer
+  {
+    std::string why;
+    const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(DType::Bf16, why);
+
+    auto ran = [&](hipError_t r)
+    {
+      if (r != hipSuccess && why.empty())
+        why = std::string("HIP refused it: ") + hipGetErrorString(r);
+      return r == hipSuccess;
+    };
+    // On the matmul's own stream, and waited for: dev.stream is non-blocking,
+    // so it does not wait for a copy made outside it, and on CUDA a matmul
+    // launched right after one read operands that had not all landed
+    // (cuda_blas.cpp).
+    auto copy = [&](void *to, const void *from, size_t bytes, hipMemcpyKind way)
+    {
+      if (why.empty() && ran(hipMemcpyAsync(to, from, bytes, way, dev.stream)))
+        (void)ran(hipStreamSynchronize(dev.stream));
+    };
+    if (host)
+    {
+      probe.writeA(host.get(), K, 1);
+      copy(dA, host.get(), probe.aBytes(), hipMemcpyHostToDevice);
+      probe.writeB(host.get(), K, 1);
+      copy(dB, host.get(), probe.bBytes(), hipMemcpyHostToDevice);
+      for (bool ofB : {false, true})
+        if (void *to = ofB ? mm.scaleB : mm.scaleA)
+        {
+          const std::vector<uint8_t> scales = blockScales(*probe.total(), ofB);
+          copy(to, scales.data(), scales.size(), hipMemcpyHostToDevice);
+        }
+    }
+    if (why.empty())
+    {
+      const hipblasStatus_t s = hipblasLtMatmul(lt, mm.op, &alpha, dA, mm.a, dB, mm.b, &beta, dC, mm.c,
+                                                dC, mm.c, &algo, dWS, wsBytes, dev.stream);
+      if (s != HIPBLAS_STATUS_SUCCESS)
+        why = "hipBLASLt refused it with status " + std::to_string((int)s);
+      copy(host.get(), dC, cBytes, hipMemcpyDeviceToHost);
+    }
+    const GemmAnswer answer =
+        why.empty() ? probe.judge(xpupeak::ProductView::colMajor(host.get(), DType::Bf16, M, N)) : probe.unknown(why);
+    answer.log("hipBLASLt " + label);
+
+    if (host)
+    {
+      fillOperands();
+      // 0x7F = 1.0 in UE8M0.
+      if (mm.scaleA) (void)hipMemsetAsync(mm.scaleA, 0x7F, mm.scaleABytes, dev.stream);
+      if (mm.scaleB) (void)hipMemsetAsync(mm.scaleB, 0x7F, mm.scaleBBytes, dev.stream);
+    }
+    return answer;
+  };
+
+  // Race the algorithms hipBLASLt offers for `mm`, time the fastest, look at its
+  // answer and emit the row.  The answer comes last, so that a check that went
+  // wrong costs the row nothing.
+  auto runMatmul = [&](const RowText &text, const Dims &dims, const Matmul &mm)
+  {
+    const std::string label = rowId(dims);
 
     const int kCandidates = 8;
     hipblasLtMatmulPreference_t pref = nullptr;
@@ -278,200 +399,116 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
     int returnedResults = 0;
     hipblasStatus_t hs;
     {
-      clpeak::ScopedConsoleMute mute;
+      xpupeak::ScopedConsoleMute mute;
       hs = hipblasLtMatmulAlgoGetHeuristic(
-          lt, opDesc, Adesc, Bdesc, Cdesc, Cdesc,
+          lt, mm.op, mm.a, mm.b, mm.c, mm.c,
           pref, kCandidates, heurs.data(), &returnedResults);
     }
     (void)hipblasLtMatmulPreferenceDestroy(pref);
 
     if (hs != HIPBLAS_STATUS_SUCCESS || returnedResults == 0)
     {
-      test.skip(label, ResultStatus::Unsupported,
-                std::string("no fp8 GEMM algorithm for this device (") + dev.info.archName + ")",
-                note);
-      (void)hipblasLtMatmulDescDestroy(opDesc);
-      (void)hipblasLtMatrixLayoutDestroy(Adesc);
-      (void)hipblasLtMatrixLayoutDestroy(Bdesc);
-      (void)hipblasLtMatrixLayoutDestroy(Cdesc);
+      skipRow(text, dims, ResultStatus::Unsupported,
+              "no " + label + " GEMM algorithm for this device (" + dev.info.archName + ")");
       return;
     }
 
-    // Measured algo selection: short probe on each candidate, keep the fastest.
-    const unsigned int probeIters = 4;
+    // Measured algo selection, keeping the fastest.  An algorithm's first
+    // launch is untimed: it also pays for loading the kernel, which on cuBLASLt
+    // cost more than the matmul, differed between algorithms and decided the
+    // race (cuda_blas.cpp).
+    const unsigned int raceIters = 3;
     int bestIdx = -1;
-    double bestProbeUs = 1e30;
+    double bestUs = 0.0;
     for (int i = 0; i < returnedResults; i++)
     {
-      double t = timeHipblasLt(dev.stream, lt, opDesc,
-          &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
-          &heurs[i].algo, dWS, wsBytes, probeIters);
-      if (t > 0.0 && t < bestProbeUs) { bestProbeUs = t; bestIdx = i; }
+      if (timeMatmul(mm, heurs[i].algo, 1) <= 0.0)
+        continue;
+      const double us = timeMatmul(mm, heurs[i].algo, raceIters);
+      if (us > 0.0 && (bestIdx < 0 || us < bestUs)) { bestUs = us; bestIdx = i; }
     }
     if (bestIdx < 0)
     {
-      test.skip(label, ResultStatus::Error, "all candidate algos failed", note);
-      (void)hipblasLtMatmulDescDestroy(opDesc);
-      (void)hipblasLtMatrixLayoutDestroy(Adesc);
-      (void)hipblasLtMatrixLayoutDestroy(Bdesc);
-      (void)hipblasLtMatrixLayoutDestroy(Cdesc);
+      skipRow(text, dims, ResultStatus::Error, "all candidate algos failed");
       return;
     }
+    const hipblasLtMatmulAlgo_t &best = heurs[bestIdx].algo;
 
     const unsigned int warm = warmupCount > 0 ? warmupCount : 2;
-    double probeUs = timeHipblasLt(dev.stream, lt, opDesc,
-        &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
-        &heurs[bestIdx].algo, dWS, wsBytes, warm);
+    double probeUs = timeMatmul(mm, best, warm);
     if (probeUs <= 0.0)
     {
-      test.skip(label, ResultStatus::Error, "timing probe failed", note);
-      (void)hipblasLtMatmulDescDestroy(opDesc);
-      (void)hipblasLtMatrixLayoutDestroy(Adesc);
-      (void)hipblasLtMatrixLayoutDestroy(Bdesc);
-      (void)hipblasLtMatrixLayoutDestroy(Cdesc);
+      skipRow(text, dims, ResultStatus::Error, "timing probe failed");
       return;
     }
 
     unsigned int iters = pickIters(probeUs, 5000000u, forceIters ? specifiedIters : 0);
-    double meanUs = timeHipblasLt(dev.stream, lt, opDesc,
-        &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
-        &heurs[bestIdx].algo, dWS, wsBytes, iters);
+    double meanUs = timeMatmul(mm, best, iters);
     if (meanUs <= 0.0)
-      test.skip(label, ResultStatus::Error, "hipBLASLt GEMM failed", note);
-    else
-      test.emit(label, (float)(flops * 1.0e6 / meanUs), note);
+    {
+      skipRow(text, dims, ResultStatus::Error, "hipBLASLt GEMM failed");
+      return;
+    }
+    const GemmAnswer answer = checkAnswer(GemmProbe("hipBLASLt", text.operands, dims, M, K, N), mm, label, best);
+    test.emit(rowId(answer.dims), (float)(flops * 1.0e6 / meanUs),
+              rowOpts(text, answer.dims, answer.claim));
+  };
 
-    (void)hipblasLtMatmulDescDestroy(opDesc);
-    (void)hipblasLtMatrixLayoutDestroy(Adesc);
-    (void)hipblasLtMatrixLayoutDestroy(Bdesc);
-    (void)hipblasLtMatrixLayoutDestroy(Cdesc);
+  auto runVariant = [&](const RowText &text, const Dims &dims, hipDataType aType, hipDataType bType)
+  {
+    Matmul mm;
+    if (!createDescriptors(mm, aType, bType))
+    {
+      skipRow(text, dims, ResultStatus::Error, "descriptor create failed");
+      return;
+    }
+    runMatmul(text, dims, mm);
+    destroyDescriptors(mm);
   };
 
   // gfx942 fp8 is the fnuz encoding. E4M3 x E4M3 is the canonical path;
   // E5M2 x E4M3 measures a path that includes an E5M2 input (same hardware
   // rate -- any asymmetry is library algo coverage, mirroring cuda_blas.cpp).
-  runVariant("fp8_e4m3", e4m3Note, HIP_R_8F_E4M3_FNUZ, HIP_R_8F_E4M3_FNUZ);
-  runVariant("fp8_e5m2", e5m2Note, HIP_R_8F_E5M2_FNUZ, HIP_R_8F_E4M3_FNUZ);
+  runVariant(e4m3Text, e4m3Dims, HIP_R_8F_E4M3_FNUZ, HIP_R_8F_E4M3_FNUZ);
+  runVariant(e5m2Text, e5m2Dims, HIP_R_8F_E5M2_FNUZ, HIP_R_8F_E4M3_FNUZ);
 
-#if defined(CLPEAK_HIPBLASLT_HAS_FP4)
+#if defined(XPUPEAK_HIPBLASLT_HAS_FP4)
   // mxfp4: block-scaled 4-bit GEMM (OCP MX, 32-element UE8M0 scales) on gfx950 /
   // MI350 -- the same dtype the mfma_mxfp4 microbench measures. Both operands are
   // HIP_R_4F_E2M1 (4 bits/elem, so they fit the fp8-sized dA/dB), output is bf16,
-  // compute + scale are fp32. Neutral (==1.0) per-block scale tensors are bound;
-  // their values affect numerics, not throughput.
+  // compute + scale are fp32. The timed runs bind neutral (==1.0) per-block scale
+  // tensors; their values affect numerics, not throughput.
   {
-    const size_t scaleABytes = (size_t)M * K; // upper bound, 1 byte/scale
-    const size_t scaleBBytes = (size_t)K * N;
-    void *dSA = nullptr, *dSB = nullptr;
-    if (hipMalloc(&dSA, scaleABytes) != hipSuccess ||
-        hipMalloc(&dSB, scaleBBytes) != hipSuccess)
-    {
-      test.skip("mxf4_e2m1", ResultStatus::Error, "scale buffer alloc failed", mxf4Note);
-      if (dSA) (void)hipFree(dSA);
-      if (dSB) (void)hipFree(dSB);
-    }
+    Matmul mm;
+    mm.scaleABytes = (size_t)M * K; // upper bound, 1 byte/scale
+    mm.scaleBBytes = (size_t)K * N;
+    if (hipMalloc(&mm.scaleA, mm.scaleABytes) != hipSuccess ||
+        hipMalloc(&mm.scaleB, mm.scaleBBytes) != hipSuccess)
+      skipRow(mxf4Text, mxf4Dims, ResultStatus::Error, "scale buffer alloc failed");
     else
     {
-      (void)hipMemset(dSA, 0x7F, scaleABytes); // 0x7F = 1.0 in UE8M0
-      (void)hipMemset(dSB, 0x7F, scaleBBytes);
-
-      hipblasLtMatmulDesc_t opDesc = nullptr;
-      hipblasLtMatrixLayout_t Adesc = nullptr, Bdesc = nullptr, Cdesc = nullptr;
-      bool ok = (hipblasLtMatmulDescCreate(&opDesc, HIPBLAS_COMPUTE_32F, HIP_R_32F) == HIPBLAS_STATUS_SUCCESS &&
-                 hipblasLtMatrixLayoutCreate(&Adesc, HIP_R_4F_E2M1, K, M, K) == HIPBLAS_STATUS_SUCCESS &&
-                 hipblasLtMatrixLayoutCreate(&Bdesc, HIP_R_4F_E2M1, K, N, K) == HIPBLAS_STATUS_SUCCESS &&
-                 hipblasLtMatrixLayoutCreate(&Cdesc, HIP_R_16BF, M, N, M) == HIPBLAS_STATUS_SUCCESS);
-      if (!ok)
-      {
-        test.skip("mxf4_e2m1", ResultStatus::Error, "descriptor create failed", mxf4Note);
-      }
+      (void)hipMemsetAsync(mm.scaleA, 0x7F, mm.scaleABytes, dev.stream); // 0x7F = 1.0 in UE8M0
+      (void)hipMemsetAsync(mm.scaleB, 0x7F, mm.scaleBBytes, dev.stream);
+      if (!createDescriptors(mm, HIP_R_4F_E2M1, HIP_R_4F_E2M1))
+        skipRow(mxf4Text, mxf4Dims, ResultStatus::Error, "descriptor create failed");
       else
       {
-        const hipblasOperation_t opA = HIPBLAS_OP_T, opB = HIPBLAS_OP_N;
-        (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_TRANSA, &opA, sizeof(opA));
-        (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_TRANSB, &opB, sizeof(opB));
-
         const hipblasLtMatmulMatrixScale_t scaleMode = HIPBLASLT_MATMUL_MATRIX_SCALE_VEC32_UE8M0;
-        (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_A_SCALE_POINTER, &dSA, sizeof(dSA));
-        (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_B_SCALE_POINTER, &dSB, sizeof(dSB));
-        (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_A_SCALE_MODE, &scaleMode, sizeof(scaleMode));
-        (void)hipblasLtMatmulDescSetAttribute(opDesc, HIPBLASLT_MATMUL_DESC_B_SCALE_MODE, &scaleMode, sizeof(scaleMode));
-
-        const int kCandidates = 8;
-        hipblasLtMatmulPreference_t pref = nullptr;
-        (void)hipblasLtMatmulPreferenceCreate(&pref);
-        (void)hipblasLtMatmulPreferenceSetAttribute(
-            pref, HIPBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &wsBytes, sizeof(wsBytes));
-        std::vector<hipblasLtMatmulHeuristicResult_t> heurs(kCandidates);
-        int returnedResults = 0;
-        hipblasStatus_t hs;
-        {
-          clpeak::ScopedConsoleMute mute;
-          hs = hipblasLtMatmulAlgoGetHeuristic(
-              lt, opDesc, Adesc, Bdesc, Cdesc, Cdesc,
-              pref, kCandidates, heurs.data(), &returnedResults);
-        }
-        (void)hipblasLtMatmulPreferenceDestroy(pref);
-
-        if (hs != HIPBLAS_STATUS_SUCCESS || returnedResults == 0)
-        {
-          test.skip("mxf4_e2m1", ResultStatus::Unsupported,
-                    std::string("no mxfp4 GEMM algorithm for this device (") + dev.info.archName + ")",
-                    mxf4Note);
-        }
-        else
-        {
-          const unsigned int probeIters = 4;
-          int bestIdx = -1;
-          double bestProbeUs = 1e30;
-          for (int i = 0; i < returnedResults; i++)
-          {
-            double t = timeHipblasLt(dev.stream, lt, opDesc,
-                &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
-                &heurs[i].algo, dWS, wsBytes, probeIters);
-            if (t > 0.0 && t < bestProbeUs) { bestProbeUs = t; bestIdx = i; }
-          }
-          if (bestIdx < 0)
-          {
-            test.skip("mxf4_e2m1", ResultStatus::Error, "all candidate algos failed", mxf4Note);
-          }
-          else
-          {
-            const unsigned int warm = warmupCount > 0 ? warmupCount : 2;
-            double probeUs = timeHipblasLt(dev.stream, lt, opDesc,
-                &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
-                &heurs[bestIdx].algo, dWS, wsBytes, warm);
-            if (probeUs <= 0.0)
-            {
-              test.skip("mxf4_e2m1", ResultStatus::Error, "timing probe failed", mxf4Note);
-            }
-            else
-            {
-              unsigned int iters = pickIters(probeUs, 5000000u, forceIters ? specifiedIters : 0);
-              double meanUs = timeHipblasLt(dev.stream, lt, opDesc,
-                  &alpha, dA, Adesc, dB, Bdesc, &beta, dC, Cdesc, dC, Cdesc,
-                  &heurs[bestIdx].algo, dWS, wsBytes, iters);
-              if (meanUs <= 0.0)
-                test.skip("mxf4_e2m1", ResultStatus::Error, "hipBLASLt GEMM failed", mxf4Note);
-              else
-                test.emit("mxf4_e2m1", (float)(flops * 1.0e6 / meanUs), mxf4Note);
-            }
-          }
-        }
+        (void)hipblasLtMatmulDescSetAttribute(mm.op, HIPBLASLT_MATMUL_DESC_A_SCALE_POINTER, &mm.scaleA, sizeof(mm.scaleA));
+        (void)hipblasLtMatmulDescSetAttribute(mm.op, HIPBLASLT_MATMUL_DESC_B_SCALE_POINTER, &mm.scaleB, sizeof(mm.scaleB));
+        (void)hipblasLtMatmulDescSetAttribute(mm.op, HIPBLASLT_MATMUL_DESC_A_SCALE_MODE, &scaleMode, sizeof(scaleMode));
+        (void)hipblasLtMatmulDescSetAttribute(mm.op, HIPBLASLT_MATMUL_DESC_B_SCALE_MODE, &scaleMode, sizeof(scaleMode));
+        runMatmul(mxf4Text, mxf4Dims, mm);
+        destroyDescriptors(mm);
       }
-      if (opDesc) (void)hipblasLtMatmulDescDestroy(opDesc);
-      if (Adesc)  (void)hipblasLtMatrixLayoutDestroy(Adesc);
-      if (Bdesc)  (void)hipblasLtMatrixLayoutDestroy(Bdesc);
-      if (Cdesc)  (void)hipblasLtMatrixLayoutDestroy(Cdesc);
-      (void)hipFree(dSA);
-      (void)hipFree(dSB);
     }
+    if (mm.scaleA) (void)hipFree(mm.scaleA);
+    if (mm.scaleB) (void)hipFree(mm.scaleB);
   }
 #else
-  test.skip("mxf4_e2m1", ResultStatus::Unsupported,
-            "block-scaled FP4 GEMM API not in this hipBLASLt (needs gfx950 / recent ROCm)",
-            mxf4Note);
-#endif // CLPEAK_HIPBLASLT_HAS_FP4
+  skipRow(mxf4Text, mxf4Dims, ResultStatus::Unsupported,
+          "block-scaled FP4 GEMM API not in this hipBLASLt (needs gfx950 / recent ROCm)");
+#endif // XPUPEAK_HIPBLASLT_HAS_FP4
 
   (void)hipblasLtDestroy(lt);
   (void)hipFree(dA);
@@ -479,7 +516,5 @@ int RocmPeak::runHipblasLt(RocmDevice &dev, benchmark_config_t &)
   (void)hipFree(dC);
   (void)hipFree(dWS);
   return 0;
-#endif // CLPEAK_ROCM_HAS_HIPBLASLT
+#endif // XPUPEAK_ROCM_HAS_HIPBLASLT
 }
-
-#endif // ENABLE_ROCM

@@ -1,4 +1,20 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
+#include <common/reading_id.h>
+
+using xpupeak::Dim;
+
+// Under Apple's OpenCL this reads about half of Metal's figure at float on
+// Apple silicon: 1.46 against 2.93 TB/s on an M1 Pro (macOS 27.2.1).  The cost
+// is in that driver, not in the kernels: its barrier(CLK_LOCAL_MEM_FENCE)
+// costs what Metal's threadgroup_barrier(mem_flags::mem_device) costs, a fence
+// on device memory the loop never touches.  The two flags have one value, so
+// it may be passed through unmapped; that is an inference.
+//
+// The kernels keep the barrier the specification asks for.
+// barrier(CLK_GLOBAL_MEM_FENCE), and mem_fence(CLK_LOCAL_MEM_FENCE) with
+// barrier(0), do reach Metal's rate there, but they leave local memory
+// unordered by the OpenCL specification, which the ping-pong needs ordered,
+// and the second is slower at every width on an RTX 5060.
 
 int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)
 {
@@ -13,14 +29,16 @@ int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
 
   uint64_t globalWIs = (uint64_t)devInfo.numCUs * cfg.computeWgsPerCU * devInfo.maxWGSize;
 
-  auto test = currentDeviceScope->beginTest(
-    {"local_memory_bandwidth", "Local memory bandwidth", "bps",
-     Category::Unknown,
-     "Bandwidth of local memory, the scratchpad a work-group shares.",
-     TestShape::Homogeneous, "vector width"});
+  logger::TestSpec spec = {"bps",
+                           "Bandwidth of local memory, the scratchpad a work-group shares.",
+                           TestShape::Homogeneous, "vector width"};
+  auto test = currentDeviceScope->beginTest(spec);
 
   const int widths[] = {1, 2, 4, 8};
-  const char *labels[] = {"float", "float2", "float4", "float8"};
+  // Each width's id is its dims' words (`x4`).
+  std::string labels[4];
+  for (int i = 0; i < 4; i++)
+    labels[i] = xpupeak::readingId({{Dim::Width, widths[i]}}, {Dim::Width});
 
   // CL_DEVICE_LOCAL_MEM_TYPE == CL_GLOBAL: the device has no scratchpad and the
   // runtime carves __local out of ordinary global memory -- every CPU runtime,
@@ -37,6 +55,12 @@ int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
     return 0;
   }
 
+  // Each width gets exactly one reading.  The sweep records them in order, so
+  // `w` is also the first width with no reading yet: a failure outside the
+  // sweep (the buffer, the kernels) skips only the widths from there on, never
+  // one already measured, whose id would then hold two readings.
+  int w = 0;
+
   try
   {
     // A program that failed to build is a null handle, and an older ICD
@@ -49,43 +73,54 @@ int clPeak::runLocalBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
     const char *knames[] = {"local_bandwidth_v1", "local_bandwidth_v2", "local_bandwidth_v4", "local_bandwidth_v8"};
 
     cl::Kernel kernels[4];
-    for (int w = 0; w < 4; w++)
+    for (int k = 0; k < 4; k++)
     {
-      kernels[w] = cl::Kernel(prog, knames[w]);
-      kernels[w].setArg(0, outputBuf);
-      kernels[w].setArg(1, cl::Local(devInfo.maxWGSize * widths[w] * sizeof(cl_float)));
+      kernels[k] = cl::Kernel(prog, knames[k]);
+      kernels[k].setArg(0, outputBuf);
+      kernels[k].setArg(1, cl::Local(devInfo.maxWGSize * widths[k] * sizeof(cl_float)));
     }
 
-    for (int w = 0; w < 4; w++)
+    // A width that fails records its own error, and the next one still runs.
+    for (; w < 4; w++)
     {
       // float8 requires enough local memory
       if (widths[w] == 8 && devInfo.localMemSize < devInfo.maxWGSize * 8 * sizeof(cl_float))
       {
         test.skip(labels[w], ResultStatus::Unsupported,
                   "Local memory too small for a float8 scratchpad at this work-group size",
-                  clWidthNote(widths[w]));
+                  clWidthNote(widths[w]), {{Dim::Width, widths[w]}});
         continue;
       }
 
-      // Reset each iteration: run_kernel may clamp global/local for a kernel
-      // whose work-group limit is below the device max.
-      globalSize = globalWIs;
-      localSize  = devInfo.maxWGSize;
+      try
+      {
+        // Reset each iteration: run_kernel may clamp global/local for a kernel
+        // whose work-group limit is below the device max.
+        globalSize = globalWIs;
+        localSize  = devInfo.maxWGSize;
 
-      timed = run_kernel(queue, kernels[w], globalSize, localSize, cfg.targetTimeUs, forced);
+        timed = run_kernel(queue, kernels[w], globalSize, localSize, cfg.targetTimeUs, forced);
 
-      // Each rep: 1 write + 1 read per WI = 2 * width * sizeof(float) bytes per WI
-      uint64_t bytesPerCall = (uint64_t)LMEM_REPS * 2 * widths[w] * sizeof(cl_float) * ndRangeTotal(globalSize);
-      bps = (float)bytesPerCall / timed * 1e6f;
+        // Each rep: 1 write + 1 read per WI = 2 * width * sizeof(float) bytes per WI
+        uint64_t bytesPerCall = (uint64_t)LMEM_REPS * 2 * widths[w] * sizeof(cl_float) * ndRangeTotal(globalSize);
+        bps = (float)bytesPerCall / timed * 1e6f;
 
-      test.emit(labels[w], bps, clWidthNote(widths[w]));
+        test.emit(labels[w], bps, clWidthNote(widths[w]), {{Dim::Width, widths[w]}});
+      }
+      catch (cl::Error &error)
+      {
+        std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
+        test.skip(labels[w], ResultStatus::Error, reason, clWidthNote(widths[w]),
+                  {{Dim::Width, widths[w]}});
+      }
     }
   }
   catch (cl::Error &error)
   {
     std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-    for (int w = 0; w < 4; w++)
-      test.skip(labels[w], ResultStatus::Error, reason, clWidthNote(widths[w]));
+    for (; w < 4; w++)
+      test.skip(labels[w], ResultStatus::Error, reason, clWidthNote(widths[w]),
+                {{Dim::Width, widths[w]}});
     return -1;
   }
 

@@ -1,5 +1,6 @@
-#ifdef ENABLE_METAL
 #include "mtl_internal.h"
+
+using xpupeak::Dim; using xpupeak::DType;
 
 // ---------------------------------------------------------------------------
 // SIMD-group matrix multiply (Apple tensor cores)
@@ -16,16 +17,17 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
     // bf16 arrived with Apple9 (M3); fp16 has been there since Apple7 (M1).
     // Not static: the gate is a runtime property of the device.
     const mtl_compute_variant_t variants[] = {
-        { "fp16", "simdgroup_matrix_fp16",
+        { "simdgroup_matrix_fp16",
           mtl_kernels::simdgroup_matrix_fp16_src,
           mtl_kernels::simdgroup_matrix_fp16_name,
           "fp16 inputs, fp32 accumulator.",
           nullptr,
           dev.info.simdgroupMatrixFP16Supported
               ? nullptr
-              : "simdgroup_matrix requires Apple7 (M1) or newer" },
+              : "simdgroup_matrix requires Apple7 (M1) or newer",
+          {{Dim::Dtype, DType::Fp16}} },
 
-        { "bf16", "simdgroup_matrix_bf16",
+        { "simdgroup_matrix_bf16",
           mtl_kernels::simdgroup_matrix_bf16_src,
           mtl_kernels::simdgroup_matrix_bf16_name,
           "bf16 inputs, fp32 accumulator.  Needs M3 or newer.",
@@ -33,18 +35,19 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
           (dev.info.simdgroupMatrixFP16Supported &&
            dev.info.simdgroupMatrixBF16Supported)
               ? nullptr
-              : "bf16 simdgroup_matrix requires Apple9 (M3) or newer" },
+              : "bf16 simdgroup_matrix requires Apple9 (M3) or newer",
+          {{Dim::Dtype, DType::Bf16}} },
     };
 
     float A = 1.3f;
     mtl_compute_desc_t d = {};
-    d.title            = "simdgroup_matrix 8x8x8";
-    d.resultTag        = "simdgroup_matrix";
+    d.variant          = "simdgroup_matrix";
     d.unit             = "flops";
     d.description      = "Peak rate of Apple's simdgroup_matrix 8x8x8 "
                          "multiply-accumulate instruction.";
     d.shape            = TestShape::Heterogeneous;
     d.axis             = "data type";
+    d.dims             = {{Dim::Tile, "8x8x8"}};
     d.variants         = variants;
     d.numVariants      = sizeof(variants) / sizeof(variants[0]);
     d.workPerWI        = MTL_SIMDGROUP_WORK_PER_WI;
@@ -55,6 +58,3 @@ int MetalPeak::runSimdgroupMatrix(MetalDevice &dev, benchmark_config_t &cfg)
     d.scalarSize       = sizeof(A);
     return runComputeKernel(dev, cfg, d);
 }
-
-
-#endif // ENABLE_METAL

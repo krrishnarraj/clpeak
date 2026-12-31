@@ -1,7 +1,9 @@
-#ifdef ENABLE_ROCM
-
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
+#include <common/text.h>
+
+using xpupeak::Dim;
 #include <string>
 
 // Raw WMMA (matrix-core) peak microbenchmarks for RDNA. Counterpart to mfma.cpp
@@ -17,33 +19,28 @@
 // group leaves out is reported Unsupported, never a fabricated number.
 namespace {
 
-constexpr uint64_t kWmmaIters = 512;
-constexpr uint64_t kWmmaAcc = 8;
-constexpr uint64_t kWmmaPerWave = kWmmaIters * kWmmaAcc;
+constexpr uint32_t kWmmaIters = 512;
+constexpr uint32_t kWmmaAcc = 8;
+constexpr uint32_t kWmmaPerWave = kWmmaIters * kWmmaAcc;
 
 struct WmmaEntry
 {
-  const char *label;    // reading id within the family test
-  const char *title;
-  const char *unit;     // "flops" or "ops"
   const rocm_kernels::Blob *blob;
   const char *kernelName;
   uint32_t M, N, K;
-  bool isInt;           // output buffer element type
   const char *description;  // what this row is, next to the name
+  // The reading's data type; its tile is M x N x K above, and every row
+  // accumulates in the usual type (fp32, int32), so says no `acc`.  RDNA4's
+  // fp8 is the OCP encoding (rocmFp8Format).
+  xpupeak::DType dtype;
 };
-
-std::string archBaseOf(const std::string &a)
-{
-  return a.substr(0, a.find(':'));
-}
 
 // WMMA lives on RDNA3+ (gfx11) and RDNA4 (gfx12). RDNA1/2 (gfx10) and CDNA
 // (gfx9) are excluded; CDNA uses MFMA (mfma.cpp). The precise per-datatype
 // capability is which archs each kernel was built for.
 bool isRdnaWmmaFamily(const std::string &base)
 {
-  return base.compare(0, 5, "gfx11") == 0 || base.compare(0, 5, "gfx12") == 0;
+  return xpupeak::startsWith(base, "gfx11") || xpupeak::startsWith(base, "gfx12");
 }
 
 } // namespace
@@ -51,186 +48,77 @@ bool isRdnaWmmaFamily(const std::string &base)
 int RocmPeak::runWmma(RocmDevice &dev, benchmark_config_t &cfg)
 {
 
-  static const WmmaEntry fpEntries[] = {
-    {"fp16", "WMMA fp16xfp16+fp32 16x16x16", "flops",
-     &rocm_kernels::wmma_fp16, "wmma_fp16",
-     16, 16, 16, false,
-     "fp16 inputs, fp32 accumulator (WMMA 16x16x16)."},
-    {"bf16", "WMMA bf16xbf16+fp32 16x16x16", "flops",
-     &rocm_kernels::wmma_bf16, "wmma_bf16",
-     16, 16, 16, false,
-     "bf16 inputs, fp32 accumulator (WMMA 16x16x16)."},
-    {"fp8_e4m3", "WMMA fp8(E4M3)xfp8(E4M3)+fp32 16x16x16", "flops",
-     &rocm_kernels::wmma_fp8, "wmma_fp8_e4m3",
-     16, 16, 16, false,
+  static const WmmaEntry entries[] = {
+    {&rocm_kernels::wmma_fp16, "wmma_fp16",
+     16, 16, 16,
+     "fp16 inputs, fp32 accumulator (WMMA 16x16x16).",
+     xpupeak::DType::Fp16},
+    {&rocm_kernels::wmma_bf16, "wmma_bf16",
+     16, 16, 16,
+     "bf16 inputs, fp32 accumulator (WMMA 16x16x16).",
+     xpupeak::DType::Bf16},
+    {&rocm_kernels::wmma_fp8, "wmma_fp8_e4m3",
+     16, 16, 16,
      "fp8 E4M3 inputs (more precision, less range), fp32 accumulator "
-     "(WMMA 16x16x16).  RDNA4 only."},
-    {"fp8_e5m2", "WMMA fp8(E5M2)xfp8(E5M2)+fp32 16x16x16", "flops",
-     &rocm_kernels::wmma_fp8, "wmma_fp8_e5m2",
-     16, 16, 16, false,
+     "(WMMA 16x16x16).  RDNA4 only.",
+     xpupeak::DType::Fp8E4m3},
+    {&rocm_kernels::wmma_fp8, "wmma_fp8_e5m2",
+     16, 16, 16,
      "fp8 E5M2 inputs (more range, less precision), fp32 accumulator "
-     "(WMMA 16x16x16).  RDNA4 only."},
-  };
-  static const WmmaEntry intEntries[] = {
-    {"int8", "WMMA int8xint8+int32 16x16x16", "ops",
-     &rocm_kernels::wmma_int8, "wmma_int8",
-     16, 16, 16, true,
-     "int8 inputs, int32 accumulator (WMMA 16x16x16)."},
+     "(WMMA 16x16x16).  RDNA4 only.",
+     xpupeak::DType::Fp8E5m2},
+    {&rocm_kernels::wmma_int8, "wmma_int8",
+     16, 16, 16,
+     "int8 inputs, int32 accumulator (WMMA 16x16x16).",
+     xpupeak::DType::Int8},
   };
 
-  const bool rdna = isRdnaWmmaFamily(archBaseOf(dev.info.archName));
+  // An arch without WMMA (CDNA, RDNA1/2) opens no test: CDNA's engine is MFMA.
+  const std::string archBase = rocmArchBase(dev.info.archName);
+  if (!isRdnaWmmaFamily(archBase))
+    return 0;
 
   // WMMA builtins are wave32 (_w32). HIP defaults to wave32 on RDNA; if a part
   // is compiled wave64 the _w32 builtin layout would not match, so restrict to
   // wave32 rather than emit a misleading number.
   const uint32_t waveSize = dev.info.warpSize > 0 ? (uint32_t)dev.info.warpSize : 32;
-  const bool wave32 = waveSize == 32;
-  const uint32_t blockSize = waveSize;
-  uint64_t globalThreads = targetGlobalThreads((uint32_t)dev.info.numCUs);
-  uint64_t wantBlocks = globalThreads / blockSize;
 
   // The reading's own note rides along on every path, and the integer reading
   // carries its own unit -- that override is what lets it share the test with
-  // the floating-point ones instead of needing a twin.
-  auto unitOpts = [](const WmmaEntry &en) {
+  // the floating-point ones.
+  auto unitOpts = [&](const WmmaEntry &en) {
     logger::EmitOptions o;
     if (en.description) o.description = en.description;
-    if (en.isInt) o.unit = "ops";
+    if (xpupeak::isInteger(en.dtype)) o.unit = "ops";
+    o.dims = {{Dim::Dtype, rocmFp8Format(en.dtype, archBase)},
+              {Dim::Tile, rocmTile(en.M, en.N, en.K)}};
     return o;
   };
 
+  // A row's id is its data type, in the vocabulary's words.
+  auto labelOf = [&](const WmmaEntry &en) {
+    return xpupeak::readingId(unitOpts(en).dims, {Dim::Dtype});
+  };
+
   // One scope for the whole family -- all data types in one test.
-  auto test = currentDeviceScope->beginTest(
-    {"wmma", "Matrix cores (WMMA)", "flops", Category::Unknown,
-       "Peak rate of the RDNA3 and RDNA4 matrix cores (WMMA, wave32), with no "
-       "memory traffic.  CDNA parts use MFMA instead.",
-       TestShape::Heterogeneous, "data type"});
+  logger::TestSpec spec{"flops",
+                        "Peak rate of the RDNA3 and RDNA4 matrix cores (WMMA, wave32), with no "
+                        "memory traffic.  CDNA parts use MFMA instead.",
+                        TestShape::Heterogeneous, "data type"};
+  spec.variant = "WMMA";
+  auto test = currentDeviceScope->beginTest(spec);
 
-  for (size_t e = 0; e < sizeof(fpEntries)/sizeof(fpEntries[0]); e++)
-  {
-    const WmmaEntry &me = fpEntries[e];
-
-    if (!rdna)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA is an RDNA3+/RDNA4 (gfx11/gfx12) matrix-core feature; "
-                "absent on this architecture", me.description);
-      continue;
-    }
-    if (!wave32)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
+  // The arch groups in CMakeLists.txt build each data type only where its
+  // instruction exists; a GPU they leave out reads Unsupported.
+  for (const WmmaEntry &me : entries)
+    if (waveSize != 32)
+      test.skip(labelOf(me), ResultStatus::Unsupported,
                 "WMMA peak measured only in wave32 mode on this build", unitOpts(me));
-      continue;
-    }
-
-    // The arch groups in CMakeLists.txt build each data type only where
-    // its instruction exists; a GPU they leave out reads Unsupported.
-    RocmKernel k = dev.getKernel(*me.blob, me.kernelName,
-                                 "WMMA instruction for this datatype not available on this GPU");
-    if (!k)
-    {
-      test.skip(me.label, k.status, k.reason, unitOpts(me));
-      continue;
-    }
-
-    const uint32_t elemSize = me.isInt ? (uint32_t)sizeof(int) : (uint32_t)sizeof(float);
-    uint64_t bytesPerBlock = (uint64_t)blockSize * elemSize;
-    uint64_t maxBlocks = dev.info.totalGlobalMem / 4 / bytesPerBlock;
-    uint64_t pickBlocks = (wantBlocks < maxBlocks) ? wantBlocks : maxBlocks;
-    if (pickBlocks == 0)
-      pickBlocks = 1;
-    uint32_t numBlocks = (uint32_t)pickBlocks;
-
-    void *outBuf = nullptr;
-    if (hipMalloc(&outBuf, (uint64_t)numBlocks * bytesPerBlock) != hipSuccess)
-    {
-      test.skip(me.label, ResultStatus::Error,
-                "Failed to allocate output buffer", unitOpts(me));
-      continue;
-    }
-
-    void *args[1] = {&outBuf};
-    float us = runKernel(dev, k.fn, numBlocks, blockSize, args,
-                         cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-    if (us <= 0.0f)
-    {
-      (void)hipFree(outBuf);
-      test.skip(me.label, ResultStatus::Error,
-                "kernel launch failed", unitOpts(me));
-      continue;
-    }
-
-    // Each wave issues kWmmaPerWave WMMA ops, each doing 2*M*N*K flops/ops.
-    const double ops = (double)numBlocks * (double)kWmmaPerWave *
-                       2.0 * (double)me.M * (double)me.N * (double)me.K;
-    float value = (float)(ops * 1.0e6 / us);
-    test.emit(me.label, value, unitOpts(me));
-
-    (void)hipFree(outBuf);
-  }
-  for (size_t e = 0; e < sizeof(intEntries)/sizeof(intEntries[0]); e++)
-  {
-    const WmmaEntry &me = intEntries[e];
-
-    if (!rdna)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA is an RDNA3+/RDNA4 (gfx11/gfx12) matrix-core feature; "
-                "absent on this architecture", me.description);
-      continue;
-    }
-    if (!wave32)
-    {
-      test.skip(me.label, ResultStatus::Unsupported,
-                "WMMA peak measured only in wave32 mode on this build", unitOpts(me));
-      continue;
-    }
-
-    RocmKernel k = dev.getKernel(*me.blob, me.kernelName,
-                                 "WMMA instruction for this datatype not available on this GPU");
-    if (!k)
-    {
-      test.skip(me.label, k.status, k.reason, unitOpts(me));
-      continue;
-    }
-
-    const uint32_t elemSize = me.isInt ? (uint32_t)sizeof(int) : (uint32_t)sizeof(float);
-    uint64_t bytesPerBlock = (uint64_t)blockSize * elemSize;
-    uint64_t maxBlocks = dev.info.totalGlobalMem / 4 / bytesPerBlock;
-    uint64_t pickBlocks = (wantBlocks < maxBlocks) ? wantBlocks : maxBlocks;
-    if (pickBlocks == 0)
-      pickBlocks = 1;
-    uint32_t numBlocks = (uint32_t)pickBlocks;
-
-    void *outBuf = nullptr;
-    if (hipMalloc(&outBuf, (uint64_t)numBlocks * bytesPerBlock) != hipSuccess)
-    {
-      test.skip(me.label, ResultStatus::Error,
-                "Failed to allocate output buffer", unitOpts(me));
-      continue;
-    }
-
-    void *args[1] = {&outBuf};
-    float us = runKernel(dev, k.fn, numBlocks, blockSize, args,
-                         cfg.targetTimeUs, forceIters ? specifiedIters : 0);
-    if (us <= 0.0f)
-    {
-      (void)hipFree(outBuf);
-      test.skip(me.label, ResultStatus::Error,
-                "kernel launch failed", unitOpts(me));
-      continue;
-    }
-
-    const double ops = (double)numBlocks * (double)kWmmaPerWave *
-                       2.0 * (double)me.M * (double)me.N * (double)me.K;
-    float value = (float)(ops * 1.0e6 / us);
-    test.emit(me.label, value, unitOpts(me));
-
-    (void)hipFree(outBuf);
-  }
+    else
+      runMatrixRow(dev, cfg, test,
+                   {me.blob, me.kernelName, "WMMA instruction for this datatype not available on this GPU",
+                    me.M, me.N, me.K, kWmmaPerWave, waveSize, waveSize},
+                   labelOf(me), unitOpts(me));
 
   return 0;
 }
-
-#endif // ENABLE_ROCM

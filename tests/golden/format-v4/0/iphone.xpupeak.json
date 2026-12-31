@@ -1,0 +1,21 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000020",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [],
+  "system": {
+    "os": {
+      "name": "iOS"
+    },
+    "soc": "Apple A17 Pro",
+    "soc_from": "gpu_name",
+    "form_factor": "mobile",
+    "form_factor_from": "model",
+    "model": "iPhone16,1"
+  }
+}

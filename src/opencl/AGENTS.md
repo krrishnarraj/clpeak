@@ -1,76 +1,55 @@
-# src/opencl — OpenCL Backend Implementation
+# src/opencl — OpenCL backend
 
-`clPeak` class implementation: device init, per-benchmark runners, and
-OpenCL C kernels (in `kernels/`).  Built as `peak_opencl` static library.
-
-## Quick Lookups
-
-- Looking for the main class / orchestrator? → `cl_peak.cpp`
-- Looking for device init / platform enumeration? → `cl_peak.cpp` (top of file)
-- Looking for kernel string definitions? → `cl_kernels.cpp`
-- Looking for the unified compute test helper? → `compute_test.cpp` (`runComputeTest`)
-- Looking for OpenCL utility types? → `cl_common.cpp` + `include/opencl/cl_common.h`
-- Looking for .cl kernel sources? → `kernels/*.cl`
-- Looking for why a compute family races several chain shapes? → `kernels/mad_chain.cl`
-- Looking for the CMake build logic? → `CMakeLists.txt`
+`clPeak`, built as `peak_opencl`.  Its kernels are OpenCL C, embedded as
+strings and built by each device's driver at run time.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `cl_peak.cpp` | `clPeak` class: constructor, `runAll()` (devices numbered consecutively across platforms), `run_kernel()`, `enumerate()` |
-| `cl_kernels.cpp` | Kernel source strings (stringified .cl includes); `clGetTestKernels(which)` is the source of one test's program -- `runAll` builds one program per selected test, side by side on worker threads |
-| `compute_test.cpp` | `runComputeTest()` — shared compute-peak driver for float/int/char/short/etc. |
-| `cl_common.cpp` | `device_info_t` struct, device capability queries |
-| `cl_utils.cpp` | OpenCL-only helpers (`roundToMultipleOf`, `trimString`) — `include/opencl/cl_utils.h` |
-| `global_bandwidth.cpp` | `runGlobalBandwidthTest()` — global memory bandwidth |
-| `local_bandwidth.cpp` | `runLocalBandwidthTest()` — local memory bandwidth |
-| `image_bandwidth.cpp` | `runImageBandwidthTest()` — image object bandwidth |
-| `transfer_bandwidth.cpp` | `runTransferBandwidthTest()` — host↔device transfer |
-| `kernel_latency.cpp` | `runKernelLatency()` — single-dispatch kernel latency |
-| `kernels/` | OpenCL C kernel sources (`.cl` files) |
-| `kernels/mad_chain.cl` | The alternate MAD chains (`AF*` affine, `RT*` rotating) every `compute_*_alt_v*` kernel expands.  Included first in `cl_kernels.cpp` so the macros exist before use |
-| `cmake/` | `BuildSdk.cmake` — SDK fallback finder |
+| `cl_peak.h` | Every declaration: `clPeak`, `clWidthNote()`, `clChainNote()`, `clGetTestKernels()` |
+| `cl_peak.cpp` | `runAll()`, `enumerate()`, `openclDescribe()`, and the timing (`run_kernel()`) |
+| `cl_kernels.cpp` | Which `.cl` files make each test's program.  `runAll()` builds one program per selected test, side by side |
+| `cl_common.{h,cpp}` | `device_info_t`: each capability a test asks |
+| `cl_utils.{h,cpp}` | Small helpers |
+| `compute_test.cpp` | `runComputeTest()`, the one runner behind every compute peak |
+| `global_bandwidth.cpp`, `local_bandwidth.cpp`, `image_bandwidth.cpp`, `transfer_bandwidth.cpp`, `kernel_latency.cpp` | One test each |
+| `kernels/` | The `.cl` sources.  `mad_chain.cl`, the compute families' second shapes, comes first in every program |
+| `CMakeLists.txt` | The library, and the OpenCL search, which the Android build answers itself |
+| `cmake/` | `configure.cmake`, the option; `BuildSdk.cmake`, the ICD loader built where none is installed |
 
-## Test documentation
+## Identity and description
 
-See `include/common/AGENTS.md` § Test documentation.  OpenCL specifics:
+By `openclDescribe()`, whose identity is `openclIdentify()`'s.
 
-- `runComputeTest()` takes the test-level text as a `description` parameter
-  (after `unit`); the per-width readings are documented inside the helper,
-  which also classifies every test it drives as a homogeneous "vector width"
-  sweep — that is all it ever runs.
-- `clWidthNote()` (`cl_peak.h`) is the shared wording for the
-  `float`/`float2`/…/`float16` readings, used by the compute helper and the
-  global/local bandwidth tests.
-- `transfer_bandwidth` reports the same two readings as the CUDA/ROCm/oneAPI
-  backends -- `h2d_pinned` / `d2h_pinned` -- so the four are directly
-  comparable on one machine.
+- **Identity**: UUID and LUID by `cl_khr_device_uuid`, the PCI address by
+  whichever extension the driver has, and on macOS the registry ID, which is 0
+  on Apple silicon.  A CPU device is the host CPU.
+- **Platform**: only this backend has one.  It tells two runtimes on one
+  processor apart, and is never copied into `software`.
+- **Facts**: vendor, compute units in the vendor's word, NVIDIA's `sm_` arch,
+  a clock unless it is a placeholder, integrated or its memory.
+- **Software**: the device's OpenCL version and its driver.
+- **Properties**: the largest allocation, which bounds the bandwidth buffers.
 
-## Chain shapes
+## Rules
 
-Every compute family defines its kernels at least twice: `compute_<fam>_v<W>`
-with the squaring chain, and `compute_<fam>_alt_v<W>` with a second shape from
-`kernels/mad_chain.cl`.  Float families use the affine `AF*` macros, written
-once per width as `<FAM>_ALT_V<W>(NAME, ATTR)`; where `runAll` passes
-`-DCLPEAK_ALT_SG16` (a device offering sub-group 16 through
-`cl_intel_required_subgroup_size`) the same macro also instantiates
-`compute_<fam>_alt_sg16_v<W>` pinned to 16.  Integer families use the rotating
-`RT*` ones -- an integer affine recurrence folds legally and Apple's compiler
-folds it.  `compute_int8_dp` defines its own second shape, a four-accumulator
-dot cycle (`DP_ALT_V<W>`, widths 1, 2 and 4), and pins it to 16 the same way.
-`runComputeTest` times every kernel a width has and reports the fastest; a
-family with no `_alt` kernel simply races nothing.  All shapes must spell the
-same number of chain instructions per work-item so the readings stay
-comparable.  Per loop
-trip, the fp32/fp16 squaring kernels run 128 (`MAD_128`, but 16 at width 16),
-mixed precision runs 128 in both shapes (`AF*_128`), and everything else 16.
-Full rationale: `mad_chain.cl` and the MAD chain block in
-`include/common/common.h`.
+- **Devices are numbered across platforms**, in one sequence.
+- **A compute test's text and dims are arguments of `runComputeTest()`**,
+  given in `runAll()`.  The runner writes each width's own.
+- **`int8-dot-product-compute` sweeps chains, not widths** (`clChainNote()`),
+  while `integer-compute`'s `x8` is a vector of eight int32.
+- **A width's kernels are found by name**: `compute_<family>_v<W>`,
+  `compute_<family>_alt_v<W>`, and `compute_<family>_alt_sg16_v<W>`, the second
+  shape pinned to a sub-group of 16 where the device offers it.  The runner
+  times each that exists and reports the fastest.  All must do the same number
+  of chain instructions.  The shapes: `mad_chain.cl` and
+  `include/common/kernel-rules.md`.
+- **A pinned buffer the driver will not map is measured as pageable**, and the
+  reading's `memory` dim says so.
 
 ## When You Change This Directory
 
-- If you add a new benchmark `.cpp` → update `CMakeLists.txt` + this file.
-- If you add a new `.cl` kernel → update `cl_kernels.cpp` + the kernels table above.
-- If you change `clPeak` interface → update `include/opencl/cl_peak.h`.
-- If you change the SDK detection → test on macOS (framework) and Linux (ICD).
+- A benchmark → `include/common/AGENTS.md` § Adding a benchmark.
+- A `.cl` file → `cl_kernels.cpp`.
+- The SDK search → check it on macOS (a framework) and Linux (an ICD loader).

@@ -1,4 +1,4 @@
-if(NOT CLPEAK_ENABLE_VULKAN OR NOT Vulkan_FOUND)
+if(NOT XPUPEAK_ENABLE_VULKAN OR NOT Vulkan_FOUND)
   return()
 endif()
 
@@ -18,16 +18,17 @@ add_library(peak_vulkan STATIC
 target_link_libraries(peak_vulkan PUBLIC peak_common ${Vulkan_LIBRARIES})
 target_include_directories(peak_vulkan PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
+)
+target_include_directories(peak_vulkan SYSTEM PRIVATE
     ${Vulkan_INCLUDE_DIRS}
 )
-target_compile_definitions(peak_vulkan PRIVATE ENABLE_VULKAN)
 target_compile_definitions(peak_common PRIVATE ENABLE_VULKAN)
 if(WIN32)
   target_compile_definitions(peak_vulkan PRIVATE NOMINMAX)
 endif()
 
 # Compile GLSL shaders to SPIR-V and embed as C++ arrays
-set(CLPEAK_VK_SHADERS
+set(XPUPEAK_VK_SHADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_sp_v1.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_sp_v2.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/compute_sp_v4.comp
@@ -55,9 +56,12 @@ set(CLPEAK_VK_SHADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp16.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp16_f16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_bf16.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_bf16_bf16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_int8.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e4m3.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e4m3_f16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e5m2.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp8_e5m2_f16acc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/coopmat_fp32.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/local_bandwidth_v1.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/local_bandwidth_v2.comp
@@ -68,5 +72,5 @@ set(CLPEAK_VK_SHADERS
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompileShaders.cmake)
 compile_shaders(
     TARGET peak_vulkan
-    SHADERS ${CLPEAK_VK_SHADERS}
+    SHADERS ${XPUPEAK_VK_SHADERS}
 )

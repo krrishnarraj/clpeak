@@ -1,27 +1,26 @@
-#ifndef CLPEAK_TFLITE_MODEL_H
-#define CLPEAK_TFLITE_MODEL_H
+#ifndef XPUPEAK_TFLITE_MODEL_H
+#define XPUPEAK_TFLITE_MODEL_H
 
 // .tflite models emitted as FlatBuffer bytes, without flatc, the FlatBuffers
-// library or the 1.1 MB schema_generated.h -- the same choice the ONNX and
-// Core ML backends make with protobuf.  A model is a handful of tables
+// library or the 1.1 MB schema_generated.h.  A model is a handful of tables
 // (Model, SubGraph, Tensor, Buffer, OperatorCode, Operator, a few options
 // tables) and a minimal back-to-front builder writes them exactly as the
 // reference implementation would: vtables, forward uoffsets, 16-byte-aligned
 // weight buffers, the "TFL3" file identifier.
 //
-// Field ids and enum values are transcribed from tflite/converter/schema/
-// schema.fbs at the LiteRT release pinned in third_party/litert/README.md.
-// A FlatBuffer reader tolerates a *missing* field (it reads the default),
-// so a table written here with fewer fields than the schema has is valid;
-// what must be exact is the id of every field written and the position of
-// every union member, and each is commented with its schema source below.
+// Field ids and enum values are transcribed from
+// tflite/converter/schema/schema.fbs at the LiteRT release pinned in
+// third_party/runtimes.properties.  A FlatBuffer reader tolerates a *missing*
+// field (it reads the default); what must be exact is the id of every field
+// written and the position of every union member, and each is commented with
+// its schema source below.
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
-namespace clpeak_tflite
+namespace xpupeak_tflite
 {
 
 // schema.fbs `enum TensorType : byte`.
@@ -54,40 +53,22 @@ const char *tfliteTypeName(TfType t);
 enum class TfOp : int32_t
 {
   Add = 0,
-  Concatenation = 2,
   Conv2d = 3,
-  DepthwiseConv2d = 4,
   Dequantize = 6,
   FullyConnected = 9,
   Logistic = 14,
   Mul = 18,
-  Relu = 19,
-  Relu6 = 21,
   Reshape = 22,
   Softmax = 25,
-  Tanh = 28,
   Transpose = 39,
-  Mean = 40,
-  Sub = 41,
-  Div = 42,
   StridedSlice = 45,
-  Exp = 47,
-  Cast = 53,
-  Sum = 74,
-  Sqrt = 75,
-  Rsqrt = 76,
-  Pow = 78,
   ReduceMax = 82,
-  Square = 92,
-  SquaredDifference = 99,
   Quantize = 114,
   BatchMatMul = 126,
-  Gelu = 150,
   StablehloComposite = 206,
 };
 
-// schema.fbs `enum ActivationFunctionType` / `enum Padding`.
-enum class TfActivation : int8_t { None = 0, Relu = 1, ReluN1To1 = 2, Relu6 = 3, Tanh = 4 };
+// schema.fbs `enum Padding`.
 enum class TfPadding : int8_t { Same = 0, Valid = 1 };
 
 // Quantization of one tensor (schema `QuantizationParameters`).  Affine:
@@ -107,48 +88,37 @@ struct TfQuant
   bool empty() const { return scale.empty() && blockSize == 0; }
 };
 
-// Builtin options of one operator.  One struct for every kind, since each
-// recipe sets two or three fields and a variant per op would be noise; the
-// `kind` says which fields are read.  Everything not listed for a kind is
-// ignored, and an op whose options table has no fields (Quantize,
-// Dequantize, Transpose, Rsqrt ...) takes kind None.
+// Builtin options of one operator: the kinds and fields the recipes set, every
+// other field of the schema's table left at its default (no recipe fuses an
+// activation).  One struct for every kind, since each recipe sets two or three
+// fields and a variant per op would be noise; the `kind` says which fields are
+// read.  Everything not listed for a kind is ignored, and an op whose options
+// table has no fields (Quantize, Dequantize, Transpose ...) takes kind None.
 struct TfOptions
 {
   enum class Kind
   {
     None,
-    FullyConnected,   // act, keepNumDims, asymmetricQuantizeInputs, quantizedBiasType
-    BatchMatMul,      // adjX, adjY, asymmetricQuantizeInputs
-    Conv2d,           // padding, strideW/H, act, dilationW/H, quantizedBiasType
-    DepthwiseConv2d,  // padding, strideW/H, depthMultiplier, act, dilationW/H
+    FullyConnected,   // keepNumDims, asymmetricQuantizeInputs
+    BatchMatMul,      // adjY
+    Conv2d,           // padding, strideW/H
     Softmax,          // beta
-    Mul,              // act
-    Add,              // act
-    Sub,              // act
-    Reducer,          // keepDims  (Mean, Sum, ReduceMax)
+    Mul,
+    Add,
+    Reducer,          // keepDims  (ReduceMax)
     Reshape,          // newShape
-    Cast,             // castIn, castOut
-    Gelu,             // approximate
-    Concatenation,    // axis, act
     Composite,        // compositeName, decompositionSubgraph, compositeVersion, compositeAttributes
   };
   Kind kind = Kind::None;
 
-  TfActivation act = TfActivation::None;
   bool keepNumDims = false;
   bool asymmetricQuantizeInputs = false;
-  TfType quantizedBiasType = TfType::F32;   // F32 = "unset" in the schema (0)
-  bool adjX = false, adjY = false;
+  bool adjY = false;
   TfPadding padding = TfPadding::Same;
   int32_t strideW = 1, strideH = 1;
-  int32_t dilationW = 1, dilationH = 1;
-  int32_t depthMultiplier = 1;
   float beta = 1.0f;
   bool keepDims = false;
   std::vector<int32_t> newShape;
-  TfType castIn = TfType::F32, castOut = TfType::F32;
-  bool approximate = false;
-  int32_t axis = 0;
   std::string compositeName;
   int32_t decompositionSubgraph = -1;
   int32_t compositeVersion = 1;
@@ -209,8 +179,6 @@ public:
   // Serialize.  Every recipe finishes with this exactly once.
   TfliteBytes build(const std::string &description) const;
 
-  size_t numTensors(int sg = 0) const { return subgraphs_[sg].tensors.size(); }
-
 private:
   struct Tensor
   {
@@ -246,6 +214,6 @@ private:
   std::vector<Buffer> buffers_;
 };
 
-} // namespace clpeak_tflite
+} // namespace xpupeak_tflite
 
-#endif // CLPEAK_TFLITE_MODEL_H
+#endif // XPUPEAK_TFLITE_MODEL_H

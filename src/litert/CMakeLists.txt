@@ -1,4 +1,4 @@
-if(NOT CLPEAK_ENABLE_LITERT)
+if(NOT XPUPEAK_ENABLE_LITERT)
     return()
 endif()
 
@@ -13,9 +13,9 @@ add_library(peak_litert STATIC
     gemm.cpp
     conv.cpp
     numeric_error.cpp
+    proof.cpp
     block.cpp
-    activation.cpp
-    tensor_bandwidth.cpp
+    memory_bandwidth.cpp
     transfer.cpp
     dispatch_latency.cpp
 )
@@ -24,10 +24,9 @@ target_link_libraries(peak_litert PUBLIC peak_common)
 target_include_directories(peak_litert PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../include
 )
-target_include_directories(peak_litert PRIVATE
+target_include_directories(peak_litert SYSTEM PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../../third_party/litert
 )
-target_compile_definitions(peak_litert PRIVATE ENABLE_LITERT)
 target_compile_definitions(peak_common PRIVATE ENABLE_LITERT)
 
 # The models are generated on the host (litert_model.cpp's fills) and the

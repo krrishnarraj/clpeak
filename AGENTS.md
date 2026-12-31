@@ -1,126 +1,146 @@
-# clpeak — "compute latency peak"
+# XpuPeak — CPU, GPU and NPU peaks
 
-Cross-API compute benchmark tool. Measures compute, bandwidth, and latency
-across OpenCL, Vulkan, CUDA, ROCm/HIP, Metal, and oneAPI/SYCL GPU backends —
-plus a native CPU backend, an ONNX Runtime backend that reaches NPUs, a
-Core ML backend for Apple's Neural Engine, and a LiteRT backend for Android's
-NPUs (Qualcomm, MediaTek, Google Tensor, Samsung) and its GPU/CPU runtime —
-from a single binary.
+A benchmark of what processors can do at most: compute, bandwidth and latency.
+One program reaches them through eleven backends, as a command line and as an
+app.
 
-## Architecture
+## How it fits together
 
 ```
-Peak (src/common/peak.cpp, include/common/peak.h)   ← abstract base
-├── CpuPeak    → src/cpu/                            ← native CPU backend (plain C++ / std::thread; runs first)
-├── clPeak     → src/opencl/                         ← OpenCL backend
-├── vkPeak     → src/vulkan/                         ← Vulkan backend
-├── WebgpuPeak → src/webgpu/                         ← WebGPU backend
-├── CudaPeak   → src/cuda/                           ← CUDA backend
-├── RocmPeak   → src/rocm/                           ← ROCm/HIP backend
-├── MetalPeak  → src/metal/                          ← Metal backend
-├── OneapiPeak → src/oneapi/                         ← oneAPI/SYCL backend (Intel GPUs)
-├── OnnxPeak   → src/onnx/                           ← ONNX Runtime backend (NPU / GPU / CPU via execution providers)
-├── CoreMLPeak → src/coreml/                         ← Core ML backend (Apple Neural Engine / GPU / CPU; Apple only)
-└── LitertPeak → src/litert/                         ← LiteRT backend (NPU / GPU / CPU accelerators; Android's native AI runtime)
+Peak (include/common/peak.h)          the base class of every backend
+├── CudaPeak    src/cuda/             NVIDIA GPUs
+├── RocmPeak    src/rocm/             AMD GPUs
+├── MetalPeak   src/metal/            Apple GPUs
+├── OneapiPeak  src/oneapi/           Intel GPUs, through SYCL
+├── vkPeak      src/vulkan/           any GPU
+├── clPeak      src/opencl/           any GPU, and CPUs
+├── WebgpuPeak  src/webgpu/           any GPU
+├── CpuPeak     src/cpu/              the host CPU, in plain C++
+├── CoreMLPeak  src/coreml/           Apple's Neural Engine, GPU and CPU
+├── LitertPeak  src/litert/           Android's NPUs, GPUs and CPUs
+└── OnnxPeak    src/onnx/             NPUs, GPUs and CPUs, by execution provider
 ```
 
-Shared code lives in `src/common/` and `include/common/`. Each backend has its
-own `CMakeLists.txt` that builds a static library (`peak_opencl`, etc.).
-The CLI entry point is `src/cli/main.cpp`. The Flutter GUI (`app/`) drives the
-same backends through the `clpeak_ffi` C-ABI bridge (`src/ffi/`) -- on
-desktop from a `clpeak-engine` process per catalog and run, never inside the
-GUI's own process. Both iterate
-the one backend registry (`src/registry/`), which is sorted by the `Backend`
-enum -- the single order that `--help`, `--list-devices`, the GUI catalog, a
-run and the result document all share.
+- Each backend builds one static library.  `src/registry/` lists those in this
+  build, in the order of the `Backend` enum, which is the order of everything.
+- The command line (`src/cli/`) and the app (`app/`, over `src/ffi/`) run the
+  benchmarks through one function, `runBenchmarks()`
+  (`include/common/run_host.h`).
+- **On desktop each backend's scan and run is a process of its own**
+  (`include/common/run_workers.h`), so a crash costs one backend.
+  `--in-process` keeps one process, for a debugger.  Android and iOS run
+  everything in the app's process.
+- A run is saved as one JSON document, `docs/format-v4.md`.
 
-## Directory Map
+## Where to look
 
-| Path | Purpose |
+**First, the `AGENTS.md` of the directory you work in.**  A backend also needs
+`include/common/AGENTS.md`, and ONNX Runtime, Core ML and LiteRT need
+`include/common/ml/AGENTS.md` too.
+
+| To | Read |
+|---|---|
+| Add a benchmark | `include/common/AGENTS.md` § Adding a benchmark, then the backend's file |
+| Add a data type | the backend's file, and `include/common/AGENTS.md` § What a row's data type claims |
+| Add a backend | `src/common/AGENTS.md` § Adding a backend |
+| Shape a kernel | `include/common/kernel-rules.md` |
+| Say what a test or a reading measured | `include/common/AGENTS.md` § What a backend authors at `beginTest()` |
+| Describe a device | `include/common/AGENTS.md` § What a backend describes at `beginDevice()` |
+| Change the result format, or read a file | `docs/format-v4.md`, whose *Compatibility* rules every change follows, and `docs/format-v4.schema.json` |
+| Find which shared file does what | `include/common/AGENTS.md` § Files |
+| Add or change a command-line option | `src/cli/AGENTS.md` |
+| Change the app | `app/AGENTS.md` |
+| Answer "Is this number plausible?" | the saved runs in `results/<vendor>/` |
+| Withhold a graph that a runtime crashes on | the narrowest fence in that backend that covers it, the fault in the row's reason, and an entry in `NOTES.md` |
+| Size a test to the memory there is | `memoryBudget()` (`include/common/host_resources.h`), against what a session holds and not the tensor |
+| Continue a run that died | `--resume`: `include/common/run_resume.h` |
+| Start a new file | Its directory's indentation, by `.editorconfig`: 4 spaces in the shared code, `src/cli/`, `src/ffi/`, `src/metal/`, kernels, CMake and scripts, 2 in the other backends and the app |
+| Find out why a number looks wrong | a run with `--verbose -o`: every diagnostic is on the document's `log`, and on `<output>.log` as it happens |
+
+## Written twice
+
+Some rules are written in C++ and in Dart, and answer alike.  **Change one, and
+change the other in the same commit.**
+
+| Rule | C++ (`include/common/`) | Dart (`app/lib/src/model/`) | Fixed by `docs/format-v4.md` |
+|---|---|---|---|
+| Measure keys, headlines | `measures.h` | `measures.dart`, `headlines.dart` | § Comparing runs |
+| Two runs compared | `run_compare.h` | `compare.dart` | § Comparing runs |
+| System, package and processor keys | `model_key.h` | `model_key.dart` | § Model keys |
+| How a processor or a device reads | `device_text.h` | `device_text.dart` | § Showing a device |
+| The words, and what each family defaults to | `vocabulary.h` | `vocabulary.dart` | § Vocabulary |
+
+The headline catalog is one file, `app/assets/measures.json`, which the build
+embeds in the command line.
+
+## Directories
+
+| Path | What is there |
 |------|---------|
-| `include/common/` | All neutral headers — `peak.h`, `benchmark_enums.h`, `logger.h` (base), `logger_text.h` (shared text logger), etc. |
-| `include/opencl/` | OpenCL backend headers — `cl_peak.h`, `cl_common.h` |
-| `include/vulkan/` | Vulkan backend header — `vk_peak.h` |
-| `include/webgpu/` | WebGPU backend header — `webgpu_peak.h` |
-| `include/cuda/` | CUDA backend header — `cuda_peak.h` |
-| `include/rocm/` | ROCm/HIP backend header — `rocm_peak.h` |
-| `include/metal/` | Metal backend header — `mtl_peak.h` |
-| `include/oneapi/` | oneAPI/SYCL backend header — `oneapi_peak.h` |
-| `include/cpu/` | Native CPU backend header — `cpu_peak.h` |
-| `include/onnx/` | ONNX Runtime backend header — `onnx_peak.h` |
-| `include/coreml/` | Core ML backend header — `coreml_peak.h` |
-| `include/litert/` | LiteRT backend header — `litert_peak.h` |
-| `src/common/` | `Peak` base, gating, result store, calibration, inventory (no logger) |
-| `src/opencl/` | OpenCL backend: `clPeak` class + per-benchmark `.cpp` + `.cl` kernels |
-| `src/vulkan/` | Vulkan backend: `vkPeak` class + SPIR-V shaders |
-| `src/webgpu/` | WebGPU backend: `WebgpuPeak` class + WGSL shaders |
-| `src/cuda/` | CUDA backend: `CudaPeak` class + `.cu` kernels (AOT-compiled to fatbins at build time, embedded in the binary) |
-| `src/rocm/` | ROCm/HIP backend: `RocmPeak` class + `.hip` kernels (AOT-compiled with hipcc --genco at build time, embedded in the binary) |
-| `src/metal/` | Metal backend: `MetalPeak` class (ObjC++) + `.metal` kernels |
-| `src/oneapi/` | oneAPI/SYCL backend: `OneapiPeak` class + SYCL kernels (inline lambdas, AOT/JIT via DPC++) |
-| `src/cpu/` | Native CPU backend: `CpuPeak` class + `std::thread` pool + per-ISA SIMD kernels (one feature TU per ISA, runtime-dispatched); cache/DRAM bandwidth + memory latency |
-| `src/onnx/` | ONNX Runtime backend: `OnnxPeak` class + per-benchmark `.cpp`. Each execution provider (QNN / OpenVINO / VitisAI / CoreML / NNAPI / GPU / CPU) is one device; the runtime is dlopen'd and models are emitted as protobuf bytes in memory |
-| `src/coreml/` | Core ML backend (ObjC++ session + plain C++ tests): `CoreMLPeak` class + per-benchmark `.cpp`. Each Core ML compute device (Neural Engine / GPU / CPU) is one device; ML Program models are emitted as protobuf bytes + a weight blob and compiled at run time, and the compute plan proves per operation where they ran |
-| `src/litert/` | LiteRT backend: `LitertPeak` class + per-benchmark `.cpp`. Each accelerator (NPU via a vendor dispatch library / GPU / CPU) is one device; `.tflite` models are emitted as FlatBuffer bytes in memory, the runtime is dlopen'd, and `IsFullyAccelerated` plus the profiler prove what ran where |
-| `src/registry/` | `backend_registry.cpp` — the one list of backends in this build (`backendRegistry()`, `include/common/backend_registry.h`), sorted by the `Backend` enum; compiled into both `clpeak` and `clpeak_ffi` by `src/common/cmake/backends.cmake`, which also links the backend libraries and sets `ENABLE_*` for both |
-| `src/cli/` | Desktop CLI: `main.cpp` |
-| `src/ffi/` | `clpeak_ffi` C-ABI bridge for the GUI (event-stream logger, launch/cancel, catalog); the desktop engine process (`clpeak-engine`); `clpeak-gui` CMake target; Android/iOS build superprojects |
-| `app/` | Flutter GUI — one codebase for Android, iOS, macOS, Linux, Windows (Dart FFI over `src/ffi`) |
-| `third_party/` | Vendored submodules: `libopencl-stub`, `Vulkan-Headers` (Android build); vendored headers: `onnxruntime/` and `litert/` (C APIs — no library needed to build) |
-| `tools/` | Helper scripts (`build_ios_native.sh` — stages the iOS xcframework and the runtimes the app embeds; `make_dmg.sh` — macOS GUI disk image; `update_onnx_headers.sh` / `update_litert_headers.sh` / `update_webgpu_headers.sh` — refresh the vendored runtime headers; `fetch_android_npu.sh` — stage the NPU libraries the Android app packages: LiteRT's vendor shims and, for Qualcomm, the QNN runtime and ONNX Runtime's QNN plugin; `screenshots.sh` — regenerate the README/site screenshots from `results/`, via `app/integration_test/screenshots_test.dart` and `screenshots/frame.py`) |
-| `src/common/cmake/` | Version handling (`version.cmake`, `version.h.in`) — git-describe once at configure time |
-| `results/` | Saved reference runs (`-o` output, `.clpeak.json`) per vendor — the baselines a suspicious number gets checked against |
-| `NOTES.md` | Every gate that exists because a runtime crashes rather than declines — the fault, where the gate lives, and the command that proves it can go.  Nothing else belongs there, and each entry is deleted when that release is fixed |
-| `snap/` | Snap packaging (`snapcraft.yaml`, classic confinement) |
-| `packaging/flatpak/` | Flathub packaging — manifest + AppStream MetaInfo (Vulkan+OpenCL+CPU only) |
-| `packaging/signpath/` | Windows code signing — the SignPath artifact configuration (which binaries in each Windows zip get signed), the reviewed copy of what the dashboard holds; the `sign-windows` job in `.github/workflows/build.yml` submits to it, and `docs/code-signing.md` is the public policy |
-| `packaging/homebrew/` | Homebrew formula (`clpeak.rb`) for macOS + Linuxbrew, targeting homebrew-core |
-| `docs/` | GitHub Pages site (Jekyll, built natively by Pages from this folder — no plugins). `format-v3.md` is the published result-format schema. Also holds the app screenshots the README links to, in `docs/assets/img/` — generated by `tools/screenshots.sh`, never edited by hand |
+| `include/common/` | The shared headers, and what every backend authors |
+| `include/common/ml/` | What the three ML backends share |
+| `include/<backend>/` | The one header a backend shows the registry, with no SDK in it.  The rest of its declarations are in `src/<backend>/` |
+| `src/common/` | The shared code |
+| `src/common/cmake/` | The version, the list of backends, the warnings, the embedded catalog and kernels |
+| `src/<backend>/` | One backend, its kernels included |
+| `src/cuda_rocm/` | What the CUDA and ROCm backends share: kernels, and tests compiled into each |
+| `src/registry/` | The one list of the backends in this build |
+| `src/cli/` | The command line |
+| `src/ffi/` | The C bridge the app loads, its worker host, and the mobile build projects |
+| `app/` | The Flutter app: Android, iOS, macOS, Linux, Windows |
+| `third_party/` | Vendored headers and submodules, and `runtimes.properties`, where each runtime's version is written |
+| `tests/console_mute_check.cpp` | Console capture and shutdown checks, including the Windows GUI subsystem |
+| `tests/golden/` | Shared v4 fixtures, `validate.py` for schema and semantics, and native checks enabled by `-DXPUPEAK_BUILD_TESTS=ON` for CTest |
+| `tools/` | Scripts (below) |
+| `results/` | Saved runs, by vendor: the baselines |
+| `docs/` | The website, which GitHub Pages builds, and the format's specification and schema |
+| `NOTES.md` | Every gate that exists because a runtime crashes, and what lifting it takes.  Nothing else |
+| `snap/`, `packaging/flatpak/`, `packaging/homebrew/` | Store and package recipes |
+| `packaging/signpath/` | What gets signed in the Windows zips.  The signing job is off until a certificate is issued, and releases ship unsigned (`docs/code-signing.md`) |
+
+| Script in `tools/` | Does |
+|------|---------|
+| `update_runtimes.sh` | Changes a runtime's version and refetches its headers.  `--check` lists newer ones |
+| `fetch_android_libs.sh` | Stages the Android app's WebGPU and NPU libraries |
+| `fetch_winml.ps1` | Stages the Windows ML runtime |
+| `build_ios_native.sh` | Builds the iOS framework and stages its runtimes |
+| `make_dmg.sh` | Makes the macOS disk image |
+| `screenshots.sh` | Makes the screenshots in `docs/assets/img/` from `results/`.  They are never edited by hand |
+| `icons/generate_icons.py` | Makes every platform's icon from one image.  `docs/assets/img/icon.png` is a copy of the Linux one |
 
 ## Build
 
-- Desktop: `cmake -B build && cmake --build build`
-- Each backend: `-DCLPEAK_ENABLE_VULKAN=OFF`, etc.
-- GUI: built automatically as `clpeak-gui` when the Flutter SDK is detected
-  (disable with `-DCLPEAK_ENABLE_GUI=OFF`); bundle lands in `build/clpeak-gui/`.
-  Mobile builds: see `app/AGENTS.md`.
-- All backend static libs are built PIC (`CMAKE_POSITION_INDEPENDENT_CODE`):
-  they link into both `clpeak` and the `clpeak_ffi` shared library.
-- Packaging: `cpack -G ZIP` ships CLI + GUI in one archive — `bin/clpeak`,
-  `bin/clpeak-gui` (wrapper) and the Flutter bundle under `gui/`; macOS puts
-  `clpeak-gui.app` at the archive root instead. macOS also has
-  `--target clpeak-gui-dmg` (`tools/make_dmg.sh`) for the drag-to-Applications
-  disk image shipped next to the zip.
+```console
+cmake -B build && cmake --build build
+```
 
-## Quick Lookups
+- That gives `build/xpupeak`, and `build/clpeak` beside it: the 3.x command,
+  the same program under its old name.
+- `-DXPUPEAK_ENABLE_VULKAN=OFF` leaves a backend out, and so for each.  One
+  whose SDK is not found is left out by itself, and the configure summary says
+  so.
+- The app is built as `build/xpupeak-gui/` where Flutter is found
+  (`-DXPUPEAK_ENABLE_GUI=OFF` skips it).  Mobile builds: `app/AGENTS.md`.
+- The backend libraries are position-independent, since they also go into the
+  app's shared library.
+- `cpack -G ZIP` packs both.  On macOS `--target xpupeak-gui-dmg` makes the
+  disk image.
 
-- **Adding a new benchmark?** → the backend's `AGENTS.md` + `include/common/benchmark_enums.h` (a `Benchmark` names what is measured, never which backend; reuse one when the measurement exists elsewhere)
-- **Adding a new backend?** → `src/common/AGENTS.md` for the `Peak` interface; then a `Backend` enum value (`include/common/benchmark_enums.h`), a row in the backend table (`src/common/options.cpp`), an `entry<YourPeak>()` in `src/registry/backend_registry.cpp`, and its name in the `foreach` of `src/common/cmake/backends.cmake` -- the CLI, the GUI bridge, the help, the listing and `--devices` need nothing else
-- **Classifying or explaining a test?** → `include/common/AGENTS.md`
-  § What a backend authors at `beginTest()` (shape, axis, variant, prose)
-- **Result output format?** → `docs/format-v3.md` (the schema) + `include/common/run_document.h`
-- **Emitting a diagnostic, or reading one back?** → `CLPEAK_LOG` / `CLPEAK_VLOG` in `include/common/common.h`; every line lands on the document's `log` via `RunLog` (`include/common/run_log.h`), and with `-o` on the `<output>.log` sidecar as it happens — `--verbose` is what makes a dump debuggable without the machine
-- **CLI options?** → `include/common/options.h`
-- **Is this number plausible?** → the saved runs in `results/<vendor>/`
-- **A run that died part-way, or was cancelled?** → it left `<output>.partial.json` beside its sidecar or its saved document (`include/common/run_checkpoint.h`); `--resume <output>` (or the checkpoint's path) continues it into the same document (`include/common/run_resume.h`), and the app offers that from History and, for one it died in, on its next launch (`app/AGENTS.md`).  A backend's gate is `admit()` (`include/common/peak.h`), whose guard is what marks a Benchmark finished
-- **Gating a test's sizes on memory?** → `clpeak::memoryBudget()` (`include/common/common.h`) for the budget, and the backend's count of what a session holds (`litertHeldBytes()`, `coremlHeldBytes()`, `onnxHeldBytes()`): every copy of the constants and every intermediate tensor, not the tensor
-- **Withholding a graph a runtime crashes on rather than declines?** → the narrowest existing fence that covers it (a format everywhere: `onnxProviderFenceReason()`, `litertPlanFor()`; one test's graph: `variantFence` / `decodeFence` in that test), the fault in the row's reason, and an entry in `NOTES.md` saying what lifting it takes
+## Keeping these files
 
-## AGENTS.md System
+They are a map, not a knowledge base.
 
-These files are a **map**, not a knowledge base. Three rules keep them useful:
+- **Nothing is said at two levels.**  A parent points, and the child explains.
+  A directory its parent already covers needs no file.
+- **Nothing the code says.**  Why a kernel is shaped so, what a compiler does
+  to it and what was measured go in a comment beside that code.  An
+  `AGENTS.md` states the rules that span files.
+- **A comment gives the rule first, then why**, with at most one figure and the
+  machine it was read on.  The other measurements, and how the code came to be
+  so, are in git's history.
+- **Only what holds now.**  No history, no figures from tuning, no corrections
+  of earlier notes.
 
-- **No duplication across levels.** A parent summarizes; details live in the
-  child's `AGENTS.md`. A directory whose whole content is already stated by its
-  parent doesn't need a file at all.
-- **No duplication with the code.** Why a kernel is shaped a certain way, what a
-  compiler does to it, and what was measured belong in a comment next to that
-  code, where it is read at the moment it matters. `AGENTS.md` states the rules
-  that span files, and points at the code for the rest.
-- **Current facts only.** Not investigation history, not before/after tuning
-  deltas, not corrections of earlier notes — git holds those. If a note is only
-  true of a past version of the code, delete it.
-
-Update one when you add/remove/move files, change an interface or module
-boundary, add a backend or benchmark category, or change build structure. Don't
-update for bug fixes, tuning constants, or cosmetic changes.
+Change one when a file is added, moved or removed, or when an interface, a
+backend, a benchmark category or the build changes.  A bug fix, a tuned
+constant or a cosmetic change needs none.

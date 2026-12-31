@@ -1,13 +1,13 @@
-#ifndef PEAK_H
-#define PEAK_H
+#ifndef XPUPEAK_PEAK_H
+#define XPUPEAK_PEAK_H
 
 #include <memory>
 #include <string>
 #include <bitset>
 #include <map>
 #include <vector>
-#include "common.h"
-#include "logger.h"
+#include <common/common.h>
+#include <common/logger.h>
 
 struct CliOptions;
 
@@ -23,7 +23,7 @@ public:
     unsigned int targetTimeUs = DEFAULT_TARGET_TIME_US;
     bool forceIters = false;
 
-    // ---- Gating state (was BackendGating) -------------------------------
+    // ---- Gating state ---------------------------------------------------
     std::bitset<static_cast<size_t>(Benchmark::COUNT)> enabledTests;
     // Unknown is the sentinel and never gets a bit (isCategoryEnabled
     // rejects it), so it doubles as the count of real categories.
@@ -45,19 +45,19 @@ public:
 
     // What the run was asked for -- the category and test flags -- and
     // nothing else: blind to a cancel and to a resume.  For a test that asks
-    // whether another one measures its family (the CPU's int16 dot product
-    // shares the int8 test), where "already measured by the part of the run
-    // this one resumes" must read as measured, not as deselected.
+    // whether another one measures its family, where "already measured by
+    // the part of the run this one resumes" must read as measured, not as
+    // deselected.
     bool isSelected(Benchmark b) const {
         return isCategoryEnabled(categoryOf(b)) && isTestEnabled(b);
     }
 
-    // A requested cancellation (clpeak::requestCancel) gates every remaining
+    // A requested cancellation (xpupeak::requestCancel) gates every remaining
     // test off, so runAll() unwinds quickly at the next test boundary.  So
     // does a Benchmark the part of the run this one resumes already finished
     // on the open device (--resume).
     bool isAllowed(Benchmark b) const {
-        return !clpeak::cancelRequested() && isSelected(b) && !resumedPast(b);
+        return !xpupeak::cancelRequested() && isSelected(b) && !resumedPast(b);
     }
 
     // ---- Benchmark admission --------------------------------------------
@@ -66,16 +66,20 @@ public:
     //
     //   if (auto run = admit(Benchmark::ComputeSP)) runComputeSP(dev, cfg);
     //
-    // True when isAllowed() is.  When the guard goes out of scope -- the
-    // runner has returned -- the Benchmark is finished on the open device:
-    // the run's checkpoint records it, and a run resumed from that
-    // checkpoint skips it (include/common/run_checkpoint.h).  A cancel or an
+    // True when isAllowed() is.  As the guard goes out of scope the Benchmark
+    // is finished on the open device: the run's checkpoint records it, and a
+    // resumed run skips it (include/common/run_checkpoint.h).  A cancel or an
     // exception that cuts it short leaves it unfinished.
     //
-    // isAllowed() stays the question a backend asks without starting
-    // anything -- which kernels to build, whether a shared probe is needed.
-    // A Benchmark measured by several runners takes one guard around all of
-    // them: one per runner would mark it finished after the first.
+    // While it lives every test the runner opens is that family's
+    // (logger::openBenchmark): the document's `benchmark`, and the test's id,
+    // title and category.  A test opened under none is a bug a debug build
+    // stops at.
+    //
+    // isAllowed() asks without starting anything: which kernels to build,
+    // whether a shared probe is needed.  A Benchmark measured by several
+    // runners takes one guard around all of them: one per runner would mark
+    // it finished after the first.
     class Admission {
     public:
         Admission(Peak *peak, Benchmark b, bool admitted);
@@ -92,9 +96,58 @@ public:
         Benchmark bench;
         bool      admitted;
         int       exceptionsAtEntry;
+        Benchmark outer = Benchmark::COUNT;   // the logger's open Benchmark before this one
     };
 
     Admission admit(Benchmark b);
+
+    // The family the open admission measures, by its flag ("gemm"): the id
+    // of the test it opens, and what a --verbose line names it by.  "" with
+    // none open.
+    const char *openFamily() const {
+        return log ? benchmarkFlag(log->openBenchmark()) : "";
+    }
+
+    // ---- A step that may end the process -------------------------------
+    //
+    // Guards work outside every Benchmark that a runtime may answer by ending
+    // the process rather than declining, such as a probe compiled as a device
+    // opens:
+    //
+    //   if (auto step = riskyStep("probing fp8_e4m3", "that data type recorded as unsupported"))
+    //     build();
+    //   else
+    //     refuse("... (" + step.ended() + ")");
+    //
+    // `step` names the work, the same in every process of the run, and
+    // `skipped` what passing over it means.  Both are in the supervisor's
+    // message if the worker (include/common/run_workers.h) dies while the
+    // guard lives.  The next worker is armed with the step: its guard there is
+    // false, with ended() how the worker before it ended ("exit code 1"), and
+    // the backend records what the step would have told it as refused.  In one
+    // process -- --in-process, Android, iOS -- the guard is always true and
+    // does nothing.
+    class RiskyStep {
+    public:
+        RiskyStep() = default;
+        ~RiskyStep();
+        RiskyStep(const RiskyStep &) = delete;
+        RiskyStep &operator=(const RiskyStep &) = delete;
+        RiskyStep(RiskyStep &&other) noexcept;
+        RiskyStep &operator=(RiskyStep &&) = delete;
+
+        // False where a worker before this one died at the step.
+        explicit operator bool() const { return armedEnded.empty(); }
+        // How it ended there: "exit code 1", "signal 6, SIGABRT".
+        const std::string &ended() const { return armedEnded; }
+
+    private:
+        friend class Peak;
+        bool        open = false;   // the supervisor was told it began
+        std::string armedEnded;
+    };
+
+    RiskyStep riskyStep(const std::string &step, const std::string &skipped);
 
     // ---- Device selection ------------------------------------------------
     // The --devices items that name this backend, resolved by applyOptions.
@@ -107,13 +160,17 @@ public:
     std::vector<int> resumeDevicesDone;
     std::map<int, std::bitset<static_cast<size_t>(Benchmark::COUNT)>> resumeBenchmarksDone;
 
-    bool isDeviceSelected(int index) const {
+    // Asked once of every device the backend finds, which is also how
+    // recordOutcome() knows whether it found any and took one.
+    bool isDeviceSelected(int index) {
+        devicesFound++;
         for (int i : resumeDevicesDone)
             if (i == index) return false;
-        if (selectedDevices.empty()) return true;
+        bool selected = selectedDevices.empty();
         for (int i : selectedDevices)
-            if (i == index) return true;
-        return false;
+            if (i == index) selected = true;
+        if (selected) devicesTaken++;
+        return selected;
     }
     // --------------------------------------------------------------------
 
@@ -127,7 +184,24 @@ public:
     // Run all enabled benchmarks on available devices.
     virtual int runAll() = 0;
 
+    // What became of the backend, onto its logger's document once runAll()
+    // has returned `status` (run_host.cpp): what it said itself, else what
+    // its devices and that status say.
+    void recordOutcome(int status);
+
+protected:
+    // runAll() has nothing to run on: the note a person sees, the backend's
+    // outcome in the document (docs/format-v4.md, What each backend did),
+    // and what runAll() returns, an absent runtime or device being no error:
+    //
+    //   if (devIndices.empty())
+    //     return unavailable(BackendStatus::NoDevice, "no devices found");
+    int unavailable(xpupeak::BackendStatus why, const std::string &reason);
+
 private:
+    int devicesFound = 0;
+    int devicesTaken = 0;
+
     // Whether the part of the run this one resumes finished `b` on the
     // device open in this backend's logger.
     bool resumedPast(Benchmark b) const;
@@ -140,4 +214,4 @@ private:
     void recordCrashed(Benchmark b);
 };
 
-#endif // PEAK_H
+#endif // XPUPEAK_PEAK_H

@@ -1,5 +1,6 @@
-#include <opencl/cl_peak.h>
-#include <opencl/cl_utils.h>
+#include "cl_peak.h"
+#include "cl_utils.h"
+#include <common/reading_id.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -8,6 +9,8 @@
 #if defined(_WIN32) || defined(__ANDROID__)
 #include <malloc.h>
 #endif
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // Platform-specific aligned alloc/free, for the pageable fallback below.
 static float *allocAligned(size_t bytes)
@@ -31,10 +34,8 @@ static void freeAligned(float *ptr)
 #endif
 }
 
-int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)
+int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, device_info_t &devInfo, benchmark_config_t &cfg)
 {
-  UNUSED(prog);
-
   auto run = admit(Benchmark::TransferBW);
   if (!run)
     return 0;
@@ -52,28 +53,70 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
     bytes = 256;
 
   auto test = currentDeviceScope->beginTest(
-    {"transfer_bandwidth", "Transfer bandwidth", "bps", Category::Unknown,
+    {"bps",
      "Copy bandwidth between host and device memory.",
      TestShape::Heterogeneous, "direction"});
-
-  const char *h2dNote = "Host to device.";
-  const char *d2hNote = "Device to host.";
 
   // Host staging memory.  The pinned path is a CL_MEM_ALLOC_HOST_PTR buffer
   // mapped once and left mapped: that pointer is host memory the driver may
   // DMA from directly, which is what cuMemAllocHost/hipHostMalloc give the
   // other backends.  Drivers that refuse to map it fall back to an ordinary
-  // (pageable) aligned allocation, which measures the same route more slowly.
+  // (pageable) aligned allocation, which measures the same route more slowly
+  // -- and is another measurement, so it reads as rows of its own,
+  // `memory: pageable`, never as pinned ones.
   cl::Buffer pinnedBuf;
   void *hostPtr = nullptr;
   float *pageable = nullptr;
+  bool pinned = true;
 
+  // A row's id is its direction alone (`h2d`, `d2h`), as on every backend:
+  // which memory a run gets is the driver's, so it is the reading's `memory`
+  // dim -- never the test's, and never the id's, which would then differ by
+  // machine.
+  struct Row { std::string id; const char *note; Dims dims; };
+  auto rows = [&](dim::Direction direction) -> Row
+  {
+    const bool h2d = direction == dim::Direction::H2d;
+    const Dims dims = {{Dim::Direction, direction},
+                       {Dim::Memory, pinned ? dim::Memory::Pinned : dim::Memory::Pageable}};
+    return {xpupeak::readingId(dims, {Dim::Direction}),
+            pinned ? (h2d ? "Host to device." : "Device to host.")
+                   : (h2d ? "Host to device, from pageable memory: the driver would not "
+                            "map a pinned buffer."
+                          : "Device to host, into pageable memory: the driver would not "
+                            "map a pinned buffer."),
+            dims};
+  };
+  // Each direction gets exactly one reading.  They are recorded in order, so
+  // `d` is also the first direction with no reading yet: a failure outside the
+  // copies (the device buffer, the host memory) skips only the directions from
+  // there on, never one already measured, whose id would then hold two
+  // readings.
+  const dim::Direction directions[] = {dim::Direction::H2d, dim::Direction::D2h};
+  int d = 0;
+  auto skipRest = [&](const std::string &reason)
+  {
+    for (; d < 2; d++)
+    {
+      const Row r = rows(directions[d]);
+      test.skip(r.id, ResultStatus::Error, reason, r.note, r.dims);
+    }
+  };
+
+  // The copies are enqueued non-blocking, so a batch that failed part-way can
+  // leave earlier copies still queued, reading or writing through hostPtr --
+  // PoCL and Intel's CPU runtime go on running them after the enqueue that
+  // threw.  So the queue is drained before the host memory goes, on the
+  // pageable path too, where nothing else stops the allocation being freed
+  // under them.
   auto releaseHost = [&]() {
     if (hostPtr && pageable == nullptr)
     {
-      try { queue.enqueueUnmapMemObject(pinnedBuf, hostPtr); queue.finish(); }
+      try { queue.enqueueUnmapMemObject(pinnedBuf, hostPtr); }
       catch (cl::Error &) {}
     }
+    try { queue.finish(); }
+    catch (cl::Error &) {}
     freeAligned(pageable);
   };
 
@@ -89,8 +132,8 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
     }
     catch (cl::Error &error)
     {
-      CLPEAK_VLOG("Pinned host buffer unavailable (%s, %d); falling back to pageable memory\n",
-                  error.what(), error.err());
+      XPUPEAK_VLOG("Pinned host buffer unavailable (%s, %d); falling back to pageable memory\n",
+                   error.what(), error.err());
       hostPtr = nullptr;
     }
 
@@ -101,10 +144,12 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
     }
     if (!hostPtr)
     {
-      test.skip("h2d_pinned", ResultStatus::Error, "Out of memory", h2dNote);
-      test.skip("d2h_pinned", ResultStatus::Error, "Out of memory", d2hNote);
+      // Neither kind of host memory: the pinned rows, which are what the
+      // test is for, are the ones missing.
+      skipRest("Out of memory");
       return -1;
     }
+    pinned = pageable == nullptr;
 
     // Pseudo-random contents, to defeat hardware memory compression on both
     // directions.
@@ -112,14 +157,12 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
 
     // Warm up, probe one iteration to size the measurement window at
     // ~cfg.targetTimeUs, then run.  The copies are enqueued non-blocking and
-    // the batch is drained once, so the driver can keep the link busy -- the
-    // same shape as the async memcpy loops in the CUDA/ROCm/oneAPI backends.
+    // the batch is drained once, so the driver can keep the link busy, as in
+    // the CUDA, ROCm and oneAPI backends.
     //
     // Always wall-clock: CL profiling events time the device's command
-    // processing, which on a unified-memory device is near zero for a copy that
-    // moves nothing (Apple M1 reports ~70x the real rate).  The host clock over
-    // a ~targetTimeUs window is both accurate enough and the number a caller
-    // actually pays.  oneAPI times this the same way.
+    // processing, which on a unified-memory device is near zero for a copy
+    // that moves nothing (an Apple M1 reports ~70x the real rate).
     auto runTransfer = [&](std::function<void()> op) -> float
     {
       for (unsigned int w = 0; w < warmupCount; w++)
@@ -145,25 +188,30 @@ int clPeak::runTransferBandwidthTest(cl::CommandQueue &queue, cl::Program &prog,
       return (float)bytes / timed * 1e6f;
     };
 
-    float bw;
-
-    bw = runTransfer(
-      [&]() { queue.enqueueWriteBuffer(devBuf, CL_FALSE, 0, bytes, hostPtr); });
-    if (bw > 0.0f) test.emit("h2d_pinned", bw, h2dNote);
-    else           test.skip("h2d_pinned", ResultStatus::Error, "timer returned zero", h2dNote);
-
-    bw = runTransfer(
-      [&]() { queue.enqueueReadBuffer(devBuf, CL_FALSE, 0, bytes, hostPtr); });
-    if (bw > 0.0f) test.emit("d2h_pinned", bw, d2hNote);
-    else           test.skip("d2h_pinned", ResultStatus::Error, "timer returned zero", d2hNote);
+    // A direction that fails records its own error, and the next one still runs.
+    for (; d < 2; d++)
+    {
+      const Row r = rows(directions[d]);
+      try
+      {
+        const float bw = directions[d] == dim::Direction::H2d
+          ? runTransfer([&]() { queue.enqueueWriteBuffer(devBuf, CL_FALSE, 0, bytes, hostPtr); })
+          : runTransfer([&]() { queue.enqueueReadBuffer(devBuf, CL_FALSE, 0, bytes, hostPtr); });
+        if (bw > 0.0f) test.emit(r.id, bw, r.note, r.dims);
+        else           test.skip(r.id, ResultStatus::Error, "timer returned zero", r.note, r.dims);
+      }
+      catch (cl::Error &error)
+      {
+        std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
+        test.skip(r.id, ResultStatus::Error, reason, r.note, r.dims);
+      }
+    }
 
     releaseHost();
   }
   catch (cl::Error &error)
   {
-    std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-    test.skip("h2d_pinned", ResultStatus::Error, reason, h2dNote);
-    test.skip("d2h_pinned", ResultStatus::Error, reason, d2hNote);
+    skipRest(std::string(error.what()) + " (" + std::to_string(error.err()) + ")");
 
     releaseHost();
     return -1;

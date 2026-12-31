@@ -1,11 +1,12 @@
-#ifdef ENABLE_VULKAN
-
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstddef> // offsetof
 #include <cstdio>
 #include <string>
 #include <vector>
+
+using xpupeak::Dim; using xpupeak::DType;
 
 // ---------------------------------------------------------------------------
 // Cooperative matrix (tensor-core) umbrella.
@@ -25,6 +26,14 @@
 namespace
 {
 
+  // A row's id: its data type, and its accumulator where that is not the
+  // usual one (`fp16 acc_fp16`) -- what the runner spells it as too.  Its
+  // tile is the device's choice, so it names nothing.
+  std::string coopRowId(const vk_compute_desc_t &d)
+  {
+    return xpupeak::readingId(d.metricDims, {Dim::Dtype, Dim::Acc});
+  }
+
   // Plain-old-data spec-constant payload (constant_id 0..3 in the shaders).
   // wgSize is the shader's local_size_x, declared as local_size_x_id = 3, so the
   // work-group and the pinned subgroup width always move together.
@@ -33,22 +42,16 @@ namespace
     uint32_t M, N, K, wgSize;
   };
 
-  // Push payload: the value the shader derives its four A and four B fills from,
-  // then the number of trips of the inner loop, then whether to fill the tiles
-  // element by element.  float and int32_t are both four bytes at offset 0, so
-  // one struct serves every dtype -- only the shader's spelling of the push
-  // block differs.
+  // Push payload: the value the shader derives its four A and four B fills
+  // from, then the number of trips of the inner loop, then whether to fill the
+  // tiles element by element.  float and int32_t are both four bytes at offset
+  // 0, so one struct serves every dtype -- only the shader's spelling of the
+  // push block differs.
   //
-  // The trip count is pushed rather than specialized on purpose.  A compile-time
-  // trip count is an invitation for the driver to unroll the whole run, and a
-  // fully unrolled run of an emulated tile is what a shader compiler chokes on;
-  // it also leaves the loop open to being folded into a closed form, which has
-  // inflated these rows before.  Push it and neither is possible.
-  //
-  // `spread` stays 0, so every tile is one value, as the shaders build it.  It
-  // is pushed so that no driver can know that: a driver that can see a tile is
-  // one value computes its dot products once, which is how llvmpipe read above
-  // its CPU's peak (shaders/coopmat_chain.glsl).
+  // The trip count and `spread`, which stays 0, are pushed so that no driver
+  // can know them.  One that did could unroll or fold the whole run, or
+  // compute a tile as one value, and the rows would read high:
+  // shaders/coopmat_chain.glsl.
   struct CoopPush
   {
     union
@@ -71,11 +74,9 @@ namespace
 
   // Each work-group runs this many times the per-WI budget, over this many
   // times fewer work-groups, so a dispatch takes as long as it would at the
-  // budget.  What a work-group does before its loop -- building its eight
-  // tiles -- it does once, so its cost shrinks with the trips that follow: at
-  // the budget alone an RTX 5060's int8 work-group ran 8 trips, and building
-  // tiles no compiler can see through (shaders/coopmat_chain.glsl) took 1.6%
-  // off that reading; at four times the budget it is within noise.
+  // budget.  It is for the eight tiles a work-group builds once, before its
+  // loop: at the budget alone that took 1.6% off an RTX 5060's int8 reading,
+  // and at four times it is within noise.
   const uint32_t kCoopGroupScale = 4;
 
   // A desc's second build: VK_ALT_SHADER(name) is its (pointer, size), or
@@ -95,6 +96,7 @@ namespace
     VkSpecializationMapEntry entries[4];
     VkSpecializationInfo specInfo;
     CoopPush push;
+    std::string tile; // "16x16x16": the reading's `tile`
     std::string how;  // what goes in the note's parentheses: tile, fallback
     std::string note;
   };
@@ -114,21 +116,18 @@ namespace
   // count so work-per-WI stays ~kCoopGroupScale * COOPMAT_WORK_PER_WI
   // regardless of tile volume, and record the actual MxNxK that runs.
   //
-  // The shape goes on the reading's NOTE, not its name.  Different data types
-  // land on different shapes on one device (NVIDIA gives the 8-bit types K=32
-  // where fp16 gets K=16), so a name carrying the shape would differ between a
-  // device that measured the reading and one that skipped it -- the same reading
-  // under two ids.  The name stays the data type, which is what identifies it.
-  //
   // The caller has already set r.push.A to the fill this dtype wants, and
-  // d.metricLabel / d.metricDescription to what this reading is.  `refused`
-  // counts the tiles the driver refused to build before this one, so a
-  // reading taken at a fallback says so; --verbose names them.
+  // d.metricDescription / d.metricDims to what this reading is.  The shape
+  // joins the reading's note, and its dims as `tile`, which is variant.  Never
+  // its id: that has to be the same on a device that runs another shape, or
+  // skips the reading.  `refused` counts the tiles the driver refused to build
+  // before this one, so a reading taken at a fallback says so; --verbose names
+  // them.
   //
   // d.altSpirv, the four-accumulator build (shaders/coopmat_chain.glsl), is
-  // kept for this tile only where four accumulators fit the lane budget
-  // above; it stores four tiles per work-group, so the buffer is sized for
-  // four whenever it runs.
+  // kept for this tile only where four accumulators fit the lane budget above;
+  // it stores four tiles per work-group, so the buffer is sized for four
+  // whenever it runs.
   void bindCoopTile(CoopTileRun &r, vk_compute_desc_t &d,
                     const coopmat_tile_t &t, uint32_t wgSize, size_t refused)
   {
@@ -157,15 +156,17 @@ namespace
     r.specInfo.dataSize = sizeof(r.data);
     r.specInfo.pData = &r.data;
     r.push.trips = (int32_t)trips;
-    r.how = std::to_string(t.M) + "x" + std::to_string(t.N) + "x" +
-            std::to_string(t.K) + " tile" +
+    r.tile = std::to_string(t.M) + "x" + std::to_string(t.N) + "x" + std::to_string(t.K);
+    r.how = r.tile + " tile" +
             (refused ? ", fallback after " + std::to_string(refused) + " refused"
                      : std::string());
     r.note = coopNote(d.metricDescription, r.how);
 
     d.specInfo = &r.specInfo;
     d.metricDescription = r.note.c_str();
+    d.metricDims.set({Dim::Tile, r.tile});
     d.wgSize = wgSize;
+    d.requireFullSubgroups = true;  // SPIR-V 1.5 with coopmat instructions
     d.globalDivisor = kCoopGroupScale;
     d.outElemsPerWG = t.M * t.N * (d.altSpirv ? 4 : 1);
     d.pushData = &r.push;
@@ -174,37 +175,24 @@ namespace
     // multiple of the subgroup width for every advertised tile, and the MulAdd
     // count is the trip count the shader was handed times the trip size.
     d.workPerWI = (uint32_t)((volume * 2 * mmas) / wgSize);
-    CLPEAK_VLOG("%s %s: %ux%ux%u at subgroup %u, %llu trips x %u MulAdds, "
-                "%u ops/WI\n",
-                d.resultTag, d.metricLabel, t.M, t.N, t.K, wgSize,
-                (unsigned long long)trips, COOPMAT_MMA_PER_TRIP, d.workPerWI);
+    XPUPEAK_VLOG("matrix-compute %s: %ux%ux%u at subgroup %u, %llu trips x %u MulAdds, "
+                 "%u ops/WI\n",
+                 coopRowId(d).c_str(), t.M, t.N, t.K, wgSize,
+                 (unsigned long long)trips, COOPMAT_MMA_PER_TRIP, d.workPerWI);
   }
 
 #ifdef VK_HAS_COOPMAT_FP16_F16ACC
   // Why the fp16 x fp16 + fp16 row cannot be sent to this driver, or nullptr.
-  // A crash gate: the driver takes the process down where it should decline,
-  // so asking is itself the fault.  NOTES.md has the entry and what lifting it
-  // takes; lifting it is deleting the `if`.
-  //
-  // Qualcomm's driver dies inside vkCreateComputePipelines on this module -- a
-  // null-pointer SIGSEGV in its shader compiler (libllvm-qgl.so), at the
-  // 64x64x16 tile an Adreno 840 advertises for it, driver 0842.44.1, compiler
-  // E031.50.19.29.  The module is valid.  What the compiler cannot take is the
-  // fp16 accumulator reaching OpCooperativeMatrixMulAddKHR through an OpPhi,
-  // which is how the loop carries it once glslc -O has run spirv-opt's SSA
-  // rewrite.  Left in a Function variable (-O0) the same tile is declined with
-  // VK_ERROR_UNKNOWN, so building it unoptimised would buy a refusal, not a
-  // reading, and change the module every other driver compiles.  The other
-  // rows carry their accumulator through the same OpPhi and are still sent:
-  // that driver builds the fp32 one and declines the int8 one itself (it
-  // advertises no fp16 + fp32 tile).
+  // A crash gate: Qualcomm's shader compiler takes the process down inside
+  // vkCreateComputePipelines where it should decline (an Adreno 840, driver
+  // 0842.44.1), so asking is itself the fault.  NOTES.md has the entry and
+  // what lifting it takes; lifting it is deleting the `if`.
   //
   // Keyed on the driver, not the vendor -- Mesa's Turnip drives the same GPUs
   // with a compiler of its own -- and on every release of it, since one has
-  // been seen to crash and none is known to be fixed.  And on the row, not
-  // the tile: the smaller fp16 + fp16 tiles the 840 also advertises carry the
-  // accumulator through the same OpPhi, and a crash is not a refusal the tile
-  // fallback could move on from, so none of them is asked either.
+  // been seen to crash and none is known to be fixed.  And on the row, not the
+  // tile: a crash is not a refusal the tile fallback could move on from, so
+  // none of its tiles is asked.
   const char *f16AccumulatorFence(const vk_device_info_t &info)
   {
     if (info.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY)
@@ -218,18 +206,10 @@ namespace
 
 #ifdef VK_HAS_COOPMAT_INT8
   // Why the int8 x int8 + int32 row cannot be sent to this driver, or nullptr.
-  // A crash gate, like f16AccumulatorFence(): NOTES.md has the entry.
-  //
-  // Arm's Mali driver aborts inside vkCreateComputePipelines on this module --
-  // "LLVM ERROR: Do not know how to split this operator's operand!" and a
-  // SIGABRT from its shader compiler -- at the sint8 4x16x16 tile a
-  // Mali-G720 advertises, subgroup 16, driver r54p1.  The same driver builds
-  // and runs the fp32 and fp16 rows.
-  //
-  // Keyed on the driver, not the vendor -- Mesa's PanVK drives the same GPUs
-  // with a compiler of its own -- and on every release of it, since one has
-  // been seen to crash and none is known to be fixed.  And on the row, not
-  // the tile: a crash is not a refusal the tile fallback could move on from.
+  // A crash gate, keyed as f16AccumulatorFence() is and for the same reasons:
+  // Arm's Mali driver aborts inside vkCreateComputePipelines on this module,
+  // in its shader compiler (a Mali-G720, driver r54p1), where Mesa's PanVK has
+  // a compiler of its own.  NOTES.md has the entry.
   const char *int8Fence(const vk_device_info_t &info)
   {
     if (info.driverID == VK_DRIVER_ID_ARM_PROPRIETARY)
@@ -263,12 +243,15 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
   };
 
   // One scope for the whole family -- all data types in one test.
-  // The int8 row carries its own unit (ops) so it shares the test.
-  auto test = currentDeviceScope->beginTest(
-      {"coopmat", "Cooperative matrix", "flops", Category::Unknown,
-       "Peak cooperative-matrix multiply-add rate, on the device's matrix "
-       "engine where it has one.",
-       TestShape::Heterogeneous, "data type"});
+  // The int8 row carries its own unit (ops) so it shares the test.  Each row
+  // carries its data type (and, where it is not the usual one, its
+  // accumulator) on metricDims.
+  logger::TestSpec spec = {"flops",
+                           "Peak cooperative-matrix multiply-add rate, on the device's "
+                           "matrix engine where it has one.",
+                           TestShape::Heterogeneous, "data type"};
+  spec.variant = "cooperative matrix";
+  auto test = currentDeviceScope->beginTest(spec);
 
   // Measure one data type at the first of its advertised tiles the driver will
   // build.  They come best first (rankTiles in vk_peak.cpp), and a refusal to
@@ -281,7 +264,9 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
   // A tile whose width the driver did not name is timed at every width
   // coopmatSubgroupWidths() lists and reported at the fastest.  The first is
   // the width it runs at when nothing is raced, so only its refusal moves on
-  // to the next tile; a narrower width the driver refuses just drops out.
+  // to the next tile; a narrower width the driver refuses just drops out.  A
+  // width that could not run -- its buffer or its dispatch failed -- drops out
+  // too, and if none ran, the row's error is the first width's.
   auto runTiles = [&](const vk_compute_desc_t &base, const coopmat_tiles_t &tiles,
                       const CoopPush &fill)
   {
@@ -290,6 +275,7 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       runComputeKernel(dev, cfg, base);
       return;
     }
+    const std::string id = coopRowId(base);
     std::string refusedTiles;
     size_t refusedCount = 0;
     for (const coopmat_tile_t &t : tiles)
@@ -299,6 +285,7 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       // Sized once: each run's spec info points into itself.
       std::vector<CoopTileRun> runs(widths.size());
       std::vector<float> readings(widths.size(), 0.0f);
+      std::vector<const char *> failures(widths.size(), nullptr);
       bool refused = false;
       for (size_t i = 0; i < widths.size() && !refused; i++)
       {
@@ -311,19 +298,26 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
         bool widthRefused = false;
         d.refused = &widthRefused;
         if (race)
+        {
           d.reading = &readings[i];
+          d.failure = &failures[i];
+        }
         runComputeKernel(dev, cfg, d);
         if (widthRefused && i == 0)
           refused = true;
         else if (widthRefused)
-          CLPEAK_VLOG("%s %s: the driver refused %s pinned to subgroup %u\n",
-                      base.resultTag, base.metricLabel, coopmatTileName(t).c_str(),
-                      widths[i]);
+          XPUPEAK_VLOG("%s %s: the driver refused %s pinned to subgroup %u\n",
+                       openFamily(), id.c_str(), coopmatTileName(t).c_str(),
+                       widths[i]);
+        else if (failures[i])
+          XPUPEAK_VLOG("%s %s: %s at subgroup %u: %s\n", openFamily(),
+                       id.c_str(), coopmatTileName(t).c_str(), widths[i],
+                       failures[i]);
       }
       if (refused)
       {
-        CLPEAK_VLOG("%s %s: the driver refused to build %s\n", base.resultTag,
-                    base.metricLabel, coopmatTileName(t).c_str());
+        XPUPEAK_VLOG("%s %s: the driver refused to build %s\n", openFamily(),
+                     id.c_str(), coopmatTileName(t).c_str());
         refusedTiles += (refusedTiles.empty() ? "" : ", ") + coopmatTileName(t);
         refusedCount++;
         continue;
@@ -356,22 +350,31 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
                                      runs[best].how + ", fastest at subgroup " +
                                          std::to_string(widths[best]))
                           : runs[best].note;
+      // The race's winner is a spelling of the same work, so `form`, which is
+      // variant: a device reaching its peak at subgroup 8 still compares
+      // with one reaching it at 32.
+      o.dims = base.metricDims;
+      o.dims.set({Dim::Tile, runs[best].tile});
+      if (ran.size() > 1)
+        o.dims.set({Dim::Form, "subgroup_" + std::to_string(widths[best])});
       if (ran.empty())
       {
-        test.skip(base.metricLabel, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed", o);
+        test.skip(id, ResultStatus::Error,
+                  failures[0] ? failures[0] : "vkQueueSubmit/WaitIdle failed", o);
         return;
       }
-      CLPEAK_VLOG("%s %s: %s %s\n", base.resultTag, base.metricLabel, timed.c_str(),
-                  base.unit);
-      test.emit(base.metricLabel, readings[best], o);
+      XPUPEAK_VLOG("%s %s: %s %s\n", openFamily(), id.c_str(), timed.c_str(),
+                   base.unit);
+      test.emit(id, readings[best], o);
       return;
     }
     // Refused at every tile: the row's error, naming what was asked.
     logger::EmitOptions o;
     o.description = base.metricDescription ? base.metricDescription : "";
+    o.dims = base.metricDims;
     if (base.metricUnit)
       o.unit = base.metricUnit;
-    test.skip(base.metricLabel, ResultStatus::Error,
+    test.skip(id, ResultStatus::Error,
               tiles.size() == 1
                   ? "Pipeline creation failed at the one tile the driver advertises "
                     "for it (" + refusedTiles + ")"
@@ -386,10 +389,9 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
-      d.metricLabel = "fp32";
       d.unit = "flops";
       d.metricDescription = "fp32 inputs and accumulator.";
+      d.metricDims = {{Dim::Dtype, DType::Fp32}};
 
       d.elemSize = sizeof(float);
       if (!dev.info.coopmatFP32.empty())
@@ -412,10 +414,9 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
-      d.metricLabel = "fp16";
       d.unit = "flops";
       d.metricDescription = "fp16 inputs, fp32 accumulator.";
+      d.metricDims = {{Dim::Dtype, DType::Fp16}};
 
       d.elemSize = sizeof(float);
       if (dev.info.float16Supported && !dev.info.coopmatFP16.empty())
@@ -438,10 +439,11 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
-      d.metricLabel = "fp16 f16acc";
       d.unit = "flops";
       d.metricDescription = "fp16 inputs and accumulator.";
+      // Not the usual fp32, so said: without `acc` this row would merge into
+      // the fp16 one above.
+      d.metricDims = {{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}};
 
       d.elemSize = sizeof(float);
       if (!dev.info.float16Supported || dev.info.coopmatFP16F16.empty())
@@ -469,13 +471,12 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
-      d.metricLabel = "bf16";
       d.unit = "flops";
       d.metricDescription = "bf16 inputs, fp32 accumulator.";
+      d.metricDims = {{Dim::Dtype, DType::Bf16}};
 
       d.elemSize = sizeof(float);
-      if (dev.info.bfloat16Supported && !dev.info.coopmatBF16.empty())
+      if (dev.info.bfloat16CoopmatSupported && !dev.info.coopmatBF16.empty())
       {
         d.spirv = vk_shaders::coopmat_bf16;
         d.spirvSize = vk_shaders::coopmat_bf16_size;
@@ -484,9 +485,39 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       else
       {
         d.skip = true;
-        d.skipMsg = "No bf16xbf16+fp32 coopmat support (shaderBFloat16Type or property)! Skipped";
+        d.skipMsg = dev.info.bfloat16Supported && !dev.info.coopmatBF16.empty()
+            ? "No bf16 cooperative-matrix feature (shaderBFloat16CooperativeMatrix)! Skipped"
+            : "No bf16xbf16+fp32 coopmat support (shaderBFloat16Type or property)! Skipped";
       }
       runTiles(d, dev.info.coopmatBF16, fill);
+    }
+#endif
+#ifdef VK_HAS_COOPMAT_BF16_BF16ACC
+    {
+      CoopPush fill = {};
+      fill.A.f = 1.3f;
+      vk_compute_desc_t d = {};
+      d.scope = &test;
+      d.unit = "flops";
+      d.metricDescription = "bf16 inputs and accumulator.";
+      // Not the usual fp32, so said, as for fp16 acc_fp16.
+      d.metricDims = {{Dim::Dtype, DType::Bf16}, {Dim::Acc, DType::Bf16}};
+
+      d.elemSize = sizeof(float);
+      if (dev.info.bfloat16CoopmatSupported && !dev.info.coopmatBF16BF16.empty())
+      {
+        d.spirv = vk_shaders::coopmat_bf16_bf16acc;
+        d.spirvSize = vk_shaders::coopmat_bf16_bf16acc_size;
+        setAlt(d, VK_ALT_SHADER(coopmat_bf16_bf16acc));
+      }
+      else
+      {
+        d.skip = true;
+        d.skipMsg = dev.info.bfloat16Supported && !dev.info.coopmatBF16BF16.empty()
+            ? "No bf16 cooperative-matrix feature (shaderBFloat16CooperativeMatrix)! Skipped"
+            : "No bf16xbf16+bf16 coopmat support (shaderBFloat16Type or property)! Skipped";
+      }
+      runTiles(d, dev.info.coopmatBF16BF16, fill);
     }
 #endif
 #ifdef VK_HAS_COOPMAT_FP8_E4M3
@@ -495,11 +526,10 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
-      d.metricLabel = "fp8_e4m3";
       d.unit = "flops";
       d.metricDescription = "fp8 E4M3 inputs (more precision, less range), fp32 "
                             "accumulator.";
+      d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}};
 
       d.elemSize = sizeof(float);
       // Two gates: the float8 feature must be enabled at device creation
@@ -518,17 +548,46 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       runTiles(d, dev.info.coopmatFP8E4M3, fill);
     }
 #endif
+#ifdef VK_HAS_COOPMAT_FP8_E4M3_F16ACC
+    {
+      CoopPush fill = {};
+      fill.A.f = 1.3f;
+      vk_compute_desc_t d = {};
+      d.scope = &test;
+      d.unit = "flops";
+      d.metricDescription = "fp8 E4M3 inputs (more precision, less range), fp16 "
+                            "accumulator.";
+      // Not the usual fp32, so said, as for fp16 acc_fp16.
+      d.metricDims = {{Dim::Dtype, DType::Fp8E4m3}, {Dim::Acc, DType::Fp16}};
+
+      d.elemSize = sizeof(float);
+      // The fp8 row's two gates, and shaderFloat16 for the accumulator.
+      if (dev.info.fp8Supported && dev.info.float16Supported &&
+          !dev.info.coopmatFP8E4M3F16.empty())
+      {
+        d.spirv = vk_shaders::coopmat_fp8_e4m3_f16acc;
+        d.spirvSize = vk_shaders::coopmat_fp8_e4m3_f16acc_size;
+        setAlt(d, VK_ALT_SHADER(coopmat_fp8_e4m3_f16acc));
+      }
+      else
+      {
+        d.skip = true;
+        d.skipMsg = "No fp8-E4M3+fp16 coopmat support (VK_EXT_shader_float8, "
+                    "shaderFloat16 or property)! Skipped";
+      }
+      runTiles(d, dev.info.coopmatFP8E4M3F16, fill);
+    }
+#endif
 #ifdef VK_HAS_COOPMAT_FP8_E5M2
     {
       CoopPush fill = {};
       fill.A.f = 1.3f;
       vk_compute_desc_t d = {};
       d.scope = &test;
-      d.resultTag = "coopmat";
-      d.metricLabel = "fp8_e5m2";
       d.unit = "flops";
       d.metricDescription = "fp8 E5M2 inputs (more range, less precision), fp32 "
                             "accumulator.";
+      d.metricDims = {{Dim::Dtype, DType::Fp8E5m2}};
 
       d.elemSize = sizeof(float);
       if (dev.info.fp8Supported && !dev.info.coopmatFP8E5M2.empty())
@@ -545,6 +604,36 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
       runTiles(d, dev.info.coopmatFP8E5M2, fill);
     }
 #endif
+#ifdef VK_HAS_COOPMAT_FP8_E5M2_F16ACC
+    {
+      CoopPush fill = {};
+      fill.A.f = 1.3f;
+      vk_compute_desc_t d = {};
+      d.scope = &test;
+      d.unit = "flops";
+      d.metricDescription = "fp8 E5M2 inputs (more range, less precision), fp16 "
+                            "accumulator.";
+      // Not the usual fp32, so said, as for fp16 acc_fp16.
+      d.metricDims = {{Dim::Dtype, DType::Fp8E5m2}, {Dim::Acc, DType::Fp16}};
+
+      d.elemSize = sizeof(float);
+      // The fp8 row's two gates, and shaderFloat16 for the accumulator.
+      if (dev.info.fp8Supported && dev.info.float16Supported &&
+          !dev.info.coopmatFP8E5M2F16.empty())
+      {
+        d.spirv = vk_shaders::coopmat_fp8_e5m2_f16acc;
+        d.spirvSize = vk_shaders::coopmat_fp8_e5m2_f16acc_size;
+        setAlt(d, VK_ALT_SHADER(coopmat_fp8_e5m2_f16acc));
+      }
+      else
+      {
+        d.skip = true;
+        d.skipMsg = "No fp8-E5M2+fp16 coopmat support (VK_EXT_shader_float8, "
+                    "shaderFloat16 or property)! Skipped";
+      }
+      runTiles(d, dev.info.coopmatFP8E5M2F16, fill);
+    }
+#endif
 
 #ifdef VK_HAS_COOPMAT_INT8
   // Integer row -- same test, same scope; carries its own unit (ops).
@@ -553,8 +642,6 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
     fill.A.i = 3;
     vk_compute_desc_t d = {};
     d.scope = &test;
-    d.resultTag = "coopmat";
-    d.metricLabel = "int8";
     // Measured in ops, not flops.  The reading carries that itself, which is
     // what lets it join the floating-point family instead of needing a test of
     // its own; `unit` only heads the test when this reading is the one that
@@ -562,6 +649,7 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
     d.unit = "ops";
     d.metricUnit = "ops";
     d.metricDescription = "int8 inputs, int32 accumulator.";
+    d.metricDims = {{Dim::Dtype, DType::Int8}};
 
     d.elemSize = sizeof(int32_t);
     // Two gates, like fp8: the shader's Int8 capability needs shaderInt8
@@ -586,5 +674,3 @@ int vkPeak::runCoopMatrix(VulkanDevice &dev, benchmark_config_t &cfg)
 #endif
   return 0;
 }
-
-#endif // ENABLE_VULKAN

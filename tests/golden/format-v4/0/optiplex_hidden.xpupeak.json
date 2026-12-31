@@ -1,0 +1,42 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000029",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [],
+  "system": {
+    "manufacturer": "Dell Inc.",
+    "model": "OptiPlex 7060",
+    "arch": "x86_64",
+    "memory_bytes": 15881539584,
+    "os": {
+      "name": "Linux"
+    }
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "cpu",
+      "vendor": "intel",
+      "kind_from": "host_cpu"
+    }
+  ],
+  "processors": [
+    {
+      "id": "cpu0",
+      "kind": "cpu",
+      "package": "pkg0",
+      "vendor": "intel",
+      "name": "i5-8500T",
+      "cpuid": {
+        "family": 6,
+        "model": 158
+      },
+      "cores": 6
+    }
+  ]
+}

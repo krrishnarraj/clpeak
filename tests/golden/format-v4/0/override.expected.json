@@ -1,0 +1,20 @@
+{
+  "catalog": "2",
+  "system": "",
+  "formFactor": "server",
+  "socFrom": "cpu_brand",
+  "package/pkg0": "package|vendor=intel|cpu=example cpu",
+  "0/model": "cpu|vendor=intel|name=example cpu|cores=16",
+  "0/members": "cpu0",
+  "0/views": "1",
+  "0/headline/peak-float": "CPU:0/fp/ST",
+  "0/single-precision-compute|flops|scope=core": "CPU:0/fp/ST",
+  "0/single-precision-compute|flops|scope=core/CPU": "CPU:0/fp/ST",
+  "0/CPU:0/fp/ST/scope": "core",
+  "0/CPU:0/fp/ST/cluster": "1",
+  "0/CPU:0/fp/ST/cluster_from": "pinned",
+  "cpu0/coresPerSocket": "8",
+  "cpu0/threadsAvailable": "6",
+  "0/coverage": "1/1",
+  "soc": "Example CPU"
+}

@@ -1,0 +1,18 @@
+{
+  "system": "system|maker=google|model=pixel 7a",
+  "catalog": "2",
+  "0/model": "gpu|vendor=google|soc=gs201",
+  "0/members": "gpu0",
+  "0/views": "2",
+  "0/single-precision-compute|flops|future_dim=fast/Vulkan": "Vulkan:0/fp/x",
+  "0/Vulkan:0/fp/x/tile_future": "4",
+  "0/Vulkan:0/fp/x/future_dim": "fast",
+  "0/single-precision-compute|flops|future_dim=fast/OpenCL": "OpenCL:2:0/fp@wide#3/x",
+  "0/OpenCL:2:0/fp@wide#3/x/tile_future": "4",
+  "0/OpenCL:2:0/fp@wide#3/x/future_dim": "fast",
+  "0/single-precision-compute|flops|future_dim=fast": "OpenCL:2:0/fp@wide#3/x",
+  "0/headline/peak-float": "OpenCL:2:0/fp@wide#3/x",
+  "package/pkg0": "package|vendor=google|soc=gs201",
+  "0/coverage": "2/2",
+  "socModel": "GS201"
+}

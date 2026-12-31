@@ -1,206 +1,304 @@
-# include/common — Shared Neutral Headers
+# include/common — Shared headers, and what every backend authors
 
-Public headers for types, enums, and interfaces shared by every backend.
-No backend-specific includes live here.
+The types and interfaces all backends share.  No backend's header and no SDK's
+is included here.  A header's own comment is its documentation; *Files*, at the
+end, says which one to open, with the source in `src/common/` behind it.
 
 ## Quick Lookups
 
-- Looking for the Peak base class? → `peak.h`
-- Looking for benchmark enums? → `benchmark_enums.h`
-- Looking for benchmark constants + calibration? → `common.h`
-- Looking for CLI options struct? → `options.h`
-- Looking for result output format? → `run_document.h` (model) / `docs/format-v3.md` (schema)
-- Looking for logger interface? → `logger.h` (base) / `logger_text.h` (shared text formatter)
-- Emitting a diagnostic? → `CLPEAK_LOG(Error|Warning|Info|Debug, fmt, …)` and `CLPEAK_VLOG(…)` (= Debug, gated) in `common.h`; a backend with its logger in hand can call `log->note()` / `log->log()` instead. The run-level store and sidecar are `run_log.h`
-- Looking for device inventory structs? → `inventory.h`
-- Looking for gating? → `peak.h` (gating is part of Peak): a backend's one gate per Benchmark per device is `admit()`, whose guard marks the Benchmark finished for the run's checkpoint; `isAllowed()` is for asking without starting anything
-- Classifying or documenting a test? → see *What a backend authors at beginTest()* below
+- Adding a benchmark? → *Adding a benchmark*
+- What a device's name, facts, software and properties hold? → *What a backend
+  describes at `beginDevice()`*
+- A test's shape, variant, dims, unit or revision? → *What a backend authors at
+  `beginTest()`*
+- The words a test or a row explains itself with? → *Test documentation*
+- A new data type, or a row whose kernel a library or a runtime picks? → *What
+  a row's data type claims*
+- How a kernel has to be shaped, and why? → `kernel-rules.md`
+- ONNX Runtime, Core ML or LiteRT? → `ml/AGENTS.md`, after this file
+- Adding a backend, or changing the shared code itself? →
+  `src/common/AGENTS.md`
+
+## The gates a backend runs its tests under
+
+`Peak` (`peak.h`, which has the contract of each):
+
+- **`admit(Benchmark)` is the one gate per Benchmark per device**:
+  `if (auto run = admit(Benchmark::X)) runX(...)`.  Its guard names the family
+  of every test opened under it and marks the Benchmark finished for the run's
+  checkpoint.  A Benchmark measured by several runners takes one guard around
+  all of them.
+- **`isAllowed()` only asks**, starting nothing: which kernels to build.
+- **`riskyStep()`** guards work outside every Benchmark that a runtime may
+  answer by ending the process, a probe as a device opens among them.
+- **`isDeviceSelected()`** is asked once of every device found, and
+  `return unavailable(BackendStatus::NoDevice, why)` ends a `runAll()` with
+  nothing to run on.  `enumerate()` gives the listing the same two.
+
+## Adding a benchmark
+
+1. **The `Benchmark`** (`benchmark_enums.h`) names what is measured, never the
+   backend, so reuse the value another backend has.  A new one also needs its
+   row in `kFamilies` (`src/common/vocabulary.cpp`: flag, title, category,
+   defaults), its help line in `src/common/options.cpp`, its row in the spec's
+   family table, and the app's copies: `app/lib/src/model/vocabulary.dart`, and
+   its title in `app/lib/src/ui/compare/compare_words.dart`.
+2. **The runner** goes in the backend's file for its category, declared on the
+   backend class.  A new `.cpp` joins the backend's `CMakeLists.txt` and the
+   Key Files of its `AGENTS.md`.
+3. **`runAll()` calls it** under its `admit()`, in its category's phase.
+4. **Its test** says its unit, shape, axis, dims and description, and records a
+   skip, with the same dims, for each reading it could not take.
+5. **Its kernel** follows `kernel-rules.md`, and a work budget the host and the
+   kernel both know is a constant in `kernel_constants.h`.
+
+## What a backend describes at `beginDevice()`
+
+One function per backend, its `*Describe()`, builds one `DeviceDescription`
+(`device_info.h`, which documents each field).  Both `enumerate()` and
+`runAll()`'s `beginDevice()` take it whole, so the listing, the app's catalog,
+the live device card and the saved device cannot disagree.  What goes where:
+
+| field | holds |
+|---|---|
+| `name`, `index` | What the API calls the hardware, and the backend's own numbering, which `--devices` takes.  Never a runtime's, a provider's or an accelerator's word.  Where the API names nothing, `npuUnitOf()` or `kindName()` (`hardware_names.h`) |
+| `platform` | OpenCL's alone |
+| `facts` | What the API reports of the hardware.  The processor's facts are merged from these |
+| `software` | How the backend reaches it: API version, implementation, provider, accelerator, driver |
+| `properties` | What only this backend has, and what explains one of its numbers.  Never a key a typed field holds, a path or an identifier |
+| `identity` | What links the device to its processor (`hardware_link.h`), each identifier in the one form `uuidText()`, `luidText()`, `pciBusText()` and `registryText()` write.  Raw identifiers never leave the process |
+
+- **A name is not unique, and nothing keys on one.**  Two devices are told
+  apart by `describedAs()` (`run_compare.h`) and the index.
+- **Hardware is shown once, on the processor.**  A device's own line is its
+  software path.  The presenter (`device_text.h`) words every view, by
+  `docs/format-v4.md` § Showing a device.
 
 ## What a backend authors at `beginTest()`
 
-Six things, all authored where the measurement lives — never collected into a
-table somewhere else, because none of them can be recovered from anywhere else.
+A `TestSpec` (`logger.h`, which documents each field), written where the
+measurement lives.  Nothing here is collected into a table somewhere else: what
+a row measured is often known only at run time.
 
-| field | says |
-|---|---|
-| `shape` | whether the readings are comparable to one another (below) |
-| `axis` | what varies across them: `"vector width"`, `"data type"`, `"cache level"`, `"direction"`, `"threads"` |
-| `direction` | which way is better, when the unit table's default is wrong |
-| `variant` | a runtime qualifier that is *not* identity — a CPU ISA, a GPU arch |
-| `description` | what the test measures (below) |
-| `unit` | the token the unit table resolves (`src/common/units.cpp`) |
+The test's id, title and category are not authored.  They are its family's, the
+Benchmark whose `admit()` is open.  Two tests of one family on one device are
+told apart by their `variant`, or by a facet (the transformer block's `prefill`
+and `decode` alone).
 
-### `shape` — homogeneous or heterogeneous
+### `shape`
 
-`TestShape::Homogeneous` means the readings are interchangeable variants of one
-measurement — `float` / `float2` / `float4`, `int8_dp` chain depths — so the
-best of them is the test's answer and the GUI shows that one number.
-`TestShape::Heterogeneous` means each reading is its own measurement — nine
-GEMM datatypes, L1/L2/L3/DRAM, h2d vs d2h, ST vs MT — so the GUI shows them all
-and no headline.
+`Homogeneous` where the readings are variants of one measurement and the best
+is the answer: vector widths, chain counts, one kernel's ST and MT.
+`Heterogeneous`, the default, where each is its own: a GEMM's data types, cache
+levels, h2d and d2h.  It cannot be inferred, and the same family can differ by
+backend (`TestShape`, `run_document.h`).
 
-It cannot be inferred from anything. `wmma_fp16` has one reading and is
-homogeneous; `mps-gemm-fp` has three and is not; both are flops. The same tag
-even differs by backend: a GPU's `global_memory_bandwidth` is a vector-width
-sweep, the CPU's is read/copy/triad.
+### `variant`
 
-Heterogeneous is the default, so an unclassified test is verbose, never wrong.
-Classifying one is what turns the collapsed row on.
+The mechanism the family was reached through: the CPU's ISA, a matrix interface
+(`WMMA / mma.sync`, `MFMA`, `WMMA`, `rocWMMA`, `cooperative matrix`,
+`simdgroup_matrix`, `joint_matrix`), a library (`cuBLASLt`, `rocBLAS`,
+`hipBLASLt`, `oneMKL`, `MPS`, `MPSGraph`, `Accelerate`, `BNNS`).  Never in the
+id, which has to be the same on every machine for `--compare` to work.  A GPU's
+vector families and the ML runtimes have none.  A skip names its variant too,
+or it reopens the other test.
 
-### `variant`, not a slugged tag
+### `dims` — what a reading measured
 
-A runtime qualifier belongs in `TestSpec::variant`, never appended to `tag`.
-Slugging it in is lossy — `"NEON + SME2 (SVL=512b)"` and `"AMX/SME"` both
-collapse to underscores — and it makes the tag differ between machines, which
-breaks `--compare` across them. `variant` participates in the test's key
-(`id@variant`) so two ISAs of one test stay two rows, and the GUI shows it
-beside the title.
+The coordinates of `docs/format-v4.md`, in the words of `vocabulary.h`: what
+all readings share on the `TestSpec`, each reading's own at `emit()` or
+`skip()`.  A file that authors them starts
 
-### A reading in another unit
+```cpp
+using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+```
 
-`EmitOptions::unit` overrides the test's for one reading. That is what lets a
-single heterogeneous GEMM test hold both flops and ops readings. 
-`DeviceScope::beginTest()` on a tag already recorded for the device
-*reopens* it and appends.
+and writes `{{Dim::Dtype, DType::Fp16}, {Dim::Acc, DType::Fp16}}`.
 
-Two things are easy to get wrong here:
+- **The id is spelled from the dims** (`readingId()`), never typed beside them.
+- **Give every identity dim that is not at its default.**  A missing
+  `acc: fp16` merges an fp16-accumulate reading into the fp32 one.  A family of
+  several data types always carries `dtype`.
+- **Variant dims are free** (`quant`, `width`, `chains`, `isa`, `simd_bits`,
+  `impl`, `form`, `tile`, `problem_size`): they say how a number was reached,
+  and the best is taken over them.
+- **A dim at its default may be written**; the saved result drops it.
+- **`skipAll()` records no dims**, so it is only for readings that differ in a
+  variant dim alone.
+- **A missing word** is appended to its list in `vocabulary.h` and
+  `src/common/vocabulary.cpp`, to the spec's tables, and to
+  `app/lib/src/model/vocabulary.dart` where that mirrors the list, in a commit
+  of its own.
 
-- **Skips need the unit as much as measurements do.** `skip()` has an
-  `EmitOptions` overload for exactly this. An unsupported int8 row with no unit
-  inherits its test's, and then claims to be flops.
-- **The reopening `TestSpec` still carries the unit of the readings it is about
-  to produce.** The test keeps the unit of its *first* open — that is what the
-  document records — and if the first open emits int rows, an `ops` reading that declared no unit would record the
-  whole test in flops. Both presenters print the unit per row, so no row is
-  mislabelled by the test header.
+What the GPU backends' shared tests carry:
 
-**A test's `CLPEAK_VLOG` lines belong after its `beginTest()`.** The table
-streams per metric, and the run log stamps every diagnostic with the *open*
-scope; a line emitted during the *setup* that precedes `beginTest()` therefore
-prints under the previous test's readings and is filed under that test in the
-document, where it reads as belonging to it. Open the scope first — it needs
-nothing from the setup — and let the diagnostic land under its own header. The
-global-bandwidth working-set line is the worked example, in all five GPU
-backends. Device-scope diagnostics (a failed program build, an enumeration
-dump) are the exception and correctly precede every test.
+| test | on the test | per reading |
+|---|---|---|
+| vector compute | `dtype` | `width` |
+| `bfloat16-compute` | `dtype: bf16`, `acc: fp32` | `width` |
+| `int8-dot-product-compute` | `dtype: int8` | `chains`: independent chains, not vector widths |
+| `matrix-compute` | | `dtype`, `acc` off its default, `tile` |
+| `gemm` | `impl` | `dtype`, `acc` as the answer shows it |
+| `global-memory-bandwidth` | `op: read` | `width` |
+| `local-memory-bandwidth` | | `width` |
+| `image-memory-bandwidth` | | `pixel_format` |
+| `transfer-bandwidth` | | `direction`, `memory` |
+| `kernel-launch-latency` | | `op` |
 
-**Pick the level by who needs the line.** `Error` for something that was
-expected to work and did not (a driver init, a kernel build — put the build
-log in the message), `Warning` for why something is absent (`note()` is this),
-`Debug` for what a maintainer reads when a number looks wrong. Errors and
-warnings reach every dump; debug lines only a `--verbose` one. Never
-`fprintf(stderr)` or `NSLog` a diagnostic: on a phone that reaches nobody,
-while the log reaches the exported file.
+### `revision`
 
-**Reopen across scopes, not within one.** A family whose data types are each
-measured in their own block should open ONE scope and pass it down, not open
-the test per block — see the tensor-core and cooperative-matrix runners, whose
-descriptors take a `logger::TestScope *`. Reopening per reading works, but
-each metric flushes immediately so the label column widens down the page
-(via `mergedPad`).
+Every test's is 1 in 4.0.0, the default, so none sets it.  Raise it on the
+`TestSpec`, with the commit saying why, when a change after a release moves the
+numbers for a reason other than the hardware: a kernel fix, a counting rule, a
+problem size, a new identity dim.  It rises once between two releases, however
+many such changes there are.
+
+### Units, reopening and diagnostics
+
+- **A reading in another unit than its test's gives its own**
+  (`EmitOptions::unit`), skips included.  An int8 row without one claims flops.
+- **`beginTest()` on a key already recorded reopens that test** and keeps the
+  first open's header; the second spec's is dropped without a word.
+- **Open one scope and pass it down** where each data type runs in a block of
+  its own, as the tensor-core and cooperative-matrix runners do.
+- **A test's `XPUPEAK_VLOG` lines come after its `beginTest()`**, or they are
+  filed under the test before.  Device-scope ones (a failed build) come before
+  every test.
+- **Never `fprintf(stderr)` or `NSLog` a diagnostic.**  `diagnostics.h` has the
+  levels; on a phone only the log reaches anyone.
 
 ## Test documentation
 
-Two levels, each authored where its own code lives — never collected into a
-table somewhere else:
+A test's `description` says what it measures, at `beginTest()`.  A reading's
+says what this row is, at its `emit()` or `skip()`.  The app shows them behind
+an info glyph, the CLI under `--describe`.  `src/cpu/latency.cpp` is the worked
+example of both.
 
-- **The test**: `logger::TestSpec::description`, one or two sentences on what
-  the test measures, at the `beginTest()` call site.
-- **One reading**: `logger::EmitOptions::description`, at the `emit()` /
-  `skip()` call that produces it. The three-argument sugar is the usual form:
-  `test.emit("DRAM x8", ns, "Eight reads in flight at once.")`, and
-  `skip(metric, status, reason, description)` documents a reading that didn't
-  happen. For a loop over variants, hang the note on the table the loop walks
-  (see the `Level` struct in `src/cpu/latency.cpp`) so name and note stay
-  adjacent.
+- **Two sentences each** (three at most for a test), counting what is appended
+  at run time: the best size, the race's winner, the kernel that ran.  Why the
+  method is shaped so belongs in a comment beside the code.
+- **Terse and technical.**  Name formats as the labels do and do not gloss
+  them.  No "higher is better", nothing the axis already says, and a row never
+  repeats its test.
+- **Say "the device" and "the host"**, not "the GPU" and "the CPU".  OpenCL,
+  Vulkan and oneAPI list CPU devices too, so a claim that holds only for GPUs
+  stays out of their text.
+- **A counting convention a reader could not guess is said here**, such as a
+  sparse row's dense-equivalent work.
+- **A shared runner forwards the strings on every path, skips included.**  They
+  ride on its descriptor, its entry table or a parameter.
+- **A phrase several readings share is one helper per backend**
+  (`vkWidthNote()`), never a table across backends: the same id means different
+  things in different tests.
+- `emit()`'s third argument is a `const char *`: pass `.c_str()`.
 
-Both stay short: a test's in two sentences (three at most), a reading's in
-two counting everything appended at run time — fastest size, race winner,
-kernel that ran — and a sentence strung together with dashes and semicolons
-does not count as one. Say what is measured and what this row is; why the
-method is shaped that way belongs in a comment beside the code, not in the
-row, and a row never repeats its test's description.
+## What a row's data type claims
 
-Authoring natively, next to the measurement, is what makes this work at all:
-CPU tags are ISA-slugged at runtime, so no static table keyed by tag could
-cover them, and the same tag means different things across backends.
+A kernel of XpuPeak's own is named for the type it is written in.  Where a
+vendor library or an ML runtime picks the kernel, the type is a claim, and the
+row is published by what its answer shows.  `arith_proof.h` has the probes, the
+verdicts, the words and why each is built as it is.  `docs/format-v4.md` § Data
+types is what a reader is told.
 
-The strings travel on the document (`TestResult::description`,
-`MetricResult::description`), so the dump round-trips them and a reopened file
-explains itself.  Whitespace is collapsed to single spaces on the way in, so a
-literal wrapped across source lines stays one line in the output.
+| row | probe | if the answer says otherwise | if it could not be asked |
+|---|---|---|---|
+| library, `int8` and `int4` | `ExactSumProbe` | the next fastest algorithm, form or size, where there are several; none left, `Unsupported` | `Unsupported` |
+| library, `fp32`, `fp64`, `tf32` | `OperandWidthProbe` | the same | published |
+| `fp16`, `bf16`; a library's fp8 and block-scaled fp4 | `AbsorbProbe` | `acc` is the type the total was kept in | published with the `acc` asked for; its text says the total is not established |
+| ML runtime, quantized on both sides | `CancelProbe` | the form leaves its race; none left, `Unsupported` | the same |
+| ML runtime, `fp32` | the answer check (`ml/AGENTS.md`) | `precision: reduced` | published |
 
-Two consumers render them: the GUI behind an info glyph, and the CLI under
-`--describe` (off by default — the plain output stays a table).  Undocumented
-tests and readings carry empty strings and neither shows anything for them, so
-documenting is purely additive.
+- **Ask the form that is timed**, at the row's own size.  A probe that borrows
+  the timed buffers puts their fill back.
+- **An integer row takes its reason from `unprovenReason()`**, which refuses an
+  unknown verdict too; a float row from `refutedReason()`, which does not.
+- **fp16 and bf16 are skipped on a host CPU without that arithmetic**
+  (`cpuLacksArithmetic()`), and where a runtime's profile says the multiply ran
+  wider (`ranWiderReason()`).
+- **A verdict has no threshold**, and nothing stands in for one: not a kernel's
+  name, a speed ratio or a list of chips.
+- **Text claims the operands and the total** (`totalClause()`), never an
+  instruction, a unit or an accumulator the check did not show.
+- **A composite no probe fits** (MPSGraph's attention) claims its operands
+  alone.
+- **An integer kernel that saturates 16-bit pair sums** is exact on 7-bit
+  values, and that is integer arithmetic: its row stays and says so.
 
-Where a backend runs its tests through a shared runner, the strings ride
-alongside the rest of the per-test data — a field on the descriptor struct
-(`mtl_compute_desc_t::description`), on the entry table (ROCm's `WmmaEntry`),
-or a parameter (`clPeak::runComputeTest`) — so the runner forwards them on
-every path, skips included.  A phrase shared by several readings gets one
-helper per backend (`mtlWidthNote()`, `vkWidthNote()`, …), never a
-cross-backend table: the same label means different things in different
-backends.  Vulkan's `int8_dp2` is a second *chain*, not a wider vector.
+## Files
 
-Where a test reports a value by a non-obvious convention, the description is
-the place to say so — ROCm's `smfmac` counts its sparse work as
-dense-equivalent, and its test description says that.
+The source is in `src/common/` under the header's name, unless the row names
+another or says there is none.
 
-`src/cpu/latency.cpp` (`memory_latency`) is the worked example of both levels.
+### What a backend reaches for
 
-Style: technical and terse — name formats as the metric labels do (fp16,
-int8, fp8 E4M3) instead of glossing them, and keep only a caveat the reader
-needs to read the number ("needs M3 or newer"); no "lower/higher is better"
-(the GUI already orders and scales the readings), and nothing the axis line
-already says ("one row per data type").  Say "the device", not "the GPU":
-OpenCL, Vulkan and oneAPI enumerate CPU devices too and show the same string
-for them -- and "the host" for the side submitting the work, since "the CPU"
-is ambiguous once the device is one.  In those three backends a claim that
-holds only for GPUs (consumer parts' fp64 rate, texture units, PCIe cards)
-stays out of the description.
-
-Trap: the sugar overload takes `const char *`, not `std::string` — a
-std::string parameter makes existing braced calls (`emit(m, v, {true})`)
-ambiguous, since a braced bool also matches std::string's `initializer_list`
-constructor. Pass `.c_str()` for a composed description, or use `EmitOptions`.
-
-See also: `app/AGENTS.md` (the GUI affordance), `src/ffi/AGENTS.md` (the
-`desc` / `minfo` event fields) and `logger_text.h` (`--describe` rendering).
-
-## Key Files
-
-| File | Purpose |
+| Header | For |
 |------|---------|
-| `peak.h` | `Peak` abstract base class + gating — every backend implements this |
-| `benchmark_enums.h` | `Benchmark`, `Category`, `DeviceType` enums, `categoryOf()` |
-| `common.h` | OS macros, tuning constants, `benchmark_config_t`, `pickIters()` calibration, the diagnostics route (`LogLevel`, `logMessage()`, `CLPEAK_LOG` / `CLPEAK_VLOG`, `LogSink`) |
-| `options.h` | `CliOptions` struct + `parseCliOptions()` / `parseCliOptionsNoExit()` declarations |
-| `run_document.h` | `RunDocument`/`DeviceResult`/`TestResult`/`MetricResult` + `TestShape` + JSON save/load. The one dump format |
-| `units.h` | `Quantity`, `Direction`, `UnitInfo` — resolves a unit token into symbol, quantity, and which way is better; `formatScaledValue()` picks the display SI prefix, `formatReading()` the same as one string for a reading quoted in a description |
-| `json.h` | Minimal JSON DOM parser (reading side only; the writers stream text) |
-| `host_info.h` | `probeHost()` — the machine a run happened on, never its owner |
-| `logger.h` | `LogEvent` + `logger` abstract base — result-scope API, `log()`/`note()` diagnostics, single `onEvent()` hook, accumulated `doc` |
-| `run_log.h` | `RunLog` — one run's diagnostic stream: the process's `LogSink`, the document's `log`, the `<output>.log` sidecar, the size cap |
-| `run_checkpoint.h` | `RunCheckpoint` — what a run has finished, kept as `<output>.partial.json` (a `clpeak/run-partial` document + `progress`, with the part in flight's `resumed` record) and rewritten as each Benchmark, device and backend finishes, and before the run waits at a boundary between readings, so a run that dies, or is cancelled, can be continued |
-| `run_resume.h` | `--resume`: `loadResumePlan` / `resumeOptions` / `seedResume`, which both hosts call in that order to continue a run from its checkpoint (named by its own path or the result's) into the same document, then `RunCheckpoint::partRecord` for the part's `resumed` record |
-| `json_writer.h` | `JsonWriter` — the one streaming JSON emitter (pretty / one-line records / compact) behind the document, the inventory and the sidecar |
-| `logger_text.h` | `LoggerText` — indented/aligned text rendering to an injectable `std::ostream` + baseline deltas (CLI) |
-| `inventory.h` | `InventoryDevice`, `BackendInventory`, `inventoryToJson()` (the GUI catalog) and `writeInventoryBackends()` (the same array inside a verbose run document) |
-| `form_race.h` | `clpeak::FormRace` — two spellings of the same work timed point by point, the faster reported; the rule that settles a race early (Core ML's weight layouts, the Vulkan, OpenCL and oneAPI compute peaks' sub-group widths, where only a clear loser drops out). `clpeak::MultiFormRace` — the same rule over more forms, for work with more than one choice (LiteRT's int8 operators and GPU kernel policy) |
-| `answer_check.h` | `clpeak::AnswerCheck` — whether an ML runtime's answer is right: the line the ONNX Runtime, Core ML and LiteRT backends share (`kWrongAnswerPpm`, 50% RMS, and why it sits there), the figure (`judgeAnswer`), and the reasons a refused rate row (`wrongAnswerReason`) and a wrong answer's accuracy row (`wrongAnswerRowReason`) give. Each backend measures and memoises its own checks in its `numeric_error.cpp` |
-| `dynlib.h` | `dynOpen()`/`dynSym()` — load-on-demand vendor libraries, so the shipped binary needs only the GPU driver. No close: a handle stays mapped for the life of the process, even one that turned out to be the wrong file (the header has the exit crash that proved it) |
+| `peak.h` | The `Peak` base class every backend implements, and its gates |
+| `logger.h` | The scopes a backend records through, `TestSpec` and `EmitOptions`, and the one `LogEvent` stream behind them |
+| `common.h` | The umbrella `peak.h` brings: OS headers, `kernel_constants.h`, `calibration.h`, `host_resources.h`, `diagnostics.h`, `run_cancel.h`.  Shared code includes the header it needs instead |
+| `benchmark_enums.h` | `Benchmark`, `Backend` (the one order), `Category`, `DeviceType`.  Source: `vocabulary.cpp` |
+| `vocabulary.h` | The format's words: data types, dims, families, vendors, kinds |
+| `reading_id.h` | `readingId()`, a reading's id from its dims.  No source |
+| `units.h` | A unit token's symbol, quantity and direction, and the SI ladder |
+| `device_info.h` | `DeviceDescription`: one device as its backend describes it.  No source |
+| `hardware_facts.h` | The hardware structs a device, a processor and a listing share.  Source: `run_document.cpp` |
+| `hardware_names.h` | NPU unit names, and a device's name where its API has none |
+| `hardware_link.h` | The linker of devices to processors, the identifiers' written form, evidence tokens, processor ids.  Source: `hardware_link.cpp`, the linker, qualified PCI pairs and the ids it gives; `hardware_link_identity.cpp`, the identifiers and their tokens |
+| `kernel_constants.h` | The budgets kernels hard-code, `targetGlobalThreads()`, `populate()` |
+| `calibration.h` | Time budgets, `pickIters()`, and the per-device knobs (`benchmark_config_t::forDevice()`) |
+| `host_resources.h` | `memoryBudget()`, every byte ceiling a test sizes to |
+| `diagnostics.h` | `XPUPEAK_LOG` / `XPUPEAK_VLOG`, the levels, the log sink |
+| `run_cancel.h` | Cooperative cancellation |
+| `form_race.h` | Two or more spellings of the same work raced, the faster reported.  No source |
+| `arith_proof.h` | The probes that show what arithmetic an answer came from.  No source |
+| `gemm_proof.h` | The answer check and the problem size the vendor GEMM tests share |
+| `float_formats.h` | fp16, bf16 and fp8 to and from fp32, bit for bit.  No source |
+| `ml/` | What the ONNX Runtime, Core ML and LiteRT backends share: `ml/AGENTS.md` |
+| `dynlib.h` | Vendor libraries loaded at run time, never closed |
+| `runtime_library.h` | The library a person can choose for ONNX Runtime, LiteRT and WebGPU, fixed by the first that loads |
+| `console_mute.h` | A vendor runtime's console output silenced, or captured onto the log |
+| `coreml_cache.h` | Core ML's compile cache, which never evicts, purged.  Source: `coreml_cache.mm`, a stub elsewhere |
+| `host_cpu.h` | The one probe of the host CPU: name, facts, topology |
+| `cpu_features.h` | The running CPU's instruction-set features |
+| `system_read.h` | How the probes ask the machine: a file, sysctl, the registry, CPUID, the firmware's SMBIOS table |
+| `text.h` | What several files do to a piece of text: trim, join, count, pad, hex |
+| `host_gpus.h` | The GPUs the OS lists, and which one this process uses |
+| `host_memory.h` | `system.memory`: the kind of DRAM, its rate, modules and channels |
+| `nvml.h` | What only NVIDIA's management library says: driver version, PCI ids, power limits |
+| `backend_registry.h` | `BackendEntry`, `backendEntry<P>()` and the one list of backends.  Source: `src/registry/backend_registry.cpp` |
+| `json_writer.h` | `JsonWriter`, the one JSON emitter.  Source: `json.cpp` |
+
+### What a run and its views are made of
+
+| Header | For |
+|------|---------|
+| `run_host.h` | `runBenchmarks()`, the one run the CLI and the app both drive |
+| `run_workers.h` | One process per backend on desktop: the argv, the frames, both sides.  Source: `run_workers.cpp`, the supervisor; `run_workers_worker.cpp`, the worker; `run_workers_wire.cpp`, what the two send; `run_workers_posix.cpp` and `run_workers_win.cpp`, the process on each system |
+| `run_document.h` | The result tree, and its one JSON writer and reader.  Source: `run_document.cpp`, the tree; `run_document_writer.cpp`; `run_document_reader.cpp` |
+| `run_log.h` | The run's diagnostic stream and its `<output>.log` sidecar |
+| `run_checkpoint.h` | `<output>.partial.json`: what a run has finished |
+| `run_resume.h` | `--resume`: continuing a run from its checkpoint |
+| `options.h` | `CliOptions`, the parsers, `programName()`.  The source has the backend table and `--help` |
+| `inventory.h` | A listing: linked, printed (`--list-devices`), and as the app's catalog |
+| `device_text.h` | The words every view of a processor or a device uses |
+| `logger_text.h` | The CLI's text channel, `--summary` and `--compare`'s reports |
+| `measures.h` | Measure keys, the best of each, the headline catalog |
+| `run_compare.h` | Two runs side by side |
+| `model_key.h` | System, package and processor matching keys |
+| `host_info.h` | The document's `system` and `conditions`, never the owner's.  Also `host_info_apple.mm` |
+| `path_scrub.h` | Paths without the person in them |
+| `json.h` | The JSON parser |
+| `keep_awake.h` | The machine held out of idle sleep |
+| `screen_hold.h` | A run that waits while the app is off screen or paused |
+| `thermal.h` | A run that waits while a phone is too hot.  Also `thermal_ios.mm` |
 
 ## When You Change This Directory
 
-- If you change the `Peak` interface → update all backend `AGENTS.md` files.
-- If you add/remove a header → update this file's Key Files table.
-- If you change result format → update `docs/format-v3.md`, and bump
-  `RESULT_FORMAT_VERSION` in `run_document.h` only for a *breaking* change.
-  Adding an optional field is not one: the loader ignores keys it doesn't know,
-  and absent-means-default is the format's own convention. A bump makes every
-  file already saved unreadable, the GUI's whole run history included, so it
-  also means bumping `formatVersion` in
-  `app/lib/src/services/run_history_store.dart`.
-- If you change benchmark enums → make sure all backends handle the new enum values.
+- A header added or removed → *Files* here, and `src/common/CMakeLists.txt`.
+- The `Peak` interface → every backend implements it.
+- The result format → `docs/format-v4.md` first, by its *Compatibility* rules:
+  add, never rename or repurpose.  After the 4.0.0 release an addition raises
+  `RESULT_FORMAT_MINOR` (`run_document.h`).  A new `RESULT_FORMAT_VERSION`
+  makes every saved file unreadable, the app's history included, whose
+  `formatVersion` (`app/lib/src/services/run_history_store.dart`) then moves
+  with it.

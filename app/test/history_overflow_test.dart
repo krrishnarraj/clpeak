@@ -7,84 +7,34 @@
 // BenchmarkService built on stub bindings, and a temp runs directory holding
 // crash-log sidecars shaped like the ones in the report.
 import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:io';
 
-import 'package:clpeak/src/ffi/clpeak_bindings.dart';
-import 'package:clpeak/src/services/benchmark_service.dart';
-import 'package:clpeak/src/services/export_service.dart';
-import 'package:clpeak/src/services/run_history_store.dart';
-import 'package:clpeak/src/theme/clpeak_theme.dart';
-import 'package:clpeak/src/ui/history/history_screen.dart';
-import 'package:ffi/ffi.dart';
+import 'package:xpupeak/src/theme/xpupeak_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 
-class _StubBindings implements ClpeakBindings {
-  @override
-  ClpeakLaunch get launch => (_, _, _, _) => 0;
+import 'harness.dart';
 
-  @override
-  ClpeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  String version() => 'test';
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => const {'backends': []};
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => const OnnxStatus.unavailable('test');
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => const LitertStatus.unavailable('test');
-}
-
-/// One `<id>.clpeak.log` sidecar: a JSON header line plus NDJSON entries.
+/// One `<id>.xpupeak.log` sidecar: a JSON header line plus NDJSON entries.
 Future<void> _writeSidecar(
   Directory dir,
   String id, {
-  String version = '3.0.0-36-gabcdef1234567890',
+  String version = '4.0.0-36-gabcdef1234567890',
   bool verbose = false,
   List<Map<String, dynamic>> entries = const [],
 }) async {
   final header = jsonEncode({
-    'schema': 'clpeak/run-log',
-    'format_version': 3,
+    'schema': 'xpupeak/run-log',
+    'format_version': 4,
     'generated_at': '2026-09-16T15:18:00',
-    'clpeak_version': version,
+    'generator': {'name': 'XpuPeak', 'version': version},
     'invocation': {'verbose': verbose},
   });
   final lines = [
     header,
     for (final e in entries) jsonEncode(e),
   ];
-  await File('${dir.path}/$id.clpeak.log').writeAsString('${lines.join('\n')}\n');
+  await File('${dir.path}/$id.xpupeak.log').writeAsString('${lines.join('\n')}\n');
 }
 
 Map<String, dynamic> _entry(String backend, String message) => {
@@ -97,12 +47,9 @@ void main() {
   testWidgets('unfinished-run footers wrap on a phone instead of overflowing',
       (tester) async {
     // A phone, where the footer is widest relative to the screen.
-    tester.view.physicalSize = const Size(1125, 2436);
-    tester.view.devicePixelRatio = 3.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(1125, 2436), pixelRatio: 3);
 
-    final dir = Directory.systemTemp.createTempSync('clpeak_hist_overflow');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    final dir = tempRuns('xpupeak_hist_overflow');
 
     // Disk IO hangs in the widget-test fake-async zone; run it for real.
     await tester.runAsync(() async {
@@ -122,8 +69,8 @@ void main() {
       );
       // A finished run with a long device name and two backends, so the
       // saved-run footer (same row pattern) is covered too.
-      await File('${dir.path}/20260918_151958.clpeak.json')
-          .writeAsString(jsonEncode({'format_version': 3}));
+      await File('${dir.path}/20260918_151958.xpupeak.json')
+          .writeAsString(jsonEncode({'format_version': 4}));
       await File('${dir.path}/index.json').writeAsString(jsonEncode({
         'runs': [
           {
@@ -135,8 +82,11 @@ void main() {
             ],
             'backends': ['LiteRT', 'ONNX'],
             'cancelled': true,
-            'fileName': '20260918_151958.clpeak.json',
-            'clpeakVersion': '3.0.0-36-gabcdef1234567890',
+            'fileName': '20260918_151958.xpupeak.json',
+            'generator': {
+              'name': 'XpuPeak',
+              'version': '4.0.0-36-gabcdef1234567890',
+            },
             'hostOs': 'Android',
             'hostOsVersion': '16',
             'hostArch': 'arm64-v8a',
@@ -145,32 +95,8 @@ void main() {
       }));
     });
 
-    final history = RunHistoryStore(directoryOverride: dir);
-    final service = BenchmarkService(_StubBindings(), history);
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          Provider.value(value: history),
-          Provider(create: (_) => ExportService()),
-          ChangeNotifierProvider.value(value: service),
-        ],
-        child: MaterialApp(
-          theme: ClpeakTheme.dark(),
-          home: const Scaffold(body: HistoryScreen()),
-        ),
-      ),
-    );
-
-    // The list loads off disk; settle until it renders.
-    for (var i = 0;
-        i < 50 && find.text('DID NOT FINISH').evaluate().isEmpty;
-        i++) {
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-    }
-    await tester.pump();
+    await pumpHistory(tester, dir, theme: XpuPeakTheme.dark());
+    await settle(tester, find.text('DID NOT FINISH'));
 
     expect(find.text('DID NOT FINISH'), findsNWidgets(2));
     expect(find.text('20260918_151958'), findsOneWidget);

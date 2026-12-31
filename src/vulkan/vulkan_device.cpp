@@ -1,6 +1,4 @@
-#ifdef ENABLE_VULKAN
-
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -21,34 +19,6 @@ VulkanDevice::~VulkanDevice()
   cleanup();
 }
 
-// The driver's version as its vendor writes it.  VK_VERSION_* reads only the
-// drivers that pack it the standard way, which Mesa's do: NVIDIA's packs
-// 10.8.8.6 bits, so 616.92 read back as "616.368.0", and Intel's Windows
-// driver 18.14, so 101.8993 read back as "0.406.801".  Without a driverID (a
-// pre-1.2 driver with no VK_KHR_driver_properties) NVIDIA is told by its PCI
-// vendor ID: Mesa's NVK reports a driverID, so a driver without one there is
-// NVIDIA's own.
-static std::string driverVersionString(uint32_t v, uint32_t vendorID, VkDriverId driverID)
-{
-  char buf[32];
-  const bool nvidia = driverID ? driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY
-                               : vendorID == 0x10DE;
-  if (nvidia)
-  {
-    const unsigned secondary = (v >> 6) & 0xff;
-    if (secondary)
-      snprintf(buf, sizeof(buf), "%u.%02u.%02u", v >> 22, (v >> 14) & 0xff, secondary);
-    else
-      snprintf(buf, sizeof(buf), "%u.%02u", v >> 22, (v >> 14) & 0xff);
-  }
-  else if (driverID == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS)
-    snprintf(buf, sizeof(buf), "%u.%u", v >> 14, v & 0x3fff);
-  else
-    snprintf(buf, sizeof(buf), "%u.%u.%u", VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v),
-             VK_VERSION_PATCH(v));
-  return buf;
-}
-
 // ---------------------------------------------------------------------------
 // Step 1: basic device properties, memory heaps, queue family discovery
 // ---------------------------------------------------------------------------
@@ -58,12 +28,6 @@ static bool queryBasicInfo(VulkanDevice *self, VkPhysicalDevice physDev)
   vkGetPhysicalDeviceProperties(physDev, &props);
 
   self->info.deviceName = props.deviceName;
-  self->info.apiVersion = std::to_string(VK_VERSION_MAJOR(props.apiVersion)) + "." +
-                          std::to_string(VK_VERSION_MINOR(props.apiVersion)) + "." +
-                          std::to_string(VK_VERSION_PATCH(props.apiVersion));
-  // Read again once the driverID is known (queryDriverInfo).
-  self->info.driverVersion = driverVersionString(props.driverVersion, props.vendorID,
-                                                 (VkDriverId)0);
   self->info.maxWGSize = std::min(props.limits.maxComputeWorkGroupSize[0], (uint32_t)MAX_WG_SIZE);
   self->info.maxWGCount = props.limits.maxComputeWorkGroupCount[0];
   self->info.maxAllocSize = props.limits.maxStorageBufferRange;
@@ -118,7 +82,9 @@ static bool queryBasicInfo(VulkanDevice *self, VkPhysicalDevice physDev)
 // Step 1, continued: which driver.  Core from Vulkan 1.2 and an extension
 // before it, so asked of a device that reports 1.2 or lists
 // VK_KHR_driver_properties: a 1.2 driver need not list an extension it has
-// promoted.  Needs the extension list, which step 1 runs before.
+// promoted.  Needs the extension list, which step 1 runs before.  Only the
+// driverID, which the crash gates key on; the device's name, version and API
+// under it are its description's (vulkanDescribe, vk_peak.cpp).
 // ---------------------------------------------------------------------------
 static void queryDriverInfo(VulkanDevice *self, VkPhysicalDevice physDev,
                             const std::function<bool(const char*)> &hasExt)
@@ -137,12 +103,10 @@ static void queryDriverInfo(VulkanDevice *self, VkPhysicalDevice physDev,
   p2.pNext = &drv;
   vkGetPhysicalDeviceProperties2(physDev, &p2);
   self->info.driverID = drv.driverID;
-  self->info.driverVersion = driverVersionString(props.driverVersion, props.vendorID,
-                                                 drv.driverID);
   // driverInfo is where a driver names its build -- Qualcomm's carries its
   // shader compiler's version -- which a crash in that compiler is filed by.
-  CLPEAK_VLOG("Vulkan: %s: %s (%s)\n", self->info.deviceName.c_str(),
-              drv.driverName, drv.driverInfo);
+  XPUPEAK_VLOG("Vulkan: %s: %s (%s)\n", self->info.deviceName.c_str(),
+               drv.driverName, drv.driverInfo);
 }
 
 // ---------------------------------------------------------------------------
@@ -213,13 +177,18 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
   self->info.float16Supported = false;
   self->info.float64Supported = false;
   self->info.bfloat16Supported = false;
+  self->info.bfloat16CoopmatSupported = false;
   self->info.cooperativeMatrixSupported = false;
   self->info.fp8Supported = false;
   self->info.coopmatFP32 = {};
   self->info.coopmatFP16 = {};
+  self->info.coopmatFP16F16 = {};
   self->info.coopmatBF16 = {};
+  self->info.coopmatBF16BF16 = {};
   self->info.coopmatFP8E4M3 = {};
+  self->info.coopmatFP8E4M3F16 = {};
   self->info.coopmatFP8E5M2 = {};
+  self->info.coopmatFP8E5M2F16 = {};
   self->info.coopmatINT8 = {};
   self->info.calibratedTimestampsSupported = false;
   self->info.maintenance4Supported = false;
@@ -337,13 +306,13 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
       dpProps2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
       dpProps2.pNext = &dpProps;
       vkGetPhysicalDeviceProperties2(physDev, &dpProps2);
-      CLPEAK_VLOG("Vulkan: 4x8-bit dot accelerated? packed signed %s, "
-                  "packed unsigned %s, packed sat signed %s (the one the "
-                  "shader emits), packed sat unsigned %s\n",
-                  dpProps.integerDotProduct4x8BitPackedSignedAccelerated ? "yes" : "no",
-                  dpProps.integerDotProduct4x8BitPackedUnsignedAccelerated ? "yes" : "no",
-                  dpProps.integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated ? "yes" : "no",
-                  dpProps.integerDotProductAccumulatingSaturating4x8BitPackedUnsignedAccelerated ? "yes" : "no");
+      XPUPEAK_VLOG("Vulkan: 4x8-bit dot accelerated? packed signed %s, "
+                   "packed unsigned %s, packed sat signed %s (the one the "
+                   "shader emits), packed sat unsigned %s\n",
+                   dpProps.integerDotProduct4x8BitPackedSignedAccelerated ? "yes" : "no",
+                   dpProps.integerDotProduct4x8BitPackedUnsignedAccelerated ? "yes" : "no",
+                   dpProps.integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated ? "yes" : "no",
+                   dpProps.integerDotProductAccumulatingSaturating4x8BitPackedUnsignedAccelerated ? "yes" : "no");
     }
 #endif
 #if defined(VK_HAS_COMPUTE_BF16_V1) || defined(VK_HAS_COOPMAT_BF16)
@@ -359,21 +328,22 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
     // (VUID-RuntimeSpirv-cooperativeMatrixSupportedStages-08985).  Every
     // coopmat shader here is a compute shader, so a device without the compute
     // bit has no usable coopmat at all.
-    // The coopmat shaders specialize their workgroup size.  Compiled to
-    // SPIR-V 1.6 that is OpExecutionModeId LocalSizeId, which
-    // VUID-RuntimeSpirv-LocalSizeId-06434 makes conditional on maintenance4;
-    // compiled to 1.5, which is what CompileShaders.cmake targets and why, it
-    // is the classic LocalSize execution mode plus a gl_WorkGroupSize
-    // spec-constant composite and no feature is involved.  Detect maintenance4
-    // anyway and request it where present -- it costs nothing and keeps the
-    // modules loadable either way -- but do not gate coopmat on it.
+    //
+    // maintenance4 is requested where present, and coopmat is not gated on it.
+    // The coopmat shaders specialize their workgroup size, which needs the
+    // feature only in SPIR-V 1.6 (CompileShaders.cmake, which targets 1.5, has
+    // why); enabling it keeps the modules loadable either way.  It is core
+    // only from Vulkan 1.3, above the 1.2 the instance asks for
+    // (initInstance), so it goes through VK_KHR_maintenance4: asked of a
+    // device that lists the extension, and enabled with it below.
     {
       VkPhysicalDeviceMaintenance4Features m4 = {};
       m4.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES;
       VkPhysicalDeviceFeatures2 m4f2 = {};
       m4f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
       m4f2.pNext = &m4;
-      if (pfnGetFeat2) pfnGetFeat2(physDev, &m4f2);
+      if (pfnGetFeat2 && hasExt(VK_KHR_MAINTENANCE_4_EXTENSION_NAME))
+        pfnGetFeat2(physDev, &m4f2);
       self->info.maintenance4Supported = m4.maintenance4 != VK_FALSE;
     }
 
@@ -408,15 +378,25 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
       coopmatInCompute =
           (cmProps.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
       if (!coopmatInCompute)
-        CLPEAK_VLOG("Vulkan: cooperative matrix is advertised but not for the "
-                    "compute stage (stages=0x%x); skipping every coopmat row\n",
-                    cmProps.cooperativeMatrixSupportedStages);
+        XPUPEAK_VLOG("Vulkan: cooperative matrix is advertised but not for the "
+                     "compute stage (stages=0x%x); skipping every coopmat row\n",
+                     cmProps.cooperativeMatrixSupportedStages);
     }
     if (hasCoopmatExt && coopmatFeatures.cooperativeMatrix &&
         vmmFeatures.vulkanMemoryModel && coopmatInCompute)
     {
       enabledExts.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
       self->info.cooperativeMatrixSupported = true;
+      // createLogicalDevice chains the maintenance4 feature with coopmat.
+      if (self->info.maintenance4Supported)
+        enabledExts.push_back(VK_KHR_MAINTENANCE_4_EXTENSION_NAME);
+#ifdef VK_HAS_COOPMAT_BF16
+      // The bf16 module declares BFloat16CooperativeMatrixKHR, which takes
+      // shaderBFloat16CooperativeMatrix on top of the bf16 type.
+      self->info.bfloat16CoopmatSupported =
+          self->info.bfloat16Supported &&
+          bf16Features.shaderBFloat16CooperativeMatrix != VK_FALSE;
+#endif
       self->info.vulkanMemoryModelDeviceScopeSupported =
           vmmFeatures.vulkanMemoryModelDeviceScope != VK_FALSE;
 #ifdef VK_HAS_COOPMAT_FP16
@@ -465,6 +445,7 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
   self->info.maxSubgroupSize = 0;
   self->info.maxComputeWorkgroupSubgroups = 0;
   self->info.subgroupSizeControl = false;
+  self->info.computeFullSubgroups = false;
   {
     const bool hasSizeCtl = hasExt(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
 
@@ -498,6 +479,7 @@ static void queryOptionalFeatures(VulkanDevice *self, VkPhysicalDevice physDev,
       {
         enabledExts.push_back(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
         self->info.subgroupSizeControl = true;
+        self->info.computeFullSubgroups = sgCtlFeatures.computeFullSubgroups != VK_FALSE;
         self->info.minSubgroupSize = sgCtlProps.minSubgroupSize;
         self->info.maxSubgroupSize = sgCtlProps.maxSubgroupSize;
         self->info.maxComputeWorkgroupSubgroups = sgCtlProps.maxComputeWorkgroupSubgroups;
@@ -547,6 +529,7 @@ static bool createLogicalDevice(VulkanDevice *self, VkPhysicalDevice physDev,
   if (self->info.subgroupSizeControl)
   {
     sizeCtlFeatures.subgroupSizeControl = VK_TRUE;
+    sizeCtlFeatures.computeFullSubgroups = self->info.computeFullSubgroups ? VK_TRUE : VK_FALSE;
     enabledChain = chainPNext(enabledChain, &sizeCtlFeatures);
   }
 
@@ -595,6 +578,8 @@ static bool createLogicalDevice(VulkanDevice *self, VkPhysicalDevice physDev,
   if (self->info.bfloat16Supported)
   {
     bf16Features.shaderBFloat16Type = VK_TRUE;
+    bf16Features.shaderBFloat16CooperativeMatrix =
+        self->info.bfloat16CoopmatSupported ? VK_TRUE : VK_FALSE;
     bf16Features.pNext = nullptr;
     enabledChain = chainPNext(enabledChain, &bf16Features);
   }
@@ -711,36 +696,47 @@ bool VulkanDevice::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                 VkMemoryPropertyFlags memProps,
                                 VkBuffer &buffer, VkDeviceMemory &memory)
 {
+  // The caller's handles change only once the buffer is whole: a step that
+  // fails frees what the earlier ones made and leaves both VK_NULL_HANDLE.
+  // A failed create leaves its own output undefined, hence the locals.
+  buffer = VK_NULL_HANDLE;
+  memory = VK_NULL_HANDLE;
+
   VkBufferCreateInfo bufCI = {};
   bufCI.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   bufCI.size = size;
   bufCI.usage = usage;
   bufCI.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-  if (vkCreateBuffer(device, &bufCI, nullptr, &buffer) != VK_SUCCESS)
+  VkBuffer buf;
+  if (vkCreateBuffer(device, &bufCI, nullptr, &buf) != VK_SUCCESS)
     return false;
 
   VkMemoryRequirements memReqs;
-  vkGetBufferMemoryRequirements(device, buffer, &memReqs);
+  vkGetBufferMemoryRequirements(device, buf, &memReqs);
 
   VkMemoryAllocateInfo allocInfo = {};
   allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
   allocInfo.allocationSize = memReqs.size;
   allocInfo.memoryTypeIndex = findMemoryType(memReqs.memoryTypeBits, memProps);
 
-  if (allocInfo.memoryTypeIndex == UINT32_MAX)
+  VkDeviceMemory mem;
+  if (allocInfo.memoryTypeIndex == UINT32_MAX ||
+      vkAllocateMemory(device, &allocInfo, nullptr, &mem) != VK_SUCCESS)
   {
-    vkDestroyBuffer(device, buffer, nullptr);
+    vkDestroyBuffer(device, buf, nullptr);
     return false;
   }
 
-  if (vkAllocateMemory(device, &allocInfo, nullptr, &memory) != VK_SUCCESS)
+  if (vkBindBufferMemory(device, buf, mem, 0) != VK_SUCCESS)
   {
-    vkDestroyBuffer(device, buffer, nullptr);
+    vkDestroyBuffer(device, buf, nullptr);
+    vkFreeMemory(device, mem, nullptr);
     return false;
   }
 
-  vkBindBufferMemory(device, buffer, memory, 0);
+  buffer = buf;
+  memory = mem;
   return true;
 }
 
@@ -749,7 +745,8 @@ bool VulkanDevice::createComputePipeline(const uint32_t *spirv, size_t spirvSize
                                          VkPipelineLayout pipeLayout,
                                          VkPipeline &pipeline,
                                          const VkSpecializationInfo *specInfo,
-                                         uint32_t requiredSubgroupSize)
+                                         uint32_t requiredSubgroupSize,
+                                         uint32_t fullSubgroupsWgSize)
 {
   VkShaderModuleCreateInfo smCI = {};
   smCI.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -773,11 +770,24 @@ bool VulkanDevice::createComputePipeline(const uint32_t *spirv, size_t spirvSize
   // subgroup" silently runs several subgroups per group instead.
   VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT sgSizeCI = {};
   sgSizeCI.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT;
-  if (canPinSubgroupSize(requiredSubgroupSize))
+  const bool pinned = canPinSubgroupSize(requiredSubgroupSize);
+  if (pinned)
   {
     sgSizeCI.requiredSubgroupSize = requiredSubgroupSize;
     stageCI.pNext = &sgSizeCI;
   }
+
+  // A module below SPIR-V 1.6 that uses cooperative-matrix instructions
+  // (ours are 1.5, see CompileShaders.cmake) needs its stage built with full
+  // subgroups (VUID-RuntimeSpirv-OpTypeCooperativeMatrixKHR-10770).  Legal
+  // only with computeFullSubgroups, and with a local_size_x that is a whole
+  // number of subgroups: of the pinned width, or of the widest the device can
+  // choose when the stage is not pinned.  Where it is not, the stage is built
+  // without, as the driver always took it.
+  const uint32_t fullUnit = pinned ? requiredSubgroupSize : info.maxSubgroupSize;
+  if (fullSubgroupsWgSize && info.computeFullSubgroups && fullUnit &&
+      fullSubgroupsWgSize % fullUnit == 0)
+    stageCI.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT_EXT;
 
   VkComputePipelineCreateInfo pipelineCI = {};
   pipelineCI.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -802,45 +812,6 @@ VkResult VulkanDevice::submitAndWait(VkCommandBuffer cmdBuf)
   return sr != VK_SUCCESS ? sr : wr;
 }
 
-bool VulkanDevice::zeroBuffer(VkBuffer buffer)
-{
-  VkCommandBufferAllocateInfo allocInfo = {};
-  allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  allocInfo.commandPool = commandPool;
-  allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  allocInfo.commandBufferCount = 1;
-
-  VkCommandBuffer cmdBuf;
-  if (vkAllocateCommandBuffers(device, &allocInfo, &cmdBuf) != VK_SUCCESS)
-    return false;
-
-  VkCommandBufferBeginInfo beginInfo = {};
-  beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  vkBeginCommandBuffer(cmdBuf, &beginInfo);
-
-  vkCmdFillBuffer(cmdBuf, buffer, 0, VK_WHOLE_SIZE, 0);
-
-  VkBufferMemoryBarrier barrier = {};
-  barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  barrier.buffer = buffer;
-  barrier.offset = 0;
-  barrier.size = VK_WHOLE_SIZE;
-  vkCmdPipelineBarrier(cmdBuf,
-                       VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                       0, 0, nullptr, 1, &barrier, 0, nullptr);
-
-  vkEndCommandBuffer(cmdBuf);
-  VkResult result = submitAndWait(cmdBuf);
-  vkFreeCommandBuffers(device, commandPool, 1, &cmdBuf);
-  return result == VK_SUCCESS;
-}
-
 uint32_t VulkanDevice::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties)
 {
   VkPhysicalDeviceMemoryProperties memProps;
@@ -856,5 +827,3 @@ uint32_t VulkanDevice::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags
   }
   return UINT32_MAX;
 }
-
-#endif // ENABLE_VULKAN

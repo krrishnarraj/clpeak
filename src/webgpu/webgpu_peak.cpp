@@ -1,10 +1,11 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
-#include <webgpu/webgpu_peak.h>
+#include "webgpu_peak.h"
 #include <common/common.h>
+#include <common/hardware_link.h>
 #include <common/inventory.h>
 #include <common/options.h>
+#include <common/text.h>
+#include <common/vocabulary.h>
 
 #include <chrono>
 #include <cstring>
@@ -74,15 +75,27 @@ struct InstanceHolder
 
     // Probe adapters via standard requestAdapter: high-performance GPU,
     // low-power GPU, and fallback (CPU), deduplicating identical adapters.
+    // Then the same GPUs over each API an implementation may run them on, so
+    // a GPU it can reach two ways is listed twice: Dawn on Windows answers
+    // the plain probes with D3D12 only, and its Vulkan adapter of the same
+    // GPU compiles the same WGSL through another driver -- on an Adreno
+    // X1-45, D3D12 read fp16 at the fp32 rate.  The plain probes' adapters
+    // come first, so a device's index stays where it was.  An implementation
+    // without that API, or a GPU it does not expose there, answers nothing.
     struct Probe
     {
       WGPUPowerPreference power;
       WGPUBool fallback;
+      WGPUBackendType backend;
     };
     const Probe probes[] = {
-      {WGPUPowerPreference_HighPerformance, WGPU_FALSE},
-      {WGPUPowerPreference_LowPower, WGPU_FALSE},
-      {WGPUPowerPreference_Undefined, WGPU_TRUE},
+      {WGPUPowerPreference_HighPerformance, WGPU_FALSE, WGPUBackendType_Undefined},
+      {WGPUPowerPreference_LowPower, WGPU_FALSE, WGPUBackendType_Undefined},
+      {WGPUPowerPreference_Undefined, WGPU_TRUE, WGPUBackendType_Undefined},
+      {WGPUPowerPreference_HighPerformance, WGPU_FALSE, WGPUBackendType_D3D12},
+      {WGPUPowerPreference_LowPower, WGPU_FALSE, WGPUBackendType_D3D12},
+      {WGPUPowerPreference_HighPerformance, WGPU_FALSE, WGPUBackendType_Vulkan},
+      {WGPUPowerPreference_LowPower, WGPU_FALSE, WGPUBackendType_Vulkan},
     };
 
     struct AdapterKey
@@ -106,12 +119,14 @@ struct InstanceHolder
       WGPURequestAdapterOptions opts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
       opts.powerPreference = p.power;
       opts.forceFallbackAdapter = p.fallback;
+      opts.backendType = p.backend;
 
       struct ReqState
       {
         std::atomic<bool> done{false};
         WGPURequestAdapterStatus status = WGPURequestAdapterStatus_Error;
         WGPUAdapter adapter = nullptr;
+        std::string message;
       };
       auto [req, ud] = wgpuMakeCallbackState<ReqState>();
 
@@ -119,11 +134,12 @@ struct InstanceHolder
       cb.mode = timedWaitAny ? WGPUCallbackMode_WaitAnyOnly
                              : WGPUCallbackMode_AllowProcessEvents;
       cb.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adp,
-                       WGPUStringView, void *ud1, void *)
+                       WGPUStringView message, void *ud1, void *)
       {
         auto s = wgpuTakeCallbackState<ReqState>(ud1);
         s->status = status;
         s->adapter = adp;
+        s->message = wgpuToStdString(message);
         s->done.store(true, std::memory_order_release);
       };
       cb.userdata1 = ud;
@@ -132,7 +148,17 @@ struct InstanceHolder
       bool waited = wgpuWaitOne(*rt, instance, timedWaitAny, f, &req->done);
       if (!waited || !req->done.load(std::memory_order_acquire) ||
           req->status != WGPURequestAdapterStatus_Success || !req->adapter)
+      {
+        // Said for the probes that name an API: whether the implementation
+        // has it, and what it says when it gives no adapter there.
+        if (p.backend != WGPUBackendType_Undefined)
+          XPUPEAK_VLOG("WebGPU: no %s adapter (%s power): %s\n",
+                       wgpuBackendTypeName(p.backend),
+                       p.power == WGPUPowerPreference_LowPower ? "low" : "high",
+                       !waited ? "no answer"
+                       : req->message.empty() ? "none offered" : req->message.c_str());
         continue;
+      }
 
       AdapterKey key = {};
       WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
@@ -163,6 +189,100 @@ struct InstanceHolder
 };
 
 } // namespace
+
+// The API the implementation runs this adapter on, as a NativeApi word:
+// wgpu-native's Vulkan, Metal, Direct3D or OpenGL ES.  None for an adapter
+// that does not say, or for the null backend.
+static const char *webgpuNativeApi(WGPUBackendType bt)
+{
+  using xpupeak::NativeApi;
+  switch (bt)
+  {
+  case WGPUBackendType_Vulkan:   return xpupeak::toString(NativeApi::Vulkan);
+  case WGPUBackendType_Metal:    return xpupeak::toString(NativeApi::Metal);
+  case WGPUBackendType_D3D12:    return xpupeak::toString(NativeApi::D3d12);
+  case WGPUBackendType_D3D11:    return xpupeak::toString(NativeApi::D3d11);
+  case WGPUBackendType_OpenGL:   return xpupeak::toString(NativeApi::Opengl);
+  case WGPUBackendType_OpenGLES: return xpupeak::toString(NativeApi::Opengles);
+  case WGPUBackendType_WebGPU:   return xpupeak::toString(NativeApi::Webgpu);
+  default:                       return "";
+  }
+}
+
+// One adapter, as both the listing and the run describe it
+// (include/common/AGENTS.md § What a backend describes at beginDevice()), from
+// WGPUAdapterInfo and the adapter's limits.  What goes where for WebGPU:
+// src/webgpu/AGENTS.md § Identity and description.  It takes only the runtime
+// and the adapter, so enumerate() calls it with what it holds.
+//
+// webgpu.h names no UUID, LUID, PCI address or registry ID, so nothing here
+// links strongly: a GPU joins the other backends' views of it by its vendor
+// (the sole rule), or, where nothing names the vendor, as the run's one GPU
+// (the wildcard rule).  The adapter type places it: an integrated GPU is in
+// the host's package, and a CPU adapter (lavapipe, SwiftShader, WARP) is the
+// host CPU.
+static DeviceDescription webgpuDescribe(const WebgpuRuntime &rt, WGPUAdapter adapter,
+                                        int index)
+{
+  DeviceDescription desc;
+  desc.index = index;
+  desc.software.implementation = rt.implementation;
+  desc.software.version = rt.version;
+
+  WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
+  if (rt.api.wgpuAdapterGetInfo(adapter, &ai) == WGPUStatus_Success)
+  {
+    logger::Identity &id = desc.identity;
+    HardwareFacts &facts = desc.facts;
+    desc.name = wgpuAdapterDisplayName(ai);
+    desc.type = wgpuDeviceType(ai.adapterType);
+    desc.software.nativeApi = webgpuNativeApi(ai.backendType);
+    desc.software.driver = xpupeak::trimmed(wgpuToStdString(ai.description));
+    // wgpu-native has one GL backend and reports it as OpenGL whether the
+    // context is desktop GL or ES (Android's EGL is always ES).  Its
+    // description is the context's GL_VERSION, which on an ES context must
+    // begin "OpenGL ES" (the ES spec's glGetString), so that says which.
+    if (ai.backendType == WGPUBackendType_OpenGL &&
+        xpupeak::startsWith(desc.software.driver, "OpenGL ES"))
+      desc.software.nativeApi = xpupeak::toString(xpupeak::NativeApi::Opengles);
+    const std::string arch = xpupeak::trimmed(wgpuToStdString(ai.architecture));
+    if (!arch.empty())
+      desc.properties.push_back({"Architecture", arch});
+
+    // The ids the API under it gives: PCI ids on Vulkan and D3D12 (a Khronos
+    // id for a vendor with none, as Vulkan's own), 0 where it has none.  A
+    // device id says which model only beside its vendor's.
+    facts.vendorId = xpupeak::pciIdText(ai.vendorID);
+    if (!facts.vendorId.empty())
+      facts.deviceId = xpupeak::pciIdText(ai.deviceID);
+#if defined(__APPLE__) && defined(__aarch64__)
+    // Over Metal on Apple silicon the GPU is Apple's own -- the only one Metal
+    // lists there -- under Apple's PCI vendor id, as metalIdentify() says it:
+    // wgpu-native gives no ids at all.
+    else if (ai.backendType == WGPUBackendType_Metal)
+      facts.vendorId = xpupeak::pciIdText(0x106b);
+#endif
+    // wgpu-native on a Mali answers the adapter's name for its vendor too.
+    facts.vendorName = xpupeak::trimmed(wgpuToStdString(ai.vendor));
+    if (facts.vendorName == xpupeak::trimmed(desc.name))
+      facts.vendorName.clear();
+    xpupeak::makerFromName(facts, desc.name);
+    switch (ai.adapterType)
+    {
+    case WGPUAdapterType_IntegratedGPU: facts.integrated = 1; break;
+    case WGPUAdapterType_DiscreteGPU:   facts.integrated = 0; break;
+    case WGPUAdapterType_CPU:           id.host = true; break;
+    default:                            break;
+    }
+    rt.api.wgpuAdapterInfoFreeMembers(ai);
+  }
+
+  WGPULimits lim = WGPU_LIMITS_INIT;
+  if (rt.api.wgpuAdapterGetLimits(adapter, &lim) == WGPUStatus_Success)
+    desc.properties.push_back({"Largest storage buffer",
+                               std::to_string(lim.maxStorageBufferBindingSize >> 20) + " MB"});
+  return desc;
+}
 
 WebgpuPeak::WebgpuPeak() = default;
 WebgpuPeak::~WebgpuPeak() = default;
@@ -252,28 +372,19 @@ int WebgpuPeak::runAll()
 {
   const WebgpuRuntime *rt = webgpuRuntime();
   if (!rt)
-  {
-    log->note("WebGPU: " + webgpuLoadDiagnostic() + "\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoRuntime, webgpuLoadDiagnostic());
 
   InstanceHolder holder;
   if (!holder.init(rt))
-  {
-    log->note("WebGPU: failed to create instance\n");
-    return -1;
-  }
+    return unavailable(xpupeak::BackendStatus::Failed, "failed to create a WebGPU instance");
   if (holder.adapters.empty())
-  {
-    log->note("WebGPU: no adapters found\n");
-    return 0;
-  }
+    return unavailable(xpupeak::BackendStatus::NoDevice, "no adapters found");
 
   auto backendScope = log->beginBackend("WebGPU");
 
   for (size_t d = 0; d < holder.adapters.size(); d++)
   {
-    if (clpeak::cancelRequested())
+    if (xpupeak::cancelRequested())
       break;
     if (!isDeviceSelected(static_cast<int>(d)))
       continue;
@@ -293,42 +404,46 @@ int WebgpuPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    std::vector<logger::Prop> deviceProps;
-    deviceProps.push_back({"WebGPU backend", dev.info.backendName});
-    deviceProps.push_back({"Adapter type", dev.info.adapterTypeStr});
-    if (!dev.info.architecture.empty())
-      deviceProps.push_back({"Architecture", dev.info.architecture});
-    deviceProps.push_back({"Max storage buf",
-                           std::to_string(dev.info.maxStorageBufferBindingSize >> 20) + " MB"});
-    if (!rt->path.empty())
-      deviceProps.push_back({"Runtime", rt->path});
-
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",
-      dev.info.driverDescription,
-      deviceProps,
-      -1,
-      static_cast<int>(d),
-      dev.info.deviceType
-    });
+    const DeviceDescription desc = webgpuDescribe(*rt, holder.adapters[d], static_cast<int>(d));
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
+    // Run one benchmark, unless the device has been lost: a lost WebGPU
+    // device never comes back, and every later test on it would only file
+    // an error row per reading against a device that cannot answer.  The
+    // loss is the implementation's device-lost callback (webgpu_device.cpp).
+    auto phase = [&](Benchmark b, int (WebgpuPeak::*fn)(WebgpuDevice &, benchmark_config_t &)) {
+      if (xpupeak::cancelRequested() || dev.isLost())
+        return;
+      if (auto run = admit(b))
+        (this->*fn)(dev, cfg);
+    };
+
     // ---- Compute (FLOPS / OPS) -------------------------------------------
-    if (auto run = admit(Benchmark::ComputeSP))     runComputeSP(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeHP))     runComputeHP(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeMP))     runComputeMP(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeInt))    runComputeInt32(dev, cfg);
-    if (auto run = admit(Benchmark::ComputeInt8DP)) runComputeInt8DP(dev, cfg);
+    phase(Benchmark::ComputeSP,     &WebgpuPeak::runComputeSP);
+    phase(Benchmark::ComputeHP,     &WebgpuPeak::runComputeHP);
+    phase(Benchmark::ComputeMP,     &WebgpuPeak::runComputeMP);
+    phase(Benchmark::ComputeInt,    &WebgpuPeak::runComputeInt32);
+    phase(Benchmark::ComputeInt8DP, &WebgpuPeak::runComputeInt8DP);
 
     // ---- Bandwidth (B/s) -------------------------------------------------
-    if (auto run = admit(Benchmark::GlobalBW))      runGlobalBandwidth(dev, cfg);
-    if (auto run = admit(Benchmark::LocalBW))       runLocalBandwidth(dev, cfg);
-    if (auto run = admit(Benchmark::ImageBW))       runImageBandwidth(dev, cfg);
-    if (auto run = admit(Benchmark::TransferBW))    runTransferBandwidth(dev, cfg);
+    phase(Benchmark::GlobalBW,      &WebgpuPeak::runGlobalBandwidth);
+    phase(Benchmark::LocalBW,       &WebgpuPeak::runLocalBandwidth);
+    phase(Benchmark::ImageBW,       &WebgpuPeak::runImageBandwidth);
+    phase(Benchmark::TransferBW,    &WebgpuPeak::runTransferBandwidth);
 
     // ---- Latency (s) -----------------------------------------------------
-    if (auto run = admit(Benchmark::KernelLatency)) runKernelLatency(dev, cfg);
+    phase(Benchmark::KernelLatency, &WebgpuPeak::runKernelLatency);
+
+    // One line that says what happened, in place of the rows each remaining
+    // test would have filed.  An error, not a warning: those tests were never
+    // measured.  What was measured before the loss stands.
+    if (dev.isLost())
+      XPUPEAK_LOG(Error,
+                  "WebGPU %s: the device was lost during the run, so no further "
+                  "tests were attempted on it; the readings taken before the "
+                  "loss stand",
+                  dev.info.deviceName.c_str());
 
     currentDeviceScope = nullptr;
   }
@@ -344,50 +459,35 @@ BackendInventory WebgpuPeak::enumerate()
   const WebgpuRuntime *rt = webgpuRuntime();
   if (!rt)
   {
-    inv.unavailableReason = webgpuLoadDiagnostic();
+    inv.unavailable(xpupeak::BackendStatus::NoRuntime, webgpuLoadDiagnostic());
     return inv;
   }
 
   InstanceHolder holder;
   if (!holder.init(rt))
   {
-    inv.unavailableReason = "failed to create a WebGPU instance";
+    inv.unavailable(xpupeak::BackendStatus::Failed, "failed to create a WebGPU instance");
     return inv;
   }
 
   inv.available = !holder.adapters.empty();
   if (!inv.available)
-    inv.unavailableReason = "no adapters found";
-  if (!rt->path.empty())
-    inv.info = rt->path;
-
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "WebGPU";
+    inv.unavailable(xpupeak::BackendStatus::NoDevice, "no adapters found");
 
   for (size_t i = 0; i < holder.adapters.size(); i++)
   {
-    WGPUAdapterInfo ai = WGPU_ADAPTER_INFO_INIT;
+    // The description a run's beginDevice() gets (webgpuDescribe), so a
+    // listing shows and links its devices as a run would.
     InventoryDevice dev;
-    dev.index = static_cast<int>(i);
-    if (rt->api.wgpuAdapterGetInfo(holder.adapters[i], &ai) == WGPUStatus_Success)
-    {
-      dev.name = wgpuAdapterDisplayName(ai);
-      dev.typeStr = wgpuAdapterTypeName(ai.adapterType);
-      dev.arch = wgpuToStdString(ai.architecture);
-      dev.driverVersion = wgpuToStdString(ai.description);
-      dev.apiVersion = wgpuBackendTypeName(ai.backendType);
-      rt->api.wgpuAdapterInfoFreeMembers(ai);
-    }
-    WGPULimits lim = WGPU_LIMITS_INIT;
-    if (rt->api.wgpuAdapterGetLimits(holder.adapters[i], &lim) == WGPUStatus_Success)
-      dev.maxAllocBytes = lim.maxStorageBufferBindingSize;
-    dev.hasFp16 = rt->api.wgpuAdapterHasFeature(holder.adapters[i], WGPUFeatureName_ShaderF16) != 0;
-    plat.devices.push_back(std::move(dev));
+    static_cast<DeviceDescription &>(dev) =
+        webgpuDescribe(*rt, holder.adapters[i], static_cast<int>(i));
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
-#endif // ENABLE_WEBGPU
+BackendEntry webgpuBackend()
+{
+  return backendEntry<WebgpuPeak>();
+}

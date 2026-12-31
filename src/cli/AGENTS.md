@@ -1,26 +1,26 @@
-# src/cli — Desktop CLI Entry Point
+# src/cli — The command line
 
-The desktop command-line application. Orchestrates backend selection,
-runs benchmarks, and handles centralized file output.
+`main.cpp` is the whole program: arguments, `--list-devices`, a run, the
+reports.  What each step does is in the shared code, so most changes to the
+CLI are not made here.
 
-## Quick Lookups
+| To change | Go to |
+|---|---|
+| A flag | `CliOptions` (`include/common/options.h`), and in `src/common/options.cpp` its row in `switches` or `argOptions` and its line of `helpText()`.  A test flag is its family's (`kFamilies`, `src/common/vocabulary.cpp`): it names what is measured and applies to every backend that runs (`--gemm`, never `--cuda-gemm`) |
+| The run | `src/common/run_host.cpp` (`runBenchmarks()`), which the app drives too.  What differs for the CLI is its `RunHost`, `textHost()` in `main.cpp` |
+| The results table, `--summary`, `--compare` | `src/common/logger_text.cpp` |
+| `--list-devices` | `src/common/inventory.cpp` (`printInventory()`): the columns, the order and the headings |
+| How a processor or a device reads, anywhere | `docs/format-v4.md` § Showing a device, then both presenters: `src/common/device_text.cpp` and its Dart twin |
+| How a backend's process is started | `src/common/run_workers_posix.cpp`, and `run_workers_win.cpp` on Windows |
+| The targets | `CMakeLists.txt`: `xpupeak`, and `clpeak` beside it (a link; a copy of the exe on Windows).  The root's installs and tests both |
 
-- CLI argument parsing? → `../common/options.cpp` + `include/common/options.h`
-- How backends are wired? → `main.cpp` iterates `backendRegistry()` (`../registry/backend_registry.cpp`, shared with the GUI bridge) — creates each enabled backend, runs it, merges its results
-- Logger implementation? → shared `LoggerText` in `../common/logger_text.cpp` + `include/common/logger_text.h` (CLI constructs it over `std::cout`)
-- Device listing? → `main.cpp` collects each enabled backend's `enumerate()`; `printInventory()` in `../common/inventory.cpp` prints them all in one format, each device line starting with the `backend:index` token `--devices` takes
+## Rules
 
-## Key Files
-
-| File | Purpose |
-|------|---------|
-| `main.cpp` | `main()` — backend dispatch, `--list-devices`, `--resume` (`include/common/run_resume.h`), centralized file output; constructs `LoggerText(std::cout, …)` |
-
-## When You Change This Directory
-
-- If you add a CLI flag → update `include/common/options.h` + `../common/options.cpp`.
-  A test flag names what is measured and applies to every backend that runs
-  (`--gemm`, not `--cuda-gemm`); a backend is a `Backend` enum value + a row in
-  the backend table, and `--devices backend:index` and the listing then work for it unasked.
-- If you change how backends are invoked → update `main.cpp` (and mirror it in `../ffi/clpeak_ffi.cpp`, which ports this loop for the GUI). Which backends exist and in what order is not this file's to decide: both loops walk `backendRegistry()`.
-- If you change the text output format → update `../common/logger_text.cpp`.
+- **`main()` runs in this order**: the program's name, then a worker's argv
+  (`--worker`) before any option is parsed, then the worker launcher, which is
+  this executable unless `--in-process`, then the listing or the run.
+- **`clpeak`, the 3.x command, is the same program.**  Only the name in help,
+  usage and error messages differs.  A message that names the program takes it
+  from `programName()` (`include/common/options.h`), never a literal.
+- **A run's device header names no processor.**  Devices are linked only
+  before the save, so `--summary` and `--compare` print after it.

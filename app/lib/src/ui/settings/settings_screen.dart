@@ -7,33 +7,34 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../ffi/clpeak_bindings.dart';
-import '../../model/result_model.dart';
+import '../../ffi/xpupeak_bindings.dart';
 import '../../services/benchmark_service.dart';
 import '../../services/settings_service.dart';
-import '../../theme/clpeak_theme.dart';
+import '../../theme/xpupeak_theme.dart';
 import '../common/kit.dart';
 
-/// Appearance, which ONNX Runtime and LiteRT libraries the two backends
-/// measure, and whether runs record verbose diagnostics.
+part 'settings_cards.dart';
+part 'settings_runtimes.dart';
+
+/// Appearance, which ONNX Runtime, LiteRT and WebGPU libraries those
+/// backends measure, and whether runs record verbose diagnostics.
 ///
-/// The runtime picker is the reason this screen exists.  Unlike every other
-/// backend, ONNX has no single driver on a machine: NPU vendors ship their own
-/// builds, and which one is loaded decides which execution providers appear at
-/// all — a stock build offers CPU and nothing else.  So the library is a
-/// setting.  Where the backends run in this process (mobile) it is set once
-/// per launch: the first runtime that loads fixes it (with Windows ML, which
-/// can choose the runtime and adds providers to it), so a change made after
-/// that is saved for the next launch, and the panel shows both — the runtime
-/// active now, and the one the next launch loads.  On desktop every
-/// enumeration and run is a new engine process, so a change applies to the
-/// next one ([BenchmarkService.runtimeFixedOnceLoaded]).  LiteRT's library
-/// works the same way.  Plugin libraries stay live.
+/// The library is a setting because no one build serves a machine: NPU vendors
+/// ship their own ONNX Runtime, and which one is loaded decides which
+/// execution providers appear.  Where the backends run in the app's process
+/// (mobile) the first runtime that loads fixes the setup, Windows ML
+/// included, so a later change is saved for the next launch, and the panel
+/// shows both.  On desktop each scan and run is a worker process that loads
+/// the setup afresh, so a change applies to the next one
+/// ([BenchmarkService.runtimeFixedOnceLoaded]).  Plugin libraries stay live.
+/// WebGPU's section shows only in a build with that backend.
 ///
-/// The verbose switch is how a problem on a phone reaches a maintainer: with
-/// it on, the saved document carries the backends' debug output, the device
-/// inventory and the runtimes' own messages, and the exported file is the
-/// bug report.
+/// Nothing relaunches the app to apply a change: a process that has loaded
+/// every backend's runtime is slow and visible to quit.
+///
+/// With the verbose switch on, the saved document carries the backends' debug
+/// output, the device inventory and the runtimes' own messages: the exported
+/// file is the bug report.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -44,6 +45,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   OnnxStatus? _onnx;
   LitertStatus? _litert;
+  WebgpuStatus? _webgpu;
   BenchmarkService? _service;
   VoidCallback? _catalogListener;
   bool _lastLoading = false;
@@ -89,6 +91,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _onnx = service.onnxStatus();
       _litert = service.litertStatus();
+      _webgpu = service.webgpuStatus();
     });
   }
 
@@ -99,19 +102,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _applyLibrary(_Runtime which, String path) async {
     final settings = context.read<SettingsService>();
     final service = context.read<BenchmarkService>();
-    if (which == _Runtime.onnx) {
-      await settings.setOnnxLibraryPath(path);
-    } else {
-      await settings.setLitertLibraryPath(path);
-    }
+    await switch (which) {
+      _Runtime.onnx => settings.setOnnxLibraryPath(path),
+      _Runtime.litert => settings.setLitertLibraryPath(path),
+      _Runtime.webgpu => settings.setWebgpuLibraryPath(path),
+    };
     if (!mounted) return;
     // Async since catalog loads off-thread; refresh the status after the
     // re-enumeration lands.
-    if (which == _Runtime.onnx) {
-      await service.setOnnxLibrary(path);
-    } else {
-      await service.setLitertLibrary(path);
-    }
+    await switch (which) {
+      _Runtime.onnx => service.setOnnxLibrary(path),
+      _Runtime.litert => service.setLitertLibrary(path),
+      _Runtime.webgpu => service.setWebgpuLibrary(path),
+    };
     if (!mounted) return;
     _refreshOnnx();
   }
@@ -129,20 +132,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Where the chosen library should live so it is still there next launch.
   ///
-  /// Android's picker goes through the storage-access framework and hands back
-  /// a copy it made under `{cacheDir}/{uuid}/`, which the OS is free to evict
-  /// whenever it wants the space — a runtime chosen today would simply be gone
-  /// tomorrow, and the setting would look like it had forgotten itself.  So
-  /// the file is copied somewhere durable inside the sandbox, which is also
-  /// the only place Android will dlopen from.  One library is kept at a time;
-  /// it is ~27 MB.
+  /// Android's picker hands back a copy under `{cacheDir}/{uuid}/`, which the
+  /// OS may evict at any time.  So the file is copied somewhere durable inside
+  /// the sandbox, which is also the only place Android will dlopen from.  One
+  /// library is kept at a time; it is ~27 MB.
   ///
   /// The copy is stamped per pick: vendor builds are usually all named
-  /// libonnxruntime.so, so reusing the bare basename would land every pick at
-  /// the same destination path and the native loader -- which keys runtimes
-  /// by path and never unmaps -- would see the same key and keep measuring
-  /// the first file.  Desktop pickers return the real file, already stable
-  /// and not ours to duplicate.
+  /// libonnxruntime.so, and the native loader keys runtimes by path and never
+  /// unmaps, so a second pick at the same path would keep measuring the first
+  /// file.  Desktop pickers return the real file, already stable and not ours
+  /// to duplicate.
   Future<String> _durablePath(_Runtime which, String picked) async {
     if (!Platform.isAndroid) return picked;
     final dir = Directory(
@@ -217,6 +216,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (stem.startsWith('lib')) stem = stem.substring(3);
     const prefix = 'onnxruntime_providers_';
     if (stem.startsWith(prefix)) stem = stem.substring(prefix.length);
+    // A provider library named for itself plus "Ep" (Windows ML's
+    // WinMLCGEp.dll serves WinMLCGExecutionProvider).
+    if (stem.length > 2 && stem.endsWith('Ep')) {
+      stem = stem.substring(0, stem.length - 2);
+    }
     const known = {
       'qnn': 'QNN',
       'openvino': 'OpenVINO',
@@ -255,38 +259,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(path, style: t.monoSmallDim),
-            const SizedBox(height: 10),
+            Text(path, style: t.caption),
+            const SizedBox(height: 12),
+            // The kit's search field, as a plain text field: the grey
+            // track, an ink edge while it has focus.
             TextField(
               controller: controller,
               autofocus: true,
-              style: t.mono,
+              style: t.body.copyWith(fontSize: 14.5),
+              cursorColor: t.ink,
               cursorWidth: 1.5,
-              cursorRadius: Radius.zero,
               decoration: InputDecoration(
                 isDense: true,
+                filled: true,
+                fillColor: t.surface2,
                 contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(CP.rControl),
-                  borderSide: BorderSide(color: t.line),
+                  borderSide: BorderSide.none,
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(CP.rControl),
-                  borderSide: BorderSide(color: t.line),
+                  borderSide: BorderSide.none,
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(CP.rControl),
-                  borderSide: BorderSide(color: t.text, width: 1.5),
+                  borderSide: BorderSide(color: t.ink, width: 1.5),
                 ),
               ),
               onSubmitted: (v) => Navigator.pop(context, v.trim()),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Text(
                 'The name the provider expects to be registered under; '
                 'Qualcomm\'s QNN plugin requires QNNExecutionProvider.',
-                style: t.micro),
+                style: t.prose),
           ],
         ),
       ),
@@ -315,797 +323,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = CP.of(context);
     final settings = context.watch<SettingsService>();
     final running = context.select<BenchmarkService, bool>((s) => s.isRunning);
     final perLaunch = context.read<BenchmarkService>().runtimeFixedOnceLoaded;
 
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            const CHeader(title: 'Settings'),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
-                children: [
-                  const CSection(label: 'Appearance'),
-                  const SizedBox(height: 10),
-                  CPanel(
-                    child: CRow(
-                      rule: false,
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                      child: Row(
-                        children: [
-                          Icon(Icons.dark_mode_outlined,
-                              size: 15, color: t.dim),
-                          const SizedBox(width: 10),
-                          Expanded(child: Text('Theme', style: t.mono)),
-                          _ThemeToggle(
-                            value: settings.themeMode,
-                            onChanged: settings.setThemeMode,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  const CSection(label: 'ONNX Runtime'),
-                  const SizedBox(height: 10),
-                  _RuntimePanel(
-                    view: _RuntimeView.onnx(_onnx,
-                        winml: Platform.isWindows, perLaunch: perLaunch),
-                    savedPath: settings.onnxLibraryPath,
-                    locked: running,
-                    onPick: () => _pickLibrary(_Runtime.onnx),
-                    onReset: () => _resetLibrary(_Runtime.onnx),
-                  ),
-                  // Windows ML beside the library it belongs with: together
-                  // they are the runtime setup.
-                  if (Platform.isWindows) ...[
-                    const SizedBox(height: 22),
-                    const CSection(label: 'Windows ML'),
-                    const SizedBox(height: 10),
-                    _WinmlPanel(
-                      enabled: settings.onnxWinml,
-                      path: settings.onnxWinmlPath,
-                      locked: running,
-                      perLaunch: perLaunch,
-                      onToggle: (on) =>
-                          _applyWinml(enabled: on, path: settings.onnxWinmlPath),
-                      onPickDir: _pickWinmlDir,
-                      onClearDir: () =>
-                          _applyWinml(enabled: settings.onnxWinml, path: ''),
-                    ),
-                  ],
-                  if (_desktop) ...[
-                    const SizedBox(height: 22),
-                    const CSection(label: 'Plugin execution providers'),
-                    const SizedBox(height: 10),
-                    _EpLibrariesPanel(
-                      libraries: settings.onnxEpLibraries,
-                      status: _onnx?.epLibraries ?? const [],
-                      locked: running,
-                      onAdd: _addEpLibrary,
-                      onRemove: _removeEpLibrary,
-                    ),
-                  ],
-                  const SizedBox(height: 22),
-                  const CSection(label: 'LiteRT'),
-                  const SizedBox(height: 10),
-                  _RuntimePanel(
-                    view: _RuntimeView.litert(_litert, perLaunch: perLaunch),
-                    savedPath: settings.litertLibraryPath,
-                    locked: running,
-                    onPick: () => _pickLibrary(_Runtime.litert),
-                    onReset: () => _resetLibrary(_Runtime.litert),
-                  ),
-                  const SizedBox(height: 22),
-                  const CSection(label: 'Diagnostics'),
-                  const SizedBox(height: 10),
-                  _DiagnosticsPanel(
-                    verbose: settings.verbose,
-                    onChanged: settings.setVerbose,
-                  ),
-                ],
+        child: CFormPage(
+          title: 'Settings',
+          sections: [
+            CFormSection(
+              label: 'Appearance',
+              child: _AppearanceCard(
+                value: settings.themeMode,
+                onChanged: settings.setThemeMode,
+              ),
+            ),
+            CFormSection(
+              label: 'ONNX Runtime',
+              child: _RuntimeCard(
+                view: _RuntimeView.onnx(_onnx,
+                    winml: Platform.isWindows, perLaunch: perLaunch),
+                savedPath: settings.onnxLibraryPath,
+                locked: running,
+                onPick: () => _pickLibrary(_Runtime.onnx),
+                onReset: () => _resetLibrary(_Runtime.onnx),
+              ),
+            ),
+            // Windows ML beside the library it belongs with: together they
+            // are the runtime setup.
+            if (Platform.isWindows)
+              CFormSection(
+                label: 'Windows ML',
+                child: _WinmlCard(
+                  enabled: settings.onnxWinml,
+                  path: settings.onnxWinmlPath,
+                  locked: running,
+                  perLaunch: perLaunch,
+                  onToggle: (on) =>
+                      _applyWinml(enabled: on, path: settings.onnxWinmlPath),
+                  onPickDir: _pickWinmlDir,
+                  onClearDir: () =>
+                      _applyWinml(enabled: settings.onnxWinml, path: ''),
+                ),
+              ),
+            if (_desktop)
+              CFormSection(
+                label: 'Plugin execution providers',
+                child: _EpLibrariesCard(
+                  libraries: settings.onnxEpLibraries,
+                  status: _onnx?.epLibraries ?? const [],
+                  locked: running,
+                  onAdd: _addEpLibrary,
+                  onRemove: _removeEpLibrary,
+                ),
+              ),
+            CFormSection(
+              label: 'LiteRT',
+              child: _RuntimeCard(
+                view: _RuntimeView.litert(_litert, perLaunch: perLaunch),
+                savedPath: settings.litertLibraryPath,
+                locked: running,
+                onPick: () => _pickLibrary(_Runtime.litert),
+                onReset: () => _resetLibrary(_Runtime.litert),
+              ),
+            ),
+            if (_webgpu?.builtIn ?? false)
+              CFormSection(
+                label: 'WebGPU',
+                child: _RuntimeCard(
+                  view: _RuntimeView.webgpu(_webgpu, perLaunch: perLaunch),
+                  savedPath: settings.webgpuLibraryPath,
+                  locked: running,
+                  onPick: () => _pickLibrary(_Runtime.webgpu),
+                  onReset: () => _resetLibrary(_Runtime.webgpu),
+                ),
+              ),
+            CFormSection(
+              label: 'Diagnostics',
+              note: 'Off by default. When on, saved runs include debug '
+                  'output — enable it before re-running a suspicious result '
+                  'for an issue report.',
+              child: _DiagnosticsCard(
+                verbose: settings.verbose,
+                onChanged: settings.setVerbose,
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Which loadable runtime a picker row is about.
-enum _Runtime {
-  onnx('onnxruntime'),
-  litert('litert');
-
-  const _Runtime(this.dirName);
-
-  /// Where an imported copy lives inside the Android sandbox.
-  final String dirName;
-}
-
-/// One line of a runtime setup under its path: Windows ML's state, say.
-class _SetupLine {
-  const _SetupLine(this.icon, this.text, {this.danger = false});
-
-  final IconData icon;
-  final String text;
-  final bool danger;
-}
-
-/// A runtime setup saved since the runtime loaded, which the next launch
-/// loads: its library path (empty = found by name) and further lines.
-class _NextLaunch {
-  const _NextLaunch({required this.path, this.lines = const []});
-
-  final String path;
-  final List<_SetupLine> lines;
-}
-
-/// What the panel shows for one runtime, whichever backend reported it.
-class _RuntimeView {
-  const _RuntimeView({
-    required this.known,
-    required this.available,
-    required this.fixed,
-    required this.title,
-    required this.path,
-    required this.error,
-    required this.hint,
-    required this.fixedHint,
-    this.lines = const [],
-    this.next,
-  });
-
-  /// A status has been read at all (false while "Checking…").
-  final bool known;
-  final bool available;
-
-  /// Built into the app or otherwise not choosable.
-  final bool fixed;
-  final String title;
-  final String path;
-  final String error;
-  final String hint;
-  final String fixedHint;
-
-  /// The rest of the active setup, under its path (ONNX: Windows ML).
-  final List<_SetupLine> lines;
-
-  /// The setup the next launch loads, when it differs from the active one.
-  final _NextLaunch? next;
-
-  /// What older native builds reported while nothing had resolved the
-  /// Windows ML catalog yet; current ones leave the error empty instead.
-  /// Both mean pending, never a failure.
-  static const _winmlPendingError = 'not resolved yet; enumerate or run first';
-
-  /// Windows ML as the active runtime was set up with it.
-  static _SetupLine _activeWinml(OnnxStatus s) {
-    if (!s.winmlEnabled) {
-      return const _SetupLine(Icons.storefront_outlined, 'Windows ML off');
-    }
-    if (s.winmlPath.isNotEmpty) {
-      return _SetupLine(
-          Icons.storefront_outlined, 'Windows ML on · ${s.winmlPath}');
-    }
-    if (s.winmlError.isNotEmpty && s.winmlError != _winmlPendingError) {
-      return _SetupLine(
-          Icons.storefront_outlined, 'Windows ML on · ${s.winmlError}',
-          danger: true);
-    }
-    return const _SetupLine(Icons.storefront_outlined,
-        'Windows ML on · waiting for enumeration…');
-  }
-
-  /// [winml]: this platform has the Windows ML catalog, so its state is part
-  /// of the setup shown.
-  ///
-  /// [perLaunch]: a runtime choice waits for the next launch once one has
-  /// loaded (in-process); otherwise it applies to the next enumeration.
-  factory _RuntimeView.onnx(OnnxStatus? s,
-      {required bool winml, required bool perLaunch}) {
-    final pending = s?.pendingRuntime;
-    return _RuntimeView(
-      known: s != null,
-      available: s?.available ?? false,
-      // iOS links ONNX Runtime into the app — Apple's pod is a static
-      // framework and iOS will not dlopen another one — so there is
-      // nothing to choose.
-      fixed: s?.linkedIn ?? Platform.isIOS,
-      title: s == null
-          ? 'Checking…'
-          : s.available
-              ? 'ONNX Runtime ${s.version}'
-              : 'No runtime loaded',
-      path: s?.path ?? '',
-      error: s?.error ?? '',
-      hint: _onnxRuntimeHint(perLaunch),
-      fixedHint: 'Linked into the app; there is nothing else to choose.',
-      lines: [if (winml && s != null && s.available) _activeWinml(s)],
-      next: pending == null
-          ? null
-          : _NextLaunch(path: pending.path, lines: [
-              if (winml || pending.winml)
-                _SetupLine(
-                    Icons.storefront_outlined,
-                    pending.winml
-                        ? 'Windows ML on · '
-                            '${pending.winmlPath.isNotEmpty ? pending.winmlPath : 'catalog beside the runtime or the app'}'
-                        : 'Windows ML off'),
-            ]),
-    );
-  }
-
-  /// The engine's own hint text, worded to what actually follows it on this
-  /// platform: Windows ML right below and a plugin-library section on
-  /// desktop, neither of which the phone build shows — there the app adds a
-  /// vendor NPU's plugin on its own when the device has one.
-  static String _onnxRuntimeHint(bool perLaunch) {
-    final once = perLaunch
-        ? 'Set once per launch: after a runtime has loaded, a change takes '
-            'effect the next time clpeak starts.'
-        : 'A change applies from the next device scan and run.';
-    if (Platform.isAndroid) {
-      return 'The engine ONNX runs on. A vendor NPU plugin (Qualcomm\'s QNN) '
-          'is added automatically when this device has one. $once';
-    }
-    final more = Platform.isWindows
-        ? 'Windows ML below, or a plugin library'
-        : 'a plugin library below';
-    return 'The engine ONNX runs on — its build decides which providers '
-        'exist by default (always CPU, plus GPU/NPU if it shipped one). '
-        'Add a vendor NPU it left out with $more. $once';
-  }
-
-  factory _RuntimeView.litert(LitertStatus? s, {required bool perLaunch}) =>
-      _RuntimeView(
-        known: s != null,
-        available: s?.available ?? false,
-        // iOS embeds Google's LiteRT dylibs in the app bundle, and loads no
-        // library from anywhere else -- so there is nothing to choose,
-        // though unlike ONNX Runtime it is still loaded, not linked.
-        fixed: Platform.isIOS,
-        title: s == null
-            ? 'Checking…'
-            : s.available
-                ? 'LiteRT (${s.version})'
-                : 'No runtime loaded',
-        path: s?.path ?? '',
-        error: s?.error ?? '',
-        hint: 'Bundled on mobile; if none is found, choose a pip '
-            'ai-edge-litert libLiteRt.'
-            '${perLaunch ? ' Set once per launch, like ONNX Runtime.' : ''}',
-        fixedHint: 'Bundled with the app; iOS loads nothing else.',
-        next: s?.pendingPath == null ? null : _NextLaunch(path: s!.pendingPath!),
-      );
-}
-
-class _RuntimePanel extends StatelessWidget {
-  const _RuntimePanel({
-    required this.view,
-    required this.savedPath,
-    required this.locked,
-    required this.onPick,
-    required this.onReset,
-  });
-
-  final _RuntimeView view;
-  final String savedPath;
-
-  /// A run is in flight; the loader hands out a pointer to the runtime it
-  /// loaded, so swapping libraries underneath one is not on offer.
-  final bool locked;
-
-  final VoidCallback onPick;
-  final VoidCallback onReset;
-
-  static const _byName = 'Found by name on the system paths';
-
-  Widget _line(CP t, _SetupLine line, {bool rule = true, bool inactive = false}) {
-    final color = line.danger ? t.danger : (inactive ? t.faint : null);
-    return CRow(
-      rule: rule,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(line.icon, size: 15, color: line.danger ? t.danger : t.dim),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(line.text,
-                style: color == null
-                    ? t.monoSmallDim
-                    : t.monoSmallDim.copyWith(color: color)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final s = view;
-    final tint = ClpeakTheme.categoryColor(BenchCategory.ai,
-        brightness: Theme.of(context).brightness);
-    final fixed = s.fixed;
-    final next = s.next;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CPanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CRow(
-                accent: s.available ? tint : null,
-                child: Row(
-                  children: [
-                    Expanded(child: Text(s.title, style: t.mono)),
-                    if (s.known)
-                      CTag(
-                        text: s.available ? 'active' : 'absent',
-                        color: s.available ? tint : t.dim,
-                      ),
-                  ],
-                ),
-              ),
-              _line(
-                t,
-                _SetupLine(
-                    Icons.folder_outlined,
-                    fixed
-                        ? 'Built into the app'
-                        : s.path.isNotEmpty
-                            ? s.path
-                            : savedPath.isNotEmpty
-                                ? savedPath
-                                : _byName),
-                rule: s.lines.isNotEmpty || s.error.isNotEmpty,
-              ),
-              for (var i = 0; i < s.lines.length; i++)
-                _line(t, s.lines[i],
-                    rule: i < s.lines.length - 1 || s.error.isNotEmpty),
-              if (s.error.isNotEmpty)
-                _line(t, _SetupLine(Icons.error_outline, s.error, danger: true),
-                    rule: false),
-            ],
-          ),
-        ),
-        // The saved setup the next launch loads, inactive until then.
-        if (next != null) ...[
-          const SizedBox(height: 8),
-          CPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                CRow(
-                  child: Row(
-                    children: [
-                      Expanded(
-                          child: Text('Next launch',
-                              style: t.mono.copyWith(color: t.dim))),
-                      CTag(text: 'inactive', color: t.dim),
-                    ],
-                  ),
-                ),
-                _line(
-                    t,
-                    _SetupLine(Icons.folder_outlined,
-                        next.path.isNotEmpty ? next.path : _byName),
-                    inactive: true),
-                for (final line in next.lines)
-                  _line(t, line, inactive: true),
-                CRow(
-                  rule: false,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.schedule, size: 15, color: t.dim),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                            'Takes effect the next time clpeak starts.',
-                            style: t.monoSmallDim),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 10),
-        Text(
-          fixed ? s.fixedHint : s.hint,
-          style: t.micro.copyWith(color: t.dim),
-        ),
-        if (!fixed) ...[
-          const SizedBox(height: 12),
-          // A Wrap, so a phone-width screen puts the second button under the
-          // first rather than past the edge.
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              CButton(
-                label: 'Choose library…',
-                icon: Icons.folder_open,
-                onPressed: locked ? null : onPick,
-              ),
-              CButton(
-                label: 'Use default',
-                onPressed: locked || savedPath.isEmpty ? null : onReset,
-              ),
-            ],
-          ),
-          if (locked) ...[
-            const SizedBox(height: 8),
-            Text('Not while a run is in flight.',
-                style: t.micro.copyWith(color: t.dim)),
-          ],
-        ],
-      ],
-    );
-  }
-}
-
-/// The plugin execution-provider libraries registered on the ONNX Runtime
-/// (1.22+), each with how the last enumeration found it.
-class _EpLibrariesPanel extends StatelessWidget {
-  const _EpLibrariesPanel({
-    required this.libraries,
-    required this.status,
-    required this.locked,
-    required this.onAdd,
-    required this.onRemove,
-  });
-
-  final List<OnnxEpLibrary> libraries;
-  final List<OnnxEpLibraryStatus> status;
-  final bool locked;
-  final VoidCallback onAdd;
-  final ValueChanged<OnnxEpLibrary> onRemove;
-
-  OnnxEpLibraryStatus? _statusOf(OnnxEpLibrary lib) {
-    for (final s in status) {
-      if (s.name == lib.name && s.path == lib.path) return s;
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final tint = ClpeakTheme.categoryColor(BenchCategory.ai,
-        brightness: Theme.of(context).brightness);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CPanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (libraries.isEmpty)
-                CRow(
-                  rule: false,
-                  child: Text('None registered', style: t.monoSmallDim),
-                ),
-              for (var i = 0; i < libraries.length; i++)
-                Builder(builder: (context) {
-                  final lib = libraries[i];
-                  final st = _statusOf(lib);
-                  final registered = st?.registered ?? false;
-                  final replaces = st?.replaces ?? const <String>[];
-                  return CRow(
-                    rule: i < libraries.length - 1,
-                    accent: registered ? tint : null,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.extension_outlined, size: 15, color: t.dim),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(lib.name, style: t.mono),
-                              const SizedBox(height: 3),
-                              Text(lib.path, style: t.monoSmallDim),
-                              for (final r in replaces) ...[
-                                const SizedBox(height: 3),
-                                Text('In place of Windows ML\'s $r',
-                                    style: t.monoSmallDim),
-                              ],
-                              if (st != null && !registered) ...[
-                                const SizedBox(height: 3),
-                                Text(st.error,
-                                    style: t.monoSmallDim
-                                        .copyWith(color: t.danger)),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        CTag(
-                          text: st == null
-                              ? 'pending'
-                              : registered
-                                  ? 'registered'
-                                  : 'failed',
-                          color: st == null
-                              ? t.dim
-                              : registered
-                                  ? tint
-                                  : t.danger,
-                        ),
-                        const SizedBox(width: 4),
-                        CIconButton(
-                          icon: Icons.close,
-                          tooltip: 'Remove',
-                          onPressed: locked ? null : () => onRemove(lib),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          'Add a provider the runtime above does not already include — most '
-          'vendor NPUs ship this way now, separately from ONNX Runtime '
-          'itself: Qualcomm\'s QNN plugin (onnxruntime_providers_qnn) reaches '
-          'the Hexagon NPU this way on a stock ONNX Runtime 1.24 or newer.',
-          style: t.micro.copyWith(color: t.dim),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            CButton(
-              label: 'Add library…',
-              icon: Icons.add,
-              onPressed: locked ? null : onAdd,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// Windows ML's execution-provider catalog, as saved: the switch and where
-/// its DLL is.  What the active runtime was set up with -- and what the
-/// catalog made of it -- is the runtime panel's to say, beside the library
-/// it belongs with; a change here after a runtime has loaded shows up there
-/// as the next launch's setup.
-class _WinmlPanel extends StatelessWidget {
-  const _WinmlPanel({
-    required this.enabled,
-    required this.path,
-    required this.locked,
-    required this.perLaunch,
-    required this.onToggle,
-    required this.onPickDir,
-    required this.onClearDir,
-  });
-
-  final bool enabled;
-  final String path;
-  final bool locked;
-  final bool perLaunch; // see _RuntimeView.onnx
-  final ValueChanged<bool> onToggle;
-  final VoidCallback onPickDir;
-  final VoidCallback onClearDir;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CPanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CRow(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.storefront_outlined, size: 15, color: t.dim),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Text('Store execution providers',
-                            style: t.mono)),
-                    CSwitch(
-                        value: enabled,
-                        onChanged: locked ? (_) {} : onToggle),
-                  ],
-                ),
-              ),
-              CRow(
-                rule: false,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.folder_outlined, size: 15, color: t.dim),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        path.isNotEmpty
-                            ? path
-                            : 'Microsoft.Windows.AI.MachineLearning.dll '
-                                'beside the runtime or the app',
-                        style: t.monoSmallDim,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          'The automatic version of the plugin providers below: turning this '
-          'on installs the vendor providers (Qualcomm QNN, Intel OpenVINO, '
-          'AMD Vitis AI, NVIDIA TensorRT for RTX) that fit this machine from '
-          'the Microsoft Store on first use — a download — instead of you '
-          'naming the library yourself. The catalog DLL comes with the '
-          'Microsoft.Windows.AI.MachineLearning package, not with clpeak.'
-          '${perLaunch ? ' Part of the runtime setup above, so it too is set '
-              'once per launch.' : ''}',
-          style: t.micro.copyWith(color: t.dim),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            CButton(
-              label: 'Choose folder…',
-              icon: Icons.folder_open,
-              onPressed: locked ? null : onPickDir,
-            ),
-            CButton(
-              label: 'Use default',
-              onPressed: locked || path.isEmpty ? null : onClearDir,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// The verbose switch, and the way to the issue tracker it exists for.
-class _DiagnosticsPanel extends StatelessWidget {
-  const _DiagnosticsPanel({required this.verbose, required this.onChanged});
-
-  final bool verbose;
-  final ValueChanged<bool> onChanged;
-
-  static final _issuesUrl =
-      Uri.parse('https://github.com/krrishnarraj/clpeak/issues/new');
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CPanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CRow(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.bug_report_outlined, size: 15, color: t.dim),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Text('Verbose diagnostics', style: t.mono)),
-                    CSwitch(value: verbose, onChanged: onChanged),
-                  ],
-                ),
-              ),
-              CRow(
-                rule: false,
-                onTap: () =>
-                    launchUrl(_issuesUrl, mode: LaunchMode.externalApplication),
-                child: Row(
-                  children: [
-                    Icon(Icons.open_in_new, size: 15, color: t.dim),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Report an issue', style: t.mono),
-                          const SizedBox(height: 3),
-                          Text('github.com/krrishnarraj/clpeak/issues',
-                              style: t.monoSmallDim),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          'Off by default. When on, saved runs include debug output — '
-          'enable it before re-running a suspicious result for an issue report.',
-          style: t.micro.copyWith(color: t.dim),
-        ),
-      ],
-    );
-  }
-}
-
-/// Square segmented control — hairline frame, solid block on the active cell.
-class _ThemeToggle extends StatelessWidget {
-  const _ThemeToggle({required this.value, required this.onChanged});
-
-  final ThemeMode value;
-  final ValueChanged<ThemeMode> onChanged;
-
-  static const _modes = [
-    (ThemeMode.system, 'Auto'),
-    (ThemeMode.light, 'Light'),
-    (ThemeMode.dark, 'Dark'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: t.line),
-        borderRadius: BorderRadius.circular(CP.rControl),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < _modes.length; i++)
-            CTap(
-              onTap: () => onChanged(_modes[i].$1),
-              builder: (context, hovered, pressed) {
-                final on = value == _modes[i].$1;
-                return Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: on
-                        ? t.inverse
-                        : (hovered || pressed
-                            ? t.hover
-                            : Colors.transparent),
-                    border: Border(
-                      left: i == 0
-                          ? BorderSide.none
-                          : BorderSide(color: t.line),
-                    ),
-                  ),
-                  child: Text(
-                    _modes[i].$2.toUpperCase(),
-                    style: t.micro
-                        .copyWith(color: on ? t.onInverse : t.dim),
-                  ),
-                );
-              },
-            ),
-        ],
       ),
     );
   }

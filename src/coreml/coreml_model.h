@@ -1,18 +1,20 @@
-#ifndef CLPEAK_COREML_MODEL_H
-#define CLPEAK_COREML_MODEL_H
+#ifndef XPUPEAK_COREML_MODEL_H
+#define XPUPEAK_COREML_MODEL_H
 
-// In-memory Core ML model construction.  The graphs clpeak benchmarks are a
-// handful of operations, so it emits the ML Program (MIL) protobuf wire
-// format and the weight blob directly -- no protobuf library, no coremltools,
-// no .mlpackage shipped as an asset, and byte-identical models on every
-// machine, the compute units' differing at most in the order a weight is
-// stored in, which each test races (CoremlLayoutRace) -- the same
-// arithmetic everywhere, which is what makes the
-// Neural-Engine-vs-GPU-vs-CPU comparison mean anything.  The layout it
-// produces is exactly what coremltools writes:
-// Model.proto wrapping a MILSpec.Program, weights in the MIL storage-format
-// blob file, packaged as an .mlpackage directory (coreml_session.mm writes
-// that directory; this file only produces its two byte strings).
+// In-memory Core ML model construction.  The graphs XpuPeak benchmarks are a
+// handful of operations, so it emits the ML Program (MIL) protobuf wire format
+// and the weight blob directly -- no protobuf library, no coremltools, no
+// .mlpackage shipped as an asset.  Models are byte-identical on every machine
+// and unit, but for the order a weight is stored in, which each test races
+// (CoremlLayoutRace).
+//
+// The layout is exactly what coremltools writes: Model.proto wrapping a
+// MILSpec.Program, weights in the MIL storage-format blob file, packaged as an
+// .mlpackage directory (coreml_session.mm writes that directory; this file only
+// produces its two byte strings).
+
+#include <common/float_formats.h>
+#include <common/run_document.h>   // Dims
 
 #include <cstdint>
 #include <string>
@@ -25,7 +27,7 @@ enum CoremlDtype : int
   CML_STRING = 2,
   CML_FP16   = 10,
   CML_FP32   = 11,
-  CML_BF16   = 13,   // in the enum, accepted by no operation -- see gemm.cpp
+  CML_BF16   = 13,   // in the enum, accepted by no operation -- see CoremlWeight::Bf16
   CML_INT8   = 21,
   CML_INT16  = 22,
   CML_INT32  = 23,
@@ -45,12 +47,6 @@ uint64_t coremlElemBytes(int dtype, int64_t count);
 // The MIL opset string a specification version declares: spec 8 (iOS 17) is
 // "CoreML7", spec 9 (iOS 18) "CoreML8", spec 10 (iOS 26) "CoreML9".
 std::string coremlOpsetName(int specVersion);
-
-// The lowest specification version whose opset can express `dtype` as a
-// weight in the compression ops used here, or as an activation type.  The
-// caller compares it with coremlSpecVersion() and reports "needs macOS X"
-// instead of letting the compiler fail on an op it has never heard of.
-int coremlSpecForDtype(int dtype);
 
 // Human-readable OS floor for a specification version: "macOS 15 / iOS 18".
 std::string coremlOsForSpec(int specVersion);
@@ -177,20 +173,21 @@ private:
 // Weight formats and the projection recipe shared by every test
 // ---------------------------------------------------------------------------
 
-// How a matrix multiply's weight operand is stored.  Core ML's arithmetic is
-// fp16 or fp32 and nothing else; every narrow format is *storage*, unpacked
-// on the way into a float multiply by the compression ops above -- except
-// the quantized-activation form, where the Neural Engine on A17 Pro / M4 and
-// later runs the multiply in 8-bit integers.
+// How a matrix multiply's weight operand is stored.  A graph's `matmul` is fp16
+// or fp32 and nothing else; every narrow format is *storage*, unpacked on the
+// way into it by the compression ops above -- except the quantized-activation
+// form, which a compute unit may take as one int8 multiply, so a row asks the
+// unit it runs on (CoreMLPeak::proof).
 enum class CoremlWeight
 {
   Fp32,        // plain fp32 constant
   Fp16,        // plain fp16 constant
-  Bf16,        // a bfloat16 constant -- the enum has the type, no op takes it
+  Bf16,        // a bfloat16 constant -- the enum and the blob format have the
+               // type, no op takes it; attempted so the refusal is Core ML's own
+               // sentence ("Param 'y' has incorrect type for operator ..."), not ours
   Int8Channel, // int8, one fp scale per output column (constexpr_affine_dequantize)
   Int4Block,   // int4, one fp scale per block of kWeightBlock along K
   Int4Lut,     // 4-bit indices into a 16-entry lookup table (palettized)
-  Fp8Block,    // float8 E4M3, block scales like Int4Block -- attempted, iOS 26+
   Int8Qdq,     // int8 weights and int8 activations (quantize/dequantize)
 };
 
@@ -212,15 +209,22 @@ uint64_t coremlWeightBytes(CoremlWeight w, int64_t K, int64_t N);
 // The specification version a format needs, and what it is called.
 int coremlSpecForWeight(CoremlWeight w);
 
-// The specification version a model should *declare*: the lowest that
-// expresses its weight format (and fused attention, which is iOS 18), never
-// the OS's newest.  A newer opset changes which operation versions a model
-// carries, and the compute units do not keep up uniformly: at the macOS 26
-// opset the M1's GPU has no `mul`, `quantize` or `dequantize`, and a graph
-// that ran entirely on the GPU at the iOS 18 opset lands on the CPU.  This
-// is also what coremltools does with its minimum deployment target.
+// The specification version a model should *declare*: the lowest that expresses
+// its weight format (and fused attention, which is iOS 18), never the OS's
+// newest.  A newer opset changes which operation versions a model carries, and
+// the compute units do not keep up uniformly: at the macOS 26 opset the M1's
+// GPU has no `mul`, `quantize` or `dequantize`, and a graph that ran entirely
+// on the GPU at the iOS 18 opset lands on the CPU.
 int coremlSpecNeeded(CoremlWeight w, bool fusedAttention = false);
 const char *coremlWeightLabel(CoremlWeight w);
+
+// The same format in the vocabulary's words, for a reading's dims
+// (docs/format-v4.md): the type the multiply runs in, the stored weights'
+// where they are narrower, and how those are scaled -- one scale per output
+// column, per block of 32, a lookup table, or quantize/dequantize pairs.
+// Every test that walks weight formats takes its readings' dims from here,
+// so a gemm row and its numeric-error row carry the same coordinates.
+Dims coremlWeightDims(CoremlWeight w);
 
 // Deterministic weight value at a position, in [-0.5, 0.5).  A hash of the
 // position rather than a running sequence, so a matrix can be visited twice
@@ -269,23 +273,19 @@ void coremlEmitProjection(CoremlProgram &p, const std::string &out,
 // number to gate on, but declares only the version it needs (see
 // coremlSpecNeeded).
 
-// Throughput-shaped GEMM chain, the ONNX backend's (onnxResidentMatMulModel's
-// chain and OnnxLiveSeed): `layers` distinct D x D multiplies in one
-// prediction, each layer's product the next one's activations, the last
-// reduced to one row so nothing large crosses the host boundary.  The
-// runtime scalar `s` scales a [D, seedWidth] seed, and one more multiply --
-// in the format's own weights, and not counted -- widens it into the first
-// layer's activations, so every multiply has a live operand and no compiler
-// can evaluate the chain at build time, while the scaling pass stays a
-// sliver of the work.
+// Throughput-shaped GEMM chain (include/common/ml/ml_gemm.h): `layers` distinct
+// D x D multiplies in one prediction, each layer's product the next one's
+// activations, the last reduced to one row.  The runtime scalar `s` scales a
+// [D, seedWidth] seed, and one more multiply -- in the format's own weights,
+// and not counted -- widens it into the first layer's activations.
 //
-// Layer 0's weights span [-0.5, 0.5) like the activations; every later
-// layer's are shrunk by sqrt(12 / D), so a D-deep product returns the
-// magnitude it was given and an fp16 chain never grows toward overflow.  In
-// the W8A8 form each layer is one quantized node unit -- dequantize, matmul,
-// quantize -- reading the previous layer's codes, and that magnitude is
-// what lets one output scale serve every layer.  `transposed` stores every
-// weight as [N, K] (coremlEmitWeight).
+// Layer 0's weights span [-0.5, 0.5) like the activations; every later layer's
+// are shrunk by sqrt(12 / D), so a D-deep product returns the magnitude it was
+// given and an fp16 chain never grows toward overflow.  In the W8A8 form each
+// layer is one quantized node unit -- dequantize, matmul, quantize -- reading
+// the previous layer's codes, and that magnitude is what lets one output scale
+// serve every layer.  `transposed` stores every weight as [N, K]
+// (coremlEmitWeight).
 CoremlProgram coremlMatMulChainModel(int spec, int64_t D, int layers, int64_t seedWidth,
                                      CoremlWeight w, bool transposed);
 
@@ -304,23 +304,26 @@ CoremlProgram coremlPlainMatMulModel(int spec, int64_t M, int64_t K, int64_t N,
 CoremlProgram coremlPlainConv1x1Model(int spec, int64_t M, int64_t K, int64_t N, int dtype,
                                       std::vector<float> *weights);
 
-// y[1, cols] = x[1, d] * W[d, cols] in fp16: one matrix-vector product
-// against a resident weight, the operation generating a token performs.
-CoremlProgram coremlGemvModel(int spec, int64_t d, int64_t cols, uint32_t seed);
+// The graphs that show what a unit multiplied in (proof.cpp), over an
+// arithmetic probe's operands (include/common/arith_proof.h) instead of the
+// fills, the whole result read back.
+//
+// The accuracy matmul's graph: x[M, K] a model input, `weights` the values of
+// W[K, N], encoded in format `w` as every row's are, and the two scales the
+// W8A8 form quantizes by.
+CoremlProgram coremlProofMatMulModel(int64_t M, int64_t K, int64_t N, CoremlWeight w,
+                                     const std::vector<float> &weights, float actScale, float outScale,
+                                     bool transposed);
+// The convolution rows' operator in fp16: x[1, K, side, side] a model input,
+// `weights` the bytes of W[N, K, kernel, kernel], "same" padding.
+CoremlProgram coremlProofConvModel(int64_t side, int64_t K, int64_t N, int64_t kernel, int64_t stride,
+                                   const std::string &weights);
 
 // Throughput-shaped 2-D convolution over a resident [1, C, S, S] input and a
-// [C, C/group, k, k] weight at `stride`, "same" padding (an S / stride side
+// dense [C, C, k, k] weight at `stride`, "same" padding (an S / stride side
 // out), result reduced per channel.
 CoremlProgram coremlConvModel(int spec, int64_t channels, int64_t spatial,
-                              int64_t kernel, int64_t stride, int64_t group, int dtype);
-
-enum class CoremlActivation { None, Silu, Softmax, LayerNorm };
-
-// One activation over a resident [rows, cols] fp16 constant scaled by a
-// runtime value, reduced to one row on the way out.  `None` is the reference
-// graph: the same read, scale and reduction with no operation applied.
-CoremlProgram coremlActivationModel(int spec, int64_t rows, int64_t cols,
-                                    CoremlActivation act);
+                              int64_t kernel, int64_t stride, int dtype);
 
 enum class CoremlTransfer { Resident, ToDevice, RoundTrip };
 
@@ -360,10 +363,9 @@ struct CoremlBlockShape
   int64_t seq;      // tokens processed this pass (prefill: many, decode: 1)
   int64_t kvLen;    // decode only: length of the cached context (0 = prefill)
 
-  // Precision is a pair: the projection weight format (which fixes the
-  // arithmetic width) and, separately, how the decode KV cache is stored.
+  // The projection weight format, which fixes the arithmetic width; the
+  // decode KV cache is stored in that width.
   CoremlWeight weights = CoremlWeight::Fp16;
-  bool int8Kv = false;   // decode: the cache as int8, dequantized into attention
 
   // Attention as Core ML's fused scaled_dot_product_attention (iOS 18+) or
   // as explicit matmul / softmax / matmul.  Set by the caller from the spec.
@@ -390,14 +392,8 @@ struct CoremlBlockShape
 CoremlProgram coremlBlockModel(int spec, const CoremlBlockShape &sh);
 
 // ---------------------------------------------------------------------------
-// Scalar conversions
+// Scalar conversions (the formats themselves: include/common/float_formats.h)
 // ---------------------------------------------------------------------------
-
-uint16_t coremlFloatToHalf(float f);
-float    coremlHalfToFloat(uint16_t h);
-uint16_t coremlFloatToBf16(float f);
-uint8_t  coremlFloatToFp8E4M3(float f);
-float    coremlFp8E4M3ToFloat(uint8_t v);
 
 // One fp16 / fp32 scalar as the raw bytes a tensor holds.
 std::string coremlFloatScalar(float v, int dtype);
@@ -407,4 +403,4 @@ std::string coremlFloatScalar(float v, int dtype);
 std::string coremlFillFloats(int dtype, int64_t count, uint32_t seed,
                              float magnitude = 1.0f);
 
-#endif // CLPEAK_COREML_MODEL_H
+#endif // XPUPEAK_COREML_MODEL_H

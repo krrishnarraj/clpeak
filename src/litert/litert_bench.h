@@ -1,55 +1,72 @@
-#ifndef CLPEAK_LITERT_BENCH_H
-#define CLPEAK_LITERT_BENCH_H
+#ifndef XPUPEAK_LITERT_BENCH_H
+#define XPUPEAK_LITERT_BENCH_H
 
-// The measurement shape every timed test in this backend follows -- the one
-// the GPU backends use and the ONNX backend documents (src/onnx/AGENTS.md,
-// "Three phases per rung"):
+// The measurement shape every timed test in this backend follows, which the
+// three ML-runtime backends share (include/common/ml/AGENTS.md):
 //
-//   1. warmup   1 + warmupCount untimed inferences.  The extra one is not a
-//               spare: XNNPACK packs weights and the GPU accelerator finishes
-//               compiling and uploading on the first run, so run one is a
-//               different event from run two.  A run of a second or more
-//               is its own warm-up (warmAndProbe, include/common/common.h).
+//   1. warmup   1 + warmupCount untimed inferences (warmAndProbe,
+//               ml_ladder.h).  The extra one is not a spare: XNNPACK packs
+//               weights and the GPU accelerator finishes compiling and
+//               uploading on the first run.
 //   2. probe    exactly one timed inference, to size the batch.
-//   3. timed    pickIters(probe, budget, forced, kLitertMaxIters) inferences;
+//   3. timed    pickIters(probe, budget, forced, kMlMaxIters) inferences;
 //               when the budget affords only one, the probe already is the
 //               measurement.
 //
 // Every batch, the probe included, ends with a wait for the accelerator: the
 // GPU accelerator's OpenCL path returns from a run as soon as the work is
-// submitted, and a probe that timed a submission would size the batch for
-// a run a hundred times shorter than the real one -- on a phone that turned
-// a one-second budget into ten.  `syncEach` waits after every run instead,
-// for the latency rows, where a result read back is the unit of work.
+// submitted, and a probe that timed a submission would size the batch for a run
+// a hundred times shorter than the real one.  `syncEach` waits after every run
+// instead, for the launch-latency row, where a result read back is the unit of
+// work.
 
-#include <litert/litert_peak.h>
+#include <common/ml/answer_check.h>
+#include <common/arith_proof.h>
+#include <common/text.h>
+#include "litert_peak.h"
 #include "litert_model.h"
 #include "litert_session.h"
 
-#include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <string>
 #include <vector>
 
-// What one session of a graph over resident constants holds at once, for a
-// test's memory gate: three copies of the constants in their stored types --
-// the model's bytes, which a session keeps because LiteRT runs a model in
-// place; the accelerator's own (XNNPACK's packed weights, the GPU's buffers,
-// on a phone the same memory); and the host-side graph the GPU accelerator
-// compiles from, which leaves XNNPACK a copy of headroom -- and every
-// intermediate tensor, since the accelerators keep each one rather than
-// reusing two.  On an M1 Pro, the gemm test's 4096-wide fp32 chain grew
-// XNNPACK's process by the model, its packed copy and fifteen 64 MB
-// activations, and the Metal accelerator's by more; int8_weight's float
-// activations come to four times its weights.  Counted as two copies and two
-// activations, that rung was let onto a 15.8 GB phone, which killed the
-// process.
-inline uint64_t litertHeldBytes(uint64_t constants, uint64_t activations)
+// What a graph over resident constants is made of, for litertHeldBytes().
+struct LitertHeld
 {
-  return 3 * constants + activations;
+  uint64_t grid = 0;          // values of its activation-shaped constants
+  uint64_t weights = 0;       // values of its weights
+  uint64_t weightBytes = 0;   // what the model stores for them (litertWeightBytes)
+  uint64_t activations = 0;   // values of its intermediate tensors
+};
+
+// What one session of such a graph holds at once, for a test's memory gate;
+// every intermediate tensor, since XNNPACK keeps each one.
+//
+// Off the GPU, three copies of the constants in their stored types: the model's
+// bytes, which a session keeps because LiteRT runs a model in place, the
+// accelerator's own (XNNPACK's packed weights), and one of headroom.
+//
+// The GPU accelerator unpacks them: whatever a constant is stored in, the
+// host-side graph it compiles from holds it as fp32, more than once, beside the
+// GPU's buffer, which on a phone is the same memory.  On an M1 Pro (LiteRT
+// 2.4.1's Metal accelerator) a feature map or a memory-read weight added 12
+// bytes a value to the model's own in fp32, fp16 and int8 alike, and a gemm
+// chain's narrow weights less, 5.3 bytes in int8 and 2.5 in int4.  Its
+// activations are in the type the GPU computes in, fp16 for an int8 graph.  A
+// 1024x1024 int8 map came to 4355 MB so; counted in stored types, as 1280 MB,
+// it was let onto a 5.7 GB phone, and the system killed the process.
+inline uint64_t litertHeldBytes(const LitertPlan &p, LitertAccel accel, const LitertHeld &h)
+{
+  const uint64_t grid = litertElemBytes(litertConstantType(p), (int64_t)h.grid);
+  if (accel != LitertAccel::Gpu)
+    return 3 * (grid + h.weightBytes) + litertElemBytes(p.act, (int64_t)h.activations);
+  const bool narrow = p.weight == xpupeak_tflite::TfType::I8 || p.weight == xpupeak_tflite::TfType::I4;
+  const uint64_t act = p.gpuPrecision == kLiteRtDelegatePrecisionFp32 ? 4 : 2;
+  return grid + 12 * h.grid + (narrow ? 3 * h.weightBytes + 4 * h.weights : h.weightBytes + 12 * h.weights) +
+         act * h.activations;
 }
 
 // A kernel that declines a type at prepare time ("input->type !=
@@ -76,7 +93,7 @@ struct LitertMeasurement
 
 inline LitertMeasurement litertMeasure(LitertSession &s, unsigned warmupCount, unsigned budgetUs,
                                        bool forceIters, unsigned forced,
-                                       unsigned maxIters = kLitertMaxIters, bool syncEach = false)
+                                       unsigned maxIters = xpupeak::kMlMaxIters, bool syncEach = false)
 {
   LitertMeasurement m;
   m.probeUs = warmAndProbe([&](unsigned n) { return s.timeRuns(n, m.error, syncEach); }, warmupCount);
@@ -106,26 +123,21 @@ inline bool litertBindScalar(LitertSession &s, const LitertPlan &p, std::string 
 {
   // Under floatIo an integer plan's scalar goes in as a float32 one and is
   // quantized at the same scale, so the same one lands on the top code.
-  const bool integer = (p.act == clpeak_tflite::TfType::I8 || p.act == clpeak_tflite::TfType::I16);
+  const bool integer = (p.act == xpupeak_tflite::TfType::I8 || p.act == xpupeak_tflite::TfType::I16);
   const std::string v = litertScalarBytes(litertIoType(p), integer ? 1.0f : 1.0009765625f);
   return s.writeInput(0, v.data(), v.size(), error);
 }
 
-// What the timed runs computed, read once they are over: a NaN or an
-// infinity in the row the graph reduces to (output 0, of type `t`)
-// withholds the timing as an error, the ONNX backend's rule
-// (onnxNonFiniteReason, src/onnx/onnx_session.cpp).  Nothing in these
-// graphs can overflow -- the gemm chains keep each layer's magnitude and the
-// block's largest value sits 31x under fp16's -- so either one says the
-// accelerator computed something other than the graph; the answer check
-// (wrongAnswer) sees a different graph, the accuracy matmul, and cannot
-// stand in.  Only the reduced row is read, so a wrong but finite answer
-// passes: a tripwire, not an accuracy test.  Integer rows hold no NaN and
-// are not read.  Empty when the row is finite or cannot be read.
-inline std::string litertNonFiniteReason(LitertSession &s, clpeak_tflite::TfType t,
+// What the timed runs computed, read once they are over: the row the graph
+// reduces to (output 0, of type `t`), under xpupeak::nonFiniteReason
+// (include/common/ml/answer_check.h), naming the accelerator.  The gemm chains
+// keep each layer's magnitude and the block's largest value sits 31x under
+// fp16's, which the rule rests on.  Integer rows hold no NaN and are not
+// read.  Empty when the row is finite or cannot be read.
+inline std::string litertNonFiniteReason(LitertSession &s, xpupeak_tflite::TfType t,
                                          const std::string &where)
 {
-  using clpeak_tflite::TfType;
+  using xpupeak_tflite::TfType;
   if (t != TfType::F32 && t != TfType::F16 && t != TfType::BF16)
     return std::string();
   std::vector<uint8_t> raw;
@@ -133,34 +145,10 @@ inline std::string litertNonFiniteReason(LitertSession &s, clpeak_tflite::TfType
   const size_t es = (t == TfType::F32) ? 4 : 2;
   if (!s.outputBytes(0, raw, err) || raw.empty() || raw.size() % es != 0)
     return std::string();
-  // Every exponent bit set is an infinity or a NaN; read as bits, so no
-  // floating-point mode can compile the test away.
-  const uint16_t exp16 = (t == TfType::F16) ? 0x7c00u : 0x7f80u;
-  const size_t n = raw.size() / es;
-  size_t bad = 0;
-  for (size_t i = 0; i < n; i++)
-  {
-    if (es == 4)
-    {
-      uint32_t x;
-      std::memcpy(&x, &raw[4 * i], 4);
-      bad += (x & 0x7f800000u) == 0x7f800000u;
-    }
-    else
-    {
-      uint16_t h;
-      std::memcpy(&h, &raw[2 * i], 2);
-      bad += (h & exp16) == exp16;
-    }
-  }
-  if (bad == 0)
-    return std::string();
-  const std::string count = std::to_string(n);
-  return "the accelerator returned NaN or infinity " + where + " (" +
-         (bad == n ? "all " + count : std::to_string(bad) + " of the " + count) +
-         " values of the row the graph reduces to), and every value in this graph stays far "
-         "inside its type's range: it computed something other than this graph, so its timing "
-         "is withheld";
+  const xpupeak::RowFormat f = (t == TfType::F32)   ? xpupeak::RowFormat::Fp32
+                               : (t == TfType::F16) ? xpupeak::RowFormat::Fp16
+                                                    : xpupeak::RowFormat::Bf16;
+  return xpupeak::nonFiniteReason(raw.data(), raw.size() / es, f, "the accelerator", "it", where);
 }
 
 // Whether a profiled tag names a kernel that multiplies -- an operator or
@@ -170,8 +158,7 @@ inline std::string litertNonFiniteReason(LitertSession &s, clpeak_tflite::TfType
 // the layers, as many as they are, and "conv" is in "convert".
 inline bool litertKernelMultiplies(const std::string &tag)
 {
-  std::string l = tag;
-  std::transform(l.begin(), l.end(), l.begin(), ::tolower);
+  const std::string l = xpupeak::lower(tag);
   if (l.find("convert") != std::string::npos)
     return false;
   return l.find("fully") != std::string::npos || l.find("conv") != std::string::npos ||
@@ -193,116 +180,111 @@ inline std::string litertMatMulKernel(const std::vector<std::string> &ops)
   return best;
 }
 
-// The kernel a graph's multiplies ran as, from one profiled run in a session
-// of its own -- profiling costs enough on the GPU (every kernel waited on)
-// that it never touches a timed session.  `model` builds the graph, only if
-// it is to be profiled; `bind` is the plan its inputs are filled as.  Empty
-// when the session could not be made, ran off the device or failed to run;
-// and from the first profile that ran and named no kernel on, none is taken
-// on this accelerator (litertProfilesNameKernels): on a MediaTek APU each
-// was another 15 s compile, for nothing.
+// The kernel a graph's multiplies ran as, from one profiled run in a session of
+// its own -- profiling costs enough on the GPU (every kernel waited on) that it
+// never touches a timed session.  `model` builds the graph, only if it is to be
+// profiled; `bind` is the plan its inputs are filled as.  Empty when the
+// session could not be made, ran off the device or failed to run.  From the
+// first profile that ran and named no kernel on, none is taken on this
+// accelerator (litertProfilesNameKernels), since each is another compile.  Its
+// build is guarded like any other (xpupeak::MlBuild), as `site` under `plan`.
 template <typename BuildModel>
 std::string litertProfiledKernel(const LitertRuntime &rt, const litert_device_info_t &dev, BuildModel &&model,
-                                 const LitertSessionConfig &cfg, const LitertPlan &bind)
+                                 const LitertSessionConfig &cfg, const LitertPlan &bind,
+                                 const xpupeak::MlBuildSite &site, const xpupeak::MlBuildPlan &plan)
 {
-  if (!litertProfilesNameKernels(dev.accel) || clpeak::cancelRequested())
+  if (!litertProfilesNameKernels(dev.accel) || xpupeak::cancelRequested())
+    return std::string();
+  xpupeak::MlBuild build(site, plan);
+  if (build.refused())
     return std::string();
   std::string err;
-  auto ps = LitertSession::create(rt, dev, model(), cfg, err);
+  auto bytes = model();
+  std::unique_ptr<LitertSession> ps;
+  build.run([&] { return (ps = LitertSession::create(rt, dev, std::move(bytes), cfg, err)) != nullptr; });
   if (!ps || !ps->onDevice() || !litertBindScalar(*ps, bind, err))
     return std::string();
   bool runFailed = false;
   const std::string kernel = litertMatMulKernel(ps->profileOps(err, &runFailed));
   if (kernel.empty() && !runFailed)
   {
-    CLPEAK_VLOG("litert[%s]: a profiled run named no kernel%s%s, so no more are taken on this device\n",
-                dev.displayName.c_str(), err.empty() ? "" : ": ", err.c_str());
+    XPUPEAK_VLOG("litert[%s]: a profiled run named no kernel%s%s, so no more are taken on this device\n",
+                 dev.displayName.c_str(), err.empty() ? "" : ": ", err.c_str());
     litertNoteUnnamedProfile(dev.accel);
   }
   return kernel;
 }
 
-// What a profiled kernel tag says its multiplies were, if anything.
-// XNNPACK names an operator by the types it packed, its input's first after
-// the layout: `Fully Connected (NC, QD8, F32, QC8W)` multiplies int8
-// activations it quantizes as it goes, where `(NC, F32, QC8W)` would unpack
-// int8 weights into float multiplies -- integer weights alone say nothing.
-// The GPU accelerator computes in float unless a kernel's own name, the part
-// before the first arrow, says int8 or int4: Mali's `convolution_int8(
-// conv_generic) -> dequantize_to_float16` quantizes its source as it goes
-// (what allow_src_quantized_fc_conv_ops is documented to allow), while
-// Metal's `convolution1x1(conv_wave_matrix) -> quantize_and_dequantize` is a
-// float kernel between quantize and dequantize passes, so a tail proves
-// nothing.  Elsewhere only such a pass says float: the interpreter's own
-// reference kernels are plain op names ("FULLY_CONNECTED").
-enum class LitertArithmetic
-{
-  Unknown,
-  Float,
-  Integer,
-};
-
-inline LitertArithmetic litertKernelArithmetic(const std::string &kernel, LitertAccel accel)
-{
-  if (kernel.empty())
-    return LitertArithmetic::Unknown;
-  std::string l = kernel;
-  std::transform(l.begin(), l.end(), l.begin(), ::tolower);
-  const size_t arrow = l.find(" -> ");
-  const std::string head = arrow == std::string::npos ? l : l.substr(0, arrow);
-  // XNNPACK's "<operator> (<layout>, <input type>, ...)": QS8, QD8, QP8 and
-  // the rest are integer, F32, F16, BF16 and PF32 float.
-  const size_t open = head.find(" (");
-  const size_t comma = open == std::string::npos ? std::string::npos : head.find(", ", open);
-  if (comma != std::string::npos && comma > open + 2 && head.find_first_not_of("nchwd", open + 2) == comma)
-    return head.compare(comma + 2, 1, "q") == 0 ? LitertArithmetic::Integer : LitertArithmetic::Float;
-  for (const char *mark : {"int8", "int4", "int16", "quantized"})
-    if (head.find(mark) != std::string::npos)
-      return LitertArithmetic::Integer;
-  if (accel == LitertAccel::Gpu || l.find("quantize") != std::string::npos)
-    return LitertArithmetic::Float;
-  return LitertArithmetic::Unknown;
-}
-
 // Whether a plan's weights are integer, which a kernel may multiply as
-// integers or unpack to float: the formats whose kernel a row has to name.
+// integers or unpack to float: the formats whose kernel the block names.
 inline bool litertIntegerWeights(const LitertPlan &p)
 {
-  using clpeak_tflite::TfType;
+  using xpupeak_tflite::TfType;
   return p.weight == TfType::I8 || p.weight == TfType::I4 || p.weight == TfType::I2 || p.weight == TfType::U8 ||
          p.weight == TfType::U4;
 }
 
-// The unit a rate row counts in.  A full-integer format
-// (LitertPlan::integerOps) counts ops whatever ran it: its graph is integer
-// arithmetic, which a GPU without integer kernels carries out in float
-// between quantize and dequantize passes, and the row says so
-// (litertKernelNote).  A weight-only format's graph is float arithmetic over
-// compressed weights, counted in flops -- unless its kernel quantizes the
-// activations and multiplies int8, as XNNPACK's and a GPU's 8-bit kernels
-// do, and then it counts ops.
-inline const char *litertRateUnit(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+// A float graph over integer weights, which a kernel may run as it is or
+// quantize the activations for: its answer says which
+// (LitertPeak::weightOnlyKernel), and with it whether a rate counts flops or
+// ops.  A name is no proof: the GPU accelerator's `fully_connected_int8`
+// multiplies in fp16.
+inline bool litertWeightOnly(const LitertPlan &p)
 {
-  if (p.integerOps)
-    return "ops";
-  return litertIntegerWeights(p) && litertKernelArithmetic(kernel, accel) == LitertArithmetic::Integer ? "ops"
-                                                                                                      : "flops";
+  return !p.integerOps && litertIntegerWeights(p);
 }
 
-// The clause a row's kernel gets (appended to "..., as `kernel`") when it
-// ran other arithmetic than its format's graph asks for.  A full-integer
-// row on a float kernel -- one between quantize and dequantize passes -- is
-// the accelerator's float rate with the format's traffic savings, still
-// counted in ops; a weight-only row's int8 kernel quantizes the activations
-// as it goes (litertRateUnit).
-inline std::string litertKernelNote(const LitertPlan &p, const std::string &kernel, LitertAccel accel)
+// Whether an accelerator holds a plan's float tensors at 16 bits: a
+// half-typed graph's, and on a GPU those of an fp32 graph under any policy but
+// the fp32 one.  Its default is the fp16 policy: on Metal and WebGPU the
+// weight-only graphs answer the same bytes under either (LiteRT 2.4.1).
+inline bool litertHeldInHalf(const LitertPlan &p, LitertAccel accel)
 {
-  const LitertArithmetic a = litertKernelArithmetic(kernel, accel);
-  if (p.integerOps && a == LitertArithmetic::Float)
-    return ", a float kernel";
-  if (!p.integerOps && litertIntegerWeights(p) && a == LitertArithmetic::Integer)
-    return ", which multiplies in int8";
-  return std::string();
+  return p.act == xpupeak_tflite::TfType::F16 || p.act == xpupeak_tflite::TfType::BF16 ||
+         (accel == LitertAccel::Gpu && p.gpuPrecision != kLiteRtDelegatePrecisionFp32);
+}
+
+// The type a weight-only plan's activations are in: fp16 where the GPU is
+// asked for its fp16 policy, as its dims say (litertFormatDims).
+inline xpupeak::DType litertActivationType(const LitertPlan &p)
+{
+  return p.gpuPrecision == kLiteRtDelegatePrecisionFp16 ? xpupeak::DType::Fp16 : xpupeak::DType::Fp32;
+}
+
+// And in a row's words, the transformer block's in all three ML backends.
+inline const char *litertActivationWords(const LitertPlan &p)
+{
+  return litertActivationType(p) == xpupeak::DType::Fp16 ? "16-bit" : "32-bit";
+}
+
+// The 16-bit float type a format's operands are in; false, and `t` as it
+// was, for a format with none, which has no running total to ask for.
+inline bool litertHalfType(LitertFormat f, xpupeak::DType &t)
+{
+  if (f == LitertFormat::Fp16 || f == LitertFormat::Fp16Acc32)
+    t = xpupeak::DType::Fp16;
+  else if (f == LitertFormat::Bf16)
+    t = xpupeak::DType::Bf16;
+  else
+    return false;
+  return true;
+}
+
+// Name an fp16 or bf16 row for what its answer shows of its running total
+// (LitertPeak::runningTotal): `acc` goes into `dims`, and the row's first
+// sentence comes back.  One whose total could not be read keeps the `acc`
+// its policy asks for (litertFormatDims), and says so.  Any other format's
+// row is left as it is, and its sentence is `note`.
+inline std::string litertNameTotal(LitertFormat f, const xpupeak::TotalProof &total, Dims &dims,
+                                   const std::string &note)
+{
+  xpupeak::DType t;
+  if (!litertHalfType(f, t))
+    return note;
+  if (total.total != xpupeak::Total::Unknown)
+    dims.set({xpupeak::Dim::Acc, xpupeak::totalAcc(total, t)});
+  return (f == LitertFormat::Fp16Acc32 ? "The GPU's fp16 policy with fp32 accumulation: " : std::string()) +
+         xpupeak::totalClause(total, xpupeak::toString(t)) + ".";
 }
 
 // The session config a plan asks for on a device, in one form (its GPU
@@ -321,10 +303,9 @@ inline LitertSessionConfig litertConfigFor(const LitertPlan &p, const LitertForm
 
 // Every form again through the GPU accelerator's IrModel pipeline, where the
 // plan races the two (LitertPlan::gpuPipelineChoice), after the GraphFloat32
-// ones, so those carry on through a tie.  On an M1 Pro's Metal the two tie
-// -- within 1% on the matmul chain and the convolutions at every size --
-// and the IrModel one refuses the int8 convolutions (LiteRT 2.3.0).  The
-// race is what shows whether an Adreno or a Mali differs.
+// ones, so those carry on through a tie.  On an M1 Pro's Metal the two tie, and
+// the IrModel one refuses the int8 convolutions (LiteRT 2.3.0).  The race is
+// what shows whether an Adreno or a Mali differs.
 inline std::vector<LitertForm> litertWithPipelines(std::vector<LitertForm> forms, const LitertPlan &p)
 {
   if (!p.gpuPipelineChoice)
@@ -355,4 +336,4 @@ inline LitertSessionConfig litertConfigFor(const LitertPlan &p, bool profile = f
   return litertConfigFor(p, LitertForm(), profile);
 }
 
-#endif // CLPEAK_LITERT_BENCH_H
+#endif // XPUPEAK_LITERT_BENCH_H

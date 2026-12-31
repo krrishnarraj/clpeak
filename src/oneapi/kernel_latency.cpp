@@ -1,9 +1,10 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 #include <chrono>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 class kernel_latency_noop;
 
@@ -17,12 +18,16 @@ int OneapiPeak::runKernelLatency(OneapiDevice &dev, benchmark_config_t &cfg)
                                   : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
   auto test = currentDeviceScope->beginTest(
-    {"kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
+    {"s",
      "Time to launch an empty kernel, the fixed cost every dispatch pays.",
      TestShape::Heterogeneous});
 
   const char *dispatchNote = "Host submit to kernel start, one way.";
   const char *roundtripNote = "Host submit to completion seen by the host.";
+  const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
+  const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
 
   bool submitFailed = false;
 
@@ -40,7 +45,7 @@ int OneapiPeak::runKernelLatency(OneapiDevice &dev, benchmark_config_t &cfg)
   }
   catch (const sycl::exception &e)
   {
-    CLPEAK_VLOG("SYCL kernel-latency warmup failed: %s\n", e.what());
+    XPUPEAK_VLOG("SYCL kernel-latency warmup failed: %s\n", e.what());
     submitFailed = true;
   }
 
@@ -53,7 +58,7 @@ int OneapiPeak::runKernelLatency(OneapiDevice &dev, benchmark_config_t &cfg)
       try { launchNoop(); dev.stream.wait_and_throw(); }
       catch (const sycl::exception &e)
       {
-        CLPEAK_VLOG("SYCL kernel-latency submit failed: %s\n", e.what());
+        XPUPEAK_VLOG("SYCL kernel-latency submit failed: %s\n", e.what());
         submitFailed = true;
         break;
       }
@@ -65,14 +70,13 @@ int OneapiPeak::runKernelLatency(OneapiDevice &dev, benchmark_config_t &cfg)
   // SYCL doesn't expose a dispatch-only timer comparable to e.g. Metal's
   // GPUStartTime / GPUEndTime fields, so we report only the roundtrip and
   // skip the dispatch metric — consistent with how the ROCm backend reports.
-  test.skip("dispatch", ResultStatus::Unsupported,
-            "Not measurable via SYCL runtime", dispatchNote);
+  test.skip(dispatchId, ResultStatus::Unsupported,
+            "Not measurable via SYCL runtime", dispatchNote, dispatchDims);
   if (submitFailed)
-    test.skip("roundtrip", ResultStatus::Error, "SYCL submit/wait failed", roundtripNote);
+    test.skip(roundtripId, ResultStatus::Error, "SYCL submit/wait failed", roundtripNote,
+              roundtripDims);
   else
-    test.emit("roundtrip", (float)(totalRoundtripUs / iters * 1e-6), roundtripNote);
+    test.emit(roundtripId, (float)(totalRoundtripUs / iters * 1e-6), roundtripNote, roundtripDims);
 
   return 0;
 }
-
-#endif // ENABLE_ONEAPI

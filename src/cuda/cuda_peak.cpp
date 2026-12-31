@@ -1,23 +1,97 @@
-#ifdef ENABLE_CUDA
-
-#include <cuda/cuda_peak.h>
+#include "cuda_peak.h"
 #include <common/options.h>
 #include <common/inventory.h>
 #include <common/common.h>
+#include <common/hardware_link.h>
+#include <common/nvml.h>
 #include <algorithm>
 #include <cstdio>
 #include <sstream>
 #include <string>
 
-// ---------------------------------------------------------------------------
-// Small helpers (also in cuda_device.cpp for CU_CHECK)
-// ---------------------------------------------------------------------------
-
-static const char *cuErrStr(CUresult r)
+// A CUDA version number (13000, 12060) as written: "13.0", "12.6".
+static std::string cudaVersionText(int v)
 {
-  const char *s = nullptr;
-  cuGetErrorString(r, &s);
-  return s ? s : "unknown CUDA error";
+  return std::to_string(v / 1000) + "." + std::to_string((v % 1000) / 10);
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()).
+// Needs only cuInit, so a listing asks it as a run does.  The driver's version,
+// in NVIDIA's spelling, the model's PCI id and the power limit are NVML's: the
+// CUDA driver API has no word for them (cuDriverGetVersion gives only the CUDA
+// version the driver supports, the device's api_version).
+static DeviceDescription cudaDescribe(int index, CUdevice d)
+{
+  DeviceDescription desc;
+  char name[256] = {0};
+  if (cuDeviceGetName(name, sizeof(name), d) == CUDA_SUCCESS)
+    desc.name = name;
+  desc.index = index;
+  desc.type  = DeviceType::Gpu;   // CUDA's devices are GPUs
+
+  // Who the device is, as the driver says -- its UUID, its PCI address, on
+  // Windows its adapter LUID (include/common/hardware_link.h).  NVIDIA's
+  // Vulkan and OpenCL drivers report the same UUID, which is what links the
+  // three.
+  DeviceIdentity &id = desc.identity;
+  CUuuid uuid;
+  if (cuDeviceGetUuid(&uuid, d) == CUDA_SUCCESS)
+    id.uuid = xpupeak::uuidText(reinterpret_cast<const unsigned char *>(uuid.bytes));
+#if defined(_WIN32)
+  char luid[8] = {0};
+  unsigned int nodeMask = 0;
+  if (cuDeviceGetLuid(luid, &nodeMask, d) == CUDA_SUCCESS)
+    id.luid = xpupeak::luidText(reinterpret_cast<const unsigned char *>(luid));
+#endif
+  int domain = 0, bus = 0, slot = 0;
+  if (cuDeviceGetAttribute(&domain, CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, d) == CUDA_SUCCESS &&
+      cuDeviceGetAttribute(&bus, CU_DEVICE_ATTRIBUTE_PCI_BUS_ID, d) == CUDA_SUCCESS &&
+      cuDeviceGetAttribute(&slot, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, d) == CUDA_SUCCESS)
+    id.pciBus = xpupeak::pciBusText((unsigned)domain, (unsigned)bus, (unsigned)slot, 0);
+
+  // What it says of the hardware.
+  HardwareFacts &facts = desc.facts;
+  facts.vendorId = xpupeak::pciIdText(0x10de);   // CUDA's devices are NVIDIA's
+  const xpupeak::NvmlFacts &nvml = xpupeak::nvmlFacts();
+  for (const xpupeak::NvmlGpu &gpu : nvml.gpus)
+    if (!id.pciBus.empty() && gpu.pciBus == id.pciBus)
+    {
+      facts.deviceId    = gpu.deviceId;
+      xpupeak::qualifyPciPair(facts);
+      facts.powerLimitW = gpu.powerLimitW;
+    }
+  int major = 0, minor = 0, sms = 0, clockKHz = 0, integrated = 0;
+  if (cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d) == CUDA_SUCCESS &&
+      cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d) == CUDA_SUCCESS)
+    facts.arch = "sm_" + std::to_string(major) + std::to_string(minor);
+  if (cuDeviceGetAttribute(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, d) == CUDA_SUCCESS && sms > 0)
+  {
+    facts.computeUnits = (unsigned)sms;
+    facts.computeUnit  = "SM";
+  }
+  if (cuDeviceGetAttribute(&clockKHz, CU_DEVICE_ATTRIBUTE_CLOCK_RATE, d) == CUDA_SUCCESS && clockKHz > 0)
+    facts.clockMhz = (unsigned)(clockKHz / 1000);
+  if (cuDeviceGetAttribute(&integrated, CU_DEVICE_ATTRIBUTE_INTEGRATED, d) == CUDA_SUCCESS)
+  {
+    facts.integrated = integrated ? 1 : 0;
+    // An integrated part's memory is the system's (Jetson, GB10).
+    size_t mem = 0;
+    if (!integrated && cuDeviceTotalMem(&mem, d) == CUDA_SUCCESS)
+      facts.memoryBytes = mem;
+    if (facts.memoryBytes) facts.memoryBytesFrom = "api_global";
+    int width = 0;
+    if (!integrated && cuDeviceGetAttribute(&width, CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH, d) == CUDA_SUCCESS && width > 0)
+      facts.memoryBusWidthBits = (unsigned)width;
+  }
+
+  // The path to it: the CUDA version the driver API speaks, and NVIDIA's
+  // driver.  No properties: CUDA has nothing a typed field does not hold.
+  int apiVersion = 0;
+  if (cuDriverGetVersion(&apiVersion) == CUDA_SUCCESS && apiVersion > 0)
+    desc.software.apiVersion = cudaVersionText(apiVersion);
+  desc.software.driver = nvml.driverVersion;
+  return desc;
 }
 
 // ---------------------------------------------------------------------------
@@ -39,7 +113,7 @@ bool CudaPeak::initDriver()
   if (r != CUDA_SUCCESS)
   {
     m_initResult = r;
-    CLPEAK_LOG(Error, "CUDA: cuInit failed: %s", cuErrStr(r));
+    XPUPEAK_LOG(Error, "CUDA: cuInit failed: %s", cudaErrStr(r));
     return false;
   }
   int n = 0;
@@ -55,74 +129,34 @@ bool CudaPeak::initDriver()
   return true;
 }
 
-float CudaPeak::runKernel(CudaDevice &dev, CUfunction fn,
-                          uint32_t gridX, uint32_t blockX,
-                          void **args,
-                          unsigned int targetTimeUsLocal, unsigned int forcedIters)
+// What a driver that would not start, or that counts no device, comes to:
+// the same for a run and the listing.
+struct CudaGap
 {
-  CUevent start, stop;
-  cuEventCreate(&start, CU_EVENT_DEFAULT);
-  cuEventCreate(&stop, CU_EVENT_DEFAULT);
+  xpupeak::BackendStatus status;
+  const char *reason;
+};
 
-  // Time `n` launches batched as one stream submit; returns total us.
-  auto runBatch = [&](unsigned int n) -> float {
-    cuEventRecord(start, dev.stream);
-    for (unsigned int i = 0; i < n; i++)
-      cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr);
-    cuEventRecord(stop, dev.stream);
-    cuEventSynchronize(stop);
-    float ms = 0;
-    cuEventElapsedTime(&ms, start, stop);
-    return ms * 1000.0f;
-  };
-
-  // Phase 1: untimed warmup. Keep each warmup as its own completed launch so
-  // slow kernels do not get batched before calibration.
-  for (unsigned int w = 0; w < warmupCount; w++)
-  {
-    cuLaunchKernel(fn, gridX, 1, 1, blockX, 1, 1, 0, dev.stream, args, nullptr);
-    cuStreamSynchronize(dev.stream);
-  }
-
-  // Phase 2: timed calibration probe. Keep this to one launch so warmupCount
-  // does not force a multi-launch batch on slow kernels.
-  unsigned int probeIters = 1;
-  float probeUs = runBatch(probeIters);
-  double per_iter_us = (double)probeUs / (double)probeIters;
-
-  // Phase 3: real timed run with calibrated iter count.
-  unsigned int iters = pickIters(per_iter_us, targetTimeUsLocal, forcedIters);
-  float totalUs = runBatch(iters);
-
-  cuEventDestroy(start);
-  cuEventDestroy(stop);
-
-  return totalUs / static_cast<float>(iters); // microseconds / iter
+static CudaGap cudaGap(CUresult r)
+{
+  if (r == CUDA_SUCCESS || r == CUDA_ERROR_NO_DEVICE)
+    return {xpupeak::BackendStatus::NoDevice, "no devices found"};
+  return {xpupeak::BackendStatus::Failed, "driver init failed"};
 }
 
 int CudaPeak::runAll()
 {
-  if (!initDriver())
+  if (!initDriver() || devIndices.empty())
   {
-    if (m_initResult == CUDA_ERROR_NO_DEVICE)
-    {
-      log->note("CUDA: no devices found\n");
-      return 0;
-    }
-    log->note("CUDA: driver init failed\n");
-    return -1;
-  }
-  if (devIndices.empty())
-  {
-    log->note("CUDA: no devices found\n");
-    return 0;
+    const CudaGap gap = cudaGap(m_initResult);
+    return unavailable(gap.status, gap.reason);
   }
 
   auto backendScope = log->beginBackend("CUDA");
 
   for (int idx : devIndices)
   {
-    if (clpeak::cancelRequested())
+    if (xpupeak::cancelRequested())
       break;
     if (!isDeviceSelected(idx))
       continue;
@@ -139,20 +173,8 @@ int CudaPeak::runAll()
     if (forceIters)
       cfg.kernelLatencyIters = specifiedIters;
 
-    auto deviceScope = backendScope.beginDevice({
-      dev.info.deviceName,
-      "",   // platform defaults to "CUDA"
-      dev.info.driverVersion,
-      {
-        {"Arch",    dev.info.archName},
-        {"Toolkit", dev.info.runtimeVersion},
-        {"SMs",   std::to_string(dev.info.numSMs)},
-        {"VRAM",  std::to_string(dev.info.totalGlobalMem / (1024 * 1024)) + " MB"},
-      },
-      -1,
-      idx,
-      dev.info.deviceType
-    });
+    const DeviceDescription desc = cudaDescribe(idx, dev.device);
+    auto deviceScope = backendScope.beginDevice(desc);
     currentDeviceScope = &deviceScope;
 
     // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -174,7 +196,8 @@ int CudaPeak::runAll()
       runWmma(dev, cfg);
     if (auto run = admit(Benchmark::Gemm))
       runCublas(dev, cfg);
-    // ---- Phase 3: bandwidth (GBPS) -------------------------------------
+
+    // ---- Bandwidth (GBPS) ----------------------------------------------
     if (auto run = admit(Benchmark::GlobalBW))
       runGlobalBandwidth(dev, cfg);
     if (auto run = admit(Benchmark::LocalBW))
@@ -184,7 +207,7 @@ int CudaPeak::runAll()
     if (auto run = admit(Benchmark::TransferBW))
       runTransferBandwidth(dev, cfg);
 
-    // ---- Phase 4: latency (us) -----------------------------------------
+    // ---- Latency (us) --------------------------------------------------
     if (auto run = admit(Benchmark::KernelLatency))
       runKernelLatency(dev, cfg);
 
@@ -194,60 +217,48 @@ int CudaPeak::runAll()
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Benchmark methods live in separate files:
-//   cuda_device.cpp       compute_kernel.cpp
-//   compute_float.cpp     compute_int.cpp       wmma.cpp
-//   cuda_blas.cpp         global_bandwidth.cpp  local_bandwidth.cpp
-//   image_bandwidth.cpp   transfer_bandwidth.cpp
-//   kernel_latency.cpp
-// ---------------------------------------------------------------------------
+// The toolkit the kernels were compiled with (CUDA_VERSION from <cuda.h>):
+// the result's build.backends[].sdk.
+std::string CudaPeak::buildSdk()
+{
+  return "CUDA " + cudaVersionText(CUDA_VERSION);
+}
 
-// Free-function enumeration used by --list-devices and the Android JNI surface.
-// Uses the static driver API directly — no CudaPeak instance required.
+// The listing: --list-devices and the app's catalog.  Uses the driver API
+// directly -- no CudaPeak instance, no context.
 BackendInventory CudaPeak::enumerate()
 {
   BackendInventory inv;
   inv.id = kBackend;
 
-  if (cuInit(0) != CUDA_SUCCESS)
-  {
-    inv.unavailableReason = "driver init failed";
-    return inv;
-  }
   int n = 0;
-  if (cuDeviceGetCount(&n) != CUDA_SUCCESS || n == 0)
+  CUresult r = cuInit(0);
+  if (r == CUDA_SUCCESS)
+    r = cuDeviceGetCount(&n);
+  if (r != CUDA_SUCCESS || n == 0)
   {
-    inv.unavailableReason = "no devices found";
+    const CudaGap gap = cudaGap(r);
+    inv.unavailable(gap.status, gap.reason);
     return inv;
   }
   inv.available = true;
-
-  InventoryPlatform plat;
-  plat.index = 0;
-  plat.name = "CUDA";
 
   for (int i = 0; i < n; i++)
   {
     CUdevice d;
     if (cuDeviceGet(&d, i) != CUDA_SUCCESS)
       continue;
-    char name[256] = {0};
-    cuDeviceGetName(name, sizeof(name), d);
-    int maj = 0, min = 0;
-    cuDeviceGetAttribute(&maj, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, d);
-    cuDeviceGetAttribute(&min, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, d);
-
+    // The device as a run's beginDevice() describes it, so a listing reads
+    // and links like a run.
     InventoryDevice dev;
-    dev.index = i;
-    dev.name = name;
-    dev.typeStr = "GPU";
-    dev.arch = "sm_" + std::to_string(maj) + std::to_string(min);
-    plat.devices.push_back(std::move(dev));
+    static_cast<DeviceDescription &>(dev) = cudaDescribe(i, d);
+    inv.devices.push_back(std::move(dev));
   }
 
-  inv.platforms.push_back(std::move(plat));
   return inv;
 }
 
-#endif // ENABLE_CUDA
+BackendEntry cudaBackend()
+{
+  return backendEntry<CudaPeak>();
+}

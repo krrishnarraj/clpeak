@@ -1,9 +1,17 @@
 #include <common/logger.h>
+#include <common/hardware_link.h>   // evidenceFrom
+#include <common/path_scrub.h>      // scrubPaths
+#include <common/ml/ml_build.h>        // a test's `sessions`, from its device's history
+#include <common/vocabulary.h>   // the family a test's id, title and category come from
+#include <common/run_cancel.h>
 #include <common/run_checkpoint.h>
+#include <common/run_compare.h>  // the --compare baseline
 #include <common/run_log.h>
 #include <common/thermal.h>
 #include <common/screen_hold.h>
+#include <common/text.h>
 #include <cassert>
+#include <cmath>
 #include <exception>
 #include <iomanip>
 #include <sstream>
@@ -36,18 +44,16 @@ std::string oneLine(const std::string &s)
     return out;
 }
 
-// Driver-reported names come as the driver spells them, padding included:
-// Intel's OpenCL runtime returns "AMD Ryzen Threadripper PRO 3955WX 16-Cores"
-// with five trailing spaces.  That padding reached the document, the device's
-// identity key and the GUI, where it is at best untidy and at worst two names
-// for one device if a driver ever changes how much of it there is.  Trimmed
-// once here rather than in eight backends.
-std::string trimmed(const std::string &s)
+// A device's identity as a document may hold it: whether it runs on the
+// host, is the SoC's NPU or GPU, is the default GPU, as they are, and its
+// identifiers only as tokens -- HMACs under the run's evidence key, which
+// the run's checkpoint carries, so a resumed run's tokens match the part
+// before's.  Made here, as the device opens, so that a checkpoint written
+// part-way through a backend already has them.  A device opened with no run
+// takes this process's key instead: its tokens still never are the values.
+DeviceEvidence evidenceOf(const logger::Identity &id)
 {
-    const char *ws = " \t\n\r";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return "";
-    return s.substr(b, s.find_last_not_of(ws) - b + 1);
+    return xpupeak::evidenceFrom(id, xpupeak::currentEvidenceKey());
 }
 
 } // namespace
@@ -62,9 +68,31 @@ logger::logger(std::string compareFileName, bool mirrorToRunLog)
     // process is stamped with, and the channel that shows it.
     if (RunLog *run = RunLog::current()) run->attach(this);
     if (!compareEnabled) return;
-    RunDocument base;
-    if (loadRunJson(compareFileName, base))
-        baseline = buildBaselineMap(base);
+    baseline = xpupeak::loadCompareBaseline(compareFileName);
+}
+
+int logger::openDeviceOccurrence() const
+{
+    if (curDeviceIdx == kNoIndex || curDeviceIdx >= doc.devices.size()) return 0;
+    const std::string me = xpupeak::describedAs(doc.devices[curDeviceIdx]);
+    int n = 0;
+    for (std::size_t i = 0; i < curDeviceIdx; i++)
+        if (xpupeak::describedAs(doc.devices[i]) == me) n++;
+    return n;
+}
+
+std::string logger::baselineNote(const LogEvent &e) const
+{
+    if (!baseline || !baseline->readings || e.kind != LogEvent::Kind::Metric ||
+        e.metric.status != ResultStatus::Ok || curDeviceIdx >= doc.devices.size())
+        return "";
+    UnitInfo unit;
+    unit.symbol   = e.metric.hasUnit ? e.metric.unit : e.unit;
+    unit.quantity = e.metric.hasUnit ? e.metric.quantity : e.quantity;
+    const Direction direction =
+        e.metric.direction == Direction::FromUnit ? e.direction : e.metric.direction;
+    return baseline->readings->note(doc.devices[curDeviceIdx], openDeviceOccurrence(), e.testKey(),
+                                    e.testRevision, e.metric.id, e.metric.value, direction, unit);
 }
 
 logger::~logger()
@@ -92,7 +120,6 @@ LogEvent logger::makeEvent(LogEvent::Kind kind) const
     e.backend  = curBackend;
     e.platform = curPlatform;
     e.device      = curDevice;
-    e.driver      = curDriver;
     e.deviceIndex = curDeviceIndex;
 
     if (const TestResult *t = openTest())
@@ -107,12 +134,24 @@ LogEvent logger::makeEvent(LogEvent::Kind kind) const
         e.direction       = t->direction;
         e.unit            = t->unit;
         e.quantity        = t->quantity;
+        e.testBenchmark   = t->benchmark;
+        e.testDims        = t->dims;
+        e.testRevision    = t->revision;
     }
     return e;
 }
 
+// A reason may quote a library, whose words name a file by its path or a
+// device by its identifiers: neither may reach a result (docs/format-v4.md
+// § Never recorded), a checkpoint, the terminal or the app.
+static std::string cleanReason(const std::string &reason)
+{
+    return xpupeak::scrubIdentifiers(xpupeak::scrubPaths(reason));
+}
+
 MetricResult &logger::record(MetricResult m)
 {
+    m.reason = cleanReason(m.reason);
     TestResult *t = openTest();
     assert(t && "record() outside an open test");
     t->metrics.push_back(std::move(m));
@@ -122,20 +161,23 @@ MetricResult &logger::record(MetricResult m)
 // A boundary between readings: a device too hot to measure cools first, and
 // a paused run, or one whose app is off screen, waits.  Before either waits,
 // the run's checkpoint takes what this backend has measured, the test it
-// waits in included: a phone may end an app it holds off screen, and a test
+// waits in included.  A phone may end an app it holds off screen, and a test
 // otherwise reaches the checkpoint only once its Benchmark is over
-// (Peak::admit).  A Galaxy S24 Ultra was held right after the last reading of
-// its QNN matmul test, ended 95 minutes later, and the test -- 38.3 TOPS, the
-// best that NPU read -- was measured again in a later part, warm, at 30.3.
+// (Peak::admit): its readings would be lost, and measured again on a warm
+// device.
 void logger::boundary()
 {
     auto save = [this] {
         if (RunCheckpoint *checkpoint = RunCheckpoint::current())
             if (contextDepth >= 2)
+            {
+                timeOpenTest();
+                timeOpenDevice();
                 checkpoint->held(curBackend, curDeviceIndex, doc);
+            }
     };
-    clpeak::thermalGate(save);
-    clpeak::holdGate(save);
+    xpupeak::thermalGate(save);
+    xpupeak::holdGate(save);
 }
 
 // ── Top-level entry ────────────────────────────────────────────────────────
@@ -147,10 +189,10 @@ logger::BackendScope logger::beginBackend(const std::string &name)
 
 void logger::note(const std::string &msg)
 {
-    log(clpeak::LogLevel::Warning, msg);
+    log(xpupeak::LogLevel::Warning, msg);
 }
 
-void logger::log(clpeak::LogLevel level, std::string message, std::string source)
+void logger::log(xpupeak::LogLevel level, std::string message, std::string source)
 {
     // Trailing line endings are the renderer's to add; call sites still
     // write "...\n" from the days notes were printed raw.  Embedded newlines
@@ -160,6 +202,9 @@ void logger::log(clpeak::LogLevel level, std::string message, std::string source
             message.back() == ' '  || message.back() == '\t'))
         message.pop_back();
     if (message.empty()) return;
+    // A library's own words may name a device by its identifiers, which the
+    // log never holds (xpupeak::scrubIdentifiers).
+    if (!source.empty()) message = xpupeak::scrubIdentifiers(message);
 
     LogEvent e = makeEvent(LogEvent::Kind::Log);
     e.log.level       = level;
@@ -192,8 +237,8 @@ static const char kReadingIndent[] = "      ";
 
 bool logger::isReadingLine(const LogEntry &e)
 {
-    return e.level == clpeak::LogLevel::Info && e.source.empty() && !e.test.empty() &&
-           e.message.compare(0, sizeof(kReadingIndent) - 1, kReadingIndent) == 0;
+    return e.level == xpupeak::LogLevel::Info && e.source.empty() && !e.test.empty() &&
+           xpupeak::startsWith(e.message, kReadingIndent);
 }
 
 void logger::recordTranscriptLine(const LogEvent &e, const std::string &message,
@@ -203,7 +248,7 @@ void logger::recordTranscriptLine(const LogEvent &e, const std::string &message,
     RunLog *run = RunLog::current();
     if (!run) return;
     LogEntry entry;
-    entry.level       = clpeak::LogLevel::Info;
+    entry.level       = xpupeak::LogLevel::Info;
     entry.backend     = e.backend;
     entry.device      = e.device;
     entry.deviceIndex = e.deviceIndex;
@@ -226,12 +271,12 @@ void logger::dispatchEvent(const LogEvent &e)
 void logger::mirrorEvent(const LogEvent &e)
 {
     // Where the run is -- each backend, device and test as it starts -- goes
-    // on the log of every run.  It is what a sidecar left behind by a crash
-    // is read for, and a run without --verbose used to leave one that ended
-    // at the last warning, minutes before the device that took it down.  The
-    // readings join it on the sidecar of every run, since a run that dies
-    // leaves no device tree to hold them, and on the document's log under
-    // --verbose (mirrorToRunLog), which then reads as the terminal did.
+    // on the log of every run, --verbose or not.  It is what a sidecar left
+    // behind by a crash is read for: one that ended at the last warning could
+    // stop minutes before the device that took the run down.  The readings
+    // join it on the sidecar of every run, since a run that dies leaves no
+    // device tree to hold them, and on the document's log under --verbose
+    // (mirrorToRunLog), which then reads as the terminal did.
     const bool transcript = mirrorToRunLog;
     switch (e.kind)
     {
@@ -276,10 +321,6 @@ void logger::mirrorEvent(const LogEvent &e)
             unit.symbol   = e.unit;
             unit.quantity = e.quantity;
         }
-        Direction direction = (e.metric.direction == Direction::FromUnit)
-                                  ? e.direction
-                                  : e.metric.direction;
-
         std::ostringstream line;
         line << kReadingIndent << e.metric.displayLabel() << " : ";
         if (e.metric.status == ResultStatus::Ok)
@@ -290,34 +331,7 @@ void logger::mirrorEvent(const LogEvent &e)
                 line << " " << sv.unit;
 
             // Optional baseline delta, using the same scaling as the row.
-            if (compareEnabled)
-            {
-                const std::string key = baselineKey(e.backend, e.platform,
-                                                    e.deviceKey(), e.testKey(),
-                                                    e.metric.id);
-                auto it = baseline.find(key);
-                if (it != baseline.end())
-                {
-                    const double base  = it->second;
-                    const double delta = (base != 0.0)
-                                             ? 100.0 * (e.metric.value - base) / base
-                                             : 0.0;
-                    const char   sign     = (delta >= 0.0) ? '+' : '-';
-                    const double absDelta = (delta < 0.0) ? -delta : delta;
-                    const bool   improved = (direction == Direction::LowerIsBetter)
-                                                ? (delta < 0.0)
-                                                : (delta > 0.0);
-                    const ScaledValue svb = formatScaledValue(base, unit);
-                    line << "  (was " << svb.text;
-                    if (!svb.unit.empty())
-                        line << " " << svb.unit;
-                    line << ", " << sign << std::fixed
-                         << std::setprecision(1) << absDelta << "%";
-                    if (absDelta >= 0.05)
-                        line << (improved ? " better" : " worse");
-                    line << ")";
-                }
-            }
+            line << baselineNote(e);
         }
         else
         {
@@ -347,7 +361,6 @@ logger::BackendScope::BackendScope(logger *log, const std::string &name)
     log->curBackend   = name;
     log->curPlatform.clear();
     log->curDevice.clear();
-    log->curDriver.clear();
     log->contextDepth = 1;
     log->dispatchEvent(log->makeEvent(LogEvent::Kind::BackendBegin));
 }
@@ -374,7 +387,7 @@ void logger::BackendScope::end()
     // Every device it was going to run is behind it: a resumed run does not
     // construct it again.  Not when a cancel or an exception cut it short.
     if (RunCheckpoint *checkpoint = RunCheckpoint::current())
-        if (!clpeak::cancelRequested() && std::uncaught_exceptions() == 0)
+        if (!xpupeak::cancelRequested() && std::uncaught_exceptions() == 0)
             checkpoint->backendFinished(log->curBackend, log->doc);
     log->curBackend.clear();
     log->contextDepth = 0;
@@ -394,31 +407,24 @@ logger::DeviceScope::DeviceScope(logger *log, const DeviceSpec &spec)
 {
     assert(log->contextDepth == 1);
 
-    log->curPlatform    = spec.platform.empty() ? log->curBackend
-                                                : trimmed(spec.platform);
-    log->curDevice      = trimmed(spec.name);
-    log->curDriver      = trimmed(spec.driver_version);
-    log->curDeviceIndex = spec.device_index;
+    DeviceResult fresh  = deviceFromDescription(log->curBackend, spec);
+    fresh.evidence      = evidenceOf(spec.identity);
+    log->curPlatform    = fresh.platform;
+    log->curDevice      = fresh.name;
+    log->curDeviceIndex = spec.index;
     log->contextDepth = 2;
     log->curTestIdx   = logger::kNoIndex;
-
-    DeviceResult fresh;
-    fresh.backend       = log->curBackend;
-    fresh.platform      = log->curPlatform;
-    fresh.name          = log->curDevice;
-    fresh.driver        = log->curDriver;
-    fresh.type          = spec.type;
-    fresh.platformIndex = spec.platform_index;
-    fresh.deviceIndex   = spec.device_index;
-    fresh.properties    = spec.props;
 
     // Re-opening the same device (a backend that enumerates it twice) must
     // append to the block already recorded, not start a second one.
     if (DeviceResult *known = log->doc.findDevice(fresh.key()))
     {
         known->properties = fresh.properties;
-        known->driver     = fresh.driver;
         if (known->type == DeviceType::Unknown) known->type = fresh.type;
+        if (!fresh.facts.empty())    known->facts    = fresh.facts;
+        if (!fresh.evidence.empty()) known->evidence = fresh.evidence;
+        if (!fresh.software.empty()) known->software = fresh.software;
+        if (!fresh.ext.empty())      known->ext      = fresh.ext;
         log->curDeviceIdx = static_cast<std::size_t>(known - &log->doc.devices[0]);
     }
     else
@@ -426,12 +432,16 @@ logger::DeviceScope::DeviceScope(logger *log, const DeviceSpec &spec)
         log->doc.devices.push_back(fresh);
         log->curDeviceIdx = log->doc.devices.size() - 1;
     }
+    log->doc.backendOutcome(log->curBackend, xpupeak::BackendStatus::Ran);
+    log->deviceOpenedAt = std::chrono::steady_clock::now();
 
     LogEvent e = log->makeEvent(LogEvent::Kind::DeviceBegin);
-    e.props            = spec.props;
-    e.type             = spec.type;
-    e.platformIndex    = spec.platform_index;
-    e.deviceIndex      = spec.device_index;
+    e.props            = fresh.properties;
+    e.facts            = fresh.facts;
+    e.software         = fresh.software;
+    e.type             = fresh.type;
+    e.platformIndex    = fresh.platformIndex;
+    e.deviceIndex      = fresh.deviceIndex;
     e.showPlatformLine = (log->curPlatform != log->curBackend);
     log->dispatchEvent(e);
 }
@@ -454,26 +464,72 @@ void logger::DeviceScope::end()
     if (closed) return;
     closed = true;
     assert(log->contextDepth == 2);
+    log->timeOpenDevice();
     log->dispatchEvent(log->makeEvent(LogEvent::Kind::DeviceEnd));
     // Likewise its device, which a resumed run then does not open.
     if (RunCheckpoint *checkpoint = RunCheckpoint::current())
-        if (!clpeak::cancelRequested() && std::uncaught_exceptions() == 0)
+        if (!xpupeak::cancelRequested() && std::uncaught_exceptions() == 0)
             checkpoint->deviceFinished(log->curBackend, log->curDeviceIndex, log->doc);
     log->curDevice.clear();
-    log->curDriver.clear();
     log->curPlatform.clear();
     log->curDeviceIndex = -1;
     log->curDeviceIdx = logger::kNoIndex;
     log->contextDepth = 1;
 }
 
+// What the builds `h` recorded from `mark` on cost: the ML runtimes' session
+// builds while one test was open (include/common/ml/ml_build.h).
+static TestResult::Sessions buildsSince(const xpupeak::MlBuildHistory &h, std::size_t mark)
+{
+    TestResult::Sessions b;
+    const std::vector<xpupeak::MlBuildRecord> &records = h.records();
+    for (std::size_t i = mark; i < records.size(); i++)
+    {
+        const xpupeak::MlBuildRecord &r = records[i];
+        if (r.refused)
+        {
+            b.refused++;
+            continue;
+        }
+        b.buildS += r.buildUs * 1.0e-6;
+        if (r.ok) b.built++;
+        else      b.failed++;
+        if (r.overran) b.overran++;
+    }
+    return b;
+}
+
+void logger::timeOpenDevice()
+{
+    if (contextDepth < 2 || curDeviceIdx == kNoIndex) return;
+    const auto now = std::chrono::steady_clock::now();
+    doc.devices[curDeviceIdx].durationS +=
+        std::chrono::duration<double>(now - deviceOpenedAt).count();
+    deviceOpenedAt = now;
+}
+
+void logger::timeOpenTest()
+{
+    if (contextDepth != 3) return;
+    TestResult *t = openTest();
+    if (!t) return;
+    const auto now = std::chrono::steady_clock::now();
+    t->durationS += std::chrono::duration<double>(now - testOpenedAt).count();
+    testOpenedAt = now;
+    // The same history the test opened under, still live: the device's
+    // run holds it around every test.
+    if (testBuildHistory && testBuildHistory == xpupeak::mlBuildHistory())
+    {
+        t->sessions += buildsSince(*testBuildHistory, testBuildMark);
+        testBuildMark = testBuildHistory->records().size();
+    }
+}
+
 void logger::closeOpenTest()
 {
     if (contextDepth != 3) return;
-    if (TestResult *t = openTest())
-        t->durationS += std::chrono::duration<double>(
-                            std::chrono::steady_clock::now() - testOpenedAt)
-                            .count();
+    timeOpenTest();
+    testBuildHistory = nullptr;
     dispatchEvent(makeEvent(LogEvent::Kind::TestEnd));
     curTestIdx   = kNoIndex;
     contextDepth = 2;
@@ -495,7 +551,8 @@ logger::TestScope logger::DeviceScope::beginTest(const TestSpec &spec)
     {
         std::string prev = log->openTest() ? log->openTest()->id : std::string();
         log->closeOpenTest();
-        log->note("logger: test '" + spec.tag + "' opened while '" + prev +
+        log->note("logger: a test of '" + std::string(benchmarkFlag(log->curBenchmark)) +
+                  "' opened while '" + prev +
                   "' was still open; closed it first (call end() on the "
                   "previous TestScope before starting a sibling test)");
     }
@@ -511,13 +568,43 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
     assert(log->contextDepth == 2);
     assert(log->curDeviceIdx != logger::kNoIndex);
 
+    // The family names the test: its id is the family's flag, its title the
+    // family's, its category the family's heading, and a facet follows the
+    // family in both.  A test opened under no admission has no family -- a
+    // backend that skipped admit() -- which a debug build stops at; a
+    // release build records it under an id that says so.
+    assert(log->curBenchmark != Benchmark::COUNT &&
+           "a test opens under its family's admit() (Peak::admit)");
     TestResult fresh;
-    fresh.id          = spec.tag;
-    fresh.title       = spec.display.empty() ? spec.tag : spec.display;
+    if (log->curBenchmark != Benchmark::COUNT)
+    {
+        const xpupeak::FamilyInfo &family = xpupeak::familyInfo(log->curBenchmark);
+        fresh.id        = family.flag;
+        fresh.title     = family.title;
+        fresh.category  = family.category;
+        fresh.benchmark = family.flag;
+    }
+    else
+    {
+        fresh.id    = "unadmitted";
+        fresh.title = "Test opened outside admit()";
+        log->note("logger: a test opened with no Benchmark admitted; it is "
+                  "recorded as '" + fresh.id + "' (the backend should open it "
+                  "under admit())");
+    }
+    if (spec.facet != xpupeak::TestFacet::None)
+    {
+        const std::string word = xpupeak::toString(spec.facet);
+        fresh.id    += "." + word;
+        fresh.title += ", " + word;
+    }
     fresh.variant     = spec.variant;
     fresh.axis        = spec.axis;
     fresh.description = oneLine(spec.description);
     fresh.shape       = spec.shape;
+    fresh.dims        = spec.dims;
+    fresh.revision    = spec.revision > 1 ? spec.revision : 1;
+    fresh.ext         = extFromJson(spec.ext);
 
     // Resolve the authored unit token exactly once.  Everything downstream --
     // the CLI header, the GUI's SI scaling, the direction of a compare delta
@@ -527,9 +614,6 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
     fresh.quantity  = u.quantity;
     fresh.direction = (spec.direction != Direction::FromUnit) ? spec.direction
                                                               : u.direction;
-    fresh.category  = (spec.category != Category::Unknown)
-                          ? spec.category
-                          : categoryFromUnit(spec.unit);
 
     DeviceResult &dev  = log->doc.devices[log->curDeviceIdx];
     bool          reopened = false;
@@ -549,6 +633,8 @@ logger::TestScope::TestScope(logger *log, const TestSpec &spec)
 
     log->contextDepth = 3;
     log->testOpenedAt = std::chrono::steady_clock::now();
+    log->testBuildHistory = xpupeak::mlBuildHistory();
+    log->testBuildMark    = log->testBuildHistory ? log->testBuildHistory->records().size() : 0;
     seq = ++log->testSeqCounter;
     log->curTestSeq = seq;
 
@@ -582,6 +668,8 @@ void logger::TestScope::emit(std::string metric, float value, EmitOptions opts)
     m.value       = value;
     m.description = oneLine(opts.description);
     m.direction   = opts.direction;
+    m.dims        = std::move(opts.dims);
+    m.ext         = extFromJson(opts.ext);
     if (!opts.unit.empty())
     {
         const UnitInfo u = unitInfo(opts.unit);
@@ -592,6 +680,17 @@ void logger::TestScope::emit(std::string metric, float value, EmitOptions opts)
         // the test's: a `s` reading inside a throughput test is still
         // lower-is-better.
         if (m.direction == Direction::FromUnit) m.direction = u.direction;
+    }
+    // A measurement that came out NaN or infinite (a zero elapsed time, an
+    // overflowed count) is an error, never a value: JSON has no such number,
+    // and a reader ranking the best of a key would take an infinity as the
+    // peak.  The dims and unit stay, so the file still says what failed.
+    if (!std::isfinite(value))
+    {
+        m.status = ResultStatus::Error;
+        m.reason = std::isnan(value) ? "the measurement came out as NaN"
+                                     : "the measurement came out infinite";
+        m.value  = 0.0f;
     }
 
     LogEvent e = log->makeEvent(LogEvent::Kind::Metric);
@@ -605,6 +704,15 @@ void logger::TestScope::emit(std::string metric, float value,
 {
     EmitOptions opts;
     if (description) opts.description = description;
+    emit(std::move(metric), value, std::move(opts));
+}
+
+void logger::TestScope::emit(std::string metric, float value,
+                             const char *description, Dims dims)
+{
+    EmitOptions opts;
+    if (description) opts.description = description;
+    opts.dims = std::move(dims);
     emit(std::move(metric), value, std::move(opts));
 }
 
@@ -638,6 +746,8 @@ void logger::TestScope::skip(std::string metric, ResultStatus status,
     m.description = oneLine(opts.description);
     m.label       = opts.label;
     m.direction   = opts.direction;
+    m.dims        = std::move(opts.dims);
+    m.ext         = extFromJson(opts.ext);
     // A reading that never ran still records the unit it would have been in:
     // that is what tells a reader an unsupported int8 row was never going to
     // be flops, and what keeps the row honest when the test it sits in
@@ -656,12 +766,22 @@ void logger::TestScope::skip(std::string metric, ResultStatus status,
     log->dispatchEvent(e);
 }
 
+void logger::TestScope::skip(std::string metric, ResultStatus status,
+                             std::string reason, std::string description, Dims dims)
+{
+    EmitOptions opts;
+    opts.description = std::move(description);
+    opts.dims        = std::move(dims);
+    skip(std::move(metric), status, std::move(reason), std::move(opts));
+}
+
 void logger::TestScope::skipAll(std::initializer_list<std::string> metrics,
                                 ResultStatus status, std::string reason)
 {
     assert(!closed);
     assert(log->contextDepth == 3);
 
+    reason = cleanReason(reason);
     LogEvent e = log->makeEvent(LogEvent::Kind::TestSkippedAll);
     e.status   = status;
     e.reason   = reason;

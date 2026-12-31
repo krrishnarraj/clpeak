@@ -1,47 +1,20 @@
 MSTRINGIFY(
 
-// Mixed-precision MAC: fp16 inputs multiplied, fp32 accumulator.
-// Dominant arithmetic path in LLM training/prefill -- distinct from
-// compute_hp (fp16 accumulator).
+// Mixed-precision MAC: fp16 inputs multiplied, fp32 accumulator.  Dominant
+// arithmetic path in LLM training/prefill -- distinct from compute_hp (fp16
+// accumulator).
 //
-// The chain is carried in fp32 and round-trips through fp16 once per MAD_128
-// round, not once per MAC.  On shader cores fp16xfp16+fp32 lowers to an fp32
-// FMA anyway, so the inner loop is the fp32 chain and the narrowing is what
-// puts the fp16 type in the data path -- the same structure the CUDA, ROCm,
-// Metal, Vulkan and oneAPI mp kernels use.
+// The chain is fp32's, rounded through fp16 once per MAD_128: never once per
+// MAC, and never with the fp16 value itself carried through the loop.  The
+// seed's get_local_id term is not decoration: without it Intel's CPU runtime
+// computes the whole chain once for all work-items and reads 8x high.  Why for
+// each: *Mixed precision and bf16* in include/common/kernel-rules.md, and *The
+// MAD chain* there for the shape.
 //
-// It used to narrow after every MAC.  That conversion is an uncounted
-// instruction -- it is not in the 4096-op budget -- and sitting in the
-// dependent chain once per counted FMA it issued two instructions per FMA and
-// capped the reading at half the fp32 rate.  An Arc A380 read mp at 2.78
-// TFLOPS against 4.89 for fp32 (57%), where an RTX 5060 sat at 88%.  The old
-// comment here claimed the downcast "does not distort the FMA measurement
-// meaningfully"; on Alchemist it halved it.
-//
-// Not to be confused with the even earlier version that carried the fp16
-// value itself through the loop and collapsed at vector widths (0.12x the
-// squaring rate on Intel's CPU runtime from width 4 up).  Nothing in this loop
-// is half; these are fp32 values periodically rounded to fp16 and back.
-//
-// On Intel GPUs even that rounding never reaches the hardware.  IGC folds a
-// float->half->float round-trip away -- compiled for an Arc A380 (ocloc
-// -device acm-g11), every fptrunc/fpext pair is gone by codegen, the seeds'
-// included, with or without -cl-mad-enable -- so there these kernels are the
-// fp32 chain exactly, and any gap between them and compute_sp is code
-// generation, not arithmetic.
-//
-// Chain shape and why: see the MAD chain block in include/common/common.h.
-//
-// The seed carries a get_local_id term.  It is not decoration: without it
-// every operand in this family is uniform across work-items, and a runtime
-// that vectorises across work-items can compute the whole chain once and
-// broadcast it.  Intel's CPU runtime does exactly that.  Adding the term
-// dropped the reported figures by 7.96-8.02x at vector widths 2 through 16 --
-// precisely the AVX2 fp32 lane count -- so every mp number this family
-// produced on such a runtime had been eight times too high.  Scalar width 1
-// was only inflated 1.37x, so the broadcast needed the vector types.  Every
-// other backend's mp kernel already seeded from the thread or lane id, which
-// is why this only ever affected OpenCL.
+// On Intel GPUs the rounding never reaches the hardware.  IGC folds a
+// float->half->float round-trip away (seen in ocloc's code for an Arc A380),
+// so there these kernels are the fp32 chain exactly, and any gap between them
+// and compute_sp is code generation, not arithmetic.
 
 \n#if defined(cl_khr_fp16)
 \n  #pragma OPENCL EXTENSION cl_khr_fp16 : enable
@@ -140,7 +113,7 @@ __kernel void compute_mp_v16(__global float *ptr, float _B)
 // ---- affine-chain variants (see mad_chain.cl) ----
 //
 // One macro per width, instantiated as compute_mp_alt_v* at whatever sub-group
-// size the compiler picks and, where the host defines CLPEAK_ALT_SG16 (a
+// size the compiler picks and, where the host defines XPUPEAK_ALT_SG16 (a
 // device with cl_intel_required_subgroup_size that offers 16), again as
 // compute_mp_alt_sg16_v* pinned to 16.  runComputeTest races the two beside
 // the squaring chain.
@@ -217,7 +190,7 @@ MP_ALT_V4(compute_mp_alt_v4, )
 MP_ALT_V8(compute_mp_alt_v8, )
 MP_ALT_V16(compute_mp_alt_v16, )
 
-\n#ifdef CLPEAK_ALT_SG16
+\n#ifdef XPUPEAK_ALT_SG16
 \nMP_ALT_V1(compute_mp_alt_sg16_v1, __attribute__((intel_reqd_sub_group_size(16))))
 MP_ALT_V2(compute_mp_alt_sg16_v2, __attribute__((intel_reqd_sub_group_size(16))))
 MP_ALT_V4(compute_mp_alt_sg16_v4, __attribute__((intel_reqd_sub_group_size(16))))

@@ -1,12 +1,55 @@
-#ifdef ENABLE_METAL
-
 #include "mtl_internal.h"
 
-// Time a kernel batched as `iters` dispatches inside one MTLCommandBuffer,
-// where `iters` is calibrated from a one-shot warmup so the timed phase lands
-// at ~targetTimeUs.  Returns mean per-iter GPU time in microseconds (uses
-// cmdBuf.GPUStartTime/GPUEndTime).  forcedIters != 0 short-circuits
-// calibration (matches --iters).
+// One command buffer of `n` dispatches, committed.
+static id<MTLCommandBuffer> submit(MetalDevice &dev, const MtlDispatch &d, unsigned int n)
+{
+    id<MTLCommandBuffer> cmdBuf = [dev.impl->queue commandBuffer];
+    id<MTLComputeCommandEncoder> enc = [cmdBuf computeCommandEncoder];
+    [enc setComputePipelineState:d.pso];
+    if (d.texture)   [enc setTexture:d.texture atIndex:0];
+    if (d.outBuf)    [enc setBuffer:d.outBuf    offset:0 atIndex:0];
+    if (d.secondBuf) [enc setBuffer:d.secondBuf offset:0 atIndex:1];
+    if (d.scalarArg && d.scalarSize > 0)
+        [enc setBytes:d.scalarArg length:d.scalarSize atIndex:1];
+    for (unsigned int i = 0; i < n; i++)
+        [enc dispatchThreadgroups:d.gridSize threadsPerThreadgroup:d.tgSize];
+    [enc endEncoding];
+    [cmdBuf commit];
+    return cmdBuf;
+}
+
+float mtlTimeBatch(MetalDevice &dev, const MtlDispatch &d, unsigned int n)
+{
+    NSProcessInfo *pi = [NSProcessInfo processInfo];
+    double t0 = pi.systemUptime;
+    id<MTLCommandBuffer> b = submit(dev, d, n);
+    [b waitUntilCompleted];
+    double t1 = pi.systemUptime;
+    CFTimeInterval gpuTime = b.GPUEndTime - b.GPUStartTime;
+    CFTimeInterval wallTime = t1 - t0;
+    // On the iOS simulator (or any configuration where the Metal driver
+    // does not implement GPU profiling timestamps), GPUStartTime /
+    // GPUEndTime may be zero or a tiny fraction of wall time.  Fall
+    // back to host wall-clock time when the GPU time looks implausible
+    // (< 1% of wall time, or zero).
+    if (gpuTime > 0.0 && gpuTime >= wallTime * 0.01)
+        return (float)(gpuTime * 1e6);
+    return (float)(wallTime * 1e6);
+}
+
+unsigned int mtlCalibrate(MetalDevice &dev, const MtlDispatch &d, unsigned int warmup,
+                          unsigned int targetTimeUs, unsigned int forcedIters)
+{
+    // Phase 1: untimed warmup. Keep each warmup as its own completed command
+    // buffer so slow kernels do not get batched before calibration.
+    for (unsigned int i = 0; i < warmup; i++)
+        [submit(dev, d, 1) waitUntilCompleted];
+
+    // Phase 2: timed calibration probe. Keep this to one dispatch so warmup
+    // does not force a multi-dispatch command buffer on slow kernels.
+    return pickIters((double)mtlTimeBatch(dev, d, 1), targetTimeUs, forcedIters);
+}
+
 float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
                            id<MTLBuffer> outBuf, const void *scalarArg, uint32_t scalarSize,
                            id<MTLBuffer> secondBuf,
@@ -14,57 +57,9 @@ float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
                            unsigned int warmup,
                            unsigned int targetTimeUs, unsigned int forcedIters)
 {
-    auto enqueue = [&](unsigned int n) -> id<MTLCommandBuffer> {
-        id<MTLCommandBuffer> cmdBuf = [dev.impl->queue commandBuffer];
-        id<MTLComputeCommandEncoder> enc = [cmdBuf computeCommandEncoder];
-        [enc setComputePipelineState:pso];
-        if (outBuf)    [enc setBuffer:outBuf    offset:0 atIndex:0];
-        if (secondBuf) [enc setBuffer:secondBuf offset:0 atIndex:1];
-        if (scalarArg && scalarSize > 0)
-            [enc setBytes:scalarArg length:scalarSize atIndex:1];
-        for (unsigned int i = 0; i < n; i++)
-            [enc dispatchThreadgroups:gridSize threadsPerThreadgroup:tgSize];
-        [enc endEncoding];
-        [cmdBuf commit];
-        return cmdBuf;
-    };
-
-    auto runBatch = [&](unsigned int n) -> float {
-        NSProcessInfo *pi = [NSProcessInfo processInfo];
-        double t0 = pi.systemUptime;
-        id<MTLCommandBuffer> b = enqueue(n);
-        [b waitUntilCompleted];
-        double t1 = pi.systemUptime;
-        CFTimeInterval gpuTime = b.GPUEndTime - b.GPUStartTime;
-        CFTimeInterval wallTime = t1 - t0;
-        // On the iOS simulator (or any configuration where the Metal driver
-        // does not implement GPU profiling timestamps), GPUStartTime /
-        // GPUEndTime may be zero or a tiny fraction of wall time.  Fall
-        // back to host wall-clock time when the GPU time looks implausible
-        // (< 1% of wall time, or zero).
-        if (gpuTime > 0.0 && gpuTime >= wallTime * 0.01)
-            return (float)(gpuTime * 1e6);
-        return (float)(wallTime * 1e6);
-    };
-
-    // Phase 1: untimed warmup. Keep each warmup as its own completed command
-    // buffer so slow kernels do not get batched before calibration.
-    for (unsigned int i = 0; i < warmup; i++)
-    {
-        id<MTLCommandBuffer> w = enqueue(1);
-        [w waitUntilCompleted];
-    }
-
-    // Phase 2: timed calibration probe. Keep this to one dispatch so warmup
-    // does not force a multi-dispatch command buffer on slow kernels.
-    unsigned int probeIters = 1;
-    float probeUs = runBatch(probeIters);
-    double per_iter_us = (double)probeUs / (double)probeIters;
-
-    // Phase 3: real timed run with calibrated iter count.
-    unsigned int iters = pickIters(per_iter_us, targetTimeUs, forcedIters);
-    float totalUs = runBatch(iters);
-    return totalUs / (float)iters;
+    const MtlDispatch d = {pso, nil, outBuf, secondBuf, scalarArg, scalarSize, gridSize, tgSize};
+    const unsigned int iters = mtlCalibrate(dev, d, warmup, targetTimeUs, forcedIters);
+    return mtlTimeBatch(dev, d, iters) / (float)iters;
 }
 
 // ---------------------------------------------------------------------------
@@ -75,41 +70,42 @@ float mtlRunDispatches(MetalDevice &dev, id<MTLComputePipelineState> pso,
 int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
                                 const mtl_compute_desc_t &d)
 {
-    auto test = currentDeviceScope->beginTest(
-        {d.resultTag, d.title, d.unit, Category::Unknown,
-         d.description ? d.description : "",
-         d.shape, d.axis ? d.axis : ""});
+    logger::TestSpec spec{d.unit, d.description ? d.description : "",
+                          d.shape, d.axis ? d.axis : ""};
+    if (d.variant) spec.variant = d.variant;
+    spec.dims     = d.dims;
+    spec.revision = d.revision;
+    auto test = currentDeviceScope->beginTest(spec);
 
-    struct Variant { const char *label; const char *kernelName; const char *src;
+    struct Variant { std::string label; const char *kernelName; const char *src;
                      const char *srcName; const char *description;
-                     const char *altKernelName; const char *skipMsg; };
+                     const char *altKernelName; const char *skipMsg; Dims dims; };
+    // A row's id is its own dims' words: a vector width (`x4`), a matrix
+    // row's data type (`bf16`).
+    auto idOf = [&](const Dims &dims) {
+        using xpupeak::Dim;
+        return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc, Dim::Width, Dim::Chains},
+                                  openFamily());
+    };
     std::vector<Variant> variants;
     if (d.variants && d.numVariants > 0)
         for (uint32_t i = 0; i < d.numVariants; i++)
-            variants.push_back({d.variants[i].label, d.variants[i].kernelName,
+            variants.push_back({idOf(d.variants[i].dims), d.variants[i].kernelName,
                                 d.variants[i].src,   d.variants[i].srcName,
                                 d.variants[i].description,
                                 d.variants[i].altKernelName,
-                                d.variants[i].skipMsg});
+                                d.variants[i].skipMsg,
+                                d.variants[i].dims});
     else
-        variants.push_back({d.metricLabel, d.kernelName, d.src, d.srcName, nullptr,
-                            nullptr, nullptr});
-
-    // Labels carry right-padding for stdout column alignment; the metric tag
-    // stored in the dump (and shown in the GUI) must be the clean label.
-    auto metricTag = [](const char *label) {
-        std::string s(label);
-        while (!s.empty() && s.back() == ' ')
-            s.pop_back();
-        return s;
-    };
+        variants.push_back({idOf(d.dims), d.kernelName, d.src, d.srcName, nullptr,
+                            nullptr, nullptr, {}});
     auto note = [](const char *text) { return text ? std::string(text) : std::string(); };
 
     if (d.skip)
     {
         for (const auto &v : variants)
-            test.skip(metricTag(v.label), ResultStatus::Unsupported,
-                      d.skipMsg ? d.skipMsg : "Skipped", note(v.description));
+            test.skip(v.label, ResultStatus::Unsupported,
+                      d.skipMsg ? d.skipMsg : "Skipped", note(v.description), v.dims);
         return 0;
     }
 
@@ -127,8 +123,8 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
     if (!outBuf)
     {
         for (const auto &v : variants)
-            test.skip(metricTag(v.label), ResultStatus::Error,
-                      "Failed to allocate output buffer", note(v.description));
+            test.skip(v.label, ResultStatus::Error,
+                      "Failed to allocate output buffer", note(v.description), v.dims);
         return -1;
     }
 
@@ -142,16 +138,16 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
         // unavailable section.
         if (v.skipMsg)
         {
-            test.skip(metricTag(v.label), ResultStatus::Unsupported, v.skipMsg,
-                      note(v.description));
+            test.skip(v.label, ResultStatus::Unsupported, v.skipMsg,
+                      note(v.description), v.dims);
             continue;
         }
 
         id<MTLComputePipelineState> pso = mtlGetPipeline(dev, v.src, v.srcName, v.kernelName);
         if (!pso)
         {
-            test.skip(metricTag(v.label), ResultStatus::Error, "Kernel compile failed",
-                      note(v.description));
+            test.skip(v.label, ResultStatus::Error, "Kernel compile failed",
+                      note(v.description), v.dims);
             continue;
         }
 
@@ -177,23 +173,21 @@ int MetalPeak::runComputeKernel(MetalDevice &dev, benchmark_config_t &cfg,
                 {
                     float altValue = (float)((double)totalThreads * (double)d.workPerWI
                                              * 1e6 / altUs);
-                    CLPEAK_VLOG("%s %s: squaring chain %.1f, alt chain %.1f %s\n",
-                                d.resultTag, metricTag(v.label).c_str(), value,
-                                altValue, d.unit);
+                    XPUPEAK_VLOG("%s %s: squaring chain %.1f, alt chain %.1f %s\n",
+                                 openFamily(), v.label.c_str(), value,
+                                 altValue, d.unit);
                     if (altValue > value * MAX_ALT_CHAIN_RATIO)
-                        CLPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
-                                    "compiler fold\n", d.resultTag,
-                                    metricTag(v.label).c_str(), altValue / value);
+                        XPUPEAK_VLOG("%s %s: alt chain %.1fx faster -- rejecting it as a "
+                                     "compiler fold\n", openFamily(),
+                                     v.label.c_str(), altValue / value);
                     else if (altValue > value)
                         value = altValue;
                 }
             }
         }
 
-        test.emit(metricTag(v.label), value, note(v.description).c_str());
+        test.emit(v.label, value, note(v.description).c_str(), v.dims);
     }
 
     return 0;
 }
-
-#endif // ENABLE_METAL

@@ -1,14 +1,14 @@
-#ifndef CLPEAK_ONNX_RUNTIME_H
-#define CLPEAK_ONNX_RUNTIME_H
+#ifndef XPUPEAK_ONNX_RUNTIME_H
+#define XPUPEAK_ONNX_RUNTIME_H
 
-// Load-on-demand ONNX Runtime.  The library is dlopen'd so clpeak ships with
+// Load-on-demand ONNX Runtime.  The library is dlopen'd so XpuPeak ships with
 // no hard dependency: only one symbol (OrtGetApiBase) is ever resolved by
 // name -- every other entry point comes through the OrtApi function-pointer
 // table that call returns.  When no usable runtime is found the backend
 // reports itself unavailable, matching how the GPU backends behave on a
 // machine without their driver.
 //
-// CLPEAK_ONNX_STATIC builds are the exception, and iOS is why: Apple's
+// XPUPEAK_ONNX_STATIC builds are the exception, and iOS is why: Apple's
 // official pod ships onnxruntime.xcframework as *static* libraries, and iOS
 // will not dlopen anything that was not linked into the app bundle to begin
 // with.  There the runtime is linked in and OrtGetApiBase is called directly;
@@ -28,26 +28,22 @@ struct OrtRuntime
                                      // when found by name, empty only when static
 };
 
-// The runtime setup -- which library, and whether (and from where) the
-// Windows ML catalog adds its providers -- is fixed for the process by the
-// first runtime that loads.  Until one has, a change applies at the next
-// ortRuntime() call, however many attempts that takes (a library that fails
-// to load sets nothing up).  From then on a change is kept, reported by
-// onnxPendingSetup(), and applies the next time the process starts: one
-// process never holds a second runtime.  Two did not coexist safely --
-// provider libraries stay bound to the runtime that loaded them, and
-// releasing a runtime's environment is where runtimes crashed
-// (src/onnx/AGENTS.md, "One runtime setup per process").  The CLI sets its
-// options once, before anything loads, and is unaffected.
+// The runtime setup -- which library, and whether (and from where) the Windows
+// ML catalog adds its providers -- is fixed for the process by the first
+// runtime that loads.  Until one has, a change applies at the next ortRuntime()
+// call (a library that fails to load sets nothing up).  From then on a change
+// is kept, reported by onnxPendingSetup(), and applies the next time the
+// process starts: one process never holds a second runtime (src/onnx/AGENTS.md,
+// "One runtime setup per process").  Provider libraries stay bound to the
+// runtime that loaded them, and releasing a runtime's environment is where
+// runtimes crashed.
 //
-// Point the loader at a specific library, ahead of the platform's
-// conventional names.  Backs `--onnx-lib` and the FFI's
-// clpeak_set_onnx_library(), which is how the GUI's settings screen chooses
-// between installed runtimes.  An empty path clears the override.  A handle
-// is never dlclosed -- ONNX Runtime keeps worker threads alive past the last
-// session, and unloading a file that turned out not to be an ONNX Runtime
-// is no safer (common/dynlib.h has the crash that proved it).  No-op when
-// statically linked.
+// Point the loader at a specific library, ahead of the platform's conventional
+// names: `--onnx-lib`, and the FFI's xpupeak_set_onnx_library() for the GUI's
+// settings.  An empty path clears the override.  A handle is never dlclosed --
+// ONNX Runtime keeps worker threads alive past the last session, and unloading
+// a file that turned out not to be an ONNX Runtime is no safer (common/dynlib.h
+// has the crash that proved it).  No-op when statically linked.
 void onnxSetLibraryOverride(const std::string &path);
 
 // Windows ML's execution-provider catalog (`--onnx-winml [PATH]`), part of
@@ -91,4 +87,4 @@ bool onnxPendingSetup(OnnxPendingSetup &out);
 // the real answer is that the named file is not an ONNX Runtime.
 std::string onnxLoadDiagnostic();
 
-#endif // CLPEAK_ONNX_RUNTIME_H
+#endif // XPUPEAK_ONNX_RUNTIME_H

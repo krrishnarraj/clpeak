@@ -1,29 +1,28 @@
-#ifdef ENABLE_METAL
-
 // MPS-based GEMM peak benchmark.
 //
-// Goal: get close to vendor-advertised TFLOPS using Apple's high-level MPS
-// kernels rather than hand-written simdgroup_matrix code.  H2D / D2H
-// transfers are excluded from timing; only the encode + GPU exec window
-// is measured.
+// Apple's high-level MPS kernels rather than hand-written simdgroup_matrix
+// code, to get close to vendor-advertised TFLOPS.  H2D / D2H transfers are
+// excluded from timing; only the encode + GPU exec window is measured.
 //
 // We use TWO MPS APIs:
-//   * MPSMatrixMultiplication (older, lower-level) for fp32 / fp16 -- it
-//     consistently dispatches the simdgroup_matrix fast path from M1 (Apple7)
-//     onward and reaches near-peak.  MPSGraph's matmul on Apple7 falls back
-//     to a non-tile fp16 kernel that's ~10x slower, so it's the wrong tool
-//     for that dtype on that hardware.
-//   * MPSGraph for bf16 (gated to Apple9+ / OS support).  MPSMatrix doesn't
-//     support bf16; MPSGraph does, and on Apple9+ it lowers to bf16
-//     simdgroup_matrix.
+//   * MPSMatrixMultiplication for fp32 / fp16 -- it dispatches the
+//     simdgroup_matrix fast path from M1 (Apple7) onward.  MPSGraph's matmul on
+//     Apple7 falls back to a non-tile fp16 kernel that's ~10x slower.
+//   * MPSGraph for bf16 (gated to Apple9+ / OS support), which MPSMatrix doesn't
+//     support.
 //
-// int8 / int4 / fp8 are reported as `unsupported on this device` records.
-// MPSGraph's matmul is float-only; MPSMatrix doesn't accept ints either;
-// Apple silicon's hw int8 path is exposed via Core ML / MPSCNN
-// convolutions, not a general GEMM, so they're outside scope here.
+// int8 / int4 / fp8 are reported as unsupported: neither API's matmul takes
+// them, and Apple silicon's hw int8 path is exposed via Core ML / MPSCNN
+// convolutions, not a general GEMM.
+//
+// MPS picks the kernel and does not document it, so what a GEMM row says of
+// its arithmetic is read from a product (common/gemm_proof.h).
 
-#include <metal/mtl_peak.h>
+#include "mtl_peak.h"
 #include <common/common.h>
+#include <common/gemm_proof.h>
+#include <common/host_resources.h>
+#include <common/reading_id.h>
 
 #import <Metal/Metal.h>
 #import <Foundation/Foundation.h>
@@ -38,6 +37,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
+
+using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 // MetalDevice's impl is opaque in the public header; the full struct is
 // only visible inside mtl_peak.mm.  Re-declare it here so we can reach
@@ -85,12 +88,22 @@ id<MTLBuffer> makePrivateBuffer(id<MTLDevice> dev, uint64_t bytes)
 
 // ---- MPSMatrixMultiplication path (fp32 / fp16) ---------------------------
 
+// Why a finished command buffer did not complete; empty where it did.
+std::string commandError(id<MTLCommandBuffer> cb)
+{
+    if (cb.status == MTLCommandBufferStatusCompleted)
+        return std::string();
+    NSString *why = cb.error.localizedDescription;
+    return std::string("the GPU did not complete it") + (why ? std::string(": ") + why.UTF8String : "");
+}
+
 // Encode `n` GEMMs into one MTLCommandBuffer; time the host commit+wait
-// window.  Per-iter time in microseconds.
+// window.  Per-iter time in microseconds.  `error`, where given, takes
+// commandError().
 double timeMPSMatMul(id<MTLCommandQueue> queue,
                      MPSMatrixMultiplication *mm,
                      MPSMatrix *matA, MPSMatrix *matB, MPSMatrix *matC,
-                     unsigned int n)
+                     unsigned int n, std::string *error = nullptr)
 {
     @autoreleasepool {
         id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -101,21 +114,18 @@ double timeMPSMatMul(id<MTLCommandQueue> queue,
         [cb commit];
         [cb waitUntilCompleted];
         auto t1 = std::chrono::steady_clock::now();
+        if (error)
+            *error = commandError(cb);
         double us = std::chrono::duration<double, std::micro>(t1 - t0).count();
         return us / (double)n;
     }
 }
 
-// Choose the square GEMM dim by timing one small GEMM and extrapolating.
-//
-// MPS matmul is O(D^3), so t(D) = t(D0) * (D/D0)^3 and the D landing on the
-// target window is D0 * cbrt(target / t0).  Measured rather than derived from
-// gpuCoreCount because that count is unavailable on iOS (IOKit is not reachable
-// from a sandboxed app, so every iPhone and iPad looked like an 8-core base
-// config) and because a core count says nothing about clock or thermal state.
-// It also actually delivers the equal-wall-clock-window goal: work grows as
-// D^3, so scaling D linearly with core count stretched the window from ~50 ms
-// on an M1 base to ~550 ms on an M1 Ultra.
+// Choose the square GEMM dim by timing one small GEMM and extrapolating.  MPS
+// matmul is O(D^3), so t(D) = t(D0) * (D/D0)^3 and the D landing on the target
+// window is D0 * cbrt(target / t0).  Measured rather than derived from
+// gpuCoreCount, which is unavailable on iOS (IOKit is not reachable from a
+// sandboxed app) and says nothing about clock or thermal state.
 uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
                         const mtl_device_info_t &info)
 {
@@ -129,7 +139,7 @@ uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
         id<MTLBuffer> c = makePrivateBuffer(mtlDev, bytes);
         if (!a || !b || !c)
         {
-            CLPEAK_VLOG("mps-gemm: probe alloc failed, using D=%u\n", fallback);
+            XPUPEAK_VLOG("gemm[MPS]: probe alloc failed, using D=%u\n", fallback);
             return fallback;
         }
         {
@@ -165,7 +175,7 @@ uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
         double t0_us = timeMPSMatMul(queue, mm, mA, mB, mC, 3);
         if (t0_us <= 0.0)
         {
-            CLPEAK_VLOG("mps-gemm: probe timing failed, using D=%u\n", fallback);
+            XPUPEAK_VLOG("gemm[MPS]: probe timing failed, using D=%u\n", fallback);
             return fallback;
         }
 
@@ -180,8 +190,8 @@ uint32_t measureGemmDim(id<MTLDevice> mtlDev, id<MTLCommandQueue> queue,
         if (D > 16384) D = 16384;
 
         const uint32_t chosen = clampGemmDim(info, D);
-        CLPEAK_VLOG("mps-gemm: probe D=%u took %.2f ms/iter -> D=%u\n",
-                    D0, t0_us / 1000.0, chosen);
+        XPUPEAK_VLOG("gemm[MPS]: probe D=%u took %.2f ms/iter -> D=%u\n",
+                     D0, t0_us / 1000.0, chosen);
         return chosen;
     }
 }
@@ -192,7 +202,7 @@ double timeMPSGraph(id<MTLCommandQueue> queue,
                     MPSGraph *graph,
                     NSDictionary<MPSGraphTensor *, MPSGraphTensorData *> *feeds,
                     NSDictionary<MPSGraphTensor *, MPSGraphTensorData *> *results,
-                    unsigned int n)
+                    unsigned int n, std::string *error = nullptr)
 {
     @autoreleasepool {
         MPSCommandBuffer *mcb = [MPSCommandBuffer commandBufferFromCommandQueue:queue];
@@ -208,24 +218,111 @@ double timeMPSGraph(id<MTLCommandQueue> queue,
         [mcb commit];
         [mcb waitUntilCompleted];
         auto t1 = std::chrono::steady_clock::now();
+        if (error)
+            *error = commandError(mcb);
         double us = std::chrono::duration<double, std::micro>(t1 - t0).count();
         return us / (double)n;
     }
+}
+
+// ---- What a GEMM row's answer shows ---------------------------------------
+
+// Runs a row's own matmul once on the operands the two write and returns the
+// product, or null with the reason in `why`.
+using Write = std::function<void(void *)>;
+using Product = std::function<const void *(const Write &writeA, const Write &writeB, std::string &why)>;
+
+// The type the products of a `d`-square matmul of `type` are added up in, asked
+// with the large value in one position at each end of K, and the size of the
+// group it took its small terms with: the n for which exactly the small terms
+// among its n neighbours were lost, at both ends.  0 where no one n says what
+// was lost.
+std::pair<xpupeak::TotalProof, int64_t> askOneLargeValue(DType type, uint32_t d, const Product &product)
+{
+    xpupeak::AbsorbSpec s;
+    s.act = s.weight = type, s.rows = s.depth = s.cols = d, s.spread = 1;
+    const xpupeak::AbsorbProbe probe(s);
+    std::string why = probe.invalid();
+    const void *c = why.empty() ? product([&](void *a) { probe.writeA(a, type, d, 1); },
+                                          [&](void *b) { probe.writeB(b, type, 1, d); }, why)
+                                : nullptr;
+    const xpupeak::TotalProof t =
+        c ? probe.judge(xpupeak::ProductView::rowMajor(c, type, d, d)) : xpupeak::unknownTotal(why);
+    int64_t group = 0;
+    if (t.total == xpupeak::Total::Rounded && t.firstKept == s.depth - 1 - t.lastKept)
+    {
+        uint64_t outside = 0;
+        for (int64_t col = 0; col < s.cols; col++)
+            outside += col != probe.control() &&
+                       (probe.position(col) < t.firstKept || probe.position(col) > t.lastKept);
+        if (outside * (uint64_t)s.rows == t.lost)
+            group = t.firstKept;
+    }
+    return {t, group};
+}
+
+// The answer of a row's `d`-square row-major matmul.
+GemmAnswer askMps(DType type, const Dims &dims, uint32_t d, const Product &product)
+{
+    const std::string name = xpupeak::toString(type);
+    const GemmProbe probe("MPS", name, dims, d, d, d);
+    std::string why = probe.invalid();
+    const void *c = why.empty() ? product([&](void *a) { probe.writeA(a, d, 1); },
+                                          [&](void *b) { probe.writeB(b, 1, d); }, why)
+                                : nullptr;
+    GemmAnswer a = c ? probe.judge(xpupeak::ProductView::rowMajor(c, type, d, d)) : probe.unknown(why);
+    // A wide total may still take its products in groups that were rounded
+    // first.  Spread over many positions the large value leaves nothing in its
+    // group to round against it; in one position it does.
+    if (a.total.total == xpupeak::Total::Wide)
+    {
+        const auto [one, group] = askOneLargeValue(type, d, product);
+        a.summary += "; from one large value, " + xpupeak::proofSummary(one);
+        if (group)
+            a.claim += ", each group of " + std::to_string(group) +
+                       " neighbours rounded to 16 bits before it joins the total";
+        else if (one.total == xpupeak::Total::Rounded)
+            a.claim = xpupeak::totalClause(one, name);
+    }
+    return a;
 }
 
 } // namespace
 
 int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
 {
-    auto test = currentDeviceScope->beginTest(
-        {"mps_gemm", "MPS GEMM peak", "flops", Category::Unknown,
-         "Peak GEMM rate through Apple's MPS library, on a large square problem.",
-         TestShape::Heterogeneous, "data type"});
+    logger::TestSpec spec{"flops",
+                          "Peak GEMM rate through Apple's MPS library, on a large square problem.",
+                          TestShape::Heterogeneous, "data type"};
+    spec.variant = "MPS";
+    // MPSMatrixMultiplication runs fp32 and fp16; bf16 says it took MPSGraph.
+    spec.dims = {{Dim::Impl, dim::Impl::Mps}};
+    auto test = currentDeviceScope->beginTest(spec);
+
+    // One note and one set of dims per dtype row, threaded through every skip
+    // site below.  A, B and C share one dataType.  A note stands beside a
+    // refusal, so it says nothing of what the kernel did: a published row says
+    // that itself, from its answer (askMps).
+    const char *fp32Note = "fp32 operands.";
+    const char *fp16Note = "fp16 operands.";
+    const char *bf16Note = "bf16 operands.  Through MPSGraph; needs M3 or newer.";
+    const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
+    const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}};
+    const Dims bf16Dims = {{Dim::Dtype, DType::Bf16}, {Dim::Impl, dim::Impl::Mpsgraph}};
+    // Each row's id is its data type (`bf16`), and its accumulator where the
+    // answer shows 16 bits; the library a row took is its `impl`, which tells
+    // no two rows apart.
+    auto rowId = [](const Dims &d) { return xpupeak::readingId(d, {Dim::Dtype, Dim::Acc}); };
+    const std::string fp32Id = rowId(fp32Dims);
+    const std::string fp16Id = rowId(fp16Dims);
+    const std::string bf16Id = rowId(bf16Dims);
 
     if (!dev.info.isAppleSilicon)
     {
-        test.skipAll({"fp32", "fp16", "bf16"}, ResultStatus::Unsupported,
-                      "MPS GEMM requires Apple silicon");
+        const char *why = "MPS GEMM requires Apple silicon";
+        test.skip(fp32Id, ResultStatus::Unsupported, why, fp32Note, fp32Dims);
+        test.skip(fp16Id, ResultStatus::Unsupported, why, fp16Note, fp16Dims);
+        test.skip(bf16Id, ResultStatus::Unsupported, why, bf16Note, bf16Dims);
         return 0;
     }
 
@@ -236,13 +333,6 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
     const uint32_t M = D, N = D, K = D;
     const double  flops_per_iter = 2.0 * (double)M * (double)N * (double)K;
 
-    // One note per dtype row, threaded through every emit / skip site below.
-    // A, B and C share one dataType below, so fp16 and bf16 write their result
-    // in that type; MPS does not document the accumulator it uses internally.
-    const char *fp32Note = "fp32 inputs and accumulator.";
-    const char *fp16Note = "fp16 inputs and output.";
-    const char *bf16Note = "bf16 inputs and output (MPSGraph).  Needs M3 or newer.";
-
     // Pre-allocate the largest input set (fp32, 4 bytes) once; smaller dtypes
     // alias the same MTLBuffer with a different MPSMatrixDescriptor stride.
     const uint64_t maxInBytes = (uint64_t)M * K * 4;
@@ -250,11 +340,14 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
     id<MTLBuffer> bufB = makePrivateBuffer(mtlDev, (uint64_t)K * N * 4);
     if (!bufA || !bufB)
     {
-        test.skip("fp32", ResultStatus::Error, "Failed to allocate input buffers", fp32Note);
-        test.skip("fp16", ResultStatus::Error, "Failed to allocate input buffers", fp16Note);
-        test.skip("bf16", ResultStatus::Error, "Failed to allocate input buffers", bf16Note);
+        const char *why = "Failed to allocate input buffers";
+        test.skip(fp32Id, ResultStatus::Error, why, fp32Note, fp32Dims);
+        test.skip(fp16Id, ResultStatus::Error, why, fp16Note, fp16Dims);
+        test.skip(bf16Id, ResultStatus::Error, why, bf16Note, bf16Dims);
         return -1;
     }
+    // Every row is timed on this fill; a row's check puts it back.
+    auto fillOperands = [&]
     {
         id<MTLCommandBuffer> cb = [queue commandBuffer];
         id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
@@ -263,17 +356,75 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
         [blit endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
-    }
+    };
+    fillOperands();
 
-    auto runMatMul = [&](const char *label, const char *note, MPSDataType dt,
-                         uint32_t elemSize)
+    // Put `type`'s probe to the matmul `run` encodes, at the row's own size and
+    // in its own buffers, and put the timed fill back.  The device holds one
+    // more buffer for it, shared with the host, for A, B and the product in
+    // turn.  A probe that could not run refuses nothing: these are the
+    // library's documented types.
+    auto checkAnswer = [&](const std::string &label, DType type, const Dims &dims, id<MTLBuffer> bufC,
+                           const std::function<void(std::string &error)> &run) -> GemmAnswer
+    {
+        id<MTLBuffer> host = nil;
+        if (bufC.length <= xpupeak::memoryBudget(2ULL << 30))
+            host = [mtlDev newBufferWithLength:bufC.length options:MTLResourceStorageModeShared];
+        auto blit = [&](std::string &why, void (^encode)(id<MTLBlitCommandEncoder>))
+        {
+            id<MTLCommandBuffer> cb = [queue commandBuffer];
+            id<MTLBlitCommandEncoder> enc = [cb blitCommandEncoder];
+            encode(enc);
+            [enc endEncoding];
+            [cb commit];
+            [cb waitUntilCompleted];
+            why = commandError(cb);
+            return why.empty();
+        };
+        auto copy = [&](id<MTLBuffer> from, id<MTLBuffer> to, std::string &why)
+        {
+            return blit(why, ^(id<MTLBlitCommandEncoder> enc) {
+                [enc copyFromBuffer:from sourceOffset:0 toBuffer:to destinationOffset:0 size:host.length];
+            });
+        };
+        const auto product = [&](const Write &writeA, const Write &writeB, std::string &why) -> const void *
+        {
+            if (!host)
+            {
+                why = "there is no room for its operands";
+                return nullptr;
+            }
+            writeA(host.contents);
+            if (!copy(host, bufA, why))
+                return nullptr;
+            writeB(host.contents);
+            if (!copy(host, bufB, why))
+                return nullptr;
+            // The product starts as NaNs: one the kernel left alone must not
+            // read as the zeros of a 16-bit total.
+            if (!blit(why, ^(id<MTLBlitCommandEncoder> enc) {
+                    [enc fillBuffer:bufC range:NSMakeRange(0, bufC.length) value:0xff];
+                }))
+                return nullptr;
+            run(why);
+            return why.empty() && copy(bufC, host, why) ? host.contents : nullptr;
+        };
+        const GemmAnswer answer = askMps(type, dims, D, product);
+        if (host)
+            fillOperands();
+        answer.log("gemm[MPS]: " + label + " answer");
+        return answer;
+    };
+
+    auto runMatMul = [&](const std::string &label, const char *note, const Dims &dims,
+                         DType type, MPSDataType dt, uint32_t elemSize)
     {
         @autoreleasepool {
             const uint64_t outBytes = (uint64_t)M * N * elemSize;
             id<MTLBuffer> bufC = makePrivateBuffer(mtlDev, outBytes);
             if (!bufC)
             {
-                test.skip(label, ResultStatus::Error, "output alloc failed", note);
+                test.skip(label, ResultStatus::Error, "output alloc failed", note, dims);
                 return;
             }
 
@@ -304,11 +455,20 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
                          alpha:1.0
                           beta:0.0];
 
+            const GemmAnswer answer = checkAnswer(label, type, dims, bufC, [&](std::string &error) {
+                timeMPSMatMul(queue, mm, matA, matB, matC, 1, &error);
+            });
+            if (!answer.refusal.empty())
+            {
+                test.skip(label, ResultStatus::Unsupported, answer.refusal, note, dims);
+                return;
+            }
+
             unsigned int warmup = warmupCount > 0 ? warmupCount : 2;
             double per_iter_us = timeMPSMatMul(queue, mm, matA, matB, matC, warmup);
             if (per_iter_us <= 0.0)
             {
-                test.skip(label, ResultStatus::Error, "timing probe failed", note);
+                test.skip(label, ResultStatus::Error, "timing probe failed", note, dims);
                 return;
             }
 
@@ -316,19 +476,19 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
             double mean_us = timeMPSMatMul(queue, mm, matA, matB, matC, iters);
             double rate = flops_per_iter * 1.0e6 / mean_us;
 
-            test.emit(label, (float)rate, note);
+            test.emit(rowId(answer.dims), (float)rate, (answer.claim + ".").c_str(), answer.dims);
         }
     };
 
-    auto runGraphMatMul = [&](const char *label, const char *note, MPSDataType dt,
-                              uint32_t elemSize)
+    auto runGraphMatMul = [&](const std::string &label, const char *note, const Dims &dims,
+                              DType type, MPSDataType dt, uint32_t elemSize)
     {
         @autoreleasepool {
             const uint64_t outBytes = (uint64_t)M * N * elemSize;
             id<MTLBuffer> bufC = makePrivateBuffer(mtlDev, outBytes);
             if (!bufC)
             {
-                test.skip(label, ResultStatus::Error, "output alloc failed", note);
+                test.skip(label, ResultStatus::Error, "output alloc failed", note, dims);
                 return;
             }
 
@@ -351,11 +511,15 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
             NSDictionary<MPSGraphTensor *, MPSGraphTensorData *> *results =
                 @{ C: cData };
 
+            const GemmAnswer answer = checkAnswer(label, type, dims, bufC, [&](std::string &error) {
+                timeMPSGraph(queue, g, feeds, results, 1, &error);
+            });
+
             unsigned int warmup = warmupCount > 0 ? warmupCount : 2;
             double per_iter_us = timeMPSGraph(queue, g, feeds, results, warmup);
             if (per_iter_us <= 0.0)
             {
-                test.skip(label, ResultStatus::Error, "timing probe failed", note);
+                test.skip(label, ResultStatus::Error, "timing probe failed", note, dims);
                 return;
             }
 
@@ -363,19 +527,20 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
             double mean_us = timeMPSGraph(queue, g, feeds, results, iters);
             double rate = flops_per_iter * 1.0e6 / mean_us;
 
-            test.emit(label, (float)rate, note);
+            test.emit(rowId(answer.dims), (float)rate, (answer.claim + ".  Through MPSGraph.").c_str(), answer.dims);
         }
     };
 
-    auto reportUnsupported = [&](const char *label, const char *note, const char *msg)
+    auto reportUnsupported = [&](const std::string &label, const char *note, const Dims &dims,
+                                 const char *msg)
     {
-        test.skip(label, ResultStatus::Unsupported, msg, note);
+        test.skip(label, ResultStatus::Unsupported, msg, note, dims);
     };
 
     // ---- Run the dtype matrix --------------------------------------------
 
-    runMatMul("fp32", fp32Note, MPSDataTypeFloat32, 4);
-    runMatMul("fp16", fp16Note, MPSDataTypeFloat16, 2);
+    runMatMul(fp32Id, fp32Note, fp32Dims, DType::Fp32, MPSDataTypeFloat32, 4);
+    runMatMul(fp16Id, fp16Note, fp16Dims, DType::Fp16, MPSDataTypeFloat16, 2);
 
     // bf16: only via MPSGraph, and only on Apple9+ / OS support where the
     // path actually lowers to bf16 simdgroup_matrix.
@@ -386,20 +551,22 @@ int MetalPeak::runMpsGemm(MetalDevice &dev, benchmark_config_t &cfg)
 #endif
     {
         if (!dev.info.mpsGraphSupported)
-            reportUnsupported("bf16", bf16Note,
+            reportUnsupported(bf16Id, bf16Note, bf16Dims,
                               "MPSGraph is unavailable on this device (iOS Simulator)");
         else if (dev.info.mpsGraphBF16Supported)
-            runGraphMatMul("bf16", bf16Note, MPSDataTypeBFloat16, 2);
+            runGraphMatMul(bf16Id, bf16Note, bf16Dims, DType::Bf16, MPSDataTypeBFloat16, 2);
         else
-            reportUnsupported("bf16", bf16Note,
+            reportUnsupported(bf16Id, bf16Note, bf16Dims,
                               "bf16 requires Apple9 (M3) -- unsupported on this device");
     }
     else
     {
 #if TARGET_OS_IPHONE
-        reportUnsupported("bf16", bf16Note, "bf16 requires iOS 17 -- unsupported on this device");
+        reportUnsupported(bf16Id, bf16Note, bf16Dims,
+                          "bf16 requires iOS 17 -- unsupported on this device");
 #else
-        reportUnsupported("bf16", bf16Note, "bf16 requires macOS 14 -- unsupported on this device");
+        reportUnsupported(bf16Id, bf16Note, bf16Dims,
+                          "bf16 requires macOS 14 -- unsupported on this device");
 #endif
     }
 
@@ -421,16 +588,20 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
     // B=1, H=16 heads, seq N=4096, head dim F=128 -- llama-class shape.
     const uint32_t H = 16, N = 4096, F = 128;
 
-    auto test = currentDeviceScope->beginTest(
-        {"mps_attention", "MPS attention SDPA (H16 S4096 D128)", "flops",
-         Category::Unknown,
-         "Fused fp16 scaled-dot-product attention through MPSGraph, at a fixed "
-         "shape.  FLOPs count only the QK^T and PV matmuls.",
-         TestShape::Homogeneous});
+    logger::TestSpec spec{"flops",
+                          "Fused fp16 scaled-dot-product attention through MPSGraph, at a fixed "
+                          "shape.  FLOPs count only the QK^T and PV matmuls.",
+                          TestShape::Homogeneous};
+    spec.variant = "MPSGraph";
+    // Its one reading, skips included, is fp16 through MPSGraph.
+    spec.dims = {{Dim::Dtype, DType::Fp16}, {Dim::Impl, dim::Impl::Mpsgraph}};
+    auto test = currentDeviceScope->beginTest(spec);
+    // Its id is its data type, which the test holds.
+    const std::string fp16Id = xpupeak::readingId(spec.dims, {Dim::Dtype});
 
     if (!dev.info.isAppleSilicon)
     {
-        test.skip("fp16", ResultStatus::Unsupported, "MPS attention requires Apple silicon");
+        test.skip(fp16Id, ResultStatus::Unsupported, "MPS attention requires Apple silicon");
         return 0;
     }
 
@@ -438,12 +609,12 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
     // building the first MPSGraphTensorData throws an uncaught ObjC exception.
     if (!dev.info.mpsGraphSupported)
     {
-        test.skip("fp16", ResultStatus::Unsupported,
+        test.skip(fp16Id, ResultStatus::Unsupported,
                   "MPSGraph is unavailable on this device (iOS Simulator)");
         return 0;
     }
 
-    // The shape is FIXED (not scaled to the device like pickGemmDim) so the
+    // The shape is FIXED (not scaled to the device like measureGemmDim) so the
     // number is comparable across Macs and iPhones -- but that means a small
     // device must be able to hold it.  If MPSGraph lowers to an unfused
     // attention it materializes the [1,H,N,N] fp16 score matrix, so budget for
@@ -458,7 +629,7 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
         const uint64_t maxBuf     = dev.info.maxBufferLength;
         if ((budget && needBytes > budget / 2) || (maxBuf && scoreBytes > maxBuf))
         {
-            test.skip("fp16", ResultStatus::Unsupported,
+            test.skip(fp16Id, ResultStatus::Unsupported,
                       "device memory limits too small for the fixed H16/S4096/D128 shape");
             return 0;
         }
@@ -481,7 +652,7 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
             id<MTLBuffer> bufO = makePrivateBuffer(mtlDev, elems * 2);
             if (!bufQ || !bufK || !bufV || !bufO)
             {
-                test.skip("fp16", ResultStatus::Error, "Failed to allocate Q/K/V buffers");
+                test.skip(fp16Id, ResultStatus::Error, "Failed to allocate Q/K/V buffers");
                 return -1;
             }
             {
@@ -521,7 +692,7 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
             double per_iter_us = timeMPSGraph(queue, g, feeds, results, warmup);
             if (per_iter_us <= 0.0)
             {
-                test.skip("fp16", ResultStatus::Error, "timing probe failed");
+                test.skip(fp16Id, ResultStatus::Error, "timing probe failed");
                 return -1;
             }
             unsigned int iters = pickIters(per_iter_us, 5000000u, forceIters ? specifiedIters : 0);
@@ -529,18 +700,16 @@ int MetalPeak::runMpsAttention(MetalDevice &dev, benchmark_config_t &cfg)
 
             // QK^T and PV: 2 * (2*H*N*N*F) flops.
             double flops = 4.0 * (double)H * (double)N * (double)N * (double)F;
-            test.emit("fp16", (float)(flops * 1.0e6 / mean_us));
+            test.emit(fp16Id, (float)(flops * 1.0e6 / mean_us));
         }
     }
     else
     {
 #if TARGET_OS_IPHONE
-        test.skip("fp16", ResultStatus::Unsupported, "SDPA op requires iOS 18");
+        test.skip(fp16Id, ResultStatus::Unsupported, "SDPA op requires iOS 18");
 #else
-        test.skip("fp16", ResultStatus::Unsupported, "SDPA op requires macOS 15");
+        test.skip(fp16Id, ResultStatus::Unsupported, "SDPA op requires macOS 15");
 #endif
     }
     return 0;
 }
-
-#endif // ENABLE_METAL

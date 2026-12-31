@@ -1,19 +1,21 @@
-#ifndef CLPEAK_WEBGPU_RUNTIME_H
-#define CLPEAK_WEBGPU_RUNTIME_H
+#ifndef XPUPEAK_WEBGPU_RUNTIME_H
+#define XPUPEAK_WEBGPU_RUNTIME_H
 
 // Load-on-demand WebGPU C API (standard webgpu.h).
 //
-// The WebGPU implementation library is dlopen'd at run time so clpeak ships
+// The WebGPU implementation library is dlopen'd at run time so XpuPeak ships
 // with no hard build or runtime dependency on any specific WebGPU library,
 // matching the LiteRT and ONNX backends: a system without one gets a single
 // diagnostic line and no rows.
 
 #include <atomic>
+#include <common/benchmark_enums.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include "webgpu.h"
 
-#define CLPEAK_WEBGPU_REQUIRED(X)                  \
+#define XPUPEAK_WEBGPU_REQUIRED(X)                 \
   X(wgpuCreateInstance)                            \
   X(wgpuInstanceRelease)                           \
   X(wgpuInstanceProcessEvents)                     \
@@ -66,7 +68,7 @@
   X(wgpuComputePassEncoderRelease)                 \
   X(wgpuCommandBufferRelease)
 
-#define CLPEAK_WEBGPU_OPTIONAL(X)                  \
+#define XPUPEAK_WEBGPU_OPTIONAL(X)                 \
   X(wgpuHasInstanceFeature)                        \
   X(wgpuInstanceWaitAny)                           \
   X(wgpuInstanceHasWGSLLanguageFeature)            \
@@ -75,10 +77,10 @@
 
 struct WebgpuApi
 {
-#define CLPEAK_WEBGPU_DECL(name) decltype(&::name) name = nullptr;
-  CLPEAK_WEBGPU_REQUIRED(CLPEAK_WEBGPU_DECL)
-  CLPEAK_WEBGPU_OPTIONAL(CLPEAK_WEBGPU_DECL)
-#undef CLPEAK_WEBGPU_DECL
+#define XPUPEAK_WEBGPU_DECL(name) decltype(&::name) name = nullptr;
+  XPUPEAK_WEBGPU_REQUIRED(XPUPEAK_WEBGPU_DECL)
+  XPUPEAK_WEBGPU_OPTIONAL(XPUPEAK_WEBGPU_DECL)
+#undef XPUPEAK_WEBGPU_DECL
 };
 
 struct WebgpuRuntime
@@ -89,6 +91,13 @@ struct WebgpuRuntime
   // wgpu-native departs from webgpu.h in ways the loader and the waits answer
   // for: it aborts on parts of the API, and its futures are all null.
   bool wgpuNative = false;
+  // Which implementation the library is, and its version, where it says so
+  // (a device's `runtime`, docs/format-v4.md § Device).  webgpu.h has no
+  // query for either, so only an implementation that identifies itself by
+  // an entry point of its own is named: wgpu-native, by wgpuGetVersion().
+  // Any other (Dawn, ...) leaves both empty rather than being guessed.
+  std::string implementation;
+  std::string version;
 };
 
 // Returns the loaded runtime, or nullptr if loading failed (see webgpuLoadDiagnostic()).
@@ -139,6 +148,19 @@ static inline const char *wgpuAdapterTypeName(WGPUAdapterType at)
   }
 }
 
+// The device's `type`, as a run's DeviceSpec and the listing's
+// InventoryDevice both give it.
+static inline DeviceType wgpuDeviceType(WGPUAdapterType at)
+{
+  switch (at)
+  {
+  case WGPUAdapterType_DiscreteGPU:
+  case WGPUAdapterType_IntegratedGPU: return DeviceType::Gpu;
+  case WGPUAdapterType_CPU:           return DeviceType::Cpu;
+  default:                            return DeviceType::Unknown;
+  }
+}
+
 static inline std::string wgpuAdapterDisplayName(const WGPUAdapterInfo &ai)
 {
   std::string name = wgpuToStdString(ai.device);
@@ -180,4 +202,4 @@ std::shared_ptr<T> wgpuTakeCallbackState(void *userdata)
 bool wgpuWaitOne(const WebgpuRuntime &rt, WGPUInstance inst, bool timedWaitAny,
                  WGPUFuture future, const std::atomic<bool> *done);
 
-#endif // CLPEAK_WEBGPU_RUNTIME_H
+#endif // XPUPEAK_WEBGPU_RUNTIME_H

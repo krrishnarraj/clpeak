@@ -1,5 +1,5 @@
-#ifndef LOGGER_TEXT_HPP
-#define LOGGER_TEXT_HPP
+#ifndef XPUPEAK_LOGGER_TEXT_H
+#define XPUPEAK_LOGGER_TEXT_H
 
 #include <common/logger.h>
 #include <iostream>
@@ -7,21 +7,17 @@
 
 // ── Text logger ────────────────────────────────────────────────────────────
 //
-// Renders the LogEvent stream as indented, column-aligned text with optional
-// baseline-comparison deltas, and — under --describe — the plain-language
-// documentation authored with each test and reading, word-wrapped and aligned
-// beneath what it explains.  Output is written to an injectable std::ostream
-// (defaults to std::cout), so the same formatting drives the desktop CLI and
-// any future text channel (file export, …).
+// Renders the LogEvent stream as indented, column-aligned text on a
+// std::ostream (std::cout by default), with optional baseline-comparison
+// deltas and, under --describe, the documentation authored with each test and
+// reading, word-wrapped beneath what it explains.
 //
-// Unavailable readings stay inline here, as `[unsupported] reason` in the
-// table where they were measured: a terminal is read top to bottom, and the
-// gap is most informative next to the readings that surround it.  The GUI
-// collects them into a section of their own instead, where a scrollable page
-// makes that the better read.
+// Unavailable readings stay inline, as `[unsupported] reason` in the table
+// where they were measured, since a terminal is read top to bottom.  The GUI
+// collects them into a section of their own.
 //
-// The results tree itself is accumulated by the base class in `doc` — see
-// run_document.h — for the host to save.
+// The base class accumulates the results tree in `doc` (run_document.h), for
+// the host to save.
 
 class LoggerText : public logger
 {
@@ -47,7 +43,7 @@ protected:
 
     // --verbose: print skipped/unsupported/error readings (hidden by
     // default), and the debug / library diagnostics, which go to stderr so
-    // the results table stays pipeable.  Warnings and errors of clpeak's own
+    // the results table stays pipeable.  Warnings and errors of XpuPeak's own
     // print inline whatever the mode.
     bool verbose = false;
 
@@ -78,7 +74,7 @@ private:
         double       value;        // valid when status == Ok
         ResultStatus status;
         std::string  reason;       // valid when status != Ok
-        std::string  baselineKey;  // --compare lookup
+        std::string  baselineNote; // --compare: "  (was …, +3.1% better)", or 
         std::string  description;  // --describe: what this reading measures
 
         // The unit context this row prints in: its own when the reading
@@ -99,19 +95,15 @@ private:
 
     // ── Continuing a reopened test ───────────────────────────────────────
     //
-    // A backend may close a test and immediately reopen it to add more
-    // readings — Vulkan measures each cooperative-matrix data type in its own
-    // #ifdef block, all of them into one test.  Printing the header again for
-    // each would turn one test into seven look-alike stanzas, so a reopen of
-    // the test that just closed continues the block.
+    // A backend may close a test and at once reopen it to add readings, as
+    // Vulkan does for each cooperative-matrix data type.  A reopen of the test
+    // that just closed continues its block, with no second header.  One in
+    // another unit continues it too, since every row carries its own.
     //
-    // Every row carries its own unit, so a reopen in a DIFFERENT unit (a GEMM
-    // test's floating-point phase then its integer one) continues the same
-    // stanza too: one aligned table, each row labelled with what it was
-    // measured in.  `stanzaHasHeader` guards the one reopen that must not
-    // continue — a stanza whose deferred header was dropped because none of
-    // its readings were visible (non-verbose, all skipped) re-heads on
-    // reopen, or its rows would sit orphaned under the previous test's.
+    // `stanzaHasHeader` guards the one reopen that must not continue: a stanza
+    // whose deferred header was dropped because none of its readings were
+    // visible (non-verbose, all skipped).  It re-heads, or its rows would sit
+    // under the previous test's.
     //
     // Each metric flushes immediately; `mergedPad` tracks the widest label
     // seen so far in the stanza so the column widens incrementally.
@@ -131,8 +123,6 @@ private:
     std::string indentStr(int level) const;
     void writeLine(int level, const std::string &text);
     void writeLine(const std::string &text);  // uses current indentLevel
-    void printBaselineDelta(const std::string &key, double value,
-                            Direction direction, const UnitInfo &unit);
 
     /// Write `text` as prose, word-wrapped to the output width and left-aligned
     /// at `column` spaces (a raw column, not an indent level, so a reading's
@@ -140,4 +130,28 @@ private:
     void writeWrapped(int column, const std::string &text);
 };
 
-#endif  // LOGGER_TEXT_HPP
+// ── Text reports of a whole run ─────────────────────────────────────────────
+//
+// What the CLI prints once a run is linked and saved, from the run as its
+// file holds it (xpupeak::asSaved, include/common/measures.h), so the words
+// are the app's on the same file.
+
+namespace xpupeak {
+struct HeadlineCatalog;
+struct CompareBaseline;
+}
+
+// --summary: per processor, the catalog's headlines -- the best reading over
+// every backend, with the data type it was reached at and the backend that
+// reached it -- as the app's Summary tab shows them.
+void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &catalog,
+                     std::ostream &out);
+
+// --compare's report, after the per-row notes: which processors it paired
+// and how, each pair's headlines, and for two different models every measure
+// both have (include/common/run_compare.h).  With `verbose`, also the
+// measures of one side alone, and the by-measure rows of a pair of one model.
+void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &baseline,
+                     const xpupeak::HeadlineCatalog &catalog, bool verbose, std::ostream &out);
+
+#endif  // XPUPEAK_LOGGER_TEXT_H

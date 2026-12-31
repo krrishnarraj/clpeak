@@ -1,14 +1,19 @@
-#ifdef ENABLE_ROCM
-
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <string>
 
-#ifdef CLPEAK_ROCM_HAS_ROCBLAS
+using xpupeak::Dim; using xpupeak::DType; namespace dim = xpupeak::dim;
+
+#ifdef XPUPEAK_ROCM_HAS_ROCBLAS
 #include <rocblas/rocblas.h>
 #include <hip/hip_fp16.h>
 #include <common/dynlib.h>
+#include <common/gemm_proof.h>
+#include <memory>
+
+using xpupeak::GemmAnswer; using xpupeak::GemmProbe;
 
 // Optional rocBLAS loader -- rocBLAS is not part of the HIP runtime, so it is
 // resolved at run time; if absent the GEMM benchmark is skipped and the rest of
@@ -31,21 +36,21 @@ bool RocblasApi::load()
 {
   if (lib)
     return true;
-  lib = clpeak::dynOpen({"librocblas.so", "librocblas.so.4", "librocblas.so.3",
-                         "rocblas.dll"});
+  lib = xpupeak::dynOpen({"librocblas.so", "librocblas.so.4", "librocblas.so.3",
+                          "rocblas.dll"});
   if (!lib)
     return false;
   bool ok = true;
-#define CLPEAK_RB_SYM(member, name)                                       \
-  member = reinterpret_cast<decltype(member)>(clpeak::dynSym(lib, name)); \
+#define XPUPEAK_RB_SYM(member, name)                                      \
+  member = reinterpret_cast<decltype(member)>(xpupeak::dynSym(lib, name)); \
   ok = ok && (member != nullptr)
-  CLPEAK_RB_SYM(create_handle,  "rocblas_create_handle");
-  CLPEAK_RB_SYM(destroy_handle, "rocblas_destroy_handle");
-  CLPEAK_RB_SYM(set_stream,     "rocblas_set_stream");
-  CLPEAK_RB_SYM(sgemm,          "rocblas_sgemm");
-  CLPEAK_RB_SYM(dgemm,          "rocblas_dgemm");
-  CLPEAK_RB_SYM(gemm_ex,        "rocblas_gemm_ex");
-#undef CLPEAK_RB_SYM
+  XPUPEAK_RB_SYM(create_handle,  "rocblas_create_handle");
+  XPUPEAK_RB_SYM(destroy_handle, "rocblas_destroy_handle");
+  XPUPEAK_RB_SYM(set_stream,     "rocblas_set_stream");
+  XPUPEAK_RB_SYM(sgemm,          "rocblas_sgemm");
+  XPUPEAK_RB_SYM(dgemm,          "rocblas_dgemm");
+  XPUPEAK_RB_SYM(gemm_ex,        "rocblas_gemm_ex");
+#undef XPUPEAK_RB_SYM
   if (!ok)
   {
     // Forgotten, not unloaded: common/dynlib.h explains why no handle is
@@ -65,25 +70,9 @@ bool RocblasApi::load()
 // our object-like redirect to the loaded pointer takes over cleanly.
 #undef rocblas_gemm_ex
 #define rocblas_gemm_ex        g_rb.gemm_ex
-#endif
 
 namespace {
 
-uint32_t pickRocblasGemmDim(const rocm_device_info_t &info)
-{
-  uint32_t cus = (uint32_t)(info.numCUs > 0 ? info.numCUs : 16);
-  uint64_t D = 2048 + (uint64_t)cus * 128;
-  D = (D + 255) & ~uint64_t(255);
-  if (D < 2048)  D = 2048;
-  if (D > 16384) D = 16384;
-
-  uint64_t budget = info.totalGlobalMem ? info.totalGlobalMem / 4 : ((uint64_t)4 << 30);
-  while (D > 1024 && 3ULL * D * D * 8 > budget)
-    D /= 2;
-  return (uint32_t)D;
-}
-
-#ifdef CLPEAK_ROCM_HAS_ROCBLAS
 template <typename Fn>
 double timeRocblas(hipStream_t stream, Fn fn, unsigned int n)
 {
@@ -116,49 +105,64 @@ double timeRocblas(hipStream_t stream, Fn fn, unsigned int n)
   (void)hipEventDestroy(stop);
   return (double)ms * 1000.0 / (double)n;
 }
-#endif
 
 } // namespace
+#endif
 
 int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
 {
 
 
-  // One note per dtype row, shared by every emit and skip path below.
-  const char *fp32Note = "fp32 inputs and accumulator.";
-  const char *fp64Note = "fp64 inputs and accumulator.  Consumer GPUs run it at a "
-                         "small fraction of their fp32 rate.";
-  const char *fp16Note = "fp16 inputs, fp32 accumulator.";
-  const char *bf16Note = "bf16 inputs, fp32 accumulator.";
-  const char *int8Note = "int8 inputs, int32 accumulator.";
+  // One row per data type, its coordinates and, where its answer shows it, its
+  // accumulator (common/gemm_proof.h).
+  const Dims fp32Dims = {{Dim::Dtype, DType::Fp32}};
+  const Dims fp64Dims = {{Dim::Dtype, DType::Fp64}};
+  const Dims fp16Dims = {{Dim::Dtype, DType::Fp16}};
+  const Dims bf16Dims = {{Dim::Dtype, DType::Bf16}};
+  const Dims int8Dims = {{Dim::Dtype, DType::Int8}};
+  // Its id is its data type (`bf16`), and its accumulator where that is not the
+  // usual one (`fp16 acc_fp16`).
+  auto rowId = [&](const Dims &dims)
+  { return xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc}, openFamily()); };
 
-  auto test = currentDeviceScope->beginTest(
-        {"rocblas_gemm", "rocBLAS GEMM peak", "flops", Category::Unknown,
-         "Peak GEMM rate through AMD's rocBLAS library, on a large square "
-         "problem.",
-         TestShape::Heterogeneous, "data type"});
+  logger::TestSpec spec{"flops",
+                        "Peak GEMM rate through AMD's rocBLAS library, on a large square "
+                        "problem.",
+                        TestShape::Heterogeneous, "data type"};
+  spec.variant = "rocBLAS";
+  spec.dims = {{Dim::Impl, dim::Impl::Rocblas}};
+  auto test = currentDeviceScope->beginTest(spec);
 
-  auto blasOpts = [&](const char *note) {
+  // A row's description, dims and unit, on every emit and skip path below.
+  // `claim` is what its answer showed (GemmAnswer::claim); a row that has none
+  // claims its operands alone.  The note stands beside a refusal too, so it says
+  // nothing of what the kernel did.
+  auto rowOpts = [&](DType type, const Dims &dims, const std::string &claim = std::string()) {
     logger::EmitOptions o;
-    if (note) o.description = note;
+    o.description = (claim.empty() ? std::string(xpupeak::toString(type)) + " operands" : claim) + ".";
+    if (type == DType::Fp64)
+      o.description += "  Consumer GPUs run it at a small fraction of their fp32 rate.";
+    o.dims = dims;
+    if (type == DType::Int8)
+      o.unit = "ops";
     return o;
   };
-  auto intOpts = [&](const char *note) {
-    logger::EmitOptions o;
-    if (note) o.description = note;
-    o.unit = "ops";
-    return o;
+  auto skipRow = [&](DType type, const Dims &dims, ResultStatus status, const std::string &why) {
+    test.skip(rowId(dims), status, why, rowOpts(type, dims));
+  };
+  auto skipPhase = [&](ResultStatus status, const char *msg) {
+    skipRow(DType::Fp32, fp32Dims, status, msg);
+    skipRow(DType::Fp64, fp64Dims, status, msg);
+    skipRow(DType::Fp16, fp16Dims, status, msg);
+    skipRow(DType::Bf16, bf16Dims, status, msg);
+    skipRow(DType::Int8, int8Dims, status, msg);
   };
 
-#ifndef CLPEAK_ROCM_HAS_ROCBLAS
-  test.skip("fp32", ResultStatus::Unsupported, "rocBLAS not found at configure time", blasOpts(fp32Note));
-  test.skip("fp64", ResultStatus::Unsupported, "rocBLAS not found at configure time", blasOpts(fp64Note));
-  test.skip("fp16", ResultStatus::Unsupported, "rocBLAS not found at configure time", blasOpts(fp16Note));
-  test.skip("bf16", ResultStatus::Unsupported, "rocBLAS not found at configure time", blasOpts(bf16Note));
-  test.skip("int8", ResultStatus::Unsupported, "rocBLAS not found at configure time", intOpts(int8Note));
+#ifndef XPUPEAK_ROCM_HAS_ROCBLAS
+  skipPhase(ResultStatus::Unsupported, "rocBLAS not found at configure time");
   return 0;
 #else
-  const uint32_t D = pickRocblasGemmDim(dev.info);
+  const uint32_t D = xpupeak::gemmDim(dev.info.numCUs, 128, dev.info.totalGlobalMem);
   const rocblas_int M = (rocblas_int)D;
   const rocblas_int N = (rocblas_int)D;
   const rocblas_int K = (rocblas_int)D;
@@ -167,14 +171,6 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   const size_t aBytes = (size_t)M * K * sizeof(double);
   const size_t bBytes = (size_t)K * N * sizeof(double);
   const size_t cBytes = (size_t)M * N * sizeof(double);
-
-  auto skipPhase = [&](ResultStatus status, const char *msg) {
-    test.skip("fp32", status, msg, blasOpts(fp32Note));
-    test.skip("fp64", status, msg, blasOpts(fp64Note));
-    test.skip("fp16", status, msg, blasOpts(fp16Note));
-    test.skip("bf16", status, msg, blasOpts(bf16Note));
-    test.skip("int8", status, msg, intOpts(int8Note));
-  };
 
   // rocBLAS is an optional runtime dependency (not part of the HIP runtime).
   if (!g_rb.load())
@@ -195,9 +191,14 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     return -1;
   }
 
-  (void)hipMemset(dA, 0x3f, aBytes);
-  (void)hipMemset(dB, 0x3f, bBytes);
-  (void)hipMemset(dC, 0, cBytes);
+  // Every row is timed on this fill; a row's check, which puts its own operands
+  // there, puts it back.
+  auto fillOperands = [&] {
+    (void)hipMemsetAsync(dA, 0x3f, aBytes, dev.stream);
+    (void)hipMemsetAsync(dB, 0x3f, bBytes, dev.stream);
+  };
+  fillOperands();
+  (void)hipMemsetAsync(dC, 0, cBytes, dev.stream);
 
   rocblas_handle handle = nullptr;
   if (rocblas_create_handle(&handle) != rocblas_status_success)
@@ -208,12 +209,57 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   }
   (void)rocblas_set_stream(handle, dev.stream);
 
-  auto runTimed = [&](const char *label, const char *note, auto gemmFn) {
+  // Run `gemmFn` once on the operands of the row's probe.  They are the row's
+  // own size and go in the row's own buffers, so the device holds nothing more
+  // for it; the host holds one buffer, for A, B and the product in turn.
+  auto checkAnswer = [&](DType type, const Dims &dims, auto gemmFn) -> GemmAnswer {
+    const GemmProbe probe("rocBLAS", xpupeak::toString(type), dims, M, K, N);
+    const DType product = type == DType::Int8 ? DType::Int32 : type;
+    std::string why;
+    const std::unique_ptr<unsigned char[]> host = probe.hostBuffer(product, why);
+
+    auto ran = [&](hipError_t r) {
+      if (r != hipSuccess && why.empty())
+        why = std::string("HIP refused it: ") + hipGetErrorString(r);
+      return r == hipSuccess;
+    };
+    // On the gemm's own stream, and waited for: dev.stream is non-blocking, so
+    // it does not wait for a copy made outside it, and on CUDA a matmul launched
+    // right after one read operands that had not all landed (cuda_blas.cpp).
+    auto copy = [&](void *to, const void *from, size_t bytes, hipMemcpyKind way) {
+      if (why.empty() && ran(hipMemcpyAsync(to, from, bytes, way, dev.stream)))
+        (void)ran(hipStreamSynchronize(dev.stream));
+    };
+    if (host)
+    {
+      probe.writeA(host.get(), 1, M);
+      copy(dA, host.get(), probe.aBytes(), hipMemcpyHostToDevice);
+      probe.writeB(host.get(), K, 1);
+      copy(dB, host.get(), probe.bBytes(), hipMemcpyHostToDevice);
+    }
+    if (why.empty())
+    {
+      const rocblas_status s = gemmFn();
+      if (s != rocblas_status_success)
+        why = "rocBLAS refused it with status " + std::to_string((int)s);
+      copy(host.get(), dC, probe.productBytes(product), hipMemcpyDeviceToHost);
+    }
+    const GemmAnswer answer =
+        why.empty() ? probe.judge(xpupeak::ProductView::colMajor(host.get(), product, M, N)) : probe.unknown(why);
+    answer.log("rocBLAS " + rowId(dims));
+    if (host)
+      fillOperands();
+    return answer;
+  };
+
+  // Time one row's gemm, then look at its answer: rocBLAS has one kernel for a
+  // call, so a refused answer leaves no other to time.
+  auto runRow = [&](DType type, const Dims &dims, auto gemmFn) {
     const unsigned int warm = warmupCount > 0 ? warmupCount : 2;
     double probeUs = timeRocblas(dev.stream, gemmFn, warm);
     if (probeUs <= 0.0)
     {
-      test.skip(label, ResultStatus::Error, "timing probe failed", blasOpts(note));
+      skipRow(type, dims, ResultStatus::Error, "timing probe failed");
       return;
     }
     unsigned int iters = pickIters(probeUs, 5000000u,
@@ -221,15 +267,20 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     double meanUs = timeRocblas(dev.stream, gemmFn, iters);
     if (meanUs <= 0.0)
     {
-      test.skip(label, ResultStatus::Error, "rocBLAS GEMM failed", blasOpts(note));
+      skipRow(type, dims, ResultStatus::Error, "rocBLAS GEMM failed");
       return;
     }
-    test.emit(label, (float)(flops * 1.0e6 / meanUs), blasOpts(note));
+    const GemmAnswer answer = checkAnswer(type, dims, gemmFn);
+    if (answer.refusal.empty())
+      test.emit(rowId(answer.dims), (float)(flops * 1.0e6 / meanUs),
+                rowOpts(type, answer.dims, answer.claim));
+    else
+      skipRow(type, dims, ResultStatus::Unsupported, answer.refusal);
   };
 
   {
     const float alpha32 = 1.0f, beta32 = 0.0f;
-    runTimed("fp32", fp32Note, [&]() {
+    runRow(DType::Fp32, fp32Dims, [&]() {
       return rocblas_sgemm(handle, rocblas_operation_none, rocblas_operation_none,
                            M, N, K, &alpha32,
                            (const float *)dA, M,
@@ -239,7 +290,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     });
 
     const double alpha64 = 1.0, beta64 = 0.0;
-    runTimed("fp64", fp64Note, [&]() {
+    runRow(DType::Fp64, fp64Dims, [&]() {
       return rocblas_dgemm(handle, rocblas_operation_none, rocblas_operation_none,
                            M, N, K, &alpha64,
                            (const double *)dA, M,
@@ -254,7 +305,7 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     const float alphaf = 1.0f, betaf = 0.0f;
     if (dev.info.fp16Supported)
     {
-      runTimed("fp16", fp16Note, [&]() {
+      runRow(DType::Fp16, fp16Dims, [&]() {
         return rocblas_gemm_ex(handle, rocblas_operation_none, rocblas_operation_none,
                                M, N, K, &alphaf,
                                dA, rocblas_datatype_f16_r, M,
@@ -268,12 +319,12 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     }
     else
     {
-      test.skip("fp16", ResultStatus::Unsupported, "fp16 not supported by this ROCm device", blasOpts(fp16Note));
+      skipRow(DType::Fp16, fp16Dims, ResultStatus::Unsupported, "fp16 not supported by this ROCm device");
     }
 
     if (dev.info.bf16Supported)
     {
-      runTimed("bf16", bf16Note, [&]() {
+      runRow(DType::Bf16, bf16Dims, [&]() {
         return rocblas_gemm_ex(handle, rocblas_operation_none, rocblas_operation_none,
                                M, N, K, &alphaf,
                                dA, rocblas_datatype_bf16_r, M,
@@ -287,14 +338,14 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     }
     else
     {
-      test.skip("bf16", ResultStatus::Unsupported, "bf16 not supported by this ROCm device", blasOpts(bf16Note));
+      skipRow(DType::Bf16, bf16Dims, ResultStatus::Unsupported, "bf16 not supported by this ROCm device");
     }
   }
   {
     // int8 x int8 -> int32 via gemm_ex (i8 in, i32 out + compute). No device-info
     // flag tracks int8 GEMM support, so we attempt it and let rocBLAS decide.
-    // i8 GEMM wants K a multiple of 4; the 256-aligned dim from
-    // pickRocblasGemmDim satisfies it.
+    // i8 GEMM wants K a multiple of 4; gemmDim()'s multiple of 256 satisfies
+    // it.
     const int32_t alphaI = 1, betaI = 0;
     auto int8Gemm = [&]() {
       return rocblas_gemm_ex(handle, rocblas_operation_none, rocblas_operation_none,
@@ -310,29 +361,11 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
     // The launch status is returned synchronously, so an unsupported type combo
     // (rocblas_status_not_implemented) is distinguishable from a runtime error
     // here -- report it as Unsupported rather than Error.
-    auto int8Wrapper = [&](const char *label, const char *note, auto fn) {
-      const unsigned int warm = warmupCount > 0 ? warmupCount : 2;
-      double probeUs = timeRocblas(dev.stream, fn, warm);
-      if (probeUs <= 0.0)
-      {
-        test.skip(label, ResultStatus::Error, "timing probe failed", intOpts(note));
-        return;
-      }
-      unsigned int iters = pickIters(probeUs, 5000000u,
-                                     forceIters ? specifiedIters : 0);
-      double meanUs = timeRocblas(dev.stream, fn, iters);
-      if (meanUs <= 0.0)
-      {
-        test.skip(label, ResultStatus::Error, "rocBLAS GEMM failed", intOpts(note));
-        return;
-      }
-      test.emit(label, (float)(flops * 1.0e6 / meanUs), intOpts(note));
-    };
     if (int8Gemm() != rocblas_status_success)
-      test.skip("int8", ResultStatus::Unsupported,
-                std::string("int8 GEMM not supported on ") + dev.info.archName, intOpts(int8Note));
+      skipRow(DType::Int8, int8Dims, ResultStatus::Unsupported,
+              std::string("int8 GEMM not supported on ") + dev.info.archName);
     else
-      int8Wrapper("int8", int8Note, int8Gemm);
+      runRow(DType::Int8, int8Dims, int8Gemm);
   }
 
   (void)rocblas_destroy_handle(handle);
@@ -342,5 +375,3 @@ int RocmPeak::runRocblas(RocmDevice &dev, benchmark_config_t &)
   return 0;
 #endif
 }
-
-#endif // ENABLE_ROCM

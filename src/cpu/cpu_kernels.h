@@ -1,64 +1,24 @@
-#ifndef CPU_KERNELS_H
-#define CPU_KERNELS_H
-
-#ifdef ENABLE_CPU
+#ifndef XPUPEAK_CPU_KERNELS_H
+#define XPUPEAK_CPU_KERNELS_H
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
+#include <common/vocabulary.h>
+
 // ===========================================================================
 // Runtime ISA dispatch.  The compute / read kernels are compiled once per
 // feature TU (cpu_kernels_tu.cpp built N times with different -m/-arch flags;
-// see CMakeLists.txt).  At runtime cpu_dispatch.cpp probes CPUID / HWCAP and
-// assembles `kernels()` by picking, per kernel, the best variant whose full
-// feature set the *running* CPU supports.  Taking the address of a higher-ISA
-// function is safe at baseline; it is only ever *called* once guarded.
+// see cmake/isa_tus.cmake).  At runtime cpu_dispatch.cpp reads cpuFeatures()
+// (include/common/cpu_features.h) and assembles `kernels()` by picking, per
+// kernel, the best variant whose full feature set the *running* CPU supports.
+// Taking the address of a higher-ISA function is safe at baseline; it is only
+// ever *called* once guarded.
 // ===========================================================================
 
-namespace clpeak_cpu {
+namespace xpupeak_cpu {
 
-// Runtime CPU feature flags (filled by detectFeatures() in cpu_dispatch.cpp).
-struct CpuFeatures {
-  // x86
-  bool sse42 = false, avx = false, avx2 = false, fma = false;
-  bool avx512f = false, avx512bw = false, avx512vl = false, avx512dq = false;
-  bool avx512vnni = false, avx512bf16 = false, avx512fp16 = false;
-  bool avxvnni = false;      // 256-bit VEX AVX-VNNI (Alder Lake+, Zen 5, Sierra Forest)
-  bool avxvnniint8 = false;  // 256-bit AVX-VNNI-INT8 (signed×signed dpbssd; Zen 6, Lunar Lake)
-  bool avxvnniint16 = false; // 256-bit AVX-VNNI-INT16 (mixed-sign int16 dot; Diamond Rapids, Nova Lake)
-  bool avx10 = false, avx10_2_512 = false;  // AVX10.2 512-bit (Diamond Rapids): native bf16 FMA
-  bool amx_tile = false, amx_int8 = false, amx_bf16 = false;
-  bool amx_fp16 = false, amx_fp8 = false;  // Granite/Diamond Rapids AMX dtypes
-  // ARM
-  bool neon = false, fp16 = false, fp16fml = false, dotprod = false, bf16 = false, i8mm = false;
-  // ARM SVE.  The compute kernels are vector-length-agnostic (one binary runs
-  // 128-bit Oryon/Vera and 256-bit Graviton3); svebf16/svei8mm gate the SVE
-  // BFDOT/BFMMLA and SMMLA paths independently (present on Neoverse V1 without
-  // SVE2, and on every SVE2 core).
-  bool sve = false, sve2 = false, svebf16 = false, svei8mm = false;
-  // ARM SME (Scalable Matrix Extension).  `sme` gates the ZA outer-product
-  // kernels + the streaming-SVE vector chains (Apple M4+, Snapdragon X2/8-Elite
-  // Gen 5 clusters); `smeF64F64` gates the optional fp64 outer product.  `sme2`
-  // is detection-only today (reported in the device header; the base-SME kernels
-  // run on both SME1 and SME2 hardware).
-  bool sme = false, sme2 = false, smeF64F64 = false;
-  // ARM FP8 (2023 dpISA): FEAT_FP8DOT4 = native fp8 4-way dot -> fp32 in NEON
-  // (and, with SVE2, in SVE).  First shipped by NVIDIA Vera (Olympus cores).
-  bool fp8dot4 = false;
-  // Crypto/hash silicon, unified across ISAs: `aes` = AES-NI (x86) / FEAT_AES
-  // (ARM); `sha256` = SHA-NI / FEAT_SHA256; `sha512` = FEAT_SHA512 (x86 SHA512
-  // is detection-only today -- no kernel yet); `crc32` = SSE4.2 CRC32 /
-  // FEAT_CRC32.  `vaes` is the x86 512-bit EVEX form (Ice Lake+; needs the
-  // AVX-512 OS grant, checked via avx512f at the menu push).
-  bool aes = false, sha256 = false, sha512 = false, crc32 = false;
-  bool vaes = false;
-  // x86 binary translated on an ARM64 host (Windows Prism, Apple Rosetta 2,
-  // Linux qemu-user).  Informational: the device header names the translation.
-  bool emulatedX86OnArm = false;
-};
-
-const CpuFeatures &cpuFeatures();   // cached runtime probe
 const char       *isaName();        // widest active compute ISA, e.g. "AVX-512" / "NEON"
 int               sveVLBytes();     // active SVE vector length in bytes (0 if no SVE)
 int               smeSVLBytes();    // active SME streaming vector length in bytes (0 if no SME)
@@ -88,28 +48,28 @@ struct ChainVariant {
 // One feature TU's offered kernels (null entries = not provided by that ISA).
 struct CpuKernelTable {
   ChainVariant fp32, fp64, int32, fp16, bf16, mp, int8dp, mat_int8, mat_fp;
-  // fp32 with ONE accumulator: the latency-bound twin of `fp32` (same
-  // instruction, same TU).  Only the SMT scaling test runs it.
-  ChainVariant fp32lat;
   // Newer x86 matrix/vector dtypes: AMX fp16 (Granite Rapids), AMX fp8 (Diamond
   // Rapids), and native bf16 vector FMA (AVX10.2, full-rate, not a dot).
   ChainVariant mat_fp16, mat_fp8, bf16fma;
-  // int16 dot (x86 VPDPWSSD / VPDPWSUD) and ARM fp8 dot (FEAT_FP8DOT4 FDOT).
+  // int16 dot (x86 PMADDWD / VPDPWSSD / VPDPWSUD, ARM SVE SDOT into int64) and
+  // ARM fp8 dot (FEAT_FP8DOT4 FDOT).
   ChainVariant int16dp, fp8dp;
+  // The int32 chain's multiply-add on 16- and 8-bit lanes (non-widening):
+  // x86 PMULLW+PADDW (int16 only -- no x86 byte multiply), NEON MLA, SVE MAD.
+  ChainVariant int16, int8;
   // ARM SME: fp32/fp64 ZA outer products (no x86 engine has these dtypes) and
   // the streaming-SVE vector chains (the only scalable-vector path on Apple,
-  // which has SME but no non-streaming SVE).  The SME TU also fills mat_fp /
-  // mat_fp16 / mat_int8 with its BFMOPA / FMOPA-f16 / SMOPA kernels.
-  ChainVariant mat_fp32, mat_fp64, ssve_fp32, ssve_fp64;
-  // Crypto/hash kernels (opsPerIter counts BYTES processed per outer iteration,
-  // so emitCompute's rate() yields B/s) and the fp divide/sqrt + scalar u64
-  // integer-divide chains (opsPerIter counts divides/sqrts per outer iteration).
-  ChainVariant aes, sha256, sha512, crc32c;
-  // String kernels (opsPerIter counts BYTES per pass over the thread-local
-  // L1-resident buffer -> GB/s): memchr-style byte scan (plus the historical
-  // SSE4.2 PCMPISTRI form as its own variant) and UTF-8 lookup-shuffle
-  // validation (PSHUFB / TBL).
-  ChainVariant strscan, strscan_istri, utf8;
+  // which has SME but no non-streaming SVE): MAD chains and the int8/int16
+  // SDOT dots.  The SME TU also fills mat_fp / mat_fp16 / mat_int8 with its
+  // BFMOPA / FMOPA-f16 / SMOPA kernels.  The int16 outer products are two
+  // measurements, told apart by their accumulator: SME2's 2-way SMOPA into
+  // int32 tiles (`mat_int16`, the usual int16 accumulator) and FEAT_SME_I16I64's
+  // 4-way SMOPA into int64 tiles (`mat_int16_i64`).
+  ChainVariant mat_fp32, mat_fp64, ssve_fp32, ssve_fp64, ssve_int8dp, ssve_int16dp;
+  ChainVariant ssve_int16, ssve_int8;
+  ChainVariant mat_int16, mat_int16_i64;
+  // The fp divide/sqrt + scalar u64 integer-divide chains (opsPerIter counts
+  // divides/sqrts per outer iteration).
   ChainVariant div32, div64, sqrt32, sqrt64, intdiv;
   ReadFn       readsum  = nullptr;
   WriteFn      writefill = nullptr;
@@ -130,10 +90,15 @@ const CpuKernelTable &kernels();
 // One compute variant tagged with its canonical ISA label (e.g. "AVX-512").
 // The label lives here, not in ChainVariant, so it can differ per kernel slot
 // for the same TU (a feature TU's int8dp is "AVX-512 VNNI" while its base fp32
-// would be "AVX-512").
+// would be "AVX-512").  Beside it, the two dims the label stands for, authored
+// with it at the menu push (kernelMenu()): the instruction set the kernel is
+// written in -- a feature such as VNNI or DotProd is the processor's, so
+// AVX-VNNI is an `avx2` kernel -- and the width of the registers it works on.
 struct IsaVariant {
   ChainVariant v;
   const char  *isa = "";
+  xpupeak::dim::Isa isaDim = xpupeak::dim::Isa::Scalar;   // the test's `isa`
+  int          simdBits = 0;                                // its `simd_bits`
 };
 
 // A kernel the running CPU has the feature for, but this binary cannot run --
@@ -142,9 +107,8 @@ struct MissingKernel {
   enum Why {
     NotBuilt,          // CMake skipped the TU, or the TU compiled without it
     TileStateRefused,  // AMX: the OS did not grant the tile state
-    NotWritten,        // clpeak has no kernel for it on this architecture
   } why;
-  const char *feature;   // "FEAT_SME", "AMX-FP16", "SHA512"
+  const char *feature;   // "FEAT_SME", "AMX-FP16"
 };
 
 // One compute kernel's menu: every variant this host runs, and the kernels it
@@ -159,18 +123,14 @@ struct MenuSlot {
 // compare instruction sets, rather than only the widest one (see kernels()).
 struct CpuKernelMenu {
   MenuSlot fp32, fp64, int32, fp16, bf16, mp, int8dp, mat_int8, mat_fp;
-  // Pushed beside each non-streaming fp32 entry under the same ISA label, so
-  // the SMT scaling test can pair them by label.
-  MenuSlot fp32lat;
   MenuSlot mat_fp16, mat_fp8, bf16fma;
-  MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64;
-  MenuSlot aes, sha256, sha512, crc32c;
-  // String tests: the PCMPISTRI kernel rides in the strscan menu as its own
-  // ISA row ("SSE4.2 PCMPISTRI"), next to the compare+movemask variants.
-  MenuSlot strscan, utf8;
+  MenuSlot int16dp, fp8dp, mat_fp32, mat_fp64, mat_int16, mat_int16_i64;
+  MenuSlot int16, int8;
   MenuSlot div32, div64, sqrt32, sqrt64;
-  // (the SME streaming-SVE fp32/fp64 chains ride in the fp32/fp64 menus above,
-  //  labeled "SSVE" -- they are just another ISA variant of those tests.
+  // (the SME streaming-SVE fp32/fp64 chains, int8/int16 dots and int16/int8
+  //  lane chains ride in the fp32/fp64/int8dp/int16dp/int16/int8 menus above,
+  //  labeled "SSVE" -- they are just
+  //  another ISA variant of those tests.
   //  The scalar u64 intdiv has no per-ISA variants: it is read directly from
   //  kernels().intdiv, identical in every TU.)
 };
@@ -178,7 +138,6 @@ struct CpuKernelMenu {
 // Assembled once on first call.
 const CpuKernelMenu &kernelMenu();
 
-} // namespace clpeak_cpu
+} // namespace xpupeak_cpu
 
-#endif // ENABLE_CPU
-#endif // CPU_KERNELS_H
+#endif // XPUPEAK_CPU_KERNELS_H

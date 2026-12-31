@@ -5,20 +5,20 @@
 //
 // Pure Dart, no native bridge: the status JSON is decoded directly, and the
 // settings screen is pumped over stub bindings that report a pending setup.
-import 'dart:ffi' hide Size;
 import 'dart:io';
 
-import 'package:clpeak/src/ffi/clpeak_bindings.dart';
-import 'package:clpeak/src/services/benchmark_service.dart';
-import 'package:clpeak/src/services/run_history_store.dart';
-import 'package:clpeak/src/services/settings_service.dart';
-import 'package:clpeak/src/theme/clpeak_theme.dart';
-import 'package:clpeak/src/ui/settings/settings_screen.dart';
-import 'package:ffi/ffi.dart';
+import 'package:xpupeak/src/ffi/xpupeak_bindings.dart';
+import 'package:xpupeak/src/services/benchmark_service.dart';
+import 'package:xpupeak/src/services/run_history_store.dart';
+import 'package:xpupeak/src/services/settings_service.dart';
+import 'package:xpupeak/src/theme/xpupeak_theme.dart';
+import 'package:xpupeak/src/ui/settings/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'harness.dart';
 
 const _active = r'C:\ort\dml-1.24.4\onnxruntime.dll';
 const _next = r'C:\ort\ms-1.30\onnxruntime.dll';
@@ -42,60 +42,11 @@ Map<String, dynamic> _litertJson({String? pendingPath}) => {
       if (pendingPath != null) 'pendingRuntime': {'path': pendingPath},
     };
 
-class _StubBindings implements ClpeakBindings {
-  _StubBindings(this.onnx, this.litert);
-
-  final OnnxStatus onnx;
-  final LitertStatus litert;
-
-  @override
-  ClpeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  ClpeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  String version() => 'test';
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => const {'backends': []};
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => onnx;
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => litert;
-}
-
 Future<void> _pumpSettings(
     WidgetTester tester, OnnxStatus onnx, LitertStatus litert) async {
   SharedPreferences.setMockInitialValues({'onnxLibraryPath': _next});
   final settings = await SettingsService.load();
-  final service = BenchmarkService(_StubBindings(onnx, litert),
+  final service = BenchmarkService(StubBindings(onnx: onnx, litert: litert),
       RunHistoryStore(directoryOverride: Directory.systemTemp));
   await tester.pumpWidget(
     MultiProvider(
@@ -104,7 +55,7 @@ Future<void> _pumpSettings(
         ChangeNotifierProvider.value(value: service),
       ],
       child: MaterialApp(
-        theme: ClpeakTheme.dark(),
+        theme: XpuPeakTheme.dark(),
         home: const SettingsScreen(),
       ),
     ),
@@ -136,9 +87,7 @@ void main() {
   testWidgets('the panel shows the active setup and the next launch\'s',
       (tester) async {
     // A narrow window: the long paths must wrap.
-    tester.view.physicalSize = const Size(420, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(420, 2400));
 
     await _pumpSettings(
       tester,
@@ -157,7 +106,7 @@ void main() {
     expect(find.text(_next), findsOneWidget);
     expect(find.text(r'Windows ML on · C:\winml\x64'), findsOneWidget);
     expect(find.text('Found by name on the system paths'), findsOneWidget);
-    expect(find.text('Takes effect the next time clpeak starts.'),
+    expect(find.text('Takes effect the next time XpuPeak starts.'),
         findsNWidgets(2));
     // No relaunch from inside the app: the note is the whole story.
     expect(find.textContaining('RESTART'), findsNothing);
@@ -165,9 +114,7 @@ void main() {
   });
 
   testWidgets('no next-launch block when nothing waits', (tester) async {
-    tester.view.physicalSize = const Size(1280, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    setWindow(tester, const Size(1280, 2400));
 
     await _pumpSettings(tester, OnnxStatus.fromJson(_onnxJson()),
         LitertStatus.fromJson(_litertJson()));

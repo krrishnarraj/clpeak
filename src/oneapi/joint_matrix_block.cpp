@@ -1,16 +1,14 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <sycl/sycl.hpp>
 
 #include <cstdint>
 #include <type_traits>
 
-#ifdef CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+#ifdef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
 #include <sycl/ext/oneapi/matrix/matrix.hpp>
 #if __has_include(<sycl/ext/oneapi/bfloat16.hpp>)
 #include <sycl/ext/oneapi/bfloat16.hpp>
-#define CLPEAK_ONEAPI_JM_HAS_BF16 1
+#define XPUPEAK_ONEAPI_JM_HAS_BF16 1
 #endif
 #include "joint_matrix_spread.h"
 
@@ -46,28 +44,18 @@ static T jmFillStep(T v, int k)
     return (T)((float)v + 0.25f * (float)k);
 }
 
-// Both shapes are the Vulkan backend's cooperative-matrix run
-// (src/vulkan/shaders/coopmat_chain.glsl): four A tiles and four B tiles,
-// sixteen distinct products a trip in a straight-line block, a trip count
-// passed in at run time so nothing lets the compiler unroll or fold the run,
-// and tiles spread on a branch the host never takes, so no compiler can hold
-// one as a single value (joint_matrix_spread.h).  joint_matrix.cpp passes
-// JM_ITERS / 16 trips, the same 256 mads a sub-group as its chain.
+// Both shapes are the Vulkan backend's cooperative-matrix run, whose header
+// has why each part of it is there (src/vulkan/shaders/coopmat_chain.glsl):
+// four A tiles and four B tiles, sixteen distinct products a trip in a
+// straight-line block, a trip count passed in at run time, and tiles spread on
+// a branch the host never takes (joint_matrix_spread.h).  joint_matrix.cpp
+// passes JM_ITERS / 16 trips, the same 256 mads a sub-group as its chain,
+// which has a back-edge between every two.
 //
-// ACCS 1 carries the sixteen on one accumulator -- Vulkan's plain build.  The
-// chain in joint_matrix.cpp (runJmVariant) runs one mad a loop trip, and a
-// back-edge between every MulAdd is what Vulkan's coopmat_chain.glsl measured
-// halving an A380's rate.  On an Arc A380 (driver 9034) Vulkan's block read
-// 30.8 TFLOPS fp16 and 61.5 TOPS int8 on one accumulator.
-//
-// ACCS 4 carries them on four (Vulkan's CM_CHAIN_ALT), each B tile meeting all
-// four accumulators in a row.  Alchemist forwards no accumulator from one DPAS
-// to the next (IGC's hasDpasFwdAndDoubleSrcReadSupression is Xe3P-only), and
-// what IGC does issue back to back is a run of DPAS that write different
-// accumulators and read the same B tile (canInSameDPASMacro).  On the A380
-// Vulkan read 26.2 TFLOPS fp16 and 52.3 TOPS int8 this way, behind its one
-// accumulator.  Every accumulator is stored, so a block takes ACCS tiles of
-// the buffer.
+// ACCS 1 carries the sixteen on one accumulator, Vulkan's plain build.  ACCS 4
+// carries them on four, its CM_CHAIN_ALT: each B tile meets all four
+// accumulators in a row, the run of DPAS that IGC issues back to back.  Every
+// accumulator is stored, so a block takes ACCS tiles of the buffer.
 template <int ACCS, typename At, typename Bt, typename Acc, int M, int N, int K,
           typename FillA, typename FillB>
 static float runJmBlockVariant(OneapiPeak &peak, OneapiDevice &dev,
@@ -106,14 +94,14 @@ static float runJmBlockVariant(OneapiPeak &peak, OneapiDevice &dev,
           syclex::joint_matrix_fill(sg, b3, b3f);
           if (spread != 0)
           {
-            clpeak_oneapi::jmSpread(sg, a0);
-            clpeak_oneapi::jmSpread(sg, a1);
-            clpeak_oneapi::jmSpread(sg, a2);
-            clpeak_oneapi::jmSpread(sg, a3);
-            clpeak_oneapi::jmSpread(sg, b0);
-            clpeak_oneapi::jmSpread(sg, b1);
-            clpeak_oneapi::jmSpread(sg, b2);
-            clpeak_oneapi::jmSpread(sg, b3);
+            xpupeak_oneapi::jmSpread(sg, a0);
+            xpupeak_oneapi::jmSpread(sg, a1);
+            xpupeak_oneapi::jmSpread(sg, a2);
+            xpupeak_oneapi::jmSpread(sg, a3);
+            xpupeak_oneapi::jmSpread(sg, b0);
+            xpupeak_oneapi::jmSpread(sg, b1);
+            xpupeak_oneapi::jmSpread(sg, b2);
+            xpupeak_oneapi::jmSpread(sg, b3);
           }
 
           // JM_SG_COUNT_NOTE in joint_matrix.cpp: the host counts the ops per
@@ -200,7 +188,7 @@ static float runJmBlockVariant(OneapiPeak &peak, OneapiDevice &dev,
 // four accumulators fit the registers at the sub-group widths Xe offers
 // (JM_FOUR_ACC_BYTES_PER_LANE in joint_matrix.cpp).  Four of Alchemist's
 // 32x32 tiles of each would spill.
-#define CLPEAK_JM_BLOCK_SHAPES(X)  X(8, 8)  X(8, 16)
+#define XPUPEAK_JM_BLOCK_SHAPES(X)  X(8, 8)  X(8, 16)
 
 template <typename At, typename Bt, typename Acc, int K, typename FillA, typename FillB>
 static float runJmBlockShape(OneapiPeak &peak, OneapiDevice &dev,
@@ -210,7 +198,7 @@ static float runJmBlockShape(OneapiPeak &peak, OneapiDevice &dev,
                              uint32_t accumulators, uint32_t trips, uint32_t spread,
                              unsigned int targetTimeUs, unsigned int forced)
 {
-#define CLPEAK_JM_CASE_BLOCK(MM, NN)                                            \
+#define XPUPEAK_JM_CASE_BLOCK(MM, NN)                                           \
   if (M == (MM) && N == (NN))                                                   \
   {                                                                             \
     if (accumulators == 1)                                                      \
@@ -222,14 +210,14 @@ static float runJmBlockShape(OneapiPeak &peak, OneapiDevice &dev,
           peak, dev, (Acc *)out, sgCount, numBlocks, blockSize,                  \
           aFill, bFill, trips, spread, targetTimeUs, forced);                    \
   }
-  CLPEAK_JM_BLOCK_SHAPES(CLPEAK_JM_CASE_BLOCK)
-#undef CLPEAK_JM_CASE_BLOCK
+  XPUPEAK_JM_BLOCK_SHAPES(XPUPEAK_JM_CASE_BLOCK)
+#undef XPUPEAK_JM_CASE_BLOCK
   return -1.0f;
 }
 
 } // namespace
 
-namespace clpeak_oneapi {
+namespace xpupeak_oneapi {
 
 // One tile as sixteen-product blocks on `accumulators` (1 or 4), `trips`
 // trips of them: the microseconds a launch took (OneapiPeak::runKernel), or -1
@@ -245,7 +233,7 @@ float runJmBlock(OneapiPeak &peak, OneapiDevice &dev, void *out, uint32_t *sgCou
   using mt = syclex::matrix_type;
   if (ct == mt::fp32)
   {
-#ifdef CLPEAK_ONEAPI_JM_HAS_BF16
+#ifdef XPUPEAK_ONEAPI_JM_HAS_BF16
     using bfloat16 = sycl::ext::oneapi::bfloat16;
     if (at == mt::bf16 && bt == mt::bf16 && K == 16)
       return runJmBlockShape<bfloat16, bfloat16, float, 16>(
@@ -285,7 +273,6 @@ float runJmBlock(OneapiPeak &peak, OneapiDevice &dev, void *out, uint32_t *sgCou
   return -1.0f;
 }
 
-} // namespace clpeak_oneapi
+} // namespace xpupeak_oneapi
 
-#endif // CLPEAK_ONEAPI_HAS_JOINT_MATRIX
-#endif // ENABLE_ONEAPI
+#endif // XPUPEAK_ONEAPI_HAS_JOINT_MATRIX

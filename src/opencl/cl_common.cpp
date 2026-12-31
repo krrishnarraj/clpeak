@@ -1,10 +1,10 @@
-#include <opencl/cl_common.h>
-#include <opencl/cl_utils.h>
+#include "cl_common.h"
+#include "cl_utils.h"
 #include <vector>
 
 // cl_khr_integer_dot_product enums, defined here when the platform's OpenCL
 // headers predate the extension -- the OpenCL 2.2 headers that ship with ROCm
-// do, and clpeak builds against whatever headers the system provides.  The
+// do, and XpuPeak builds against whatever headers the system provides.  The
 // values are fixed by the extension spec, so defining them locally is safe;
 // querying them on a device that lacks the extension is not, which is why the
 // call below stays behind the extension-string check.
@@ -22,7 +22,7 @@ namespace
 {
 
 // Whether OpenCL C 3.0 is among the device's CL_DEVICE_OPENCL_C_ALL_VERSIONS,
-// an OpenCL 3.0 query the headers clpeak targets (1.2) do not declare.  The
+// an OpenCL 3.0 query the headers XpuPeak targets (1.2) do not declare.  The
 // entries are cl_name_version: a packed version (major in the top 10 bits)
 // and a 64-byte name.  A device that predates the query fails it, which
 // reads as no.
@@ -67,9 +67,8 @@ device_info_t getDeviceInfo(cl::Device &d)
     // Cap work-group size to what hardware reports (up to MAX_WG_SIZE)
     devInfo.maxWGSize = std::min(devInfo.maxWGSize, (unsigned int)MAX_WG_SIZE);
 
-    // Per-kernel work-group limits (CL_KERNEL_WORK_GROUP_SIZE) are enforced at
-    // launch time by clPeak::clampToKernelWG, which supersedes the old
-    // Qualcomm-specific 128 cap for kernels that could not run at the device max.
+    // A kernel's own limit (CL_KERNEL_WORK_GROUP_SIZE) can be below the
+    // device's, as on Adreno: clPeak::clampToKernelWG applies it at each launch.
 
     devInfo.maxAllocSize = static_cast<uint64_t>(d.getInfo<CL_DEVICE_MAX_MEM_ALLOC_SIZE>());
     devInfo.localMemSize = static_cast<uint64_t>(d.getInfo<CL_DEVICE_LOCAL_MEM_SIZE>());

@@ -1,9 +1,8 @@
-#ifdef ENABLE_CPU
-
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/common.h>
 #include <common/run_document.h>
 #include "cpu_kernels.h"
+#include "compute_common.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -11,13 +10,14 @@
 #include <new>
 #include <vector>
 
+using xpupeak::Dim; namespace dim = xpupeak::dim;
+
 // Cache-line-aligned float buffer.  std::vector / malloc only promise 16-byte
-// alignment on x86-64, and glibc serves large allocations from mmap as
-// page + 16 (the chunk header) -- the worst possible case: with a 16-mod-64
-// start, HALF of all 32-byte AVX2 loads straddle a 64-byte cache line, and on
-// Zen 2 a line-split load costs two accesses.  That alone caps an L1 read row
-// near ~60% of the load-port bound.  64-byte alignment removes the splits for
-// every vector width we issue (16/32/64 B).
+// alignment on x86-64, and glibc serves large allocations from mmap as page +
+// 16, where HALF of all 32-byte AVX2 loads straddle a 64-byte cache line.  On
+// Zen 2 a line-split load costs two accesses, which caps an L1 read row near
+// 60% of the load-port bound.  64-byte alignment removes the splits for every
+// vector width we issue (16/32/64 B).
 struct AlignedFloats
 {
   float *p = nullptr;
@@ -49,23 +49,28 @@ struct AlignedFloats
 // cpu_kernels_tu.cpp).  Forward to the selected variant.
 static inline uint64_t readBufferChecksum(const float *p, size_t M, uint64_t iters)
 {
-  return clpeak_cpu::kernels().readsum(p, M, iters);
+  return xpupeak_cpu::kernels().readsum(p, M, iters);
 }
 
 // ---------------------------------------------------------------------------
-// Cache bandwidth: read-only streaming.  1T uses one resident working set.
-// MT keeps private levels resident per thread, but splits shared levels across
-// all threads so the aggregate working set remains inside the target cache.
+// Cache bandwidth: streaming reads out of every level, then writes into and
+// copies within L1, all one test.  1T uses one resident working set.  MT keeps
+// private levels resident per thread, but splits shared levels across all
+// threads so the aggregate working set remains inside the target cache.
 // ---------------------------------------------------------------------------
 int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 {
-  logger::TestSpec spec{"cache_bandwidth", "Cache bandwidth (read)", "bps",
-                        Category::Bandwidth,
+  logger::TestSpec spec{"bps",
                         "How many bytes per second the CPU can read out of each "
                         "cache, from the tiny fast one next to the core to the big "
-                        "slow one shared by all of them.  Each reading uses a working "
-                        "set sized to stay inside the cache it names.",
-                        TestShape::Heterogeneous, "cache level"};
+                        "slow one shared by all of them, and write into and copy "
+                        "within the nearest one.  Each reading uses a working set "
+                        "sized to stay inside the cache it names.  Cores have fewer "
+                        "paths out to memory than in, so a write usually lands below "
+                        "the matching read.",
+                        TestShape::Heterogeneous, "cache level, operation"};
+  // Every reading names its operation and level, and a single-thread one its
+  // scope.
   auto test = currentDeviceScope->beginTest(spec);
 
   const int maxT = pool->maxThreads();
@@ -82,22 +87,15 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   // Notes ride the table so a level's name and explanation stay adjacent.
   // `bytes` is the ST working set: half of ONE instance of the level, which is
   // all a single core can reach.  `totalBytes` is what the MT row splits across
-  // threads -- the AGGREGATE of the level, which on a multi-instance cache is
-  // not the same number.  Dividing the per-instance size by every thread in the
-  // machine shrinks the slice by the instance count twice over: on a 16C/32T
-  // Threadripper (4 CCX x 16 MB L3) it left 256 KB per thread, inside the
-  // 512 KB per-core L2, and "L3 MT" came back at 1758 GB/s against "L2 MT" at
-  // 1744 -- two different levels reporting the same bandwidth, which is the
-  // tell.
-  // `mtFloor` is twice one instance of the level BELOW, and it is what keeps a
-  // split slice from falling out of the level it names: divide too far and the
-  // row quietly re-measures the faster cache underneath.  It also covers the
-  // case where the aggregate could not be detected and fell back to the
-  // per-instance size, which would otherwise divide a single instance by every
-  // thread in the machine.
+  // threads: the AGGREGATE of the level.  Dividing one instance by every
+  // thread would leave a slice that fits the level below, and the row would
+  // measure that one: on a Threadripper with 4 x 16 MB of L3 the "L3 MT" row
+  // then reads what "L2 MT" does.
+  // `mtFloor` is twice one instance of the level BELOW, which keeps a split
+  // slice from falling out of the level it names, also where the aggregate
+  // could not be detected and fell back to the per-instance size.
   struct Level
   {
-    const char *name;
     int level;
     uint64_t bytes;
     uint64_t totalBytes;
@@ -105,33 +103,34 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     bool sharedForMt;
     const char *stNote;
     const char *mtNote;
+    dim::Level where;           // the reading's `level`
   };
   const Level levels[] = {
-      {"L1", 1, std::max<uint64_t>(info.l1dCacheBytes / 2, 4096), info.l1dTotalBytes,
+      {1, std::max<uint64_t>(info.l1dCacheBytes / 2, 4096), info.l1dTotalBytes,
        0, false,
        "One thread reading from the small cache inside its own core.",
-       "Every core reading from its own L1 at the same time."},
-      {"L2", 2, std::max<uint64_t>(info.l2CacheBytes / 2, 16384), info.l2TotalBytes,
+       "Every core reading from its own L1 at the same time.", dim::Level::L1},
+      {2, std::max<uint64_t>(info.l2CacheBytes / 2, 16384), info.l2TotalBytes,
        info.l1dCacheBytes * 2, l2Shared,
        "One thread reading from the mid-level cache, the next step out.",
        "Every core reading from L2 at once; where L2 is shared, the data is "
-       "split between them so it still fits."},
-      {"L3", 3, std::min<uint64_t>(std::max<uint64_t>(info.l3CacheBytes / 2, 65536), cap),
+       "split between them so it still fits.", dim::Level::L2},
+      {3, std::min<uint64_t>(std::max<uint64_t>(info.l3CacheBytes / 2, 65536), cap),
        info.l3TotalBytes, (info.l2CacheBytes ? info.l2CacheBytes : info.l1dCacheBytes) * 2, true,
        "One thread reading from the large cache shared by all cores.",
        "Every core reading from that shared cache at once, each taking a slice "
-       "of it."},
+       "of it.", dim::Level::L3},
   };
 
   // Every MT worker's working set at `lvl`, sized for the core it is pinned to.
-  // One size for every thread was the old rule, and on a chip whose cores
-  // differ no single size fits: sized for the fastest core -- the one the
-  // header describes -- a little core's L1 or L2 overflows, and sized for the
-  // little core, a big core's "L2" slice can sit in its L1.  So each worker
-  // takes half its share of the instance its own core reads (the instance over
-  // the workers reading it -- an SMT sibling counts, or two threads each fill
-  // half of one core's L1 and together all of it), and never less than twice
-  // its share of the level below, or the row re-measures that faster cache.
+  // On a chip whose cores differ no single size fits every thread: sized for
+  // the fastest core -- the one the header describes -- a little core's L1 or
+  // L2 overflows, and sized for the little core, a big core's "L2" slice can
+  // sit in its L1.  So each worker takes half its share of the instance its own
+  // core reads (the instance over the workers reading it -- an SMT sibling
+  // counts, or two threads each fill half of one core's L1 and together all of
+  // it), and never less than twice its share of the level below, or the row
+  // re-measures that faster cache.
   // Where threads are not pinned (macOS), or the OS gave no size for a core,
   // the uniform rule stands: the table's split above.
   auto mtSlices = [&](const Level &lvl) {
@@ -194,13 +193,19 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     return std::min(std::max<size_t>((size_t)(bytes / sizeof(float)), 64), allocFloats);
   };
 
+  // Each reading is named by its operation, level and thread scope: `read L1
+  // ST`, `write L1 MT`.
+  const std::vector<Dim> named{Dim::Op, Dim::Level};
   for (int i = 0; i < 3; i++)
   {
     const Level &lvl = levels[i];
+    const Dims mtDims{{Dim::Level, lvl.where}, {Dim::Op, dim::Op::Read}};
+    const std::string stId = cpuReadingId(*this, mtDims, named, dim::Scope::Core);
+    const std::string mtId = cpuReadingId(*this, mtDims, named, dim::Scope::Device);
     if (gap[i])
     {
-      test.skip(std::string(lvl.name) + " ST", ResultStatus::Unsupported, gap[i], lvl.stNote);
-      test.skip(std::string(lvl.name) + " MT", ResultStatus::Unsupported, gap[i], lvl.mtNote);
+      test.skip(stId, ResultStatus::Unsupported, gap[i], lvl.stNote, onOneCore(mtDims));
+      test.skip(mtId, ResultStatus::Unsupported, gap[i], lvl.mtNote, mtDims);
       continue;
     }
 
@@ -224,28 +229,23 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
 
     // Passes per second; the MT one already weighted into bytes per second.
     double ps1 = runWorkload(1, body1, cfg.targetTimeUs, forced);
+    const Dims stDims = onOneCore(mtDims);
     double bpsN = runWorkload(maxT, bodyN, cfg.targetTimeUs, forced, &mtPassBytes);
 
     if (ps1 > 0)
-      test.emit(std::string(lvl.name) + " ST", (float)(ps1 * (double)M1 * sizeof(float)),
-                lvl.stNote);
+      test.emit(stId, (float)(ps1 * (double)M1 * sizeof(float)), lvl.stNote, stDims);
     else
-      test.skip(std::string(lvl.name) + " ST", ResultStatus::Error, "read failed", lvl.stNote);
+      test.skip(stId, ResultStatus::Error, "read failed", lvl.stNote, stDims);
     if (bpsN > 0)
-      test.emit(std::string(lvl.name) + " MT", (float)bpsN, lvl.mtNote);
+      test.emit(mtId, (float)bpsN, lvl.mtNote, mtDims);
     else
-      test.skip(std::string(lvl.name) + " MT", ResultStatus::Error, "read failed", lvl.mtNote);
+      test.skip(mtId, ResultStatus::Error, "read failed", lvl.mtNote, mtDims);
   }
 
   volatile uint64_t keep = 0;
   for (uint64_t s : sink)
     keep ^= s;
   (void)keep;
-
-  // Close the read test BEFORE opening the write/copy one: LoggerText buffers
-  // metric rows until TestEnd, and a nested TestBegin clears that buffer --
-  // overlapping TestScopes silently drop the first test's rows.
-  test.end();
 
   // ---- L1 write / copy: the store-port side of the story ------------------
   // The read rows above measure the load ports; write and copy expose the
@@ -255,35 +255,32 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
   // libc memset/memcpy: those switch to non-temporal stores above a size
   // threshold and would bypass the very cache under test.
   {
-    logger::TestSpec wspec{"l1_write_bandwidth", "L1 bandwidth (write / copy)",
-                           "bps", Category::Bandwidth,
-                           "How many bytes per second a core can write into its "
-                           "nearest cache, and copy within it.  Cores have fewer "
-                           "paths out to memory than in, so writing usually lands "
-                           "below the matching read row.",
-                           TestShape::Heterogeneous, "operation"};
-    auto wtest = currentDeviceScope->beginTest(wspec);
     const char *wStNote = "One thread storing new values into its own L1.";
     const char *wMtNote = "Every core storing into its own L1 at the same time.";
     const char *cStNote = "One thread copying inside L1 -- one read plus one write "
                           "for every byte moved.";
     const char *cMtNote = "Every core copying inside its own L1 at the same time.";
+    const Dims wMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Write}};
+    const Dims cMt{{Dim::Level, dim::Level::L1}, {Dim::Op, dim::Op::Copy}};
+    const std::string wStId = cpuReadingId(*this, wMt, named, dim::Scope::Core);
+    const std::string wMtId = cpuReadingId(*this, wMt, named, dim::Scope::Device);
+    const std::string cStId = cpuReadingId(*this, cMt, named, dim::Scope::Core);
+    const std::string cMtId = cpuReadingId(*this, cMt, named, dim::Scope::Device);
 
     if (gap[0])
     {
-      wtest.skip("write ST", ResultStatus::Unsupported, gap[0], wStNote);
-      wtest.skip("write MT", ResultStatus::Unsupported, gap[0], wMtNote);
-      wtest.skip("copy ST", ResultStatus::Unsupported, gap[0], cStNote);
-      wtest.skip("copy MT", ResultStatus::Unsupported, gap[0], cMtNote);
+      test.skip(wStId, ResultStatus::Unsupported, gap[0], wStNote, onOneCore(wMt));
+      test.skip(wMtId, ResultStatus::Unsupported, gap[0], wMtNote, wMt);
+      test.skip(cStId, ResultStatus::Unsupported, gap[0], cStNote, onOneCore(cMt));
+      test.skip(cMtId, ResultStatus::Unsupported, gap[0], cMtNote, cMt);
       return 0;
     }
 
     // A QUARTER of the L1, not half like the read row, and of each worker's own
-    // core: stores do not tolerate the overflow reads do (those scale ~7.7x
-    // either way), and a quarter stays resident with an SMT sibling writing
-    // its own quarter beside it.  Where threads are not pinned the quarter is
-    // the ST core's -- on Apple the P-core's, whose quarter (32 KB on M1 Pro)
-    // still fits the E-core's 64 KB L1 that half of it would fill.
+    // core: stores do not tolerate the overflow reads do, and a quarter stays
+    // resident with an SMT sibling writing its own quarter beside it.  Where
+    // threads are not pinned the quarter is the ST core's: on Apple the
+    // P-core's, 32 KB on an M1 Pro, which still fits the E-core's 64 KB L1.
     auto quarterFloats = [allocFloats](uint64_t l1d) {
       return std::min((size_t)(std::max<uint64_t>(l1d / 4, 4096) / sizeof(float)), allocFloats);
     };
@@ -305,59 +302,57 @@ int CpuPeak::runCacheBandwidth(benchmark_config_t &cfg)
     // single-thread rows (worker 0 runs them), each worker's own for MT.
     auto writeBody = [&](const std::vector<size_t> &n) {
       return Workload([&bufs, &n](int tid, uint64_t iters) {
-        clpeak_cpu::kernels().writefill(bufs[(size_t)tid].data(), n[(size_t)tid], iters);
+        xpupeak_cpu::kernels().writefill(bufs[(size_t)tid].data(), n[(size_t)tid], iters);
       });
     };
     auto copyBody = [&](const std::vector<size_t> &n) {
       return Workload([&bufs, &n](int tid, uint64_t iters) {
         const size_t c = n[(size_t)tid] / 2;
         float *p = bufs[(size_t)tid].data();
-        clpeak_cpu::kernels().copybuf(p, p + c, c, iters);
+        xpupeak_cpu::kernels().copybuf(p, p + c, c, iters);
       });
     };
     const std::vector<size_t> wFloatsST((size_t)maxT, wFloats1);
 
     double ps1  = runWorkload(1, writeBody(wFloatsST), cfg.targetTimeUs, forced);
+    const Dims wSt = onOneCore(wMt);
     double bpsN = runWorkload(maxT, writeBody(wFloats), cfg.targetTimeUs, forced, &wBytes);
     if (ps1 > 0)
-      wtest.emit("write ST", (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote);
+      test.emit(wStId, (float)(ps1 * (double)wFloats1 * sizeof(float)), wStNote, wSt);
     else
-      wtest.skip("write ST", ResultStatus::Error, "write failed", wStNote);
+      test.skip(wStId, ResultStatus::Error, "write failed", wStNote, wSt);
     if (bpsN > 0)
-      wtest.emit("write MT", (float)bpsN, wMtNote);
+      test.emit(wMtId, (float)bpsN, wMtNote, wMt);
     else
-      wtest.skip("write MT", ResultStatus::Error, "write failed", wMtNote);
+      test.skip(wMtId, ResultStatus::Error, "write failed", wMtNote, wMt);
 
     ps1  = runWorkload(1, copyBody(wFloatsST), cfg.targetTimeUs, forced);
+    const Dims cSt = onOneCore(cMt);
     bpsN = runWorkload(maxT, copyBody(wFloats), cfg.targetTimeUs, forced, &cBytes);
     if (ps1 > 0)
-      wtest.emit("copy ST", (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote);
+      test.emit(cStId, (float)(ps1 * 2.0 * (double)(wFloats1 / 2) * sizeof(float)), cStNote,
+                cSt);
     else
-      wtest.skip("copy ST", ResultStatus::Error, "copy failed", cStNote);
+      test.skip(cStId, ResultStatus::Error, "copy failed", cStNote, cSt);
     if (bpsN > 0)
-      wtest.emit("copy MT", (float)bpsN, cMtNote);
+      test.emit(cMtId, (float)bpsN, cMtNote, cMt);
     else
-      wtest.skip("copy MT", ResultStatus::Error, "copy failed", cMtNote);
+      test.skip(cMtId, ResultStatus::Error, "copy failed", cMtNote, cMt);
   }
   return 0;
 }
 
 // Number of floats per STREAM array.  Must exceed *every cache the stream can
-// land in*, summed — not the L3 alone.  Two ways that goes wrong if you size
-// off L3 by name: on multi-CCX/CCD AMD the per-instance L3 is only a slice, and
-// on a chip whose last level IS the L2 (Apple Silicon, Snapdragon X, most ARM
-// parts) there is no L3 to size off at all.  A Snapdragon X Elite has 36 MB of
-// aggregate L2 and reports no L3, so the old L3-only rule left the array at the
-// 64 MB floor — under 2x the cache — and the "DRAM" read row came back at
-// 149 GB/s on memory whose theoretical peak is 135.  Under-sizing never fails
-// loudly: it just serves part of the read out of cache and reports a number
-// above what the DIMMs can physically do.  4x total cache is the classic STREAM
-// margin; the cap keeps us from hogging memory.  Even split across threads.
+// land in*, summed, not the L3 alone: on multi-CCX/CCD AMD the per-instance L3
+// is only a slice, and where the last level IS the L2 (Apple Silicon,
+// Snapdragon X, most ARM parts) there is no L3 to size off.  Under-sizing never
+// fails loudly: part of the read is served out of cache, and a Snapdragon X
+// Elite sized off its missing L3 read 149 GB/s from memory that peaks at 135.
+// 4x total cache is the classic STREAM margin; the cap keeps us from hogging
+// memory.  Even split across threads.
 //
 // A level the OS lists without a size makes the sum a floor, not a size, so
-// then the arrays take the cap.  A Galaxy S24 gives no size for any level, so
-// its ~8 MB of L2s and 12 MB L3 sum to nothing, and at the 64 MB floor its
-// "DRAM" row read 71.7 GB/s off an LPDDR5X-8533 bus that carries 68.
+// then the arrays take the cap.
 static bool cacheSizesMissing(const cpu_device_info_t &info)
 {
   return cacheSizeGap(info, 1) || info.l2Unsized || info.l3Unsized;
@@ -391,7 +386,7 @@ static size_t pickStreamFloats(const cpu_device_info_t &info, int maxT)
 int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
 {
   auto test = currentDeviceScope->beginTest(
-      {"global_memory_bandwidth", "DRAM bandwidth", "bps", Category::Unknown,
+      {"bps",
        "How many bytes per second all cores together can move to and from main "
        "memory.  The arrays are far too big for any cache, so every access goes "
        "out to RAM.  The two rows that write count only the bytes the program "
@@ -405,12 +400,12 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
   // The one number that decides whether this test measures DRAM at all, so it
   // is worth being able to read it back off a suspicious run: a "DRAM" figure
   // above the memory's rated peak means the array was not big enough.
-  CLPEAK_VLOG("[cpu] STREAM array %llu MB x3, %llu MB total cache%s, %d threads\n",
-              (unsigned long long)((uint64_t)N * sizeof(float) >> 20),
-              (unsigned long long)((info.l1dTotalBytes + info.l2TotalBytes +
-                                    std::max(info.l3TotalBytes, info.l3CacheBytes)) >> 20),
-              cacheSizesMissing(info) ? " (not every level sized: arrays at the cap)" : "",
-              maxT);
+  XPUPEAK_VLOG("[cpu] STREAM array %llu MB x3, %llu MB total cache%s, %d threads\n",
+               (unsigned long long)((uint64_t)N * sizeof(float) >> 20),
+               (unsigned long long)((info.l1dTotalBytes + info.l2TotalBytes +
+                                     std::max(info.l3TotalBytes, info.l3CacheBytes)) >> 20),
+               cacheSizesMissing(info) ? " (not every level sized: arrays at the cap)" : "",
+               maxT);
 
   auto chunk = [&](int tid, size_t &lo, size_t &hi)
   {
@@ -451,9 +446,13 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
     }
     return w;
   };
-  auto emitBps = [&](const char *id, double bps, const char *note) {
-    if (bps > 0) test.emit(id, (float)bps, note);
-    else         test.skip(id, ResultStatus::Error, "workload failed", note);
+  // Every row is all cores together, so each names its operation alone: the
+  // family says the data is in DRAM.
+  auto emitBps = [&](double bps, const char *note, dim::Op op) {
+    const Dims dims{{Dim::Op, op}};
+    const std::string id = cpuReadingId(*this, dims, {Dim::Op});
+    if (bps > 0) test.emit(id, (float)bps, note, dims);
+    else         test.skip(id, ResultStatus::Error, "workload failed", note, dims);
   };
 
   {
@@ -464,10 +463,14 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
       sink[(size_t)tid] ^= readBufferChecksum(A + lo, hi - lo, iters);
     };
     const std::vector<double> w = sliceBytes(1.0);
-    emitBps("read", runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
-            "Reading one large array straight through, start to end.");
+    emitBps(runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
+            "Reading one large array straight through, start to end.", dim::Op::Read);
   }
   {
+    // libc memcpy on purpose, unlike the cache rows' kernels: these arrays are
+    // far out of cache, so its switch to non-temporal stores bypasses nothing
+    // this row measures.  Copy can come out above the read row (an M1 Pro's
+    // does): that is the memory system, not a sizing bug.
     Workload body = [&](int tid, uint64_t iters)
     {
       size_t lo, hi;
@@ -476,11 +479,14 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
         std::memcpy(A + lo, C + lo, (hi - lo) * sizeof(float));
     };
     const std::vector<double> w = sliceBytes(2.0);
-    emitBps("copy", runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
+    emitBps(runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
             "Copying one large array into another -- a read and a write for "
-            "every element.");
+            "every element.", dim::Op::Copy);
   }
   {
+    // This loop vectorises on arm64 and x86.  Triad reads below copy
+    // everywhere, and furthest below on Windows, where the gap tracks
+    // page-size/TLB pressure over three concurrent streams, not codegen.
     const float s = 1.5f;
     Workload body = [&](int tid, uint64_t iters)
     {
@@ -491,9 +497,9 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
           A[i] = B[i] + s * C[i];
     };
     const std::vector<double> w = sliceBytes(3.0);
-    emitBps("triad", runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
+    emitBps(runWorkload(maxT, body, cfg.targetTimeUs, forced, &w),
             "Scaling one array, adding a second and storing to a third: two "
-            "reads and a write per element, the hardest of the three.");
+            "reads and a write per element, the hardest of the three.", dim::Op::Triad);
   }
 
   volatile uint64_t keep = 0;
@@ -502,5 +508,3 @@ int CpuPeak::runDramBandwidth(benchmark_config_t &cfg)
   (void)keep;
   return 0;
 }
-
-#endif // ENABLE_CPU

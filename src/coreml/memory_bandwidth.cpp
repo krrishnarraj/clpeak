@@ -1,0 +1,167 @@
+// global-memory-bandwidth through Core ML: the rate this compute unit reads a
+// resident weight out of main memory.  What is timed and what is reported is
+// the rule the three ML backends share (include/common/ml/ml_stream.h).
+//
+// One matrix-vector product, y = x * W, against a resident fp16 weight.  W is a
+// model constant, so it sits wherever Core ML keeps weights after the model
+// loads.
+//
+// Under cpuAndGPU the planner has given the GPU no matrix-vector product at any
+// size (M1 Pro) -- nor the fp16 block's decode, whose projections are the same
+// shape -- so there the matmul forms report its refusal: a Core ML app decoding
+// fp16 weights on a Mac GPU decodes on the CPU.  The 1x1 convolution is the
+// same product in the operator the units were first built for, and it races the
+// matmul's two layouts.
+
+#include "coreml_peak.h"
+#include "coreml_bench.h"
+#include "coreml_model.h"
+#include "coreml_session.h"
+
+#include <common/ml/ml_stream.h>
+
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+// The spellings raced (ml_stream.h): the matmul with its weight in either order
+// a model can store it (CoremlLayoutRace has why neither wins everywhere), and
+// the 1x1 convolution, whose weight has one order.
+//
+// A tie keeps the first listed unless a later one built twice as fast, and
+// [out, in] comes first.  Every Core ML compiler on an M1 Pro rearranges an
+// [in, out] weight into it before anything runs, and from 2 GB that build is a
+// compile cliff, which ends its ladder there (kMlStreamCreateGrowthMax,
+// ml_stream.h).  A tie that kept [in, out] would end the row at 2 GB with no
+// plateau.
+struct Form
+{
+  bool conv1x1;
+  bool transposed;    // matmul only: W stored [N, K], read with transpose_y
+  const char *name;   // the row's `form`
+};
+const Form kForms[] = {
+    {false, true, "fp16 matmul [out, in]"},
+    {false, false, "fp16 matmul [in, out]"},
+    {true, false, "fp16 conv1x1"},
+};
+
+// y = x * W over x [1, K] and a resident fp16 W, in `form`.  The weights are
+// uniform over +/-sqrt(3/K), so the result keeps the vector's magnitude and
+// a K-deep fp16 dot product never saturates.
+CoremlProgram gemvModel(int64_t K, int64_t N, const Form &form)
+{
+  CoremlProgram p(coremlSpecNeeded(CoremlWeight::Fp16));
+  p.reserveWeights(coremlElemBytes(CML_FP16, K * N));
+  const float lim = std::sqrt(3.0f / (float)K);
+  if (form.conv1x1)
+  {
+    // The product as a 1x1 convolution over one position: x [1, K, 1, 1],
+    // W [N, K, 1, 1].  `pad` is required whatever `pad_type` says.
+    p.input("x", CML_FP16, {1, K, 1, 1});
+    p.constTensor("W", CML_FP16, {N, K, 1, 1}, coremlFillFloats(CML_FP16, K * N, 0x243f6a88u, 2.0f * lim));
+    p.op("conv",
+         {{"x", "x"}, {"weight", "W"},
+          {"strides", p.constInts("strides", {1, 1})},
+          {"pad_type", p.constString("pad_type", "valid")},
+          {"pad", p.constInts("pad", {0, 0, 0, 0})},
+          {"dilations", p.constInts("dilations", {1, 1})},
+          {"groups", p.constInt("groups", 1)}},
+         {"y", CML_FP16, {1, N, 1, 1}});
+    p.output("y", CML_FP16, {1, N, 1, 1});
+    return p;
+  }
+  p.input("x", CML_FP16, {1, K});
+  p.constTensor("W", CML_FP16, form.transposed ? CoremlDims{N, K} : CoremlDims{K, N},
+                coremlFillFloats(CML_FP16, K * N, 0x243f6a88u, 2.0f * lim));
+  p.op("matmul",
+       {{"x", "x"}, {"y", "W"}, {"transpose_x", p.constBool("tx", false)},
+        {"transpose_y", p.constBool("ty", form.transposed)}},
+       {"y", CML_FP16, {1, N}});
+  p.output("y", CML_FP16, {1, N});
+  return p;
+}
+
+// Build the product over `bytes` of weights in `form`, prove where it runs,
+// and time one prediction.
+xpupeak::MlStreamTiming timeRung(const coreml_device_info_t &dev, uint64_t bytes, const Form &form,
+                                 unsigned warmup, bool forceIters, unsigned forced,
+                                 const xpupeak::MlBuildPlan &plan)
+{
+  xpupeak::MlStreamTiming t;
+  xpupeak::MlBuild build({"memory-bandwidth", form.name, xpupeak::mlStreamBytesText(bytes),
+                          xpupeak::mlStreamSize(form.conv1x1 ? std::string("fp16 conv1x1")
+                                                                : std::string("fp16 ") + coremlLayoutName(form.transposed),
+                                                 (double)(bytes / 2))},
+                         plan);
+  if (xpupeak::mlStreamRefused(build, t))
+    return t;
+  int64_t K = 0, N = 0;
+  xpupeak::mlStreamRungShape(bytes, 2, K, N);
+  std::string err;
+  const CoremlProgram prog = gemvModel(K, N, form);
+  std::unique_ptr<CoremlSession> s;
+  build.run([&] { return (s = CoremlSession::create(dev, prog, err)) != nullptr; });
+  if (!s)
+  {
+    t.reason = err.empty() ? std::string("Core ML declined the model") : err;
+    return t;
+  }
+  t.buildUs = coremlCreateUs(*s);
+  if (build.overran())
+    t.overran = build.reason();
+  if (!s->onDevice())
+  {
+    t.reason = coremlOffDeviceReason(dev, *s);
+    return t;
+  }
+  const std::vector<int64_t> xDims = form.conv1x1 ? std::vector<int64_t>{1, K, 1, 1}
+                                                  : std::vector<int64_t>{1, K};
+  void *x = s->bindInput("x", CML_FP16, xDims, (size_t)K * 2, err);
+  if (!x)
+  {
+    t.status = ResultStatus::Error;
+    t.reason = err;
+    return t;
+  }
+  const uint16_t half = xpupeak::floatToHalf(0.5f);
+  for (int64_t i = 0; i < K; i++)
+    static_cast<uint16_t *>(x)[i] = half;
+  const CoremlMeasurement m = coremlMeasure(*s, warmup, xpupeak::kMlStreamRungBudgetUs, forceIters, forced);
+  if (m.meanUs <= 0.0)
+  {
+    t.status = m.status;
+    t.reason = m.error;
+    return t;
+  }
+  t.us = m.meanUs;
+  return t;
+}
+
+} // namespace
+
+int CoreMLPeak::runMemoryBandwidth(const coreml_device_info_t &dev, benchmark_config_t &cfg)
+{
+  auto test = currentDeviceScope->beginTest(xpupeak::mlStreamSpec("Core ML", "fp16 weight"));
+
+  std::vector<std::string> names;
+  for (const Form &f : kForms)
+    names.push_back(f.name);
+
+  // Each rung's build is bounded as a gemm chain's is: the weights are as
+  // large, and on the Neural Engine's compiler a 512 MB product builds in
+  // about a minute, so Core ML's 30 s bound for its other graphs would end
+  // the ladder before three rungs in a row.
+  xpupeak::mlStreamRow(
+      test, names, {xpupeak::kMlMaxChainCreateUs, gpuRunCapUs(dev.deviceType, cfg)},
+      [&](uint64_t bytes, size_t f, const xpupeak::MlBuildPlan &plan) {
+        return timeRung(dev, bytes, kForms[f], warmupCount, forceIters, specifiedIters, plan);
+      },
+      [&](uint64_t bytes, size_t) { return xpupeak::mlStreamOverBudget("a model", coremlHeldBytes(bytes, 0)); },
+      dev.displayName.c_str());
+  return 0;
+}

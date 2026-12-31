@@ -1,39 +1,36 @@
 // Renders the README / docs screenshots from saved runs.
 //
-// Run by tools/screenshots.sh, never by the test suite: it is an integration
-// test so it runs on the desktop engine, where text resolves through the
-// platform's fonts exactly as in the app.  (flutter_tester's font manager
-// answers every family name with its test font, which swallows the theme's
-// monospace fallback walk -- CP.monoStack -- on any span that sets no family
-// of its own.)  Each shot is the real app shell (ClpeakShell and the screens
-// under it) fed a saved run document from results/ and a device catalog
-// captured from the machine that produced it
-// (tools/screenshots/m1_pro_catalog.json: the `inventory` of a --verbose run),
-// over stub native bindings -- so no native library is needed, and the layout
-// is the app's own.  Nothing is captured from the screen: each shot is its
+// Run by tools/screenshots.sh, never by the test suite: an integration test
+// runs on the desktop engine, which draws text in the bundled Sora, where
+// flutter_tester would use its test font.  Each shot is the real app shell
+// (XpuPeakShell and the screens under it) fed saved run documents from
+// results/, over stub native bindings, so no native library is needed.  The
+// dashboard's devices are the M1 Pro run's own, so updating results/ is all
+// the shots need.  Nothing is captured from the screen: each shot is its
 // widget tree rendered to an image.
 //
-//   CLPEAK_SHOTS_OUT      where the raw PNGs go (required)
-//   CLPEAK_SHOTS_REPO     the repository root (required)
-//   CLPEAK_SHOTS_VERSION  the version label on the shots (default: 3.0.1)
+//   XPUPEAK_SHOTS_OUT      where the raw PNGs go (required)
+//   XPUPEAK_SHOTS_REPO     the repository root (required)
+//   XPUPEAK_SHOTS_VERSION  the version label on the shots (default: 4.0.0)
 import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:clpeak/src/ffi/clpeak_bindings.dart';
-import 'package:clpeak/src/model/catalog.dart';
-import 'package:clpeak/src/model/run_config.dart';
-import 'package:clpeak/src/model/run_document.dart';
-import 'package:clpeak/src/model/run_summary.dart';
-import 'package:clpeak/src/services/benchmark_service.dart';
-import 'package:clpeak/src/services/export_service.dart';
-import 'package:clpeak/src/services/run_history_store.dart';
-import 'package:clpeak/src/services/settings_service.dart';
-import 'package:clpeak/src/theme/clpeak_theme.dart';
-import 'package:clpeak/src/ui/app.dart';
-import 'package:clpeak/src/ui/run_config/run_config_screen.dart';
-import 'package:ffi/ffi.dart';
+import 'package:xpupeak/src/ffi/xpupeak_bindings.dart';
+import 'package:xpupeak/src/model/catalog.dart';
+import 'package:xpupeak/src/model/compare.dart';
+import 'package:xpupeak/src/model/headlines.dart';
+import 'package:xpupeak/src/model/run_config.dart';
+import 'package:xpupeak/src/model/run_document.dart';
+import 'package:xpupeak/src/model/run_summary.dart';
+import 'package:xpupeak/src/services/benchmark_service.dart';
+import 'package:xpupeak/src/services/export_service.dart';
+import 'package:xpupeak/src/services/run_history_store.dart';
+import 'package:xpupeak/src/services/settings_service.dart';
+import 'package:xpupeak/src/theme/xpupeak_theme.dart';
+import 'package:xpupeak/src/ui/app.dart';
+import 'package:xpupeak/src/ui/compare/compare_screen.dart';
+import 'package:xpupeak/src/ui/run_config/run_config_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,62 +38,16 @@ import 'package:integration_test/integration_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../test/harness.dart';
+
 final _env = Platform.environment;
-final _outDir = _env['CLPEAK_SHOTS_OUT'] ?? '';
-final _repo = _env['CLPEAK_SHOTS_REPO'] ?? '';
-final _version = _env['CLPEAK_SHOTS_VERSION'] ?? '3.0.1';
+final _outDir = _env['XPUPEAK_SHOTS_OUT'] ?? '';
+final _repo = _env['XPUPEAK_SHOTS_REPO'] ?? '';
+final _version = _env['XPUPEAK_SHOTS_VERSION'] ?? '4.0.0';
 
 /// The desktop app's default window (app/AGENTS.md), captured at 2x.
 const _desktop = Size(1280, 860);
 const _pixelRatio = 2.0;
-
-class _StubBindings implements ClpeakBindings {
-  _StubBindings(this._catalog);
-
-  final Map<String, dynamic> _catalog;
-
-  @override
-  ClpeakLaunch get launch => (_, _, _, _) => 0;
-
-  @override
-  ClpeakRequestCancel get requestCancel => () {};
-
-  @override
-  void setOnScreen(bool onScreen) {}
-
-  @override
-  void setPaused(bool paused) {}
-
-  @override
-  String version() => _version;
-
-  @override
-  String? takeString(Pointer<Utf8> ptr) => null;
-
-  @override
-  Map<String, dynamic> backendCatalog() => _catalog;
-
-  @override
-  void setOnnxLibrary(String path) {}
-
-  @override
-  void setOnnxEpLibraries(List<OnnxEpLibrary> libs) {}
-
-  @override
-  void setOnnxWinml({required bool enabled, required String path}) {}
-
-  @override
-  OnnxStatus onnxStatus() => const OnnxStatus.unavailable('screenshot');
-
-  @override
-  void setLitertLibrary(String path) {}
-
-  @override
-  void setLitertNpuStageDir(String dir) {}
-
-  @override
-  LitertStatus litertStatus() => const LitertStatus.unavailable('screenshot');
-}
 
 /// The service in a fixed state: a loaded catalog, and either idle (the
 /// dashboard) or a finished run showing [run].  Only the getters the screens
@@ -131,24 +82,55 @@ class _ShotService extends BenchmarkService {
 Map<String, dynamic> _readJson(String path) =>
     jsonDecode(File('$_repo/$path').readAsStringSync()) as Map<String, dynamic>;
 
+/// The device catalog of the machine that made the run in [json], as its
+/// dashboard lists it: the run's devices by backend, over its hardware.
+Map<String, dynamic> _catalogOf(Map<String, dynamic> json) {
+  final byBackend = <String, List<Object?>>{};
+  for (final d in json['devices'] as List) {
+    byBackend.putIfAbsent((d as Map)['backend'] as String, () => []).add(d);
+  }
+  return {
+    'backends': [
+      for (final MapEntry(key: name, value: devices) in byBackend.entries)
+        {
+          'name': name,
+          'flag': name.toLowerCase(),
+          'available': true,
+          'devices': devices,
+        },
+    ],
+    'system': json['system'],
+    'packages': json['packages'],
+    'processors': json['processors'],
+  };
+}
+
 /// A saved run as the app holds it once it finishes.  The runs in results/
-/// were produced by the release candidate; the document's version is
+/// come from builds between releases, so the document's generator is
 /// relabelled to the release the screenshots ship with.
-({RunDocument document, RunSummary summary}) _run(String path, String id) {
-  final json = _readJson(path)..['clpeak_version'] = _version;
+({RunDocument document, RunSummary summary}) _run(String path) {
+  final json = _readJson(path)
+    ..['generator'] = GeneratorInfo(name: 'XpuPeak', version: _version).toJson();
   final doc = RunDocument.fromJson(json);
-  final summary = RunSummary(
+  final at = json['generated_at'] as String; // 2026-12-16T11:31:04Z
+  final id = at.substring(0, 19).replaceAll(RegExp('[-:]'), '').replaceAll('T', '_');
+  final summary = RunSummary.fromDocument(
     id: id,
-    startedAt: DateTime.parse(json['generated_at'] as String),
+    fileName: '$id.xpupeak.json',
+    doc: doc,
+    startedAt: DateTime.parse(at),
     durationMs: (((json['duration_s'] as num?) ?? 0) * 1000).round(),
-    devices: [for (final r in doc.runs) r.device],
-    backends: {for (final r in doc.runs) r.backend}.toList(),
     cancelled: false,
-    fileName: '$id.clpeak.json',
-    clpeakVersion: _version,
   );
   return (document: doc, summary: summary);
 }
+
+/// The title the run gives the test [id], which may be reworded where the id
+/// is not.
+String _titleOf(RunDocument doc, String id) => doc.runs
+    .expand((r) => r.tests)
+    .firstWhere((t) => t.id == id)
+    .title;
 
 /// One screen, in one theme, written to `<out>/<name>-<theme>.png`.
 Future<void> _shoot(
@@ -171,14 +153,14 @@ Future<void> _shoot(
         ChangeNotifierProvider.value(value: settings),
         ChangeNotifierProvider<BenchmarkService>.value(value: service),
       ],
-      // ClpeakApp, with the theme pinned instead of read from settings.
+      // XpuPeakApp, with the theme pinned instead of read from settings.
       child: MaterialApp(
-        title: 'clpeak',
+        title: 'XpuPeak',
         debugShowCheckedModeBanner: false,
-        theme: ClpeakTheme.light(),
-        darkTheme: ClpeakTheme.dark(),
+        theme: XpuPeakTheme.light(),
+        darkTheme: XpuPeakTheme.dark(),
         themeMode: theme,
-        home: home ?? const ClpeakShell(),
+        home: home ?? const XpuPeakShell(),
       ),
     ),
   ));
@@ -199,10 +181,17 @@ Future<void> _shoot(
   await tester.pumpWidget(const SizedBox.shrink());
 }
 
-/// Select a device chip in the results view by its label.
-Future<void> _selectDevice(WidgetTester tester, String label) async {
-  await tester.tap(find.text(label));
+/// Open a backend's tab in the results view, and one of its devices by its
+/// chip where the backend reached several.
+Future<void> _selectDevice(WidgetTester tester, String backend,
+    [String? device]) async {
+  await tester.tap(find.byKey(ValueKey('results-tab:$backend')));
   await tester.pumpAndSettle();
+  if (device != null) {
+    // The chip row comes before the device's header, which may name it too.
+    await tester.tap(find.text(device).first);
+    await tester.pumpAndSettle();
+  }
 }
 
 /// Scroll the screen's list until the first text containing [text] sits
@@ -212,7 +201,11 @@ Future<void> _scrollTo(WidgetTester tester, String text,
     {double alignment = 0.12}) async {
   // Not .first until it exists: the list builds its rows lazily.
   final target = find.textContaining(text, findRichText: true);
-  final list = find.byType(Scrollable).first;
+  // The ListView's own: in the app shell the side rail scrolls too, and comes
+  // first.
+  final list = find
+      .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
+      .first;
   await tester.scrollUntilVisible(target, 300, scrollable: list);
   await tester.pumpAndSettle();
   await Scrollable.ensureVisible(tester.element(target.first),
@@ -225,7 +218,7 @@ void main() {
 
   testWidgets('screenshots', (tester) async {
     if (_outDir.isEmpty || _repo.isEmpty) {
-      fail('set CLPEAK_SHOTS_OUT and CLPEAK_SHOTS_REPO '
+      fail('set XPUPEAK_SHOTS_OUT and XPUPEAK_SHOTS_REPO '
           '(tools/screenshots.sh does)');
     }
     Directory(_outDir).createSync(recursive: true);
@@ -234,26 +227,35 @@ void main() {
 
     SharedPreferences.setMockInitialValues({});
     final settings = await SettingsService.load();
-    final tmp = Directory.systemTemp.createTempSync('clpeak_shots');
+    final tmp = Directory.systemTemp.createTempSync('xpupeak_shots');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final history = RunHistoryStore(directoryOverride: tmp);
 
-    final catalogJson = _readJson('tools/screenshots/m1_pro_catalog.json');
+    final catalogJson = _catalogOf(_readJson('results/Apple/M1_Pro.json'));
     final catalog = BackendCatalog.fromJson(catalogJson);
-    final bindings = _StubBindings(catalogJson);
+    final bindings = StubBindings(
+        version: _version,
+        catalog: catalogJson,
+        // The desktop app's: each backend in a worker process.
+        workers: true,
+        onnx: const OnnxStatus.unavailable('screenshot'),
+        litert: const LitertStatus.unavailable('screenshot'));
 
-    final m1 = _run('results/Apple/M1_Pro.json', '20261004_115444');
-    final rtx =
-        _run('results/Nvidia/GeForce_RTX_5060.json', '20261004_115639');
-    final tr = _run('results/AMD/Ryzen_Threadripper_PRO_3955WX_16_Cores.json',
-        '20261004_124441');
+    final m1 = _run('results/Apple/M1_Pro.json');
+    final rtx = _run('results/Nvidia/GeForce_RTX_5060.json');
+    final tr = _run('results/AMD/Ryzen_Threadripper_PRO_3955WX_16_Cores.json');
+
+    // Read before the first shot: a screen that waits for it settles empty.
+    final headlines = await HeadlineCatalog.bundled();
+    CompareRun side(({RunDocument document, RunSummary summary}) run) =>
+        CompareRun(run.document, summary: run.summary);
 
     BenchmarkService svc(
             [({RunDocument document, RunSummary summary})? run]) =>
         _ShotService(bindings, history, catalog: catalog, run: run);
 
     for (final theme in [ThemeMode.dark, ThemeMode.light]) {
-      // The dashboard: every device the machine exposes, by backend.
+      // The dashboard: every device the machine exposes, by processor.
       await _shoot(tester,
           name: 'dashboard',
           theme: theme,
@@ -269,8 +271,16 @@ void main() {
           settings: settings,
           history: history,
           home: const RunConfigScreen(), arrange: (tester) async {
-        await _scrollTo(tester, 'TEST CATEGORIES', alignment: 0.45);
+        await _scrollTo(tester, 'TEST CATEGORIES', alignment: 0.26);
       });
+
+      // A finished run's Summary, the tab it opens on: each processor's peaks.
+      await _shoot(tester,
+          name: 'summary',
+          theme: theme,
+          service: svc(m1),
+          settings: settings,
+          history: history);
 
       // An NPU: the Neural Engine through Core ML.
       await _shoot(tester,
@@ -279,18 +289,18 @@ void main() {
           service: svc(m1),
           settings: settings,
           history: history, arrange: (tester) async {
-        await _selectDevice(tester, 'CoreML · Apple Neural Engine');
+        await _selectDevice(tester, 'CoreML', 'Apple Neural Engine');
       });
 
-      // A GPU: tensor cores on CUDA, one reading per data type.
+      // A GPU: matrix cores on CUDA, one reading per data type.
       await _shoot(tester,
           name: 'results-gpu',
           theme: theme,
           service: svc(rtx),
           settings: settings,
           history: history, arrange: (tester) async {
-        await _selectDevice(tester, 'CUDA · NVIDIA GeForce RTX 5060');
-        await _scrollTo(tester, 'Tensor cores (WMMA / mma.sync)');
+        await _selectDevice(tester, 'CUDA');
+        await _scrollTo(tester, _titleOf(rtx.document, 'matrix-compute'));
       });
 
       // A CPU: ISA, core and cache topology, then the per-thread rates.
@@ -300,11 +310,32 @@ void main() {
           service: svc(tr),
           settings: settings,
           history: history, arrange: (tester) async {
-        await _selectDevice(
-            tester, 'CPU · AMD Ryzen Threadripper PRO 3955WX 16-Cores');
-        // The chip row first, so the selection shows above the device.
-        await _scrollTo(tester, 'oneAPI · ', alignment: 0.02);
+        await _selectDevice(tester, 'CPU');
       });
+
+      // Two machines: their processors paired, and each pair's peaks.
+      await _shoot(tester,
+          name: 'compare',
+          theme: theme,
+          service: svc(),
+          settings: settings,
+          history: history,
+          home: CompareScreen(
+              compare: ManyCompare.of([side(m1), side(rtx)],
+                  catalog: headlines)), arrange: (tester) async {
+        // The heading alone, built already: the banner over it has the word too.
+        await Scrollable.ensureVisible(tester.element(find.text('Processors')),
+            alignment: 0.02);
+      });
+
+      // One GPU through each of its backends.
+      await _shoot(tester,
+          name: 'compare-backends',
+          theme: theme,
+          service: svc(),
+          settings: settings,
+          history: history,
+          home: BackendCompareScreen(run: side(rtx), catalog: headlines));
     }
   });
 }

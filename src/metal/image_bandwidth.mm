@@ -1,5 +1,91 @@
-#ifdef ENABLE_METAL
 #include "mtl_internal.h"
+#include <memory>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
+
+namespace {
+
+// One reading of either test: a pixel format, and the kernel that reads it.
+struct FormatRow {
+    const char       *kname;
+    MTLPixelFormat    fmt;
+    uint32_t          bytesPerPixel;
+    const char       *note;
+    dim::PixelFormat  px;     // the reading's pixel_format, an identity dim
+
+    Dims dims() const { return {{Dim::PixelFormat, px}}; }
+    // Each row's id is its pixel format's word (`rgba32f`).
+    std::string id() const { return xpupeak::readingId(dims(), {Dim::PixelFormat}); }
+};
+
+// A texture of `row`'s format, `size` pixels square, filled with pseudo-random
+// data to defeat hardware compression; nil where Metal refuses one.
+id<MTLTexture> newTexture(id<MTLDevice> device, const FormatRow &row, NSUInteger size)
+{
+    MTLTextureDescriptor *td = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:row.fmt
+                                     width:size height:size mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = [device newTextureWithDescriptor:td];
+    if (!tex)
+        return nil;
+
+    const NSUInteger numFloats = size * size * row.bytesPerPixel / sizeof(float);
+    std::unique_ptr<float[]> staging(new float[numFloats]);
+    populate(staging.get(), numFloats);
+    [tex replaceRegion:MTLRegionMake2D(0, 0, size, size)
+           mipmapLevel:0
+             withBytes:staging.get()
+           bytesPerRow:size * row.bytesPerPixel];
+    return tex;
+}
+
+// Every row of a test, each over a texture of its own `size` pixels square:
+// `rateOf` times the dispatch it is handed, whose groups of 256 threads each
+// write one float a thread.  A row that could not be set up is skipped.
+template <typename RateOf>
+int runFormatRows(MetalDevice &dev, logger::TestScope &test, const std::vector<FormatRow> &rows,
+                  const char *src, const char *srcName, NSUInteger size, uint32_t numGroups,
+                  RateOf rateOf)
+{
+    const uint32_t tgSize = 256;
+    auto skip = [&](const FormatRow &row, const char *reason) {
+        test.skip(row.id(), ResultStatus::Error, reason, row.note, row.dims());
+    };
+
+    id<MTLBuffer> outBuf =
+        [dev.impl->device newBufferWithLength:(uint64_t)numGroups * tgSize * sizeof(float)
+                                      options:MTLResourceStorageModeShared];
+    if (!outBuf)
+    {
+        for (const auto &row : rows)
+            skip(row, "Output buffer alloc failed");
+        return -1;
+    }
+
+    for (const auto &row : rows)
+    {
+        id<MTLTexture> tex = newTexture(dev.impl->device, row, size);
+        if (!tex)
+        {
+            skip(row, "Texture alloc failed");
+            continue;
+        }
+        id<MTLComputePipelineState> pso = mtlGetPipeline(dev, src, srcName, row.kname);
+        if (!pso)
+        {
+            skip(row, "Kernel compile failed");
+            continue;
+        }
+        const MtlDispatch d = {pso, tex, outBuf, nil, nullptr, 0,
+                               MTLSizeMake(numGroups, 1, 1), MTLSizeMake(tgSize, 1, 1)};
+        test.emit(row.id(), rateOf(row, d), row.note, row.dims());
+    }
+    return 0;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // Image (texture) bandwidth (Metal -- MTLTexture + sampler)
@@ -7,157 +93,47 @@
 
 int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
 {
-    auto test = currentDeviceScope->beginTest(
-        {"image_memory_bandwidth", "Image memory bandwidth", "bps",
-         Category::Unknown,
-         "Read bandwidth through the texture units, reading each pixel of an "
-         "image once.",
-         TestShape::Heterogeneous, "pixel format"});
+    logger::TestSpec spec{"bps",
+                          "Read bandwidth through the texture units, reading each pixel of an "
+                          "image once.",
+                          TestShape::Heterogeneous, "pixel format"};
+    auto test = currentDeviceScope->beginTest(spec);
 
-    const NSUInteger imgW = 4096, imgH = 4096;
-    const uint32_t tgSize = 256;
-    // Size the dispatch so each pixel is read exactly once per launch,
-    // eliminating cache reuse that inflates apparent bandwidth.
-    uint32_t numGroups = ((uint32_t)imgW * (uint32_t)imgH) / IMAGE_FETCH_PER_WI / tgSize;
-    if (numGroups == 0) numGroups = 1;
-    uint64_t globalThreads = (uint64_t)numGroups * tgSize;
-
-    id<MTLBuffer> outBuf = [dev.impl->device newBufferWithLength:globalThreads * sizeof(float)
-                                                         options:MTLResourceStorageModeShared];
-    if (!outBuf)
-    {
-        test.skipAll({"rgba32f", "rgba16f", "rgba8", "r32f"},
-                      ResultStatus::Error, "Output buffer alloc failed");
-        return -1;
-    }
-
-    MTLSize gridSize = MTLSizeMake(numGroups, 1, 1);
-    MTLSize tgSizeM  = MTLSizeMake(tgSize, 1, 1);
-
-    struct V {
-        const char     *label;
-        const char     *kname;
-        MTLPixelFormat  fmt;
-        uint32_t        bytesPerPixel;
-        const char     *note;
-    };
-    const V vs[] = {
-        { "rgba32f", "image_bandwidth",       MTLPixelFormatRGBA32Float, 16,
-          "Four fp32 channels, 16 bytes per pixel." },
-        { "rgba16f", "image_bandwidth_half4", MTLPixelFormatRGBA16Float, 8,
-          "Four fp16 channels, 8 bytes per pixel." },
-        { "rgba8",   "image_bandwidth",       MTLPixelFormatRGBA8Unorm,  4,
-          "Four 8-bit unorm channels, 4 bytes per pixel." },
-        { "r32f",    "image_bandwidth_r32f",  MTLPixelFormatR32Float,    4,
-          "One fp32 channel, 4 bytes per pixel." },
+    const std::vector<FormatRow> rows = {
+        { "image_bandwidth",       MTLPixelFormatRGBA32Float, 16,
+          "Four fp32 channels, 16 bytes per pixel.", dim::PixelFormat::Rgba32f },
+        { "image_bandwidth_half4", MTLPixelFormatRGBA16Float, 8,
+          "Four fp16 channels, 8 bytes per pixel.", dim::PixelFormat::Rgba16f },
+        { "image_bandwidth",       MTLPixelFormatRGBA8Unorm,  4,
+          "Four 8-bit unorm channels, 4 bytes per pixel.", dim::PixelFormat::Rgba8 },
+        { "image_bandwidth_r32f",  MTLPixelFormatR32Float,    4,
+          "One fp32 channel, 4 bytes per pixel.", dim::PixelFormat::R32f },
     };
 
-    for (const auto &v : vs)
-    {
-        MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:v.fmt
-                                         width:imgW height:imgH mipmapped:NO];
-        td.usage = MTLTextureUsageShaderRead;
-        td.storageMode = MTLStorageModeShared;
-        id<MTLTexture> tex = [dev.impl->device newTextureWithDescriptor:td];
-        if (!tex)
-        {
-            test.skip(v.label, ResultStatus::Error, "Texture alloc failed", v.note);
-            continue;
-        }
+    // As many threads as read each pixel exactly once per launch, eliminating
+    // cache reuse that inflates apparent bandwidth.
+    const NSUInteger size = 4096;
+    const uint32_t numGroups = (uint32_t)(size * size / IMAGE_FETCH_PER_WI / 256);
 
-        // Fill texture with pseudo-random data to defeat hardware compression.
-        {
-            NSUInteger numPixels = imgW * imgH;
-            NSUInteger numFloats = numPixels * v.bytesPerPixel / sizeof(float);
-            float *staging = new float[numFloats];
-            populate(staging, numFloats);
-            MTLRegion region = MTLRegionMake2D(0, 0, imgW, imgH);
-            [tex replaceRegion:region
-                  mipmapLevel:0
-                    withBytes:staging
-                  bytesPerRow:imgW * v.bytesPerPixel];
-            delete[] staging;
-        }
-
-        id<MTLComputePipelineState> pso = mtlGetPipeline(dev,
-            mtl_kernels::image_bandwidth_src,
-            mtl_kernels::image_bandwidth_name, v.kname);
-        if (!pso) {
-            test.skip(v.label, ResultStatus::Error, "Kernel compile failed", v.note);
-            continue;
-        }
-
-        int walk = 0;
-        auto enqueue = [&](unsigned int n) -> id<MTLCommandBuffer> {
-            id<MTLCommandBuffer> cb = [dev.impl->queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-            [enc setComputePipelineState:pso];
-            [enc setTexture:tex atIndex:0];
-            [enc setBuffer:outBuf offset:0 atIndex:0];
-            [enc setBytes:&walk length:sizeof(walk) atIndex:1];
-            for (unsigned int i = 0; i < n; i++)
-                [enc dispatchThreadgroups:gridSize threadsPerThreadgroup:tgSizeM];
-            [enc endEncoding];
-            [cb commit];
-            return cb;
-        };
-        // Phase 1: untimed warmup.
-        for (unsigned int i = 0; i < warmupCount; i++)
-        {
-            id<MTLCommandBuffer> w = enqueue(1);
-            [w waitUntilCompleted];
-        }
-        // Phase 2: timed calibration probe.
-        unsigned int probeIters = 1;
-        double probeT0 = [NSProcessInfo processInfo].systemUptime;
-        id<MTLCommandBuffer> p = enqueue(probeIters);
-        [p waitUntilCompleted];
-        double probeT1 = [NSProcessInfo processInfo].systemUptime;
-        CFTimeInterval gpuProbeSec = p.GPUEndTime - p.GPUStartTime;
-        CFTimeInterval wallProbeSec = probeT1 - probeT0;
-        double gpuProbeUs = gpuProbeSec * 1e6;
-        if (gpuProbeSec <= 0.0 || gpuProbeSec < wallProbeSec * 0.01)
-            gpuProbeUs = wallProbeSec * 1e6;
-        double per_iter_us = gpuProbeUs / (double)probeIters;
-        unsigned int iters = pickIters(per_iter_us, cfg.targetTimeUs,
-                                       forceIters ? specifiedIters : 0);
-        // Phase 3: real timed run.
-        double t0 = [NSProcessInfo processInfo].systemUptime;
-        id<MTLCommandBuffer> t = enqueue(iters);
-        [t waitUntilCompleted];
-        double t1 = [NSProcessInfo processInfo].systemUptime;
-        CFTimeInterval gpuTimedSec = t.GPUEndTime - t.GPUStartTime;
-        CFTimeInterval wallTimedSec = t1 - t0;
-        double gpuTimedUs = gpuTimedSec * 1e6;
-        if (gpuTimedSec <= 0.0 || gpuTimedSec < wallTimedSec * 0.01)
-            gpuTimedUs = wallTimedSec * 1e6;
-        float us = (float)(gpuTimedUs / iters);
+    return runFormatRows(dev, test, rows, mtl_kernels::image_bandwidth_src,
+                         mtl_kernels::image_bandwidth_name, size, numGroups,
+                         [&](const FormatRow &row, MtlDispatch d) {
         // Two walk orders are raced and the faster reported -- why, and why
-        // neither can flatter the result: the image-bandwidth block in
-        // include/common/common.h.
+        // neither can flatter the result: *Image walks* in
+        // include/common/kernel-rules.md.
+        int walk = 0;
+        d.scalarArg = &walk;
+        d.scalarSize = sizeof(walk);
+        const unsigned int iters = mtlCalibrate(dev, d, warmupCount, cfg.targetTimeUs,
+                                                forceIters ? specifiedIters : 0);
+        const double bytes = (double)size * size * row.bytesPerPixel * iters;
+        const float rowBps = (float)(bytes / mtlTimeBatch(dev, d, iters) * 1e6);
         walk = 1;
-        double c0 = [NSProcessInfo processInfo].systemUptime;
-        id<MTLCommandBuffer> c = enqueue(iters);
-        [c waitUntilCompleted];
-        double c1 = [NSProcessInfo processInfo].systemUptime;
-        CFTimeInterval gpuColSec = c.GPUEndTime - c.GPUStartTime;
-        CFTimeInterval wallColSec = c1 - c0;
-        double gpuColUs = gpuColSec * 1e6;
-        if (gpuColSec <= 0.0 || gpuColSec < wallColSec * 0.01)
-            gpuColUs = wallColSec * 1e6;
-        float colUs = (float)(gpuColUs / iters);
-        walk = 0;
-
-        uint64_t bytes = (uint64_t)IMAGE_FETCH_PER_WI * v.bytesPerPixel * globalThreads;
-        float rowBps = (float)bytes / us * 1e6f;
-        float colBps = colUs > 0.0f ? (float)bytes / colUs * 1e6f : 0.0f;
-        CLPEAK_VLOG("image_memory_bandwidth %s: row-major %.1f, column-major %.1f B/s\n",
-                    v.label, rowBps, colBps);
-        test.emit(v.label, std::max(rowBps, colBps), v.note);
-    }
-
-    return 0;
+        const float colBps = (float)(bytes / mtlTimeBatch(dev, d, iters) * 1e6);
+        XPUPEAK_VLOG("image-memory-bandwidth %s: row-major %.1f, column-major %.1f B/s\n",
+                     row.id().c_str(), rowBps, colBps);
+        return std::max(rowBps, colBps);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -171,125 +147,29 @@ int MetalPeak::runImageBandwidth(MetalDevice &dev, benchmark_config_t &cfg)
 int MetalPeak::runTextureSampleRate(MetalDevice &dev, benchmark_config_t &cfg)
 {
     auto test = currentDeviceScope->beginTest(
-        {"texture_sample_rate", "Texture sample rate (bilinear)", "texels",
-         Category::Bandwidth,
+        {"texels",
          "Bilinear-filtered texture samples per second, from a texture small "
          "enough to stay cached.",
          TestShape::Heterogeneous, "pixel format"});
 
+    const std::vector<FormatRow> rows = {
+        { "texture_sample_rgba8",   MTLPixelFormatRGBA8Unorm,  4,
+          "Four 8-bit unorm channels, 4 bytes per texel.", dim::PixelFormat::Rgba8 },
+        { "texture_sample_rgba16f", MTLPixelFormatRGBA16Float, 8,
+          "Four fp16 channels, 8 bytes per texel.", dim::PixelFormat::Rgba16f },
+    };
+
     const unsigned int SAMPLES_PER_WI = 64;   // must match texture_sample.metal
-    const NSUInteger imgW = 1024, imgH = 1024;  // 4 MB rgba8 -- SLC-resident
-    const uint32_t tgSize = 256;
-    uint64_t globalThreads = mtlTargetGlobalThreads(dev.info);
-    uint32_t numGroups = (uint32_t)(globalThreads / tgSize);
-    if (numGroups == 0) numGroups = 1;
-    globalThreads = (uint64_t)numGroups * tgSize;
+    const NSUInteger size = 1024;             // 4 MB rgba8 -- SLC-resident
+    const uint32_t numGroups =
+        std::max<uint32_t>((uint32_t)(mtlTargetGlobalThreads(dev.info) / 256), 1);
 
-    id<MTLBuffer> outBuf = [dev.impl->device newBufferWithLength:globalThreads * sizeof(float)
-                                                         options:MTLResourceStorageModeShared];
-    if (!outBuf)
-    {
-        test.skipAll({"rgba8", "rgba16f"}, ResultStatus::Error, "Output buffer alloc failed");
-        return -1;
-    }
-
-    MTLSize gridSize = MTLSizeMake(numGroups, 1, 1);
-    MTLSize tgSizeM  = MTLSizeMake(tgSize, 1, 1);
-
-    struct V {
-        const char     *label;
-        const char     *kname;
-        MTLPixelFormat  fmt;
-        uint32_t        bytesPerPixel;
-        const char     *note;
-    };
-    const V vs[] = {
-        { "rgba8",   "texture_sample_rgba8",   MTLPixelFormatRGBA8Unorm,  4,
-          "Four 8-bit unorm channels, 4 bytes per texel." },
-        { "rgba16f", "texture_sample_rgba16f", MTLPixelFormatRGBA16Float, 8,
-          "Four fp16 channels, 8 bytes per texel." },
-    };
-
-    for (const auto &v : vs)
-    {
-        MTLTextureDescriptor *td = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:v.fmt
-                                         width:imgW height:imgH mipmapped:NO];
-        td.usage = MTLTextureUsageShaderRead;
-        td.storageMode = MTLStorageModeShared;
-        id<MTLTexture> tex = [dev.impl->device newTextureWithDescriptor:td];
-        if (!tex)
-        {
-            test.skip(v.label, ResultStatus::Error, "Texture alloc failed", v.note);
-            continue;
-        }
-        {
-            // Pseudo-random fill so hardware lossless compression can't dodge
-            // the actual texel reads.
-            NSUInteger numBytes = imgW * imgH * v.bytesPerPixel;
-            float *staging = new float[numBytes / sizeof(float)];
-            populate(staging, numBytes / sizeof(float));
-            [tex replaceRegion:MTLRegionMake2D(0, 0, imgW, imgH)
-                   mipmapLevel:0
-                     withBytes:staging
-                   bytesPerRow:imgW * v.bytesPerPixel];
-            delete[] staging;
-        }
-
-        id<MTLComputePipelineState> pso = mtlGetPipeline(dev,
-            mtl_kernels::texture_sample_src,
-            mtl_kernels::texture_sample_name, v.kname);
-        if (!pso) {
-            test.skip(v.label, ResultStatus::Error, "Kernel compile failed", v.note);
-            continue;
-        }
-
-        auto enqueue = [&](unsigned int n) -> id<MTLCommandBuffer> {
-            id<MTLCommandBuffer> cb = [dev.impl->queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-            [enc setComputePipelineState:pso];
-            [enc setTexture:tex atIndex:0];
-            [enc setBuffer:outBuf offset:0 atIndex:0];
-            for (unsigned int i = 0; i < n; i++)
-                [enc dispatchThreadgroups:gridSize threadsPerThreadgroup:tgSizeM];
-            [enc endEncoding];
-            [cb commit];
-            return cb;
-        };
-        for (unsigned int i = 0; i < warmupCount; i++)
-        {
-            id<MTLCommandBuffer> w = enqueue(1);
-            [w waitUntilCompleted];
-        }
-        unsigned int probeIters = 1;
-        double probeT0 = [NSProcessInfo processInfo].systemUptime;
-        id<MTLCommandBuffer> p = enqueue(probeIters);
-        [p waitUntilCompleted];
-        double probeT1 = [NSProcessInfo processInfo].systemUptime;
-        CFTimeInterval gpuProbeSec = p.GPUEndTime - p.GPUStartTime;
-        CFTimeInterval wallProbeSec = probeT1 - probeT0;
-        double gpuProbeUs = gpuProbeSec * 1e6;
-        if (gpuProbeSec <= 0.0 || gpuProbeSec < wallProbeSec * 0.01)
-            gpuProbeUs = wallProbeSec * 1e6;
-        double per_iter_us = gpuProbeUs / (double)probeIters;
-        unsigned int iters = pickIters(per_iter_us, cfg.targetTimeUs,
-                                       forceIters ? specifiedIters : 0);
-        double t0 = [NSProcessInfo processInfo].systemUptime;
-        id<MTLCommandBuffer> t = enqueue(iters);
-        [t waitUntilCompleted];
-        double t1 = [NSProcessInfo processInfo].systemUptime;
-        CFTimeInterval gpuTimedSec = t.GPUEndTime - t.GPUStartTime;
-        CFTimeInterval wallTimedSec = t1 - t0;
-        double gpuTimedUs = gpuTimedSec * 1e6;
-        if (gpuTimedSec <= 0.0 || gpuTimedSec < wallTimedSec * 0.01)
-            gpuTimedUs = wallTimedSec * 1e6;
-        float us = (float)(gpuTimedUs / iters);
-        uint64_t samples = (uint64_t)SAMPLES_PER_WI * globalThreads;
-        float texels = (float)samples / us * 1e6f;   // samples/us -> samples/s
-        test.emit(v.label, texels, v.note);
-    }
-
-    return 0;
+    return runFormatRows(dev, test, rows, mtl_kernels::texture_sample_src,
+                         mtl_kernels::texture_sample_name, size, numGroups,
+                         [&](const FormatRow &, const MtlDispatch &d) {
+        const unsigned int iters = mtlCalibrate(dev, d, warmupCount, cfg.targetTimeUs,
+                                                forceIters ? specifiedIters : 0);
+        const float us = mtlTimeBatch(dev, d, iters) / (float)iters;
+        return (float)((uint64_t)SAMPLES_PER_WI * numGroups * 256) / us * 1e6f;
+    });
 }
-
-#endif // ENABLE_METAL

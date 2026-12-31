@@ -1,5 +1,12 @@
 #include <common/logger_text.h>
+#include <common/device_text.h>
+#include <common/measures.h>
+#include <common/path_scrub.h>
+#include <common/run_compare.h>
+#include <common/text.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <sstream>
 
@@ -52,18 +59,18 @@ void LoggerText::onEvent(const LogEvent &e)
 
 void LoggerText::renderLog(const LogEntry &l)
 {
-    // Library diagnostics and clpeak's own debug/info lines are the --verbose
+    // Library diagnostics and XpuPeak's own debug/info lines are the --verbose
     // channel: stderr, flushed per line, so the last one before a driver-side
     // crash is on screen -- and written past any console capture in progress,
     // or the line would be captured again.
-    if (!l.source.empty() || l.level == clpeak::LogLevel::Debug ||
-        l.level == clpeak::LogLevel::Info)
+    if (!l.source.empty() || l.level == xpupeak::LogLevel::Debug ||
+        l.level == xpupeak::LogLevel::Info)
     {
         if (!verbose) return;
-        clpeak::stderrWrite(l.message + "\n");
+        xpupeak::stderrWrite(l.message + "\n");
         return;
     }
-    // clpeak's own warnings and errors print inline with the results, as
+    // XpuPeak's own warnings and errors print inline with the results, as
     // notes always have -- before the message, or it would appear above rows
     // that were measured before it.
     flushMetrics();
@@ -84,42 +91,37 @@ void LoggerText::renderBackendBegin(const LogEvent &e)
 
 void LoggerText::renderDeviceBegin(const LogEvent &e)
 {
-    // Indent setup: platform line (if shown) pushes device one level deeper
-    int deviceIndent = e.showPlatformLine ? 2 : 1;
-    propIndent       = deviceIndent + 1;   // props indented under device
-    indentLevel      = deviceIndent;
+    // The device card's rows, in its words (include/common/device_text.h):
+    // Hardware from the device's own facts, since a run links its devices
+    // only before the save, and so no Processor; the backend's extras under
+    // --verbose.  OpenCL's platform is its Platform row.
+    propIndent  = 2;
+    indentLevel = 1;
+    writeLine(1, e.deviceIndex >= 0 ? "Device " + std::to_string(e.deviceIndex) + ": " + e.device
+                                    : "Device: " + e.device);
 
-    if (e.showPlatformLine)
-    {
-        std::string pline = e.platformIndex >= 0
-            ? "Platform " + std::to_string(e.platformIndex) + ": " + e.platform
-            : "Platform: " + e.platform;
-        writeLine(1, pline);
-    }
+    DeviceResult d;
+    d.backend       = e.backend;
+    d.platform      = e.platform;
+    d.name          = e.device;
+    d.type          = e.type;
+    d.platformIndex = e.platformIndex;
+    d.deviceIndex   = e.deviceIndex;
+    d.facts         = e.facts;
+    d.software      = e.software;
+    d.properties    = e.props;
+    std::vector<xpupeak::DeviceRow> rows;
+    for (const xpupeak::DeviceRow &r : xpupeak::deviceRows(d))
+        if (verbose || !r.extra)
+            rows.push_back(r);
 
-    std::string dline = e.deviceIndex >= 0
-        ? "Device " + std::to_string(e.deviceIndex) + ": " + e.device
-        : "Device: " + e.device;
-    writeLine(deviceIndent, dline);
-
-    // Properties
-    if (!e.driver.empty())
-    {
-        std::string dvLabel = "Driver version";
-        while (dvLabel.size() < 17)
-            dvLabel += ' ';
-        writeLine(propIndent, dvLabel + ": " + e.driver);
-    }
-
-    for (const auto &prop : e.props)
-    {
-        std::string line = prop.key;
-        // Right-align key to match "Driver version  " width (17 chars)
-        while (line.size() < 17)
-            line += ' ';
-        line += ": " + prop.value;
-        writeLine(propIndent, line);
-    }
+    // The labels padded to the widest, "Implementation" at least, so a
+    // device's rows line up with the next one's.
+    size_t width = 14;
+    for (const xpupeak::DeviceRow &r : rows)
+        width = std::max(width, r.label.size());
+    for (const xpupeak::DeviceRow &r : rows)
+        writeLine(propIndent, r.label + std::string(width + 1 - r.label.size(), ' ') + ": " + r.value);
 
     out.flush();
 }
@@ -144,7 +146,7 @@ void LoggerText::renderTestBegin(const LogEvent &e)
     indentLevel  = propIndent;       // test header at prop level
 
     // Build the header.  In verbose mode the header is printed
-    // immediately so that backend CLPEAK_VLOG lines (stderr) land
+    // immediately so that backend XPUPEAK_VLOG lines (stderr) land
     // under it, not above it.  In default mode the header is deferred
     // until we know the test has visible output, so a fully-skipped
     // test leaves no orphan header behind.  The header always
@@ -201,8 +203,9 @@ void LoggerText::renderMetric(const LogEvent &e)
     ml.status      = e.metric.status;
     ml.reason      = e.metric.reason;
     ml.description = e.metric.description;
-    ml.baselineKey = baselineKey(e.backend, e.platform, e.deviceKey(),
-                                 e.testKey(), e.metric.id);
+    // Taken now, while the reading's device is the open one.
+    if (compareEnabled)
+        ml.baselineNote = baselineNote(e);
     // The unit context this row prints in: the reading's own when it
     // overrides its test's (an int8 row in ops inside a GEMM test in flops),
     // else the test's.  Resolved here so the print path does no unit-table
@@ -373,9 +376,7 @@ void LoggerText::flushMetrics()
                 out << " " << sv.unit;
 
             // Baseline delta on the same line (if enabled)
-            if (compareEnabled)
-                printBaselineDelta(ml.baselineKey, ml.value, ml.direction,
-                                   ml.unit);
+            out << ml.baselineNote;
 
             out << "\n";
         }
@@ -446,36 +447,434 @@ void LoggerText::writeWrapped(int column, const std::string &text)
         out << pad << line << "\n";
 }
 
-void LoggerText::printBaselineDelta(const std::string &key, double value,
-                                    Direction direction, const UnitInfo &unit)
+
+// ── Text reports of a whole run ─────────────────────────────────────────────
+//
+// The app's Summary and compare, as text: the numbers, sides and words are
+// the measure engine's and the compare model's (include/common/measures.h,
+// run_compare.h), and what is laid around them here is the CLI's own.
+
+namespace {
+
+using xpupeak::columns;
+using xpupeak::counted;
+using xpupeak::joined;
+using xpupeak::padded;
+using xpupeak::trimmed;
+using xpupeak::trimmedEnd;
+
+std::string scaled(double value, const UnitInfo &unit)
 {
-    auto it = baseline.find(key);
-    if (it == baseline.end())
-        return;
+    const ScaledValue sv = formatScaledValue(value, unit);
+    return sv.unit.empty() ? sv.text : sv.text + " " + sv.unit;
+}
 
-    const double base  = it->second;
-    const double delta = (base != 0.0) ? 100.0 * (value - base) / base : 0.0;
+// The system as a person would name it, as the app's RunMeta.systemName: the
+// `system.name` annotation, else the OS's marketing name, else the model id,
+// the board or the SoC.
+std::string systemName(const RunMeta &m)
+{
+    const auto it = m.annotations.find("system.name");
+    if (it != m.annotations.end() && !trimmed(it->second).empty())
+        return trimmed(it->second);
+    for (const std::string *s : {&m.system.name, &m.system.model, &m.system.board, &m.system.soc})
+        if (!trimmed(*s).empty()) return trimmed(*s);
+    return "";
+}
 
-    const char   sign     = (delta >= 0.0) ? '+' : '-';
-    const double absDelta = (delta < 0.0)  ? -delta : delta;
+const PackageInfo *packageNamed(const RunDocument &run, const std::string &id)
+{
+    for (const PackageInfo &p : run.packages)
+        if (trimmed(p.id) == trimmed(id)) return &p;
+    return nullptr;
+}
 
-    // Which way a reading moved is not which way is better: on a latency or
-    // numeric-error row, +3% is a regression.  A bare signed percentage has
-    // always read as good news, so say which it is.
-    const bool improved = (direction == Direction::LowerIsBetter) ? (delta < 0.0)
-                                                                  : (delta > 0.0);
+// A processor as every view shows it (include/common/device_text.h): its
+// label and facts line, the CPU's with the system's memory.  A device linked
+// to none is a processor of its own, read from its own facts by its type.
+struct ProcessorText {
+    std::string label, line;
+};
 
-    // The baseline prints through the row's own scaling: "was 4476" beside a
-    // row that says 4.48 TFLOPS reads as a collapse that did not happen.
-    const ScaledValue sv = formatScaledValue(base, unit);
-    out << "  (was " << sv.text;
-    if (!sv.unit.empty())
-        out << " " << sv.unit;
-    out << ", " << sign << std::fixed
-        << std::setprecision(1) << absDelta << "%";
-    // Below this the figure prints as 0.0%, and calling run-to-run noise
-    // "better" or "worse" would be inventing a result.
-    if (absDelta >= 0.05)
-        out << (improved ? " better" : " worse");
-    out << ")";
+ProcessorText processorText(const xpupeak::ProcessorMeasures &g, const RunDocument &run)
+{
+    if (const ProcessorInfo *p = g.processor)
+        return {xpupeak::processorLabel(*p),
+                xpupeak::processorLine(*p, packageNamed(run, p->package), run.meta.system.memoryBytes)};
+    ProcessorInfo own;
+    own.kind = g.kind();
+    own.name = g.name();
+    if (!g.devices.empty()) own.facts = g.devices.front()->facts;
+    return {xpupeak::processorLabel(own), xpupeak::processorLine(own)};
+}
+
+// How a report reached a processor: each of its devices by its backend, and
+// by its line too (device_text.h) where that backend reached it more than
+// once.
+std::vector<std::string> deviceLabels(const std::vector<const DeviceResult *> &devices)
+{
+    const std::vector<std::string> lines = xpupeak::deviceLines(devices);
+    std::vector<std::string> out;
+    for (size_t i = 0; i < devices.size(); i++)
+    {
+        const auto same = std::count_if(devices.begin(), devices.end(), [&](const DeviceResult *r) {
+            return r->backend == devices[i]->backend;
+        });
+        out.push_back(same > 1 && !lines[i].empty() ? devices[i]->backend + " (" + lines[i] + ")"
+                                                    : devices[i]->backend);
+    }
+    return out;
+}
+
+// A device one run alone saw: its backend, its name and its line, since
+// several of a backend's can have one name.
+std::string deviceInFull(const DeviceResult &d)
+{
+    const std::string line = xpupeak::deviceLine(d);
+    return d.backend + " " + d.name + (line.empty() ? "" : " (" + line + ")");
+}
+
+// A headline's reading in a person's words: its data type and qualifiers,
+// or its test's title where it names neither (the app's _words()).
+std::string readingWords(const xpupeak::MeasuredReading &r)
+{
+    const std::vector<std::string> words = xpupeak::describeReading(r);
+    return words.empty() ? r.test->title : joined(words);
+}
+
+std::string factorText(double factor)
+{
+    char buf[32];
+    // Near 1, a third digit: 1.002x is not 1.00x.
+    if (factor < 1.1)
+        std::snprintf(buf, sizeof(buf), "%.3fx", factor);
+    else if (factor < 10.0)
+        std::snprintf(buf, sizeof(buf), "%.2fx", factor);
+    else if (factor < 100.0)
+        std::snprintf(buf, sizeof(buf), "%.1fx", factor);
+    else
+        std::snprintf(buf, sizeof(buf), "%.0fx", factor);
+    return buf;
+}
+
+// A verdict from this run's side: "1.19x better", "2.14x worse", "the same",
+// "method changed"; "better" alone where a value is not above zero.  A
+// factor under 1.005 reads "within 0.5%", the band the reading-by-reading
+// count uses, rather than a winner: run-to-run noise is of that size.
+std::string verdictText(const xpupeak::Verdict &v)
+{
+    if (v.methodChanged) return "method changed";
+    if (v.isTie()) return "the same";
+    if (v.hasFactor && v.factor < 1.005) return "within 0.5%";
+    const std::string word = v.winner == xpupeak::CompareSide::A ? "better" : "worse";
+    return v.hasFactor ? factorText(v.factor) + " " + word : word;
+}
+
+std::string valueWithBackend(const xpupeak::CompareValue &v)
+{
+    return scaled(v.value(), v.units()) + " " + v.backend();
+}
+
+// A processor's id, or for a device linked to none its backend.
+std::string groupId(const xpupeak::ProcessorMeasures &g)
+{
+    return g.linked() ? g.id : (g.devices.empty() ? g.id : g.devices.front()->backend);
+}
+
+std::string groupName(const xpupeak::ProcessorMeasures &g)
+{
+    return g.name().empty() ? "(unnamed)" : g.name();
+}
+
+std::string groupTitle(const xpupeak::ProcessorMeasures &g)
+{
+    return groupId(g) + "  " + groupName(g);
+}
+
+std::string categoryWord(Category c)
+{
+    return c == Category::Unknown ? "other" : categoryString(c);
+}
+
+// One measure row: the family, then what its reading measured.
+std::string keyLabel(const xpupeak::MeasureKey &key, const std::vector<std::string> &words)
+{
+    return words.empty() ? key.family : key.family + "  " + joined(words);
+}
+
+void printKeyRows(const std::vector<xpupeak::KeyCompare> &rows, std::ostream &out)
+{
+    size_t labelWidth = 0, aWidth = 0, bWidth = 0;
+    std::vector<std::string> labels, as, bs;
+    for (const xpupeak::KeyCompare &k : rows)
+    {
+        labels.push_back(keyLabel(k.key, k.label()));
+        as.push_back(valueWithBackend(k.a.best));
+        bs.push_back(valueWithBackend(k.b.best));
+        labelWidth = std::max(labelWidth, labels.back().size());
+        aWidth     = std::max(aWidth, as.back().size());
+        bWidth     = std::max(bWidth, bs.back().size());
+    }
+    labelWidth = std::min<size_t>(labelWidth, 56);
+    Category last = Category::Unknown;
+    for (size_t i = 0; i < rows.size(); i++)
+    {
+        if (i == 0 || rows[i].category != last)
+            out << "    " << categoryWord(rows[i].category) << "\n";
+        last = rows[i].category;
+        out << "      " << padded(labels[i], labelWidth) << "  " << padded(as[i], aWidth) << "  vs  "
+            << padded(bs[i], bWidth) << "  " << verdictText(rows[i].verdict) << "\n";
+    }
+}
+
+void printOneSided(const char *heading, const std::vector<xpupeak::MeasureRow> &rows,
+                   std::ostream &out)
+{
+    out << "   " << heading << ":\n";
+    Category last = Category::Unknown;
+    for (size_t i = 0; i < rows.size(); i++)
+    {
+        if (i == 0 || rows[i].category != last)
+            out << "    " << categoryWord(rows[i].category) << "\n";
+        last = rows[i].category;
+        out << "      " << keyLabel(rows[i].key, rows[i].label()) << "  "
+            << valueWithBackend(rows[i].best) << "\n";
+    }
+}
+
+} // namespace
+
+void printRunSummary(const RunDocument &run, const xpupeak::HeadlineCatalog &catalog,
+                     std::ostream &out)
+{
+    const xpupeak::RunMeasures measures = xpupeak::RunMeasures::of(run);
+    out << "\nSummary: each processor's headlines, the best reading of each over every\n"
+           "backend that reached it\n";
+    if (run.processors.empty())
+        out << "This file does not link its devices to processors, so each backend's view of\n"
+               "one is listed on its own.\n";
+
+    // Columns as wide as their widest entry over the whole summary, so every
+    // processor's numbers line up.
+    size_t titleWidth = 0, valueWidth = 1, wordsWidth = 0;
+    for (const xpupeak::Headline &h : catalog.headlines)
+        titleWidth = std::max(titleWidth, h.title.size());
+    for (const xpupeak::ProcessorMeasures &g : measures.groups)
+        for (const xpupeak::Headline &h : catalog.headlines)
+        {
+            xpupeak::HeadlineValue v;
+            if (!g.headline(h, v)) continue;
+            valueWidth = std::max(valueWidth, scaled(v.best.value(), v.best.units()).size());
+            wordsWidth = std::max(wordsWidth, readingWords(v.best).size());
+        }
+    wordsWidth = std::min<size_t>(wordsWidth, 48);
+
+    // Each processor as --list-devices shows it: its id, name and label,
+    // its facts line under the name, and its headlines under that.
+    size_t idWidth = 0, nameWidth = 0;
+    for (const xpupeak::ProcessorMeasures &g : measures.groups)
+    {
+        idWidth   = std::max(idWidth, columns(groupId(g)));
+        nameWidth = std::max(nameWidth, columns(groupName(g)));
+    }
+    const std::string under(2 + idWidth + 2, ' ');
+
+    for (const xpupeak::ProcessorMeasures &g : measures.groups)
+    {
+        const ProcessorText text = processorText(g, run);
+        out << "\n  " << padded(groupId(g), idWidth + 2)
+            << (text.label.empty() ? groupName(g) : padded(groupName(g), nameWidth + 3) + text.label)
+            << "\n";
+        if (!text.line.empty()) out << under << text.line << "\n";
+
+        const std::string kind = g.kind();
+        bool any = false;
+        for (const xpupeak::Headline &h : catalog.headlines)
+        {
+            if (!h.appliesTo(kind)) continue;
+            any = true;
+            out << under << padded(h.title, titleWidth) << "  ";
+            xpupeak::HeadlineValue v;
+            if (!g.headline(h, v))
+            {
+                out << padded("-", valueWidth) << "  not measured on this device\n";
+                continue;
+            }
+            out << padded(scaled(v.best.value(), v.best.units()), valueWidth) << "  "
+                << padded(readingWords(v.best), wordsWidth) << "  " << v.best.backend();
+            if (v.byBackend.size() > 1)
+                out << ", best of " << v.byBackend.size() << " backends";
+            out << "\n";
+        }
+        if (!any)
+            out << under << "No headline applies to this kind of device.\n";
+        if (!g.devices.empty())
+            out << under << "measured through " << joined(deviceLabels(g.devices)) << "\n";
+    }
+    out << "\n";
+}
+
+void printRunCompare(const RunDocument &run, const xpupeak::CompareBaseline &baseline,
+                     const xpupeak::HeadlineCatalog &catalog, bool verbose, std::ostream &out)
+{
+    const xpupeak::CompareRun a(run);
+    const xpupeak::CompareRun b(baseline.document);
+    const xpupeak::RunCompare c = xpupeak::RunCompare::of(a, b, catalog);
+
+    const RunMeta &bm = baseline.document.meta;
+    // The path as a shared file would hold it: output gets pasted into
+    // issues, so no home directory's name (include/common/path_scrub.h).
+    out << "\nCompared with " << xpupeak::scrubPaths(baseline.file) << "\n";
+    out << "  this run: " << (systemName(run.meta).empty() ? "(unnamed system)" : systemName(run.meta))
+        << "\n";
+    out << "  baseline: " << (systemName(bm).empty() ? "(unnamed system)" : systemName(bm));
+    std::vector<std::string> when;
+    if (bm.generatedAt.size() >= 10) when.push_back(bm.generatedAt.substr(0, 10));
+    if (!bm.generator.version.empty()) when.push_back(bm.generator.name + " " + bm.generator.version);
+    if (!when.empty()) out << " (" << joined(when) << ")";
+    out << "\n";
+
+    // Which processors it paired, and how: the first thing a compare of two
+    // machines has to say.
+    out << "\n Processors, paired by kind, then by model:\n";
+    size_t width = 0;
+    for (const xpupeak::PairCompare &p : c.pairs) width = std::max(width, groupTitle(*p.a).size());
+    for (const xpupeak::ProcessorMeasures *g : c.unpairedA) width = std::max(width, groupTitle(*g).size());
+    for (const xpupeak::PairCompare &p : c.pairs)
+        out << "  " << padded(groupTitle(*p.a), width) << "  with  " << groupTitle(*p.b) << "  ("
+            << (p.pairedBy == xpupeak::PairedBy::Model ? "one model"
+                : p.modelA.empty() || p.modelB.empty() ? "paired by kind: not both are named"
+                                                       : "two models, paired by kind")
+            << ")\n";
+    for (const xpupeak::ProcessorMeasures *g : c.unpairedA)
+        out << "  " << padded(groupTitle(*g), width) << "  unpaired: the baseline has no other "
+            << (g->kind().empty() ? "device" : g->kind()) << "\n";
+    for (const xpupeak::ProcessorMeasures *g : c.unpairedB)
+        out << "  " << padded("", width) << "  unpaired in the baseline: " << groupTitle(*g) << "\n";
+
+    for (const xpupeak::PairCompare &p : c.pairs)
+    {
+        out << "\n " << groupTitle(*p.a) << "  against the baseline's  " << groupTitle(*p.b) << "\n";
+        // What each part is, as every view shows a processor: where two
+        // models were paired by kind, the first thing that tells them apart.
+        const ProcessorText ta = processorText(*p.a, run);
+        const ProcessorText tb = processorText(*p.b, baseline.document);
+        const size_t labelWidth = std::max(columns(ta.label), columns(tb.label));
+        auto side = [&](const char *which, const ProcessorText &t) {
+            std::string row = std::string("   ") + which + "  " + padded(t.label, labelWidth) + "  " + t.line;
+            out << trimmedEnd(row) << "\n";
+        };
+        side("this run", ta);
+        side("baseline", tb);
+        // A processor one side measured nothing on -- the host CPU of a run
+        // that did not reach it -- has nothing to set beside the other's.
+        if (p.a->byKey.empty() || p.b->byKey.empty())
+        {
+            out << "   Nothing measured on it " << (p.a->byKey.empty() ? "in this run" : "in the baseline")
+                << (p.a->byKey.empty() && p.b->byKey.empty() ? " or the baseline" : "") << ".\n";
+            continue;
+        }
+
+        // Headlines: each side's value, which may be readings of two keys.
+        size_t titleWidth = 0, aWidth = 0;
+        std::vector<std::string> as;
+        for (const xpupeak::HeadlineCompare &h : p.headlines)
+        {
+            titleWidth = std::max(titleWidth, h.headline->title.size());
+            as.push_back(h.hasA ? valueWithBackend(h.a) + " (" + joined(h.a.label()) + ")"
+                                : "-");
+            aWidth = std::max(aWidth, as.back().size());
+        }
+        for (size_t i = 0; i < p.headlines.size(); i++)
+        {
+            const xpupeak::HeadlineCompare &h = p.headlines[i];
+            out << "   " << padded(h.headline->title, titleWidth) << "  " << padded(as[i], aWidth) << "  vs  "
+                << (h.hasB ? valueWithBackend(h.b) + " (" + joined(h.b.label()) + ")" : "-");
+            if (h.hasVerdict) out << "  " << verdictText(h.verdict);
+            out << "\n";
+        }
+
+        if (p.byReadings())
+        {
+            // One model: the devices both runs saw on it compared reading by
+            // reading, beside the rows above.
+            size_t n = 0, better = 0, worse = 0, same = 0, changed = 0, onlyA = 0, onlyB = 0;
+            for (const xpupeak::DeviceCompare &d : p.devices)
+            {
+                for (const xpupeak::ReadingCompare &r : d.readings)
+                {
+                    n++;
+                    const double base = r.b.value();
+                    if (r.verdict.methodChanged)
+                        changed++;
+                    else if (r.verdict.isTie() ||
+                             (r.verdict.hasRatio && base != 0.0 &&
+                              std::fabs(r.a.value() - base) / std::fabs(base) < 0.005))
+                        same++;
+                    else if (r.verdict.winner == xpupeak::CompareSide::A)
+                        better++;
+                    else
+                        worse++;
+                }
+                onlyA += d.onlyA.size();
+                onlyB += d.onlyB.size();
+            }
+            out << "   One model: " << n << " readings on " << counted(p.devices.size(), "device")
+                << " compared reading by reading, beside the rows above:\n   " << better
+                << " better, " << worse << " worse, " << same << " within 0.5%";
+            if (changed) out << ", " << changed << " method changed";
+            out << ".\n";
+            if (onlyA || onlyB)
+                out << "   Readings only in this run: " << onlyA << "; only in the baseline: " << onlyB
+                    << ".\n";
+            for (const xpupeak::DeviceCompare &d : p.devices)
+                if (d.renamed())
+                    out << "   " << d.a->backend << " " << d.a->name << " is the baseline's "
+                        << d.b->name << ".\n";
+            for (const DeviceResult *d : p.devicesOnlyA)
+                out << "   Only this run saw " << deviceInFull(*d) << ".\n";
+            for (const DeviceResult *d : p.devicesOnlyB)
+                out << "   Only the baseline saw " << deviceInFull(*d) << ".\n";
+            if (verbose && !p.both.empty())
+            {
+                out << "   Measured on both, by measure (" << p.both.size() << "):\n";
+                printKeyRows(p.both, out);
+            }
+        }
+        else
+        {
+            // Two models, or no device both saw: by measure key, the best of
+            // each side's backends.
+            if (p.sameModel())
+                out << "   One model, but no device both runs saw on it: by measure.\n";
+            else
+            {
+                // Rows above that met a baseline device described alike
+                // compared two parts that share it (an M1 Pro of 8+2 cores
+                // and one of 6+2): these are the comparable figures.
+                bool named = false;
+                for (const DeviceResult *d : p.a->devices)
+                    for (const DeviceResult *e : p.b->devices)
+                        if (xpupeak::describedAs(*d) == xpupeak::describedAs(*e) &&
+                            a.occurrenceOf(*d) == b.occurrenceOf(*e))
+                            named = true;
+                if (named && !p.modelA.empty() && !p.modelB.empty())
+                    out << "   Two models of one name: the notes beside the rows above set two parts\n"
+                           "   side by side; by measure:\n";
+            }
+            out << "   Measured on both (" << counted(p.both.size(), "measure") << "):\n";
+            if (!p.both.empty()) printKeyRows(p.both, out);
+        }
+        if (verbose)
+        {
+            if (!p.onlyA.empty()) printOneSided("Only in this run", p.onlyA, out);
+            if (!p.onlyB.empty()) printOneSided("Only in the baseline", p.onlyB, out);
+        }
+        else if (!p.onlyA.empty() || !p.onlyB.empty())
+        {
+            out << "   Measures only in this run: " << p.onlyA.size() << "; only in the baseline: "
+                << p.onlyB.size() << " (--verbose lists them).\n";
+        }
+    }
+    out << "\n";
 }

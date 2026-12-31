@@ -1,30 +1,10 @@
-#ifdef ENABLE_ROCM
-
-#include <rocm/rocm_peak.h>
+#include "rocm_peak.h"
+#include <common/text.h>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <string>
 #include <vector>
-
-static const char *hipErrStr(hipError_t r)
-{
-  const char *s = hipGetErrorString(r);
-  return s ? s : "unknown HIP error";
-}
-
-static std::string formatHipVersionLocal(int v)
-{
-  if (v <= 0)
-    return "";
-  if (v >= 10000000)
-  {
-    std::stringstream ss;
-    ss << (v / 10000000) << "." << ((v / 100000) % 100) << "." << (v % 100000);
-    return ss.str();
-  }
-  return std::to_string(v);
-}
 
 // For init() only: also records what failed in initError, which is all a run
 // without --verbose says about a device that would not initialize.
@@ -34,7 +14,7 @@ static std::string formatHipVersionLocal(int v)
     hipError_t _r = (call);                                                           \
     if (_r != hipSuccess)                                                             \
     {                                                                                 \
-      CLPEAK_VLOG("HIP error at %s:%d: %s\n", __FILE__, __LINE__, hipErrStr(_r));      \
+      XPUPEAK_VLOG("HIP error at %s:%d: %s\n", __FILE__, __LINE__, hipErrStr(_r));     \
       initError = std::string(what) + ": " + hipErrStr(_r);                           \
       return false;                                                                   \
     }                                                                                 \
@@ -63,13 +43,6 @@ bool RocmDevice::init(int devIndex)
   info.warpSize = props.warpSize;
   info.deviceType = DeviceType::Gpu;
 
-  int driverVer = 0;
-  if (hipDriverGetVersion(&driverVer) == hipSuccess)
-    info.driverVersion = formatHipVersionLocal(driverVer);
-  int runtimeVer = 0;
-  if (hipRuntimeGetVersion(&runtimeVer) == hipSuccess)
-    info.runtimeVersion = formatHipVersionLocal(runtimeVer);
-
   // HIP's FP16/BF16 language types exist across current AMD ROCm targets.
   // If a specific ASIC lowers a path through emulation, the benchmark still
   // reports the effective HIP-native rate.
@@ -77,9 +50,9 @@ bool RocmDevice::init(int devIndex)
   info.bf16Supported = true;
   // gcnArchName carries feature flags (e.g. "gfx942:sramecc+:xnack-"); a
   // bundle names its slices by processor alone, so compare against that.
-  archBase = info.archName.substr(0, info.archName.find(':'));
+  archBase = rocmArchBase(info.archName);
 
-  // compute_sp is built for every arch in the build (CLPEAK_ROCM_ALL in
+  // compute_sp is built for every arch in the build (XPUPEAK_ROCM_ALL in
   // src/rocm/CMakeLists.txt), so its bundle is the build's coverage.
   archCovered = sliceFor(rocm_kernels::compute_sp) != Slice::Absent;
 
@@ -92,7 +65,7 @@ bool RocmDevice::init(int devIndex)
   const hipError_t sr = hipStreamCreateWithFlags(&stream, hipStreamNonBlocking);
   if (sr != hipSuccess)
   {
-    CLPEAK_VLOG("HIP error at %s:%d: %s\n", __FILE__, __LINE__, hipErrStr(sr));
+    XPUPEAK_VLOG("HIP error at %s:%d: %s\n", __FILE__, __LINE__, hipErrStr(sr));
     initError = std::string("hipStreamCreateWithFlags: ") + hipErrStr(sr) +
                 " (HIP reports any failure to set up a stream this way; "
                 "AMD_LOG_LEVEL=1 prints the cause)";
@@ -154,8 +127,7 @@ static bool bundleArchs(const rocm_kernels::Blob &blob, std::vector<std::string>
     const size_t dash = triple.find('-', t + sizeof(kDevice) - 1);
     if (dash == std::string::npos)
       continue;
-    const std::string id = triple.substr(dash + 1);
-    archs.push_back(id.substr(0, id.find(':')));
+    archs.push_back(rocmArchBase(triple.substr(dash + 1)));
   }
   return true;
 }
@@ -177,7 +149,7 @@ RocmDevice::Slice RocmDevice::sliceFor(const rocm_kernels::Blob &blob) const
       return Slice::Present;
     // A generic slice (gfx11-generic) runs on members of its family where the
     // runtime supports it, which only the load can say.
-    generic = generic || (a.size() > 8 && a.compare(a.size() - 8, 8, "-generic") == 0);
+    generic = generic || xpupeak::endsWith(a, "-generic");
   }
   return generic ? Slice::Unknown : Slice::Absent;
 }
@@ -212,7 +184,7 @@ RocmKernel RocmDevice::getKernel(const rocm_kernels::Blob &blob,
   {
     if (sliceFor(blob) == Slice::Absent)
     {
-      CLPEAK_VLOG("%s has no %s code object\n", blob.name, archBase.c_str());
+      XPUPEAK_VLOG("%s has no %s code object\n", blob.name, archBase.c_str());
       if (!archCovered)
       {
         k.reason = "this build has no " + archBase + " code";
@@ -233,7 +205,7 @@ RocmKernel RocmDevice::getKernel(const rocm_kernels::Blob &blob,
     hipError_t hr = hipModuleLoadData(&mod, blob.data);
     if (hr != hipSuccess)
     {
-      CLPEAK_VLOG("hipModuleLoadData(%s) failed: %s\n", blob.name, hipErrStr(hr));
+      XPUPEAK_VLOG("hipModuleLoadData(%s) failed: %s\n", blob.name, hipErrStr(hr));
       k.reason = std::string("code object failed to load: ") + hipErrStr(hr);
       return k;
     }
@@ -243,8 +215,8 @@ RocmKernel RocmDevice::getKernel(const rocm_kernels::Blob &blob,
   hipError_t r = hipModuleGetFunction(&k.fn, mod, kernelName);
   if (r != hipSuccess)
   {
-    CLPEAK_VLOG("hipModuleGetFunction(%s in %s) failed: %s\n",
-                kernelName, blob.name, hipErrStr(r));
+    XPUPEAK_VLOG("hipModuleGetFunction(%s in %s) failed: %s\n",
+                 kernelName, blob.name, hipErrStr(r));
     k.fn = nullptr;
     k.reason = std::string("kernel missing from its code object: ") + hipErrStr(r);
     return k;
@@ -252,5 +224,3 @@ RocmKernel RocmDevice::getKernel(const rocm_kernels::Blob &blob,
   k.status = ResultStatus::Ok;
   return k;
 }
-
-#endif // ENABLE_ROCM

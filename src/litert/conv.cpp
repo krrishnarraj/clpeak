@@ -1,423 +1,536 @@
-#ifdef ENABLE_LITERT
-
-// litert-conv: 2-D convolution peak through LiteRT.
+// convolution: 2-D convolution peak through LiteRT.  One row per format, fp32,
+// fp16 and full-integer int8, each a race of the two shapes of the three ML
+// backends' recipe (include/common/ml/ml_conv.h, whose kShapes says why the
+// 3x3's stride is 2: at 1, the GPU accelerator runs it as
+// `convolution_winograd_3x3`).
 //
-// Mobile accelerators were built for convolution before they were asked to
-// do anything else -- every NPU's headline TOPS figure is an int8
-// convolution -- and the gap between this and litert-gemm is an
-// architectural number in its own right.  Three shapes at a fixed 256
-// channels -- a 3x3 at stride 2, a 1x1 (arithmetically a matmul per pixel)
-// and a depthwise 3x3 (a fraction of the arithmetic per byte loaded) -- each
-// swept over feature-map size until the rate stops improving, in fp32, fp16
-// and full-integer int8.  The recipe is the ONNX and Core ML backends'
-// (src/onnx/conv.cpp, whose kShapes says why the 3x3's stride is 2: at 1,
-// the GPU accelerator runs it as `convolution_winograd_3x3`, about a quarter
-// of the multiplies counted), so the ladders divide row for row; the int8 rows
-// are this backend's own, because TFLite is where int8 convolution ships.
+// The int8 row is this backend's own, because TFLite is where int8 convolution
+// ships and every NPU's headline TOPS figure is one.  It is there only for a
+// shape whose answer is exact int8 arithmetic (proof.cpp).
 
-#include <common/form_race.h>
-#include <litert/litert_peak.h>
+#include "litert_peak.h"
 #include "litert_bench.h"
 #include "litert_model.h"
 #include "litert_session.h"
 
+#include <common/ml/ml_conv.h>
+#include <common/reading_id.h>
+
 #include <algorithm>
-#include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
+
+using namespace xpupeak::ml_conv;
 
 namespace
 {
 
-constexpr int64_t kChannels = 256;
-constexpr int64_t kMinSpatial = 32;
-constexpr int64_t kMaxSpatial = 4096;
-// The gemm ladder's climb (gemm.cpp): a size gains by kImproveFactor, two
-// that do not end the climb, and so does one that fell where the next size
-// would cost seconds (ladderDropEnds).
-constexpr double kImproveFactor = 1.03;
-constexpr int kMaxStrikes = 2;
-constexpr double kMaxIterUs = 2.0e6;
-constexpr unsigned int kSizeBudgetUs = 2000000;
-
-// A GPU's 8-bit kernels race only on feature maps large enough to be work,
-// not dispatch: a size settles a row's race once every form timed there took
-// this many times as long a pass as at its first size.  The accelerator
-// uses those kernels for large layers only, and on an M1 Pro both forms of
-// every int8 row tied at 64 by 64, where a pass is the cost of asking.
-constexpr double kRaceWorkFactor = 8.0;
-
 // Everything a rung holds at once (litertHeldBytes), capped at a quarter of
-// physical memory and at 2 GB, which still admits the 1024-square int8 maps
-// XNNPACK is fastest at.
-uint64_t maxRungBytes() { return clpeak::memoryBudget(2ull << 30); }
+// physical memory and at a ceiling that still admits the 1024-square int8
+// maps XNNPACK and a discrete GPU are fastest at: 2 GB, and 4.5 GB on the GPU
+// accelerator, which holds an int8 map as floats.
+uint64_t maxRungBytes(LitertAccel accel)
+{
+  return xpupeak::memoryBudget(accel == LitertAccel::Gpu ? 4608ull << 20 : 2ull << 30);
+}
 
 struct Format
 {
   LitertFormat f;
-  const char *label;
   const char *note;
 };
 
-struct Shape
-{
-  int64_t kernel;
-  int64_t stride;
-  bool depthwise;
-  const char *label;
-  const char *note;
-};
-
-// A row's first sentence is its shape's words and then its format's.
+// A row's first sentence is its format's -- once it is known, with what the
+// winner's answer shows was multiplied (proof.cpp) -- the second which form
+// won and where it peaked.
 const Format kFormats[] = {
-    {LitertFormat::Fp32, "fp32", "full 32-bit precision"},
-    {LitertFormat::Fp16, "fp16", "16-bit weights and arithmetic"},
-    {LitertFormat::Int8Qdq, "int8", "full-integer int8 with per-channel weights"},
+    {LitertFormat::Fp32, "Full 32-bit precision."},
+    {LitertFormat::Fp16, "fp16 operands."},
+    {LitertFormat::Int8Qdq, "int8 activations and per-channel int8 weights."},
 };
 
-const Shape kShapes[] = {
-    {3, 2, false, "conv3x3s2", "Stride-2 3x3"},
-    {1, 1, false, "conv1x1", "1x1 (a matmul per pixel)"},
-    {3, 1, true, "depthwise3x3", "Depthwise 3x3 (each channel on its own)"},
-};
-
-double convFlops(const Shape &v, int64_t spatial)
+// One form's climb over feature-map sizes: a shape, through one of the
+// GPU's choices.
+struct ConvLane : Climb
 {
-  const double inPerGroup = v.depthwise ? 1.0 : (double)kChannels;
-  const double out = (double)(spatial / v.stride);   // the output's side
-  return 2.0 * (double)kChannels * out * out * inPerGroup * (double)(v.kernel * v.kernel);
-}
+  const Shape *shape = nullptr;
+  LitertForm gpu;         // the choice, in the inputs and outputs it answers right with
+  LitertPlan plan;        // the format's, in this form (litertFormPlan)
+  std::string gpuWords;   // the choice in a row's words, where a row races more than one
+  std::string words;      // the shape and the choice, in the log's
+  // What keeps it out of the race: a wrong answer from the choice, or one from
+  // the shape that is not the format's arithmetic.
+  std::string wrong, unproven;
+  std::string kernel;
 
-// One form's climb over feature-map sizes.
-struct ConvLane
-{
-  double best = 0.0;
-  int64_t bestSp = 0;
-  double firstUs = 0.0;   // the mean pass at its first size: what asking costs
-  std::string firstErr, kernel;
-  ResultStatus errStatus = ResultStatus::Unsupported;
-  double lastRate = 0.0, prevCreateUs = 0.0;
-  int strikes = 0, rungs = 0;
-
-  void fail(const std::string &why, ResultStatus status = ResultStatus::Unsupported)
+  // Its graph as the checks and the probes spell it: the 1x1 as the
+  // matmul's, which it is.
+  LitertForm checked() const
   {
-    if (firstErr.empty())
-    {
-      firstErr = why;
-      errStatus = status;
-    }
+    LitertForm form = gpu;
+    form.conv1x1 = shape->kernel == 1;
+    return form;
   }
 };
+
+// One format's row on one accelerator.
+//
+// The race is over every shape through every GPU choice, the shapes' order
+// outermost: lane f is shape f / choices through choice f % choices, so within a
+// shape the first choice listed keeps a tie (gemm.cpp).
+struct ConvRow
+{
+  LitertPeak &peak;
+  const LitertRuntime &rt;
+  const litert_device_info_t &dev;
+  const Format &fmt;
+  const double runCapUs;   // the longest one pass may hold a GPU (gpuRunCapUs), 0 elsewhere
+
+  const LitertPlan plan = litertPlanFor(fmt.f, dev.accel);
+  const Dims dims = litertFormatDims(fmt.f, plan);
+  const std::string id = xpupeak::readingId(dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Acc});
+  const std::string tag = "convolution[" + dev.displayName + "/" + id + "]";   // of its log lines
+  size_t choices = 1;      // of the GPU's, which each shape races
+  std::vector<ConvLane> lanes;
+  xpupeak::MultiFormRace race{0};
+  bool wrong = false;      // a non-finite read-back, which withholds the row
+
+  void run(logger::TestScope &test);
+
+  // A size's session in one form and what building it cost.
+  struct Built
+  {
+    std::unique_ptr<LitertSession> s;
+    double us = 0.0;       // the cliff's, and the next size's plan
+    double raceUs = 0.0;   // the race's build cost, as in gemm.cpp
+    bool overran = false;
+  };
+  // One size's readings, a form each.
+  struct Readings
+  {
+    std::vector<double> rate, raceUs;
+    std::vector<bool> didWork;
+    explicit Readings(size_t forms) : rate(forms, 0.0), raceUs(forms, 0.0), didWork(forms, false) {}
+  };
+
+  // The steps, in the order the row takes them; those of one size in one form
+  // that return a bool say whether the form stays in the race.
+  void listForms();
+  bool mayRun(std::string &why, ResultStatus &status);
+  void climb();
+  bool climbSize(size_t f, int64_t sp, Readings &at);
+  bool fitsMemory(const ConvLane &ln, int64_t sp) const;
+  bool quickEnough(const ConvLane &ln, int64_t sp) const;
+  Built buildRung(ConvLane &ln, int64_t sp);
+  LitertMeasurement timeRung(ConvLane &ln, int64_t sp, Built &b);
+  bool goesOn(ConvLane &ln, int64_t sp, double rate, double us, double buildUs);
+  bool measuredPastCap(const ConvLane &ln, int64_t sp, double probeUs) const;
+  void settleChoices(const Readings &at);
+  void dropTrailing(int64_t sp, const Readings &at);
+  void fileRow(logger::TestScope &test, logger::EmitOptions &o);
+
+  // How many forms of a shape were timed at a size, and whether each did work.
+  size_t timedOf(size_t shape, const Readings &at, bool &work) const
+  {
+    size_t timed = 0;
+    for (size_t f = shape * choices; f < (shape + 1) * choices; f++)
+      if (at.rate[f] > 0.0)
+      {
+        timed++;
+        work = work && at.didWork[f];
+      }
+    return timed;
+  }
+};
+
+void ConvRow::run(logger::TestScope &test)
+{
+  logger::EmitOptions o;
+  o.description = fmt.note;
+  o.dims = dims;
+  if (plan.integerOps)
+    o.unit = "ops";
+  std::string why;
+  ResultStatus status = ResultStatus::Unsupported;
+  if (!mayRun(why, status))
+  {
+    test.skip(id, status, why, o);
+    return;
+  }
+  climb();
+  fileRow(test, o);
+}
+
+// The GPU's choices a row races: on a GPU with 8-bit kernels for the
+// format, with them disallowed and allowed, and on one with two graph
+// pipelines each through both (gemm.cpp has why).  Each is checked once,
+// as the same product written as a 1x1 convolution -- the 1x1 shape's own
+// graph, and for the 3x3 the nearest one there is -- in the inputs and
+// outputs it answers right with.  A choice whose answer is wrong leaves
+// the race in both shapes.
+void ConvRow::listForms()
+{
+  std::vector<LitertForm> asked;
+  for (int k = 0; k <= (plan.gpuInt8KernelChoice ? 1 : 0); k++)
+    asked.push_back(LitertForm{true, k == 1, false});
+  std::vector<ConvLane> ofShape;
+  for (const LitertForm &a : litertWithPipelines(std::move(asked), plan))
+  {
+    ConvLane ln;
+    ln.gpu = peak.resolveIo(rt, dev, fmt.f, a);
+    ln.wrong = peak.wrongAnswer(rt, dev, fmt.f, ln.gpu);
+    ln.gpu.conv1x1 = false;
+    ln.plan = litertFormPlan(plan, ln.gpu);
+    ofShape.push_back(ln);
+  }
+  choices = ofShape.size();
+  for (const Shape &shape : kShapes)
+    for (ConvLane ln : ofShape)
+    {
+      ln.shape = &shape;
+      if (choices > 1)
+        ln.gpuWords = litertGpuFormWords(plan, ln.gpu);
+      ln.words = " " + std::string(shape.form) + ln.gpuWords;
+      lanes.push_back(ln);
+    }
+  race = xpupeak::MultiFormRace(lanes.size());
+}
+
+// Whether the row has a form worth timing.
+bool ConvRow::mayRun(std::string &why, ResultStatus &status)
+{
+  if (!plan.applies)
+  {
+    why = plan.whyNot;
+    return false;
+  }
+  listForms();
+  // What the row is named for is asked of each shape itself (unprovenAnswer,
+  // proof.cpp), since one kernel may be integer and the other not: an RTX
+  // 5060 runs the 1x1 through LiteRT's 8-bit kernels exactly, and the 3x3 in
+  // float.  A shape that is not the format's arithmetic leaves the race.
+  size_t out = 0;
+  const ConvLane *told = nullptr;   // the first form that answers right
+  for (size_t f = 0; f < lanes.size(); f++)
+  {
+    ConvLane &ln = lanes[f];
+    if (ln.wrong.empty())
+    {
+      ln.unproven = peak.unprovenAnswer(rt, dev, fmt.f, ln.checked(), ln.shape->kernel, ln.shape->stride);
+      if (!told)
+        told = &ln;
+    }
+    const std::string &kept = ln.wrong.empty() ? ln.unproven : ln.wrong;
+    if (kept.empty())
+      continue;
+    XPUPEAK_VLOG("%s:%s: %s\n", tag.c_str(), ln.words.c_str(), kept.c_str());
+    race.drop(f);
+    out++;
+  }
+  if (out < lanes.size())
+    return true;
+  why = told ? told->unproven : lanes.front().wrong;
+  if (!told)
+    status = ResultStatus::Error;
+  return false;
+}
+
+void ConvRow::climb()
+{
+  for (int64_t sp = kMinSpatial; sp <= kMaxSpatial && !race.done(); sp *= 2)
+  {
+    if (xpupeak::cancelRequested())
+      break;
+    Readings at(lanes.size());
+    for (size_t f = 0; f < lanes.size() && !wrong; f++)
+      if (race.runs(f) && !xpupeak::cancelRequested() && !climbSize(f, sp, at))
+        race.drop(f);
+    if (wrong)
+      break;
+    settleChoices(at);
+    dropTrailing(sp, at);
+  }
+}
+
+// One size in one form.
+bool ConvRow::climbSize(size_t f, int64_t sp, Readings &at)
+{
+  ConvLane &ln = lanes[f];
+  if (!fitsMemory(ln, sp) || !quickEnough(ln, sp))
+    return false;
+  Built b = buildRung(ln, sp);
+  if (!b.s)
+    return false;
+  const LitertMeasurement m = timeRung(ln, sp, b);
+  if (m.meanUs <= 0.0 || wrong)
+    return false;
+
+  at.didWork[f] = ln.doesWork(m.meanUs);
+  const double flops = convFlops(*ln.shape, sp);
+  at.rate[f] = flops * 1.0e6 / m.meanUs;
+  at.raceUs[f] = b.raceUs;
+  ln.lastRate = flops / m.meanUs;
+  XPUPEAK_VLOG("%s: %lld%s -> %.3f (%.1f us)\n", tag.c_str(), (long long)sp, ln.words.c_str(), at.rate[f], m.meanUs);
+
+  if (!goesOn(ln, sp, at.rate[f], m.meanUs, b.us) || measuredPastCap(ln, sp, m.probeUs))
+    return false;
+  // A compile cliff, or a size that compiled past the cap anyway, is
+  // kept and ends the climb.
+  const bool cliff = ln.prevCreateUs > 0.0 && b.us > xpupeak::kMlCreateGrowthFloor &&
+                     b.us > ln.prevCreateUs * xpupeak::kMlCreateGrowthFactor;
+  ln.prevCreateUs = b.us;
+  return !cliff && !(sp != kMinSpatial && b.overran);
+}
+
+bool ConvRow::fitsMemory(const ConvLane &ln, int64_t sp) const
+{
+  const Elements n = elementsOf(*ln.shape, sp);
+  LitertHeld held;
+  held.grid = n.map;
+  held.weights = n.filter;
+  held.weightBytes = litertElemBytes(plan.weight, (int64_t)n.filter);
+  held.activations = n.activations;
+  const uint64_t bytes = litertHeldBytes(plan, dev.accel, held), budget = maxRungBytes(dev.accel);
+  if (bytes <= budget)
+    return true;
+  XPUPEAK_VLOG("%s: %lld%s needs %llu MB of a %llu MB budget, stopping\n", tag.c_str(), (long long)sp,
+               ln.words.c_str(), (unsigned long long)(bytes >> 20), (unsigned long long)(budget >> 20));
+  return false;
+}
+
+// Whether one pass would finish in reasonable time at the rate the size before
+// managed.
+bool ConvRow::quickEnough(const ConvLane &ln, int64_t sp) const
+{
+  const double us = ln.lastRate > 0.0 ? convFlops(*ln.shape, sp) / ln.lastRate : 0.0;
+  if (us > kLadderMaxPassUs)
+  {
+    XPUPEAK_VLOG("%s: %lld%s would take too long, stopping\n", tag.c_str(), (long long)sp, ln.words.c_str());
+    return false;
+  }
+  // On a GPU a pass is also held to what one run may keep the device
+  // busy (gpuRunCapUs): a driver resets a GPU held too long.
+  if (runCapUs > 0.0 && us > runCapUs)
+  {
+    XPUPEAK_VLOG("%s: %lld%s would keep the GPU busy ~%.2f s a pass, past --max-time-ml-gpu (%.2f s), stopping\n",
+                 tag.c_str(), (long long)sp, ln.words.c_str(), us / 1.0e6, runCapUs / 1.0e6);
+    return false;
+  }
+  return true;
+}
+
+// One size in one form, within the compile cap; no session where it could not
+// be built or left the accelerator.
+ConvRow::Built ConvRow::buildRung(ConvLane &ln, int64_t sp)
+{
+  Built b;
+  const Shape &v = *ln.shape;
+  // A doubled map compiles in up to four times the time -- above
+  // what every session here costs whatever its graph
+  // (litertCreateFloorUs), which on a MediaTek APU is 15 s and alone
+  // would end the climb after its first size.
+  // Checked before paying for the build (xpupeak::MlBuild); the
+  // first size is a first build.
+  const double floorUs = std::min(litertCreateFloorUs(dev.accel), ln.prevCreateUs);
+  const xpupeak::MlBuildPlan buildPlan = xpupeak::MlBuildPlan::predicted(
+      ln.prevCreateUs > 0.0 ? floorUs + (ln.prevCreateUs - floorUs) * 4.0 : 0.0, xpupeak::kMlMaxCreateUs);
+  const std::string key = std::to_string(sp) + ln.words;
+  const xpupeak::MlGraphSize size = graphSize(id + ln.words, v, sp);
+  xpupeak::MlBuild build({"convolution", id, key, size}, buildPlan);
+  if (build.refused())
+  {
+    // Before any size, the refusal is all this shape has to say.
+    if (ln.rungs == 0)
+      ln.fail(build.reason(), build.status());
+    return b;
+  }
+
+  auto model = [&] { return litertConvModel(ln.plan, kChannels, sp, v.kernel, v.stride); };
+  if (ln.rungs == 0 && ln.kernel.empty())
+    ln.kernel = litertProfiledKernel(rt, dev, model, litertConfigFor(ln.plan, ln.gpu, true), ln.plan,
+                                     {"convolution", id, key + " profiled", size}, buildPlan);
+  std::string err;
+  auto bytes = model();
+  build.run([&] {
+    return (b.s = LitertSession::create(rt, dev, std::move(bytes), litertConfigFor(ln.plan, ln.gpu), err)) != nullptr;
+  });
+  if (!b.s)
+  {
+    XPUPEAK_VLOG("%s: %lld%s create failed: %s\n", tag.c_str(), (long long)sp, ln.words.c_str(), err.c_str());
+    ln.fail(err);
+    return b;
+  }
+  b.us = build.us();
+  b.overran = build.overran();
+  if (!b.s->onDevice())
+  {
+    ln.fail(b.s->offDevice());
+    b.s.reset();
+  }
+  return b;
+}
+
+// Time a built size, and let it go.
+LitertMeasurement ConvRow::timeRung(ConvLane &ln, int64_t sp, Built &b)
+{
+  LitertMeasurement m;
+  std::string err;
+  if (!litertBindScalar(*b.s, ln.plan, err))
+  {
+    ln.fail(err, ResultStatus::Error);
+    return m;
+  }
+  m = litertMeasure(*b.s, peak.warmupCount, kLadderSizeBudgetUs, peak.forceIters, peak.specifiedIters);
+  b.raceUs = b.s->createUs + b.s->firstRunUs;
+  std::string nonFinite;
+  if (m.meanUs > 0.0)
+    nonFinite = litertNonFiniteReason(*b.s, litertIoType(ln.plan), whereRead(*ln.shape, sp) + ln.gpuWords);
+  b.s.reset();
+  if (m.meanUs <= 0.0)
+  {
+    // Logged whatever the row says: above a measured size it
+    // publishes the sizes below, and this failure would leave no
+    // trace.
+    XPUPEAK_VLOG("%s: %lld%s run failed: %s\n", tag.c_str(), (long long)sp, ln.words.c_str(), m.error.c_str());
+    const ResultStatus st = peak.runFailure(rt, dev, fmt.f, ln.checked(), m.status, m.error);
+    ln.fail(m.error, st);
+  }
+  // A wrong answer from any form withholds the whole row, as in
+  // gemm.cpp.
+  if (!nonFinite.empty())
+  {
+    XPUPEAK_VLOG("%s: %s\n", tag.c_str(), nonFinite.c_str());
+    for (ConvLane &l : lanes)
+    {
+      l.best = 0.0;
+      l.firstErr = nonFinite;
+      l.errStatus = ResultStatus::Error;
+    }
+    wrong = true;
+  }
+  return m;
+}
+
+// Climb to the plateau (kLadderGain, one grace size); the next map is four
+// times the work.
+bool ConvRow::goesOn(ConvLane &ln, int64_t sp, double rate, double us, double buildUs)
+{
+  const double nextUs = 4.0 * us;
+  const LadderStep step = ln.take(sp, rate, kLadderGain, us, nextUs, buildUs);
+  if (step == LadderStep::Fell)
+    XPUPEAK_VLOG("%s: %lld%s fell to %.0f%% of the best, and the next size would take ~%.0f s a pass, stopping\n",
+                 tag.c_str(), (long long)sp, ln.words.c_str(), 100.0 * rate / ln.best, nextUs / 1.0e6);
+  return step == LadderStep::GoesOn;
+}
+
+// Measured, not predicted: an extrapolation cannot see a cliff, and the next
+// map is four times the work.
+bool ConvRow::measuredPastCap(const ConvLane &ln, int64_t sp, double probeUs) const
+{
+  if (probeUs > kLadderMaxPassUs)
+    return true;
+  if (runCapUs > 0.0 && probeUs > runCapUs)
+  {
+    XPUPEAK_VLOG("%s: %lld%s measured %.2f s a pass, past --max-time-ml-gpu (%.2f s), stopping\n", tag.c_str(),
+                 (long long)sp, ln.words.c_str(), probeUs / 1.0e6, runCapUs / 1.0e6);
+    return true;
+  }
+  return false;
+}
+
+// Within a shape, the GPU's choices settle as gemm's do (MultiFormRace), at a
+// size where every one timed did work.
+void ConvRow::settleChoices(const Readings &at)
+{
+  for (size_t sh = 0; sh < kShapeCount && choices > 1; sh++)
+  {
+    bool work = true;
+    if (timedOf(sh, at, work) < 2 || !work)
+      continue;
+    std::vector<double> mine(lanes.size(), 0.0);
+    for (size_t f = sh * choices; f < (sh + 1) * choices; f++)
+      mine[f] = at.rate[f];
+    race.settle(mine, at.raceUs);
+  }
+}
+
+// Across the shapes, a form that trails the fastest by kFormRaceBehind drops
+// out, at a size both ran and every form timed did work.  Only a clear loser:
+// two programs' margin moves with the map, and a tie at one size says nothing
+// about the next (FormRace::dropTrailing).
+void ConvRow::dropTrailing(int64_t sp, const Readings &at)
+{
+  bool work = true;
+  for (size_t sh = 0; sh < kShapeCount; sh++)
+    if (timedOf(sh, at, work) == 0)
+      return;
+  if (!work)
+    return;
+  const size_t lead = std::max_element(at.rate.begin(), at.rate.end()) - at.rate.begin();
+  for (size_t f = 0; f < lanes.size(); f++)
+    if (race.runs(f) && at.rate[f] > 0.0 && at.rate[lead] >= at.rate[f] * xpupeak::kFormRaceBehind)
+    {
+      XPUPEAK_VLOG("%s:%s trails%s by %.2fx at %lld, out of the race\n", tag.c_str(), lanes[f].words.c_str(),
+                   lanes[lead].words.c_str(), at.rate[lead] / at.rate[f], (long long)sp);
+      race.drop(f);
+    }
+}
+
+// The fastest form's best, or why none has one.
+void ConvRow::fileRow(logger::TestScope &test, logger::EmitOptions &o)
+{
+  const ConvLane *win = &lanes.front();
+  for (const ConvLane &ln : lanes)
+  {
+    if (ln.best > win->best)
+      win = &ln;
+    XPUPEAK_VLOG("%s:%s best %.3f at %lld\n", tag.c_str(), ln.words.c_str(), ln.best, (long long)ln.bestSize);
+  }
+  if (win->best <= 0.0)
+  {
+    LadderFailure l = ladderFailure(lanes);
+    for (const ConvLane &ln : lanes)
+      if (!ln.wrong.empty())
+        l.fail(ln.wrong, ResultStatus::Error);
+    test.skip(id, l.errStatus, l.firstErr.empty() ? "no size could be measured" : l.firstErr, o);
+    return;
+  }
+
+  // The row names its winning shape in `form`, a GPU's choices in its
+  // words (gpuWords), and the arithmetic that shape's answer shows.
+  const Shape &shape = *win->shape;
+  o.dims.set({xpupeak::Dim::Form, shape.form});
+  o.description =
+      plan.integerOps
+          ? "int8 activations and per-channel int8 weights; the answer is exact int8 arithmetic."
+          : litertNameTotal(fmt.f, peak.runningTotal(rt, dev, fmt.f, win->checked(), shape.kernel, shape.stride),
+                            o.dims, fmt.note);
+  o.description += fastestAs(shape, win->bestSize) + win->gpuWords;
+  if (!win->kernel.empty())
+    o.description += ", as `" + win->kernel + "`";
+  if (win->gpu.floatIo)
+    o.description += ", with float inputs and outputs";
+  o.description += ".";
+  xpupeak::markFp32Reduced(o.dims, o.description, fmt.note, peak.answerCheck(rt, dev, fmt.f, win->gpu),
+                           "this accelerator's");
+  test.emit(xpupeak::readingId(o.dims, {xpupeak::Dim::Dtype, xpupeak::Dim::Precision, xpupeak::Dim::Acc}),
+            (float)win->best, o);
+}
 
 } // namespace
 
 int LitertPeak::runConv(const LitertRuntime &rt, const litert_device_info_t &dev, benchmark_config_t &cfg)
 {
-  // The longest one pass may be predicted to take: on a GPU, --max-time-ml-gpu
-  // (gpuRunCapUs); elsewhere 0, unbounded.
-  const double runCapUs = gpuRunCapUs(dev.deviceType, cfg);
-
   auto test = currentDeviceScope->beginTest(
-      {"litert_conv", "LiteRT convolution peak", "flops", Category::Compute,
-       "2-D convolution rate on this accelerator at 256 channels -- a stride-2 "
-       "3x3, a 1x1 and a depthwise 3x3 -- each swept over feature-map size and "
-       "reported at its best.  Set against the matmul rows, it shows how well "
-       "this accelerator handles convolution.",
-       TestShape::Heterogeneous, "format and shape"});
-
+      convSpec("this accelerator",
+               "  A format whose answer is not the arithmetic it is named for reports unsupported.", "format"));
   for (const Format &fmt : kFormats)
   {
-    const LitertPlan plan = litertPlanFor(fmt.f, dev.accel);
-    // The forms a row races: on a GPU with 8-bit kernels for the format,
-    // with them disallowed and allowed, and on one with two graph pipelines
-    // each through both (gemm.cpp has why).  Each is checked once, as the
-    // same product written as a 1x1 convolution -- the conv1x1 row's own
-    // graph, and for the 3x3 and the depthwise the nearest one there is --
-    // in the inputs and outputs it answers right with.  A form whose answer
-    // is wrong leaves every shape's race.
-    std::vector<LitertForm> forms;
-    std::vector<std::string> wrong;
-    if (plan.applies)
-    {
-      std::vector<LitertForm> asked;
-      for (int k = 0; k <= (plan.gpuInt8KernelChoice ? 1 : 0); k++)
-        asked.push_back(LitertForm{true, k == 1, false});
-      for (const LitertForm &a : litertWithPipelines(std::move(asked), plan))
-      {
-        LitertForm form = resolveIo(rt, dev, fmt.f, a);
-        wrong.push_back(wrongAnswer(rt, dev, fmt.f, form));
-        form.conv1x1 = false;
-        forms.push_back(form);
-      }
-    }
-    const size_t nf = forms.size();
-    const bool raced = nf > 1;
-    size_t wrongCount = 0;
-    for (const std::string &w : wrong)
-      wrongCount += !w.empty();
-
-    for (const Shape &v : kShapes)
-    {
-      if (clpeak::cancelRequested())
-        break;
-      const std::string row = std::string(fmt.label) + "_" + v.label;
-      logger::EmitOptions o;
-      o.description = std::string(v.note) + ", " + fmt.note + ".";
-      if (plan.integerOps)
-        o.unit = "ops";
-      if (!plan.applies)
-      {
-        test.skip(row, ResultStatus::Unsupported, plan.whyNot, o);
-        continue;
-      }
-      if (wrongCount == nf)
-      {
-        test.skip(row, ResultStatus::Error, wrong[0], o);
-        continue;
-      }
-
-      clpeak::MultiFormRace race(nf);
-      for (size_t f = 0; f < nf; f++)
-        if (!wrong[f].empty())
-          race.drop(f);
-      std::vector<ConvLane> lanes(nf);
-      auto what = [&](size_t f) { return raced ? litertGpuFormWords(plan, forms[f]) : std::string(); };
-
-      for (int64_t sp = kMinSpatial; sp <= kMaxSpatial && !race.done(); sp *= 2)
-      {
-        if (clpeak::cancelRequested())
-          break;
-        // The feature map and the filter are constants (litertHeldBytes);
-        // the scaled copy of the map and the result, a quarter of it at
-        // stride 2, are activations.
-        const uint64_t elemBytes = litertElemBytes(litertConstantType(plan), 1);
-        const uint64_t pixels = (uint64_t)kChannels * (uint64_t)sp * (uint64_t)sp;
-        const uint64_t filter = litertElemBytes(plan.weight, kChannels * (v.depthwise ? 1 : kChannels) *
-                                                                 v.kernel * v.kernel);
-        const uint64_t act = litertElemBytes(plan.act, 1);
-        const uint64_t bytes = litertHeldBytes(pixels * elemBytes + filter,
-                                               pixels * act + pixels * act / (uint64_t)(v.stride * v.stride));
-        const uint64_t budget = maxRungBytes();
-        if (bytes > budget)
-        {
-          CLPEAK_VLOG("litert-conv[%s/%s]: %lld needs %llu MB of a %llu MB budget, stopping\n",
-                      dev.displayName.c_str(), row.c_str(), (long long)sp, (unsigned long long)(bytes >> 20),
-                      (unsigned long long)(budget >> 20));
-          break;
-        }
-        std::vector<double> rate(nf, 0.0), createUsAt(nf, 0.0);
-        std::vector<bool> workBound(nf, false);
-
-        for (size_t f = 0; f < nf; f++)
-        {
-          if (!race.runs(f))
-            continue;
-          ConvLane &ln = lanes[f];
-          const LitertPlan fp = litertFormPlan(plan, forms[f]);
-          const std::string form = what(f);
-          if (ln.lastRate > 0.0 && convFlops(v, sp) / ln.lastRate > kMaxIterUs)
-          {
-            CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s would take too long, stopping\n", dev.displayName.c_str(),
-                        row.c_str(), (long long)sp, form.c_str());
-            race.drop(f);
-            continue;
-          }
-          // On a GPU a pass is also held to what one run may keep the device
-          // busy (gpuRunCapUs): a driver resets a GPU held too long.
-          if (ln.lastRate > 0.0 && runCapUs > 0.0 && convFlops(v, sp) / ln.lastRate > runCapUs)
-          {
-            CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s would keep the GPU busy ~%.2f s a pass, past "
-                        "--max-time-ml-gpu (%.2f s), stopping\n",
-                        dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(),
-                        convFlops(v, sp) / ln.lastRate / 1.0e6, runCapUs / 1.0e6);
-            race.drop(f);
-            continue;
-          }
-          // A doubled map compiles in up to four times the time -- above
-          // what every session here costs whatever its graph
-          // (litertCreateFloorUs), which on a MediaTek APU is 15 s and alone
-          // would end the climb after its first size.
-          if (sp > kMinSpatial && ln.prevCreateUs > 0.0)
-          {
-            const double floorUs = std::min(litertCreateFloorUs(dev.accel), ln.prevCreateUs);
-            const double predictedUs = floorUs + (ln.prevCreateUs - floorUs) * 4.0;
-            if (predictedUs > kLitertMaxCreateUs)
-            {
-              CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s predicted create %.1f s > %.1f s, stopping\n",
-                          dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), predictedUs / 1.0e6,
-                          kLitertMaxCreateUs / 1.0e6);
-              race.drop(f);
-              continue;
-            }
-          }
-
-          if (ln.rungs == 0 && ln.kernel.empty())
-            ln.kernel = litertProfiledKernel(
-                rt, dev, [&] { return litertConvModel(fp, kChannels, sp, v.kernel, v.stride, v.depthwise); },
-                litertConfigFor(fp, forms[f], true), fp);
-
-          std::string err;
-          auto s = LitertSession::create(rt, dev, litertConvModel(fp, kChannels, sp, v.kernel, v.stride, v.depthwise),
-                                         litertConfigFor(fp, forms[f]), err);
-          if (!s)
-          {
-            CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s create failed: %s\n", dev.displayName.c_str(), row.c_str(),
-                        (long long)sp, form.c_str(), err.c_str());
-            ln.fail(err);
-            race.drop(f);
-            continue;
-          }
-          const double createUs = s->createUs;
-          if (!s->onDevice())
-          {
-            ln.fail(s->offDevice());
-            race.drop(f);
-            continue;
-          }
-          if (!litertBindScalar(*s, fp, err))
-          {
-            ln.fail(err, ResultStatus::Error);
-            race.drop(f);
-            continue;
-          }
-          auto m = litertMeasure(*s, warmupCount, kSizeBudgetUs, forceIters, specifiedIters);
-          const double readyUs = createUs + s->firstRunUs;   // the race's build cost, as in gemm.cpp
-          const std::string nonFinite =
-              (m.meanUs > 0.0) ? litertNonFiniteReason(*s, litertIoType(fp),
-                                                       "on a " + std::to_string(sp) + "x" + std::to_string(sp) +
-                                                           " feature map" + form)
-                               : std::string();
-          s.reset();
-          if (m.meanUs <= 0.0)
-          {
-            // Logged whatever the row says: above a measured size it
-            // publishes the sizes below, and this failure would leave no
-            // trace.
-            CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s run failed: %s\n", dev.displayName.c_str(), row.c_str(),
-                        (long long)sp, form.c_str(), m.error.c_str());
-            ln.fail(m.error, m.status);
-            race.drop(f);
-            continue;
-          }
-          // A wrong answer withholds the whole row, as in gemm.cpp.
-          if (!nonFinite.empty())
-          {
-            CLPEAK_VLOG("litert-conv[%s/%s]: %s\n", dev.displayName.c_str(), row.c_str(), nonFinite.c_str());
-            for (ConvLane &l : lanes)
-            {
-              l.best = 0.0;
-              l.firstErr = nonFinite;
-              l.errStatus = ResultStatus::Error;
-            }
-            for (size_t g = 0; g < nf; g++)
-              race.drop(g);
-            break;
-          }
-          ln.rungs++;
-          if (ln.firstUs == 0.0)
-            ln.firstUs = m.meanUs;
-          workBound[f] = m.meanUs >= kRaceWorkFactor * ln.firstUs;
-          const double flops = convFlops(v, sp);
-          const double r = flops * 1.0e6 / m.meanUs;
-          ln.lastRate = flops / m.meanUs;
-          CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s -> %.3f (%.1f us)\n", dev.displayName.c_str(), row.c_str(),
-                      (long long)sp, form.c_str(), r, m.meanUs);
-          rate[f] = r;
-          createUsAt[f] = readyUs;
-
-          if (r > ln.best * kImproveFactor)
-          {
-            ln.strikes = 0;
-            ln.best = r;
-            ln.bestSp = sp;
-          }
-          else
-          {
-            if (r > ln.best)
-            {
-              ln.best = r;
-              ln.bestSp = sp;
-            }
-            if (ladderDropEnds(r, ln.best, 4.0 * m.meanUs))
-            {
-              CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s fell to %.0f%% of the best, and the next size would "
-                          "take ~%.0f s a pass, stopping\n",
-                          dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), 100.0 * r / ln.best,
-                          4.0 * m.meanUs / 1.0e6);
-              race.drop(f);
-            }
-            else if (++ln.strikes >= kMaxStrikes)
-              race.drop(f);
-          }
-          if (race.runs(f) && m.probeUs > kMaxIterUs)
-            race.drop(f);
-          else if (race.runs(f) && runCapUs > 0.0 && m.probeUs > runCapUs)
-          {
-            CLPEAK_VLOG("litert-conv[%s/%s]: %lld%s measured %.2f s a pass, past --max-time-ml-gpu (%.2f s), "
-                        "stopping\n",
-                        dev.displayName.c_str(), row.c_str(), (long long)sp, form.c_str(), m.probeUs / 1.0e6,
-                        runCapUs / 1.0e6);
-            race.drop(f);
-          }
-          else if (race.runs(f) && ln.prevCreateUs > 0.0 && createUs > kLitertCreateGrowthFloor &&
-                   createUs > ln.prevCreateUs * kLitertCreateGrowthFactor)
-            race.drop(f);
-          else if (race.runs(f) && sp != kMinSpatial && createUs > kLitertMaxCreateUs)
-            race.drop(f);
-          ln.prevCreateUs = createUs;
-        }
-
-        if (rate.size() > 1 && std::count_if(rate.begin(), rate.end(), [](double r) { return r > 0.0; }) >= 2)
-        {
-          bool work = true;
-          for (size_t f = 0; f < nf; f++)
-            if (rate[f] > 0.0)
-              work = work && workBound[f];
-          if (work)
-            race.settle(rate, createUsAt);
-        }
-      }
-
-      size_t w = 0;
-      for (size_t f = 1; f < nf; f++)
-        if (lanes[f].best > lanes[w].best)
-          w = f;
-      const ConvLane &win = lanes[w];
-      if (win.best > 0.0)
-      {
-        // In the unit litertRateUnit gives the format and the kernel that ran
-        // it; a raced row names its winner (`what`).
-        o.unit = std::strcmp(litertRateUnit(plan, win.kernel, dev.accel), "ops") == 0 ? "ops" : "";
-        o.description += "  Fastest at a " + std::to_string(win.bestSp) + "x" + std::to_string(win.bestSp) +
-                         " feature map" + what(w);
-        if (!win.kernel.empty())
-          o.description += ", as `" + win.kernel + "`" + litertKernelNote(plan, win.kernel, dev.accel);
-        if (forms[w].floatIo)
-          o.description += ", with float inputs and outputs";
-        o.description += ".";
-        test.emit(row, (float)win.best, o);
-      }
-      else
-      {
-        const ConvLane *l = nullptr;
-        for (const ConvLane &ln : lanes)
-          if (!ln.firstErr.empty() && (!l || (ln.errStatus == ResultStatus::Error && l->errStatus != ResultStatus::Error)))
-            l = &ln;
-        std::string why = l ? l->firstErr : std::string();
-        ResultStatus status = l ? l->errStatus : ResultStatus::Unsupported;
-        for (size_t f = 0; f < nf && why.empty(); f++)
-          if (!wrong[f].empty())
-          {
-            why = wrong[f];
-            status = ResultStatus::Error;
-          }
-        test.skip(row, status, why.empty() ? "no size could be measured" : why, o);
-      }
-    }
+    if (xpupeak::cancelRequested())
+      break;
+    ConvRow{*this, rt, dev, fmt, gpuRunCapUs(dev.deviceType, cfg)}.run(test);
   }
-
   test.end();
   return 0;
 }
-
-#endif // ENABLE_LITERT

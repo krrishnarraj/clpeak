@@ -3,21 +3,21 @@
 #extension GL_KHR_memory_scope_semantics   : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 
-// Cooperative-matrix FP16 x FP16 + FP32 accumulator.
-// M/N/K arrive as specialization constants: the host queries
+// Cooperative-matrix FP16 x FP16 + FP32 accumulator.  M/N/K arrive as
+// specialization constants: the host queries
 // vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR, picks the tile the driver
 // advertises for this dtype (16x16x16 on NVIDIA/AMD fp16, 8x8x16 on Intel
 // Alchemist), and binds it at pipeline creation -- so this single module runs
 // whatever shape the hardware exposes, and skips cleanly when none matches.
 //
-// The MulAdd run itself, and the three things that shape it, live in
+// The MulAdd run itself, and the four properties that shape it, live in
 // coopmat_chain.glsl.  Everything below is the fp16 spelling of it.
 
 // One subgroup per work-group.  The width is specialization constant 3 rather
 // than a literal, so each tile runs at the subgroup width its driver actually
 // advertised it at -- see the per-width query in vk_peak.cpp.  The default is
-// the width every device measured so far wants, so an unspecialized load of
-// this module is still a whole subgroup rather than a single thread.
+// 32, so that an unspecialized load of this module is still a whole subgroup
+// rather than a single thread.
 layout(local_size_x_id = 3, local_size_x = 32) in;
 
 layout(set = 0, binding = 0) buffer Output {

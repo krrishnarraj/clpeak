@@ -1,45 +1,43 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// NPU libraries staged by tools/fetch_android_npu.sh -- every vendor's, or
-// none -- into the NPU runtime modules (../npu/), which
-// settings.gradle.kts includes as it finds them staged: there is no switch
-// beside the staging.  Each is a dynamic feature module Play installs with
-// the app on the chipsets of its device groups only
-// (device_targeting_configuration.xml), so a phone downloads its own
-// vendor's libraries and nobody else's.  Qualcomm's set serves two stacks,
-// one QNN runtime under both:
-//  - LiteRT, through its Qualcomm shims (libLiteRtDispatch_Qualcomm.so and
-//    the compiler plugin), built against QAIRT 2.50 for LiteRT 2.3.0;
-//  - ONNX Runtime, through Qualcomm's plugin execution provider
-//    (libonnxruntime_providers_qnn.so, which the app registers on the
-//    packaged onnxruntime at run time by its bare soname, see
-//    SettingsService.effectiveOnnxEpLibraries), validated by Qualcomm
-//    against QAIRT 2.50, the runtime staged.
-// It is 74 MB compressed in all: qualcomm_runtime (45 MB, libQnnHtpPrepare
-// alone 35) and one 4-5 MB Skel/Stub module per Hexagon generation
-// v68..v81, of which a Snapdragon gets its own.  LiteRT finds a dispatch
-// library by listing the directory it is told (litert_dispatch.cc), as the
-// backend does to pick a vendor, and an APK's internal lib/ path is not a
-// directory anyone can list, so an app carrying NPU libraries has them
-// extracted at install -- the modules' too, into the one lib dir of the
-// app; the Qualcomm runtime needs that anyway (see below).
+// The runtime versions: third_party/runtimes.properties, the one place they
+// are written.
+val runtimes = Properties().apply {
+    rootProject.file("../../third_party/runtimes.properties").inputStream().use { load(it) }
+}
+fun runtime(key: String): String =
+    runtimes.getProperty(key) ?: error("no $key in third_party/runtimes.properties")
+
+// NPU libraries staged by tools/fetch_android_libs.sh -- every vendor's, or
+// none -- into the NPU runtime modules (../npu/), which settings.gradle.kts
+// includes as it finds them staged: there is no switch beside the staging.
+// What is in them, and how Play delivers each to its chipsets only:
+// app/android/AGENTS.md.  Qualcomm's set serves LiteRT and ONNX Runtime from
+// one QNN runtime; the app registers the ONNX plugin
+// (libonnxruntime_providers_qnn.so) at run time by its bare soname
+// (SettingsService.effectiveOnnxEpLibraries).
+//
+// An app carrying NPU libraries has them extracted at install, the modules'
+// too, into the one lib dir of the app: LiteRT finds a dispatch library by
+// listing a directory (litert_dispatch.cc), as the backend does to pick a
+// vendor, and an APK's internal lib/ path is not one.
 val npuDir = rootProject.file("npu")
 val npuModules = rootProject.subprojects.filter { it.projectDir.parentFile == npuDir }
 val npuStaged = npuModules.isNotEmpty()
 
 // Why the NPU libraries staged cannot reach an NPU as Play would deliver
-// them, or null.  The shims and the ONNX plugin run nothing on their own:
-// they open the QNN runtime at run time (libQnnHtp and libQnnSystem,
-// through them libQnnHtpPrepare and the Skel/Stub of the phone's Hexagon
-// generation).  A partial set builds an APK that installs, runs and lists
-// no Hexagon NPU on any Snapdragon (the Play build of 3.0.1 on a Galaxy S24
-// Ultra carried the shims alone), so the build stops instead.  So does a
-// set an older fetch script staged into the base, which every phone would
-// download.
+// them, or null.  The shims and the ONNX plugin open the QNN runtime at run
+// time (libQnnHtp and libQnnSystem, through them libQnnHtpPrepare and the
+// Skel/Stub of the phone's Hexagon generation), so a partial set builds an APK
+// that installs, runs and lists no Hexagon NPU on any Snapdragon.  The build
+// stops instead, and for a set an older fetch script staged into the base,
+// which every phone would download.
 val npuStagingProblem: String? = run {
     val legacy = file("src/main/jniLibs/arm64-v8a").list()?.filter { it.endsWith(".so") } ?: emptyList()
     val common = npuDir.resolve("qualcomm_runtime/jniLibs/arm64-v8a").list()?.toSet() ?: emptySet()
@@ -49,12 +47,12 @@ val npuStagingProblem: String? = run {
     ).filter { it !in common }
     if (legacy.isNotEmpty())
         "app/src/main/jniLibs/arm64-v8a holds ${legacy.size} NPU libraries an older " +
-            "tools/fetch_android_npu.sh staged into the base, which every phone would download. " +
-            "Stage them again with tools/fetch_android_npu.sh, which moves them into npu/."
+            "fetch script staged into the base, which every phone would download. " +
+            "Stage them again with tools/fetch_android_libs.sh, which moves them into npu/."
     else if (qualcomm && missing.isNotEmpty())
         "Qualcomm's NPU libraries in npu/qualcomm_runtime are incomplete " +
             "(${missing.joinToString()} missing), so no Snapdragon would list a Hexagon NPU. " +
-            "Stage them again with tools/fetch_android_npu.sh."
+            "Stage them again with tools/fetch_android_libs.sh."
     else null
 }
 
@@ -62,8 +60,8 @@ android {
     namespace = "kr.clpeak"
     compileSdk = flutter.compileSdkVersion
     // NDK r30 (clang 21), not flutter.ndkVersion (r28c, clang 19): clang 19
-    // fails the CPU backend's SME probes (src/cpu/CMakeLists.txt), so an APK
-    // built with it carries no SME kernels and an SME phone (Snapdragon 8
+    // fails the CPU backend's SME probes (src/cpu/cmake/isa_tus.cmake), so an
+    // APK built with it carries no SME kernels and an SME phone (Snapdragon 8
     // Elite Gen 5) reports those matrix rows unsupported.  Drop the pin once
     // Flutter's default reaches r30.
     ndkVersion = "30.0.16248370"
@@ -88,7 +86,7 @@ android {
         }
     }
 
-    // clpeak_ffi native bridge: same CMake superproject layout as the other
+    // xpupeak_ffi native bridge: same CMake superproject layout as the other
     // platforms — see src/ffi/android/CMakeLists.txt.
     externalNativeBuild {
         cmake {
@@ -103,7 +101,7 @@ android {
     // With AAB delivery Play serves a split APK per ABI, so per-device
     // download size stays bounded; x86/armeabi-v7a are excluded as legacy
     // 32-bit ABIs (minSdk 33 makes a 32-bit-only handset a rounding error).
-    // The Java API that came with the AAR goes too -- clpeak talks to the C
+    // The Java API that came with the AAR goes too -- XpuPeak talks to the C
     // API through the FFI library.
     //
     // On the excluded ABIs the backend simply reports itself unavailable, and
@@ -129,8 +127,20 @@ android {
         }
     }
 
+    // wgpu-native, the webgpu.h implementation the WebGPU backend dlopens
+    // by its bare soname: tools/fetch_android_libs.sh stages its release
+    // build for both ABIs into ../webgpu/jniLibs/ (ignored by git), and the
+    // base packages it, since every phone's GPU runs it.  Nothing staged
+    // (the CI APK), the backend lists no runtime.
+    sourceSets {
+        getByName("main") {
+            jniLibs.directories.add(rootProject.file("webgpu/jniLibs").path)
+        }
+    }
+
     // The NPU runtime modules staged, and the chipsets Play delivers each
-    // to: the whitelist, kept current by hand (app/AGENTS.md).
+    // to: the whitelist, kept current by hand
+    // (app/android/AGENTS.md).
     dynamicFeatures += npuModules.map { it.path }
     bundle {
         deviceTargetingConfig.set(file("device_targeting_configuration.xml"))
@@ -149,24 +159,24 @@ android {
 
 dependencies {
     // Packaged for its jni/<abi>/libonnxruntime.so; the Java API that comes
-    // with it is unused (clpeak talks to the C API through the FFI library).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.0")
+    // with it is unused (XpuPeak talks to the C API through the FFI library).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:${runtime("onnxruntime")}")
 
     // LiteRT: jni/<abi>/libLiteRt.so from `litert` and its OpenCL GPU
     // accelerator (libLiteRtClGlAccelerator.so) from `litert-gpu`, which
     // has shipped apart since 2.3.0; 8.9 MB for arm64-v8a.  Both depend on
-    // `litert-api`, the Kotlin surface clpeak never calls (the C API is
+    // `litert-api`, the Kotlin surface XpuPeak never calls (the C API is
     // reached through the FFI library): with it would come its JNI library,
     // Guava, coroutines and Play's AI delivery client, so it is left out --
     // and with it the `uses-native-library` declarations it carries, which
     // AndroidManifest.xml makes itself.  The vendors' NPU shims are Maven
     // packages too, but each is a module of its own that Play installs on
-    // its chipsets only: see tools/fetch_android_npu.sh, which stages them
+    // its chipsets only: see tools/fetch_android_libs.sh, which stages them
     // into the NPU modules (../npu/).
-    implementation("com.google.ai.edge.litert:litert:2.3.0") {
+    implementation("com.google.ai.edge.litert:litert:${runtime("litert")}") {
         exclude(group = "com.google.ai.edge.litert", module = "litert-api")
     }
-    implementation("com.google.ai.edge.litert:litert-gpu:2.3.0") {
+    implementation("com.google.ai.edge.litert:litert-gpu:${runtime("litert")}") {
         exclude(group = "com.google.ai.edge.litert", module = "litert-api")
     }
 }

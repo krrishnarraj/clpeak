@@ -1,9 +1,10 @@
-#ifdef ENABLE_VULKAN
-
-#include <vulkan/vk_peak.h>
+#include "vk_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <cstring>
 #include <chrono>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // ---------------------------------------------------------------------------
 // Global memory bandwidth benchmark (Vulkan)
@@ -24,13 +25,14 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   // Opened before the sizing diagnostic below, so that line lands under
   // this test's header rather than under the previous test's readings.
   logger::TestSpec testSpec;
-  testSpec.tag = "global_memory_bandwidth";
-  testSpec.display = "Global memory bandwidth";
   testSpec.unit = "bps";
   testSpec.description =
       "Read bandwidth from device memory, over a buffer too large to cache.";
   testSpec.shape = TestShape::Homogeneous;
   testSpec.axis  = "vector width";
+  // A read, said as the CPU backend's STREAM rows say theirs, so a CPU driver
+  // (llvmpipe) lines up with that backend's read row.
+  testSpec.dims  = {{Dim::Op, dim::Op::Read}};
   auto test = currentDeviceScope->beginTest(testSpec);
 
   // The one number that decides whether this test measured memory or cache:
@@ -38,9 +40,37 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   // the last-level cache reports the cache.  benchmark_config_t::forDevice sizes
   // globalBWMaxSize to clear it; print both so an implausible reading can be
   // checked against them without a rebuild.
-  CLPEAK_VLOG("global_memory_bandwidth: working set %llu MB, device-local heap %llu MB\n",
-              (unsigned long long)(numItems * sizeof(float) >> 20),
-              (unsigned long long)(dev.info.heapSize >> 20));
+  XPUPEAK_VLOG("global-memory-bandwidth: working set %llu MB, device-local heap %llu MB\n",
+               (unsigned long long)(numItems * sizeof(float) >> 20),
+               (unsigned long long)(dev.info.heapSize >> 20));
+
+  struct GBVar { const uint32_t *spv; size_t sz; uint32_t width; };
+  const GBVar variants[] = {
+    {vk_shaders::global_bandwidth_v1, vk_shaders::global_bandwidth_v1_size, 1},
+#ifdef VK_HAS_GLOBAL_BANDWIDTH_V2
+    {vk_shaders::global_bandwidth_v2, vk_shaders::global_bandwidth_v2_size, 2},
+#endif
+#ifdef VK_HAS_GLOBAL_BANDWIDTH_V4
+    {vk_shaders::global_bandwidth_v4, vk_shaders::global_bandwidth_v4_size, 4},
+#endif
+  };
+  // Each width's id is its dims' words (`x4`).
+  auto idOf = [](const GBVar &v) { return xpupeak::readingId({{Dim::Width, v.width}}, {Dim::Width}); };
+
+  // A setup failure measures no width, and every one still gets its row.
+  auto skipEveryWidth = [&](const char *reason)
+  {
+    for (const auto &v : variants)
+      test.skip(idOf(v), ResultStatus::Error, reason, vkWidthNote(v.width),
+                {{Dim::Width, v.width}});
+  };
+  // What setup made until then is freed on the way out, by the ScopeExit
+  // beside each object.
+  auto fail = [&](const char *reason)
+  {
+    skipEveryWidth(reason);
+    return -1;
+  };
 
   // Create input + output buffers
   VkBuffer inputBuf, outputBuf;
@@ -49,19 +79,26 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   if (!dev.createBuffer(numItems * sizeof(float),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                        inputBuf, inputMem) ||
-      !dev.createBuffer(numItems * sizeof(float),
+                        inputBuf, inputMem))
+    return fail("Failed to allocate buffers");
+  ScopeExit freeInput([&] {
+    vkDestroyBuffer(dev.device, inputBuf, nullptr);
+    vkFreeMemory(dev.device, inputMem, nullptr);
+  });
+  if (!dev.createBuffer(numItems * sizeof(float),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                         outputBuf, outputMem))
-  {
-    CLPEAK_VLOG("Failed to allocate buffers\n");
-    return -1;
-  }
+    return fail("Failed to allocate buffers");
+  ScopeExit freeOutput([&] {
+    vkDestroyBuffer(dev.device, outputBuf, nullptr);
+    vkFreeMemory(dev.device, outputMem, nullptr);
+  });
 
   // Fill the input buffer with pseudo-random data to defeat hardware memory
   // compression.  Upload via a host-visible staging buffer then copy to the
-  // device-local input buffer.
+  // device-local input buffer.  The staging buffer is gone by the end of this
+  // block, before anything is timed.
   {
     VkBuffer stagingBuf;
     VkDeviceMemory stagingMem;
@@ -70,17 +107,16 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                           stagingBuf, stagingMem))
-    {
-      CLPEAK_VLOG("Failed to allocate staging buffer\n");
-      vkDestroyBuffer(dev.device, inputBuf, nullptr);
-      vkFreeMemory(dev.device, inputMem, nullptr);
-      vkDestroyBuffer(dev.device, outputBuf, nullptr);
-      vkFreeMemory(dev.device, outputMem, nullptr);
-      return -1;
-    }
+      return fail("Failed to allocate staging buffer");
+    ScopeExit freeStaging([&] {
+      vkDestroyBuffer(dev.device, stagingBuf, nullptr);
+      vkFreeMemory(dev.device, stagingMem, nullptr);
+    });
 
     void *stagingMap = nullptr;
-    vkMapMemory(dev.device, stagingMem, 0, numItems * sizeof(float), 0, &stagingMap);
+    if (vkMapMemory(dev.device, stagingMem, 0, numItems * sizeof(float), 0,
+                    &stagingMap) != VK_SUCCESS)
+      return fail("Failed to map staging buffer");
     populate((float *)stagingMap, numItems);
     vkUnmapMemory(dev.device, stagingMem);
 
@@ -91,23 +127,26 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
     cmdAI.commandBufferCount = 1;
 
     VkCommandBuffer cmdBuf;
-    vkAllocateCommandBuffers(dev.device, &cmdAI, &cmdBuf);
+    if (vkAllocateCommandBuffers(dev.device, &cmdAI, &cmdBuf) != VK_SUCCESS)
+      return fail("Command buffer allocation failed");
+    ScopeExit freeCmdBuf([&] {
+      vkFreeCommandBuffers(dev.device, dev.commandPool, 1, &cmdBuf);
+    });
 
     VkCommandBufferBeginInfo cmdBI = {};
     cmdBI.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     cmdBI.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmdBuf, &cmdBI);
+    // An upload that did not run leaves the input as the driver handed it
+    // over, which is what the fill is there to rule out.
+    if (vkBeginCommandBuffer(cmdBuf, &cmdBI) != VK_SUCCESS)
+      return fail("Failed to upload input buffer");
 
     VkBufferCopy copyRegion = {};
     copyRegion.size = numItems * sizeof(float);
     vkCmdCopyBuffer(cmdBuf, stagingBuf, inputBuf, 1, &copyRegion);
 
-    vkEndCommandBuffer(cmdBuf);
-    dev.submitAndWait(cmdBuf);
-    vkFreeCommandBuffers(dev.device, dev.commandPool, 1, &cmdBuf);
-
-    vkDestroyBuffer(dev.device, stagingBuf, nullptr);
-    vkFreeMemory(dev.device, stagingMem, nullptr);
+    if (vkEndCommandBuffer(cmdBuf) != VK_SUCCESS || dev.submitAndWait(cmdBuf) != VK_SUCCESS)
+      return fail("Failed to upload input buffer");
   }
 
   // Descriptor set layout (2 bindings: input + output)
@@ -127,7 +166,11 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   dsLayoutCI.pBindings = bindings;
 
   VkDescriptorSetLayout dsLayout;
-  vkCreateDescriptorSetLayout(dev.device, &dsLayoutCI, nullptr, &dsLayout);
+  if (vkCreateDescriptorSetLayout(dev.device, &dsLayoutCI, nullptr, &dsLayout) != VK_SUCCESS)
+    return fail("Descriptor set layout creation failed");
+  ScopeExit freeDsLayout([&] {
+    vkDestroyDescriptorSetLayout(dev.device, dsLayout, nullptr);
+  });
 
   VkPipelineLayoutCreateInfo pipeLayoutCI = {};
   pipeLayoutCI.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -135,18 +178,11 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   pipeLayoutCI.pSetLayouts = &dsLayout;
 
   VkPipelineLayout pipeLayout;
-  vkCreatePipelineLayout(dev.device, &pipeLayoutCI, nullptr, &pipeLayout);
-
-  struct GBVar { const char *label; const uint32_t *spv; size_t sz; uint32_t width; };
-  const GBVar variants[] = {
-    {"float ",  vk_shaders::global_bandwidth_v1, vk_shaders::global_bandwidth_v1_size, 1},
-#ifdef VK_HAS_GLOBAL_BANDWIDTH_V2
-    {"float2",  vk_shaders::global_bandwidth_v2, vk_shaders::global_bandwidth_v2_size, 2},
-#endif
-#ifdef VK_HAS_GLOBAL_BANDWIDTH_V4
-    {"float4",  vk_shaders::global_bandwidth_v4, vk_shaders::global_bandwidth_v4_size, 4},
-#endif
-  };
+  if (vkCreatePipelineLayout(dev.device, &pipeLayoutCI, nullptr, &pipeLayout) != VK_SUCCESS)
+    return fail("Pipeline layout creation failed");
+  ScopeExit freePipeLayout([&] {
+    vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
+  });
 
   // Descriptor pool + set
   VkDescriptorPoolSize poolSize = {};
@@ -160,7 +196,11 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   dpCI.pPoolSizes = &poolSize;
 
   VkDescriptorPool descPool;
-  vkCreateDescriptorPool(dev.device, &dpCI, nullptr, &descPool);
+  if (vkCreateDescriptorPool(dev.device, &dpCI, nullptr, &descPool) != VK_SUCCESS)
+    return fail("Descriptor pool creation failed");
+  ScopeExit freeDescPool([&] {
+    vkDestroyDescriptorPool(dev.device, descPool, nullptr);
+  });
 
   VkDescriptorSetAllocateInfo dsAI = {};
   dsAI.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -168,8 +208,10 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
   dsAI.descriptorSetCount = 1;
   dsAI.pSetLayouts = &dsLayout;
 
+  // Freed with its pool.
   VkDescriptorSet descSet;
-  vkAllocateDescriptorSets(dev.device, &dsAI, &descSet);
+  if (vkAllocateDescriptorSets(dev.device, &dsAI, &descSet) != VK_SUCCESS)
+    return fail("Descriptor set allocation failed");
 
   VkDescriptorBufferInfo bufInfos[2] = {};
   bufInfos[0].buffer = inputBuf;
@@ -198,10 +240,8 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
     VkPipeline pipe;
     if (!dev.createComputePipeline(v.spv, v.sz, dsLayout, pipeLayout, pipe))
     {
-      std::string key(v.label);
-      while (!key.empty() && key.back() == ' ') key.pop_back();
-      test.skip(key, ResultStatus::Error, "Pipeline creation failed",
-                vkWidthNote(v.width));
+      test.skip(idOf(v), ResultStatus::Error, "Pipeline creation failed",
+                vkWidthNote(v.width), {{Dim::Width, v.width}});
       continue;
     }
     // Match OpenCL: reduce work-group count by vector width so total bytes
@@ -210,30 +250,18 @@ int vkPeak::runGlobalBandwidth(VulkanDevice &dev, benchmark_config_t &cfg)
     if (variantGroups == 0) variantGroups = 1;
     float timed = runKernel(dev, pipe, pipeLayout, descSet, variantGroups,
                             cfg.targetTimeUs, forceIters ? specifiedIters : 0, true);
-    std::string key(v.label);
-    while (!key.empty() && key.back() == ' ') key.pop_back();
+    const std::string key = idOf(v);
     if (timed <= 0.0f)
     {
       test.skip(key, ResultStatus::Error, "vkQueueSubmit/WaitIdle failed",
-                vkWidthNote(v.width));
+                vkWidthNote(v.width), {{Dim::Width, v.width}});
       vkDestroyPipeline(dev.device, pipe, nullptr);
       continue;
     }
     float bps = ((float)numItems * sizeof(float)) / timed * 1e6f;
-    test.emit(key, bps, vkWidthNote(v.width));
+    test.emit(key, bps, vkWidthNote(v.width), {{Dim::Width, v.width}});
     vkDestroyPipeline(dev.device, pipe, nullptr);
   }
 
-  // Cleanup
-  vkDestroyDescriptorPool(dev.device, descPool, nullptr);
-  vkDestroyPipelineLayout(dev.device, pipeLayout, nullptr);
-  vkDestroyDescriptorSetLayout(dev.device, dsLayout, nullptr);
-  vkDestroyBuffer(dev.device, inputBuf, nullptr);
-  vkFreeMemory(dev.device, inputMem, nullptr);
-  vkDestroyBuffer(dev.device, outputBuf, nullptr);
-  vkFreeMemory(dev.device, outputMem, nullptr);
-
   return 0;
 }
-
-#endif // ENABLE_VULKAN

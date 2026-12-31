@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.krrishnarraj.XpuPeak</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>XpuPeak</name>
+  <summary>Measure peak compute, bandwidth and latency of GPUs and CPUs</summary>
+
+  <description>
+    <p>
+      XpuPeak measures the peak compute throughput, memory bandwidth and
+      latency that a machine's GPUs and CPUs actually reach. It uses small,
+      tight kernels alongside each vendor's own tuned libraries, and runs the
+      same tests through every API that exposes a device, so the results line
+      up side by side.
+    </p>
+    <p>
+      It has two front-ends over the same benchmark engine: a desktop app for
+      picking devices and tests and watching results come in, and a
+      command-line tool for scripted runs.
+    </p>
+    <p>This Flatpak enables the backends that work inside the sandbox:</p>
+    <ul>
+      <li>Vulkan — compute, bandwidth, cooperative-matrix (tensor) and latency</li>
+      <li>OpenCL — when the host exposes an ICD the sandbox can see</li>
+      <li>Native CPU — SIMD compute, cache/DRAM bandwidth and memory latency</li>
+    </ul>
+    <p>
+      Benchmarks include device, local and image memory bandwidth, CPU cache
+      and DRAM bandwidth, single, half, double and mixed precision compute,
+      integer and dot-product throughput, cooperative-matrix operations, and
+      kernel launch and memory latency. Runs are saved as JSON. The app sums up
+      each processor's peaks, and compares up to four saved runs or one
+      device through each of its backends.
+    </p>
+    <p>
+      The CUDA, ROCm, oneAPI and WebGPU backends, and the ONNX Runtime and
+      LiteRT backends that reach NPUs, are not available in this Flatpak
+      because they need vendor toolkits, drivers or runtimes that cannot be
+      shipped through Flathub; use the upstream binary releases for those.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.krrishnarraj.XpuPeak.desktop</launchable>
+
+  <!-- The desktop entry launches xpupeak-gui; a plain `flatpak run` with no
+       command override still lands on the CLI, the manifest's default. -->
+  <provides>
+    <binary>xpupeak</binary>
+    <binary>xpupeak-gui</binary>
+  </provides>
+
+  <!-- These resolve once the repo is renamed and docs/ is on master. -->
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/krrishnarraj/xpupeak/master/docs/assets/img/results-cpu-light.png</image>
+      <caption>Native CPU results: compute rates per instruction set</caption>
+    </screenshot>
+    <screenshot environment="gnome:dark">
+      <image>https://raw.githubusercontent.com/krrishnarraj/xpupeak/master/docs/assets/img/results-cpu-dark.png</image>
+      <caption>Native CPU results: compute rates per instruction set</caption>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>Utility</category>
+    <category>System</category>
+  </categories>
+
+  <keywords>
+    <keyword>benchmark</keyword>
+    <keyword>GPU</keyword>
+    <keyword>OpenCL</keyword>
+    <keyword>Vulkan</keyword>
+    <keyword>compute</keyword>
+    <keyword>bandwidth</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/krrishnarraj/xpupeak</url>
+  <url type="bugtracker">https://github.com/krrishnarraj/xpupeak/issues</url>
+  <url type="vcs-browser">https://github.com/krrishnarraj/xpupeak</url>
+
+  <developer id="io.github.krrishnarraj">
+    <name>Krishnaraj Bhat</name>
+  </developer>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <!-- TODO at release: set the date the 4.0.0 tag is made, and match the
+         description to the release notes. -->
+    <release version="4.0.0" date="2026-11-09">
+      <description>
+        <p>
+          The first release named XpuPeak, with a new icon and a redesigned
+          app. It sums up each processor's peaks, compares up to four runs or
+          one device's backends, and can pause a run or continue one that
+          stopped. Runs are saved in result format 4, and files saved by
+          earlier versions are not read.
+        </p>
+      </description>
+    </release>
+    <release version="2.1.0" date="2026-08-16">
+      <description>
+        <p>Adds the desktop app alongside the command-line tool.</p>
+      </description>
+    </release>
+    <release version="2.0.19" date="2026-08-15" />
+    <release version="2.0.18" date="2026-07-11" />
+    <release version="2.0.17" date="2026-07-07" />
+    <release version="2.0.16" date="2026-06-26" />
+    <release version="2.0.15" date="2026-06-25" />
+    <release version="2.0.14" date="2026-06-23" />
+    <release version="2.0.13" date="2026-06-10" />
+    <release version="2.0.12" date="2026-06-10" />
+    <release version="2.0.11" date="2026-06-09" />
+    <release version="2.0.10" date="2026-06-04" />
+  </releases>
+</component>

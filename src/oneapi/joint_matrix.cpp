@@ -1,7 +1,6 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
 
 #include <algorithm>
@@ -9,11 +8,13 @@
 #include <string>
 #include <vector>
 
-#ifdef CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+using xpupeak::Dim; using xpupeak::DType;
+
+#ifdef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
 #include <sycl/ext/oneapi/matrix/matrix.hpp>
 #if __has_include(<sycl/ext/oneapi/bfloat16.hpp>)
 #include <sycl/ext/oneapi/bfloat16.hpp>
-#define CLPEAK_ONEAPI_JM_HAS_BF16 1
+#define XPUPEAK_ONEAPI_JM_HAS_BF16 1
 #endif
 #include "joint_matrix_spread.h"
 #endif
@@ -25,10 +26,7 @@
 // its `matrix_combinations` table becomes a row.  Each entry names the A, B
 // and accumulator element types plus a tile shape, where a dimension the
 // hardware leaves free is reported as 0 with a `max_*` bound (Xe reports M
-// that way) and a fixed dimension carries its single legal size.  Alchemist
-// (A380/A770) advertises seven: four 8-bit sign combinations at 8x8x32, fp16
-// and bf16 at 8x8x16, and a second, large bf16 tile at 32x32x16.  PVC / Xe2 /
-// Xe3 report N=16 and add tf32.
+// that way) and a fixed dimension carries its single legal size.
 //
 // joint_matrix needs M, N and K at compile time, so the shapes below are the
 // compiled set; a device advertising anything else records a row naming the
@@ -38,9 +36,9 @@
 // chain, and how many sub-groups the compiler packs into a work-group is its
 // choice — see the note on JM_SG_COUNT_NOTE below.
 
-#ifdef CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+#ifdef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
 
-namespace clpeak_oneapi {
+namespace xpupeak_oneapi {
 float runJmBlock(OneapiPeak &peak, OneapiDevice &dev, void *out, uint32_t *sgCount,
                  uint32_t numBlocks, uint32_t blockSize,
                  sycl::ext::oneapi::experimental::matrix::matrix_type at,
@@ -64,9 +62,8 @@ namespace syclex = sycl::ext::oneapi::experimental::matrix;
 constexpr uint32_t JM_ITERS = 256;
 
 // Output budget for the test, clamped by device memory at the call site.
-// Sized so the 8x8 tile keeps exactly the block count this benchmark has
-// always used, which puts the single store at the end of the chain at ~1% of
-// a launch.
+// Sized so that, on the 8x8 tile, the single store at the end of the chain is
+// ~1% of a launch.
 constexpr uint64_t JM_OUT_BYTES = 512ull << 20;
 
 // Per-instantiation kernel-name tag: SYCL needs a distinct type per
@@ -141,7 +138,7 @@ static std::vector<syclex::combination> queryCombos(const sycl::device &d, bool 
     return d.get_info<
       sycl::ext::oneapi::experimental::info::device::matrix_combinations>();
   } catch (const std::exception &e) {
-    CLPEAK_VLOG("joint_matrix: matrix_combinations query threw: %s\n", e.what());
+    XPUPEAK_VLOG("joint_matrix: matrix_combinations query threw: %s\n", e.what());
     threw = true;
     return {};
   }
@@ -151,15 +148,15 @@ static std::vector<syclex::combination> queryCombos(const sycl::device &d, bool 
 // This is the ground truth the row list below is derived from.
 static void dumpMatrixCombinations(const std::vector<syclex::combination> &combos)
 {
-  if (!::clpeak::verboseEnabled()) return;
-  CLPEAK_VLOG("joint_matrix: device reports %zu matrix combination(s):\n",
-              combos.size());
+  if (!::xpupeak::verboseEnabled()) return;
+  XPUPEAK_VLOG("joint_matrix: device reports %zu matrix combination(s):\n",
+               combos.size());
   for (const auto &c : combos)
-    CLPEAK_VLOG("  a=%-5s b=%-5s c=%-5s d=%-5s  M=%zu N=%zu K=%zu  "
-                "(max M=%zu N=%zu K=%zu)\n",
-                mtName(c.atype), mtName(c.btype), mtName(c.ctype), mtName(c.dtype),
-                c.msize, c.nsize, c.ksize,
-                c.max_msize, c.max_nsize, c.max_ksize);
+    XPUPEAK_VLOG("  a=%-5s b=%-5s c=%-5s d=%-5s  M=%zu N=%zu K=%zu  "
+                 "(max M=%zu N=%zu K=%zu)\n",
+                 mtName(c.atype), mtName(c.btype), mtName(c.ctype), mtName(c.dtype),
+                 c.msize, c.nsize, c.ksize,
+                 c.max_msize, c.max_nsize, c.max_ksize);
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +168,7 @@ struct JmTile {
   uint32_t    M = 0, N = 0, K = 0;
   bool        advertised = true;  // false => placeholder for a canonical row
                                   // this device does not offer at all
-  std::string metric;             // "joint_matrix_bf16", "joint_matrix_bf16_32x32x16"
+  std::string metric;             // its reading id: "bf16", "bf16 32x32x16", "u8u8"
   std::string shape;              // "8x8x16"
   std::string label;              // "bf16xbf16+fp32"
 
@@ -185,10 +182,11 @@ static uint32_t resolveDim(size_t fixed, size_t maxv)
   return (uint32_t)(fixed != 0 ? fixed : maxv);
 }
 
-// Row-name stem for an (A,B) type pair.  A same-type FP pair gets the bare
-// dtype (bf16/fp16/tf32) and signed8 x signed8 keeps the historical "int8",
-// so rows that already exist keep their names and saved baselines still line
-// up.  Every other pair spells out both operands: "u8u8", "s8u8", "u8s8".
+// Row stem for an (A,B) type pair, which orders the rows and groups a pair's
+// tiles: a same-type FP pair is its data type (bf16/fp16/tf32), signed8 x
+// signed8 "int8", and every other pair spells out both operands: "u8u8",
+// "s8u8", "u8s8" -- the id of a row whose dims cannot tell it apart
+// (finalizeTiles).
 static std::string jmBaseName(syclex::matrix_type at, syclex::matrix_type bt)
 {
   using mt = syclex::matrix_type;
@@ -254,6 +252,62 @@ static bool jmIsIntAcc(syclex::matrix_type t)
     default:
       return false;
   }
+}
+
+// A matrix_type as the format's data type; false for one the vocabulary has
+// no word for (none today: every matrix_type maps).
+static bool jmDType(syclex::matrix_type t, DType &out)
+{
+  using mt = syclex::matrix_type;
+  switch (t)
+  {
+    case mt::bf16:   out = DType::Bf16;   return true;
+    case mt::fp16:   out = DType::Fp16;   return true;
+    case mt::tf32:   out = DType::Tf32;   return true;
+    case mt::fp32:   out = DType::Fp32;   return true;
+    case mt::fp64:   out = DType::Fp64;   return true;
+    case mt::sint8:  out = DType::Int8;   return true;
+    case mt::sint16: out = DType::Int16;  return true;
+    case mt::sint32: out = DType::Int32;  return true;
+    case mt::sint64: out = DType::Int64;  return true;
+    case mt::uint8:  out = DType::Uint8;  return true;
+    case mt::uint16: out = DType::Uint16; return true;
+    case mt::uint32: out = DType::Uint32; return true;
+    case mt::uint64: out = DType::Uint64; return true;
+    default:         return false;
+  }
+}
+
+// A row's coordinates, from the combination it ran: A's type as the row's
+// data type, B's as its weights where the two differ, the accumulator where
+// it is not the usual one, and the tile.  8-bit integer inputs are int8
+// whatever their signs, and so is their 32-bit accumulator
+// (docs/format-v4.md, Data types): an s8 x u8 tile and an s8 x s8 one are
+// the device's int8 path, as x86's VPDPBUSD and Arm's SDOT are each CPU's,
+// so they share a key and the faster is the peak.  The row name still says
+// which operand is the unsigned one.
+static bool jmByte(syclex::matrix_type t)
+{
+  return t == syclex::matrix_type::sint8 || t == syclex::matrix_type::uint8;
+}
+
+static Dims jmDims(const JmTile &t)
+{
+  using mt = syclex::matrix_type;
+  Dims d;
+  DType a, b, c;
+  if (jmDType(t.at, a))
+  {
+    const bool bytes = jmByte(t.at) && jmByte(t.bt);
+    if (bytes) a = DType::Int8;
+    d.set({Dim::Dtype, a});
+    if (!bytes && jmDType(t.bt, b) && b != a) d.set({Dim::Weights, b});
+    const bool int32Acc = bytes && (t.ct == mt::sint32 || t.ct == mt::uint32);
+    if (!int32Acc && jmDType(t.ct, c) && c != xpupeak::usualAccumulator(a))
+      d.set({Dim::Acc, c});
+  }
+  if (!t.shape.empty()) d.set({Dim::Tile, t.shape});
+  return d;
 }
 
 // Resolve the device's table into the concrete tiles this category will run.
@@ -334,6 +388,11 @@ static void finalizeTiles(std::vector<JmTile> &tiles)
     return a.volume() < b.volume();
   });
 
+  using mt = syclex::matrix_type;
+  std::vector<std::string> ids;   // the rows named so far
+  auto taken = [&](const std::string &id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+  };
   for (size_t i = 0; i < tiles.size(); i++)
   {
     JmTile &t = tiles[i];
@@ -341,16 +400,30 @@ static void finalizeTiles(std::vector<JmTile> &tiles)
       t.shape = std::to_string(t.M) + "x" + std::to_string(t.N) + "x" + std::to_string(t.K);
     t.label = std::string(mtShort(t.at)) + "x" + mtShort(t.bt) + "+" + mtShort(t.ct);
 
-    // Bare stem for the first tile of each stem, MxNxK suffix for any further
-    // tile of the same stem — Alchemist advertises bf16 at both 8x8x16 and
-    // 32x32x16, and the two need distinct row names.
+    // A row's id is its dims' words: its data type, its accumulator where
+    // that is not the usual one (`fp16 acc_fp16`), and its tile where an
+    // earlier row already has those -- Alchemist advertises bf16 at both
+    // 8x8x16 and 32x32x16 (`bf16`, `bf16 32x32x16`).  Smallest tile first, so
+    // the bare id goes to the same tile on every run.
     //
-    // No "joint_matrix_" prefix: the test is called joint_matrix, so every
-    // reading repeating it said nothing.  The prefix went when the fp and int
-    // halves became one test.
-    const std::string base = jmBaseName(t.at, t.bt);
-    const bool dup = (i > 0) && jmBaseName(tiles[i - 1].at, tiles[i - 1].bt) == base;
-    t.metric = base + (dup ? " " + t.shape : "");
+    // 8-bit operands of mixed signs have int8's dims (jmDims), so no word of
+    // theirs tells them from the signed pair: such a row keeps its stem
+    // (`u8u8`, `s8u8`, `u8s8`), as does any row whose dims' words an earlier
+    // row already took.
+    const Dims dims = jmDims(t);
+    const bool mixedSigns = jmByte(t.at) && jmByte(t.bt) &&
+                            !(t.at == mt::sint8 && t.bt == mt::sint8);
+    std::string id = xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc});
+    if (taken(id))
+      id = xpupeak::readingId(dims, {Dim::Dtype, Dim::Acc, Dim::Tile});
+    if (mixedSigns || taken(id))
+    {
+      id = jmBaseName(t.at, t.bt);
+      if (taken(id))
+        id += " " + t.shape;
+    }
+    t.metric = id;
+    ids.push_back(id);
   }
 }
 
@@ -365,13 +438,10 @@ static void finalizeTiles(std::vector<JmTile> &tiles)
 //
 // SPREAD builds A and B the way every block kernel does, behind `spread`, the
 // flag the host leaves 0 (joint_matrix_spread.h).  Without it they stay
-// filled, one value to IGC, which holds such a tile in a few registers and
-// copies it out to full width at each DPAS.  That costs issue slots where the
-// tiles fit the registers, and is what keeps a tile that does not fit out of
-// spills: an A380's bf16 32x32x16 tile, whose accumulator alone fills its
-// 128 registers at SIMD8, read 18.7 TFLOPS on filled tiles and 2.25 on
-// spread ones, where its 8x8x16 chain read 15.5 and 16.3.  So the chain is
-// timed both ways and the faster is kept.
+// filled, which costs issue slots where the tiles fit the registers, and is
+// what keeps a tile that does not fit out of spills: an A380's bf16 32x32x16
+// tile read 18.7 TFLOPS filled and 2.25 spread.  So the chain is timed both
+// ways and the faster is kept.
 template <typename At, typename Bt, typename Acc, int M, int N, int K, bool SPREAD,
           typename FillA, typename FillB>
 static float runJmVariant(OneapiPeak &peak, OneapiDevice &dev,
@@ -400,8 +470,8 @@ static float runJmVariant(OneapiPeak &peak, OneapiDevice &dev,
           {
             if (spread != 0)
             {
-              clpeak_oneapi::jmSpread(sg, a);
-              clpeak_oneapi::jmSpread(sg, b);
+              xpupeak_oneapi::jmSpread(sg, a);
+              xpupeak_oneapi::jmSpread(sg, b);
             }
           }
           #pragma unroll 1
@@ -442,7 +512,7 @@ static float runJmVariant(OneapiPeak &peak, OneapiDevice &dev,
 // large 32x32 bf16 tile Alchemist reports alongside its 8x8 one.  A shape
 // outside this list records a row that names it rather than vanishing, so the
 // next unusual part tells us exactly which instantiation to add.
-#define CLPEAK_JM_SHAPES(X)  X(8, 8)  X(8, 16)  X(16, 16)  X(32, 32)
+#define XPUPEAK_JM_SHAPES(X)  X(8, 8)  X(8, 16)  X(16, 16)  X(32, 32)
 
 template <typename At, typename Bt, typename Acc, int K, typename FillA, typename FillB>
 static float dispatchJmShape(OneapiPeak &peak, OneapiDevice &dev,
@@ -452,7 +522,7 @@ static float dispatchJmShape(OneapiPeak &peak, OneapiDevice &dev,
                              unsigned int targetTimeUs, unsigned int forced,
                              uint32_t M, uint32_t N)
 {
-#define CLPEAK_JM_CASE(MM, NN)                                                  \
+#define XPUPEAK_JM_CASE(MM, NN)                                                 \
   if (M == (MM) && N == (NN))                                                   \
     return spreadTiles                                                          \
         ? runJmVariant<At, Bt, Acc, MM, NN, K, true, FillA, FillB>(              \
@@ -461,8 +531,8 @@ static float dispatchJmShape(OneapiPeak &peak, OneapiDevice &dev,
         : runJmVariant<At, Bt, Acc, MM, NN, K, false, FillA, FillB>(             \
               peak, dev, out, sgCount, numBlocks, blockSize,                     \
               aFill, bFill, spread, targetTimeUs, forced);
-  CLPEAK_JM_SHAPES(CLPEAK_JM_CASE)
-#undef CLPEAK_JM_CASE
+  XPUPEAK_JM_SHAPES(XPUPEAK_JM_CASE)
+#undef XPUPEAK_JM_CASE
   return JM_NOT_COMPILED;
 }
 
@@ -476,7 +546,7 @@ static float runJmFp(OneapiPeak &peak, OneapiDevice &dev,
 {
   using mt = syclex::matrix_type;
   if (t.ct != mt::fp32) return JM_NOT_COMPILED;
-#ifdef CLPEAK_ONEAPI_JM_HAS_BF16
+#ifdef XPUPEAK_ONEAPI_JM_HAS_BF16
   using bfloat16 = sycl::ext::oneapi::bfloat16;
   if (t.at == mt::bf16 && t.bt == mt::bf16 && t.K == 16)
     return dispatchJmShape<bfloat16, bfloat16, float, 16>(
@@ -528,43 +598,47 @@ static float runJmInt(OneapiPeak &peak, OneapiDevice &dev,
 
 } // namespace
 
-#endif // CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+#endif // XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
 
 int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
 {
   // One test for all data types -- integer readings carry their own unit.
-  auto test = currentDeviceScope->beginTest(
-    {"joint_matrix", "joint_matrix peak",
-     "flops", Category::Unknown,
-     "Peak rate of the device's matrix engine through SYCL joint_matrix.  One "
-     "row per input-type pair and tile shape the device advertises.",
-     TestShape::Heterogeneous, "data type"});
-
-  auto jmOpts = [&](const JmTile &t) {
-    logger::EmitOptions o;
-    o.description = jmNote(t);
-    if (jmIsIntAcc(t.ct)) o.unit = "ops";
-    return o;
-  };
+  logger::TestSpec spec{"flops",
+                        "Peak rate of the device's matrix engine through SYCL joint_matrix.  One "
+                        "row per input-type pair and tile shape the device advertises.",
+                        TestShape::Heterogeneous, "data type"};
+  spec.variant = "joint_matrix";
+  auto test = currentDeviceScope->beginTest(spec);
 
   // Note for the int8 row, used by the paths that skip before any enumeration
-  // has happened.  The FP equivalents go through skipAll, which carries no
-  // per-reading notes, so they have nothing to declare here.
+  // has happened.  The FP rows there go without one; every row says its data
+  // type all the same.
   const char *int8Note = "int8 inputs, int32 accumulator.";
 
   auto skipEverything = [&](ResultStatus status, const char *reason) {
-    test.skip("bf16", status, reason);
-    test.skip("fp16", status, reason);
-    test.skip("tf32", status, reason);
+    for (DType t : {DType::Bf16, DType::Fp16, DType::Tf32})
+    {
+      const Dims dims = {{Dim::Dtype, t}};
+      test.skip(xpupeak::readingId(dims, {Dim::Dtype}), status, reason, "", dims);
+    }
     logger::EmitOptions o; o.description = int8Note; o.unit = "ops";
-    test.skip("int8", status, reason, o);
+    o.dims = {{Dim::Dtype, DType::Int8}};
+    test.skip(xpupeak::readingId(o.dims, {Dim::Dtype}), status, reason, o);
   };
 
-#ifndef CLPEAK_ONEAPI_HAS_JOINT_MATRIX
+#ifndef XPUPEAK_ONEAPI_HAS_JOINT_MATRIX
   skipEverything(ResultStatus::Unsupported,
                  "joint_matrix header not available in this oneAPI toolchain");
   return 0;
 #else
+  auto jmOpts = [&](const JmTile &t) {
+    logger::EmitOptions o;
+    o.description = jmNote(t);
+    if (jmIsIntAcc(t.ct)) o.unit = "ops";
+    o.dims = jmDims(t);
+    return o;
+  };
+
   // Query the device's matrix-combination table ONCE: it is both the verbose
   // dump and the source of the row list below.
   bool combosThrew = false;
@@ -679,9 +753,9 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
 
       float us;
       if (blockAccs)
-        us = clpeak_oneapi::runJmBlock(*this, dev, out, sgCount, numBlocks, blockSize,
-                                       t.at, t.bt, t.ct, t.M, t.N, t.K, blockAccs,
-                                       JM_ITERS / 16, spread, cfg.targetTimeUs, forced);
+        us = xpupeak_oneapi::runJmBlock(*this, dev, out, sgCount, numBlocks, blockSize,
+                                        t.at, t.bt, t.ct, t.M, t.N, t.K, blockAccs,
+                                        JM_ITERS / 16, spread, cfg.targetTimeUs, forced);
       else if (isInt)
         us = runJmInt(*this, dev, (int32_t *)out, sgCount, numBlocks, blockSize, spread,
                       spreadTiles, cfg.targetTimeUs, forced, t);
@@ -696,7 +770,7 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
       try {
         dev.stream.memcpy(&sgPerWG, sgCount, sizeof(uint32_t)).wait();
       } catch (const std::exception &e) {
-        CLPEAK_VLOG("joint_matrix: sub-group count readback failed: %s\n", e.what());
+        XPUPEAK_VLOG("joint_matrix: sub-group count readback failed: %s\n", e.what());
         sgPerWG = 0;
       }
       // maxSgPerWG is a hard upper bound (widest work-group over narrowest
@@ -704,17 +778,17 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
       // to be trusted; fall back to the historical assumption and say so.
       if (sgPerWG == 0 || sgPerWG > maxSgPerWG)
       {
-        CLPEAK_VLOG("joint_matrix: implausible sub-group count %u (bound %u), "
-                    "assuming 1\n", sgPerWG, maxSgPerWG);
+        XPUPEAK_VLOG("joint_matrix: implausible sub-group count %u (bound %u), "
+                     "assuming 1\n", sgPerWG, maxSgPerWG);
         sgPerWG = 1;
       }
-      CLPEAK_VLOG("joint_matrix: %s %s%s -- %u work-items/work-group ran as %u "
-                  "sub-group(s), %u blocks\n",
-                  t.label.c_str(), t.shape.c_str(),
-                  blockAccs == 1 ? " as one-accumulator blocks"
-                  : blockAccs ? " as four-accumulator blocks"
-                  : spreadTiles ? " as a chain" : " as a chain on filled tiles",
-                  blockSize, sgPerWG, numBlocks);
+      XPUPEAK_VLOG("joint_matrix: %s %s%s -- %u work-items/work-group ran as %u "
+                   "sub-group(s), %u blocks\n",
+                   t.label.c_str(), t.shape.c_str(),
+                   blockAccs == 1 ? " as one-accumulator blocks"
+                   : blockAccs ? " as four-accumulator blocks"
+                   : spreadTiles ? " as a chain" : " as a chain on filled tiles",
+                   blockSize, sgPerWG, numBlocks);
       // Both shapes issue JM_ITERS mads a sub-group: the blocks as
       // JM_ITERS / 16 trips of sixteen.
       const double mads = (double)JM_ITERS;
@@ -722,8 +796,8 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
       return us;
     };
 
-    // The chain on filled tiles first: it is the form this test has always
-    // run, so it is what every other form faces the fold guard against.
+    // The chain on filled tiles first: it is what every other form faces the
+    // fold guard against.
     double ops = 0.0;
     const float us = timeTile(0, false, ops);
     if (us == JM_NOT_COMPILED)
@@ -752,6 +826,8 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
                                  "mad chain",
                                  "16-mad blocks, 1 accumulator",
                                  "16-mad blocks, 4 accumulators"};
+    // The same four as the reading's `form`, when it raced more than one.
+    const char *shapeForms[4] = {"chain_filled", "chain_spread", "blocks_1acc", "blocks_4acc"};
     int ran = 1;
     int best = 0;
     for (int shape : {1, 2, 3})
@@ -765,14 +841,14 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
       if (formUs <= 0.0f)
         continue;
       const float form = (float)(formOps * 1.0e6 / formUs);
-      CLPEAK_VLOG("joint_matrix: %s %s chain on filled tiles %.1f, %s %.1f %s\n",
-                  t.label.c_str(), t.shape.c_str(), chain, shapeNames[shape], form,
-                  isInt ? "ops" : "flops");
+      XPUPEAK_VLOG("joint_matrix: %s %s chain on filled tiles %.1f, %s %.1f %s\n",
+                   t.label.c_str(), t.shape.c_str(), chain, shapeNames[shape], form,
+                   isInt ? "ops" : "flops");
       if (form > chain * MAX_ALT_CHAIN_RATIO)
       {
-        CLPEAK_VLOG("joint_matrix: %s %s %s %.1fx faster -- rejecting it as a "
-                    "compiler fold\n",
-                    t.label.c_str(), t.shape.c_str(), shapeNames[shape], form / chain);
+        XPUPEAK_VLOG("joint_matrix: %s %s %s %.1fx faster -- rejecting it as a "
+                     "compiler fold\n",
+                     t.label.c_str(), t.shape.c_str(), shapeNames[shape], form / chain);
         continue;
       }
       ran++;
@@ -783,7 +859,10 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
       }
     }
     if (ran > 1)
+    {
       opts.description += std::string("  Fastest form: ") + shapeNames[best] + ".";
+      opts.dims.set({Dim::Form, shapeForms[best]});
+    }
     test.emit(t.metric, value, opts);
   }
 
@@ -792,5 +871,3 @@ int OneapiPeak::runJointMatrix(OneapiDevice &dev, benchmark_config_t &cfg)
   return 0;
 #endif
 }
-
-#endif // ENABLE_ONEAPI

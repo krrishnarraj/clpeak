@@ -1,17 +1,35 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
+#include <common/reading_id.h>
+#include <algorithm>
 #include <chrono>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // ---------------------------------------------------------------------------
 // Kernel launch latency (OpenCL) -- two distinct metrics:
 //
 //   dispatch  : CL_PROFILING_COMMAND_QUEUED -> CL_PROFILING_COMMAND_START.
 //               One-way host-enqueue -> device-execution-start latency.
-//               This is the historical clpeak number.
 //
-//   roundtrip : std::chrono around enqueueNDRangeKernel + finish().
+//   roundtrip : the host clock around enqueueNDRangeKernel + finish().
 //               Full host submit -> GPU complete -> signal back.
 //
-// Both are reported so users can compare apples-to-apples across backends.
+// Both launch one work-item of an empty kernel
+// (kernels/kernel_latency_kernels.cl), as the other backends' latency tests
+// do, so the roundtrip carries no kernel run time and both readings compare
+// across backends.
+//
+// The event timer's unit is measured, because a driver need not count the
+// nanoseconds the spec says.  Apple's OpenCL returns raw mach_absolute_time()
+// ticks, 41.67 ns each on Apple silicon, and nothing the driver reports says
+// so: read as nanoseconds, an M1 Pro's dispatch is 2.35 us instead of 92
+// (macOS 27.2.1).
+//
+// Each launch's QUEUED stamp is taken between the host's t0 and t1 around that
+// launch, so the first and last launches bound the host time between their
+// stamps.  Where the stamps' difference, read as nanoseconds, fits that bound,
+// the stamps are used as they are; where it does not, one unit is the host
+// time between those two launches' t0 over the stamps' difference.
 // ---------------------------------------------------------------------------
 
 int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)
@@ -20,19 +38,19 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
   if (!run)
     return 0;
 
-  cl::Context ctx = queue.getInfo<CL_QUEUE_CONTEXT>();
-  cl_uint numItems = (devInfo.maxWGSize) * (devInfo.numCUs) * FETCH_PER_WI;
-  cl::NDRange globalSize = (numItems / FETCH_PER_WI);
-  cl::NDRange localSize  = devInfo.maxWGSize;
   unsigned int iters = forceIters ? specifiedIters : cfg.kernelLatencyIters;
 
-  auto test = currentDeviceScope->beginTest(
-    {"kernel_launch_latency", "Kernel launch latency", "s", Category::Unknown,
-     "Time to launch a small kernel, the fixed cost every dispatch pays.",
-     TestShape::Heterogeneous});
+  logger::TestSpec spec = {"s",
+    "Time to launch an empty kernel, the fixed cost every dispatch pays.",
+    TestShape::Heterogeneous};
+  auto test = currentDeviceScope->beginTest(spec);
 
   const char *dispatchNote = "Host submit to kernel start, one way.";
   const char *roundtripNote = "Host submit to completion seen by the host.";
+  const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
+  const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
 
   try
   {
@@ -40,49 +58,82 @@ int clPeak::runKernelLatency(cl::CommandQueue &queue, cl::Program &prog, device_
     // loader dereferences one rather than returning CL_INVALID_PROGRAM.
     if (!prog())
       throw cl::Error(CL_INVALID_PROGRAM, "clCreateKernel");
-    cl::Buffer inputBuf  = cl::Buffer(ctx, CL_MEM_READ_ONLY,  (numItems * sizeof(float)));
-    cl::Buffer outputBuf = cl::Buffer(ctx, CL_MEM_WRITE_ONLY, (numItems * sizeof(float)));
-
-    cl::Kernel kernel(prog, "global_bandwidth_v1_local_offset");
-    kernel.setArg(0, inputBuf);
-    kernel.setArg(1, outputBuf);
-
-    // Direct enqueue site (not via run_kernel): clamp explicitly so a kernel
-    // work-group limit below the device max does not fail with -54.
-    clampToKernelWG(queue.getInfo<CL_QUEUE_DEVICE>(), kernel, globalSize, localSize);
+    cl::Kernel kernel(prog, "kernel_latency_noop");
+    const cl::NDRange one(1);
 
     // Warmup
-    queue.enqueueNDRangeKernel(kernel, cl::NullRange, globalSize, localSize);
-    queue.enqueueNDRangeKernel(kernel, cl::NullRange, globalSize, localSize);
+    queue.enqueueNDRangeKernel(kernel, cl::NullRange, one, one);
+    queue.enqueueNDRangeKernel(kernel, cl::NullRange, one, one);
     queue.finish();
 
-    double totalDispatchUs  = 0;
+    // Monotonic, since the event timer is timed against it.
+    using Clock = std::chrono::steady_clock;
+    auto ns = [](Clock::duration d) {
+      return (double)std::chrono::duration_cast<std::chrono::nanoseconds>(d).count();
+    };
+
+    // The readings average the first iters launches.  The event timer is timed
+    // over every launch, and over at least 200, so the first and last stamps
+    // lie 199 launches apart and pin its unit to 1% even if each sat anywhere
+    // within its own launch.
+    const unsigned int launches = std::max(iters, 200u);
+    double totalDispatchTicks = 0;
     double totalRoundtripUs = 0;
-    for (unsigned int i = 0; i < iters; i++)
+    cl_ulong firstQueued = 0, lastQueued = 0;
+    Clock::time_point first0, first1, last0, last1;
+    for (unsigned int i = 0; i < launches; i++)
     {
       cl::Event timeEvent;
-      auto t0 = std::chrono::high_resolution_clock::now();
-      queue.enqueueNDRangeKernel(kernel, cl::NullRange, globalSize, localSize, nullptr, &timeEvent);
+      auto t0 = Clock::now();
+      queue.enqueueNDRangeKernel(kernel, cl::NullRange, one, one, nullptr, &timeEvent);
       queue.finish();
-      auto t1 = std::chrono::high_resolution_clock::now();
+      auto t1 = Clock::now();
 
       cl_ulong qd = timeEvent.getProfilingInfo<CL_PROFILING_COMMAND_QUEUED>();
-      cl_ulong st = timeEvent.getProfilingInfo<CL_PROFILING_COMMAND_START>();
-      totalDispatchUs  += (double)(st - qd) / 1000.0; // ns -> us
-      totalRoundtripUs += (double)std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count() / 1000.0;
+      if (i == 0)
+      {
+        firstQueued = qd;
+        first0 = t0;
+        first1 = t1;
+      }
+      lastQueued = qd;
+      last0 = t0;
+      last1 = t1;
+      if (i < iters)
+      {
+        cl_ulong st = timeEvent.getProfilingInfo<CL_PROFILING_COMMAND_START>();
+        totalDispatchTicks += (double)(st - qd);
+        totalRoundtripUs   += ns(t1 - t0) / 1000.0;
+      }
     }
 
-    float dispatchUs  = (float)(totalDispatchUs  / iters);
-    float roundtripUs = (float)(totalRoundtripUs / iters);
+    // Nanoseconds per event-timer unit (the comment above this function).
+    if (lastQueued <= firstQueued)
+      test.skip(dispatchId, ResultStatus::Error,
+                "The event timer did not advance across the launches", dispatchNote,
+                dispatchDims);
+    else
+    {
+      const double ticks = (double)(lastQueued - firstQueued);
+      const double lo = ns(last0 - first1), hi = ns(last1 - first0);
+      double tickNs = 1.0;
+      if (ticks < lo || ticks > hi)
+        tickNs = ns(last0 - first0) / ticks;
+      XPUPEAK_VLOG("kernel-launch-latency: event timer %.4f ns per unit (QUEUED stamps "
+                   "%.0f apart, %.0f-%.0f ns of host clock, %u launches)\n",
+                   tickNs, ticks, lo, hi, launches);
+      float dispatchUs = (float)(totalDispatchTicks * tickNs / 1000.0 / iters);
+      test.emit(dispatchId, (float)(dispatchUs * 1e-6), dispatchNote, dispatchDims);
+    }
 
-    test.emit("dispatch", (float)(dispatchUs * 1e-6), dispatchNote);
-    test.emit("roundtrip", (float)(roundtripUs * 1e-6), roundtripNote);
+    float roundtripUs = (float)(totalRoundtripUs / iters);
+    test.emit(roundtripId, (float)(roundtripUs * 1e-6), roundtripNote, roundtripDims);
   }
   catch (cl::Error &error)
   {
     std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-    test.skip("dispatch", ResultStatus::Error, reason, dispatchNote);
-    test.skip("roundtrip", ResultStatus::Error, reason, roundtripNote);
+    test.skip(dispatchId, ResultStatus::Error, reason, dispatchNote, dispatchDims);
+    test.skip(roundtripId, ResultStatus::Error, reason, roundtripNote, roundtripDims);
     return -1;
   }
 

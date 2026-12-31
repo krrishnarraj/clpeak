@@ -1,37 +1,40 @@
-#ifndef CLPEAK_RUN_CHECKPOINT_H
-#define CLPEAK_RUN_CHECKPOINT_H
+#ifndef XPUPEAK_RUN_CHECKPOINT_H
+#define XPUPEAK_RUN_CHECKPOINT_H
 
 #include <chrono>
+#include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <common/benchmark_enums.h>
 #include <common/run_document.h>
 
 // ── The run's checkpoint ───────────────────────────────────────────────────
 //
-// A phone ends an app it has frozen off screen once it wants the memory, a
-// user swipes it away, a driver crashes the process -- and a run can take
-// most of an hour.  So with -o the finished part of the run is kept on disk
-// as it goes: `<output>.partial.json` (`.json` swapped for `.partial.json`),
-// a v3 document of every Benchmark finished so far with schema
-// "clpeak/run-partial", no log (the sidecar keeps that, run_log.h), and the
-// run's progress: the backends finished, and per device the whole device or
-// the Benchmarks finished on it.
+// With -o the finished part of a run is kept on disk as it goes, since a phone
+// may end the app, or a driver crash it, most of an hour in.  It is
+// `<output>.partial.json` (`.json` swapped for `.partial.json`): a v4 document
+// of every Benchmark finished so far, with schema "xpupeak/run-partial", no
+// log (the sidecar keeps that, run_log.h), and the run's progress -- the
+// backends finished, and per device the whole device or the Benchmarks
+// finished on it.
 //
-// It is rewritten whole, through a temporary file and a rename so that a
-// death mid-write leaves the one before, at each boundary that adds to it: a
-// Benchmark finishing (Peak::admit's guard), a device or a backend closing
-// (the logger's scopes), and the run about to wait at a boundary between
-// readings -- a hold or a thermal pause, during which a phone may end the
-// app.  Nothing is being timed at those moments.  It is
-// removed with the sidecar once the document is saved, so one left behind is
-// a run that did not finish, and `--resume <output>` continues it
-// (run_resume.h) -- except that a cancelled run keeps it beside the document
-// it saved, which can then be continued the same way.
+// It is rewritten whole, through a temporary file and a rename, so a death
+// mid-write leaves the one before.  That happens where nothing is being timed:
+// a Benchmark finishing (Peak::admit's guard), a device or a backend closing
+// (the logger's scopes), and the run about to wait between readings, a hold or
+// a thermal pause.
+//
+// It is removed with the sidecar once the document is saved, so one left
+// behind is a run that did not finish, and `--resume <output>` continues it
+// (run_resume.h).  A cancelled run keeps it beside the document it saved, and
+// can be continued the same way.
 //
 // One per run, owned by the host beside its RunLog and current() while it
-// lives.  Called on the run's thread only.
+// lives.  Called on the run's thread only.  In a backend's worker process
+// (run_workers.h) it writes no file: it relays each write and each Benchmark
+// admitted to the supervisor, whose checkpoint takes them in (relayed()).
 class RunCheckpoint
 {
 public:
@@ -45,7 +48,7 @@ public:
     // The run's checkpoint, or nullptr outside a run.
     static RunCheckpoint *current();
 
-    // `run.clpeak.json` -> `run.clpeak.partial.json`; a name without `.json`
+    // `run.xpupeak.json` -> `run.xpupeak.partial.json`; a name without `.json`
     // gets `.partial.json` appended.
     static std::string pathFor(const std::string &outputFile);
 
@@ -72,7 +75,17 @@ public:
     // Seconds spent running: the parts before this one, and this one so far.
     double runningS() const;
 
+    // The run starts `backend`, as the document names it, and is done with
+    // it: its time (BackendOutcome::durationS) goes onto the host's document
+    // at the end, and as far as it goes into every write between.
+    void beginBackend(const std::string &backend);
+    void endBackend();
+
     const RunProgress &progress() const { return prog; }
+
+    // The run's key for linking evidence (RunMeta::evidenceKey): what the
+    // logger makes a device's tokens under as it opens.
+    const std::string &evidenceKey() const { return doc.meta.evidenceKey; }
 
     // ---- What finished ---------------------------------------------------
     // `live` is the document of the backend in flight -- its logger's --
@@ -92,17 +105,43 @@ public:
     // (RunDocument::append).
     void held(const std::string &backend, int deviceIndex, const RunDocument &live);
 
+    // ---- A backend in a worker process ------------------------------------
+    // The worker's side: every write goes to `write` instead of a file -- the
+    // backend's document so far and the progress, which the worker was
+    // seeded with and adds to -- and each Benchmark Peak::admit() lets run
+    // to `admitted`, so that a supervisor whose worker dies knows where.
+    // And each step outside every Benchmark that may end the process
+    // (Peak::riskyStep) to `stepBegun` as it starts and `stepEnded` once it
+    // is over, so that one whose worker dies there knows that too.
+    struct Relay {
+        std::function<void(const RunDocument &live, const RunProgress &progress)> write;
+        std::function<void(const std::string &backend, int deviceIndex, Benchmark b)> admitted;
+        std::function<void(const std::string &backend, int deviceIndex, const std::string &step,
+                           const std::string &skipped)> stepBegun;
+        std::function<void()> stepEnded;
+    };
+    void relayTo(Relay relay);
+    void benchmarkAdmitted(const std::string &backend, int deviceIndex, Benchmark b);
+    void stepBegun(const std::string &backend, int deviceIndex, const std::string &step,
+                   const std::string &skipped);
+    void stepEnded();
+
+    // The steps the workers before this one died at, from its seed: each is
+    // passed over in its place (Peak::riskyStep).  The step armed for this
+    // place, or nullptr.
+    void armSteps(std::vector<ArmedStep> steps) { armedSteps = std::move(steps); }
+    const ArmedStep *armedStep(const std::string &backend, int deviceIndex,
+                               const std::string &step) const;
+
+    // The supervisor's side: what the worker running `backend` relayed --
+    // its progress, which replaces this run's for that backend, and its
+    // document so far -- written as this process would have written it.
+    void relayed(const std::string &backend, const RunProgress &part, const RunDocument &live);
+
     // ---- --skip-crashed ----------------------------------------------------
     // The part before died in a Benchmark: the first one a resumed run is
     // admitted to is where, so it is recorded instead of run (Peak::admit).
-    struct Crash {
-        std::string backend;           // where the part before was last, by its log
-        int         deviceIndex = -1;
-        std::string testId;
-        std::string variant;
-        std::string title;
-        std::string reason;            // the row's: why the test is not run again
-    };
+    using Crash = CrashSite;
     void armCrashSkip(Crash crash);
     // True once, for the first Benchmark asked after armCrashSkip().
     bool takeCrashSkip();
@@ -124,7 +163,12 @@ private:
     RunProgress  prog;
     double       priorS = 0.0;
     std::chrono::steady_clock::time_point start;
+    std::string  backendOpen;          // between beginBackend() and endBackend()
+    std::chrono::steady_clock::time_point backendStart;
     bool         warned = false;       // a failed write said so once
+
+    Relay        relay;
+    std::vector<ArmedStep> armedSteps;
 
     bool         armed = false;
     Crash        crashInfo;
@@ -136,4 +180,4 @@ private:
     std::set<std::string> finished;     // the same keys: tests of finished Benchmarks
 };
 
-#endif  // CLPEAK_RUN_CHECKPOINT_H
+#endif  // XPUPEAK_RUN_CHECKPOINT_H

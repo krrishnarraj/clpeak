@@ -1,31 +1,30 @@
-#ifndef CLPEAK_CONSOLE_MUTE_H
-#define CLPEAK_CONSOLE_MUTE_H
+#ifndef XPUPEAK_CONSOLE_MUTE_H
+#define XPUPEAK_CONSOLE_MUTE_H
 
 #include <atomic>
+#ifdef _WIN32
+#include <optional>
+#endif
 #include <string>
 #include <thread>
 #include <vector>
 
 // Silence stdout+stderr at the file-descriptor level for a scope.
 //
-// Vendor runtimes print diagnostics straight to the console, below any log
-// level or callback clpeak can set: hipBLASLt's Tensile/rocRoller internals
-// walk instruction tables out loud, and loading an ONNX Runtime execution
-// provider can emit hundreds of "Schema error: ... already registered" lines
-// from the bundled ONNX library.  None of it is actionable -- the returned
-// status already says whether the call worked -- and all of it wrecks a
-// results table.
+// Vendor runtimes print straight to the console, below any log level or
+// callback XpuPeak can set: hipBLASLt walks instruction tables out loud, and
+// loading an ONNX Runtime execution provider can emit hundreds of "Schema
+// error: ... already registered" lines.  None of it is actionable, since the
+// returned status says whether the call worked, and all of it wrecks a results
+// table.
 //
-// Under --verbose the scope captures instead of discarding: both fds go to
-// a pipe, and what the library printed is recorded on the run's log as
-// `source: "console"` debug entries (the first kMaxLines of a scope; a
-// count stands in for the rest) -- which is how those lines reach a file
-// exported from a phone, where there is no console to read.  The CLI still
-// sees them: the entries render to the real stderr, past the capture.
-// Suppression that cannot be switched off would hide the one message that
-// mattered.
+// Under --verbose the scope captures instead: both fds go to a pipe, and what
+// the library printed is recorded on the run's log as `source: "console"`
+// debug entries, the first kMaxLines of a scope and a count for the rest.  So
+// it reaches a file exported from a phone, which has no console.  The CLI
+// still shows them: the entries render to the real stderr, past the capture.
 
-namespace clpeak {
+namespace xpupeak {
 
 class ScopedConsoleMute
 {
@@ -75,17 +74,28 @@ public:
 
 private:
   void drain();
+  bool redirect(int fd);
+  void restore();
   void record(const std::string &line);
 
   int savedOut = -1;
   int savedErr = -1;
+  bool changedOut = false;
+  bool changedErr = false;
   // The bypass an enclosing scope installed, or -1: what this scope's
   // rendered lines must reach (savedErr would be that scope's pipe), and
   // what finish() puts back.
   int outerRealErr = -1;
 
-  // Capture only (--verbose).
+  // A stop signal separate from the captured bytes and any inherited writers.
   int         readFd = -1;
+#ifdef _WIN32
+  void *stopEvent = nullptr;
+  // A GUI host may have installed Win32 handles distinct from its CRT fds.
+  std::optional<void *> nativeOut, nativeErr;
+#else
+  int stopPipe[2] = {-1, -1};
+#endif
   std::thread reader;
   std::string pending;    // an unterminated last line, flushed at scope end
   std::string captured;   // Capture::Always: every line, for text()
@@ -100,6 +110,6 @@ private:
   std::atomic<bool>        watchHit{false};
 };
 
-} // namespace clpeak
+} // namespace xpupeak
 
-#endif // CLPEAK_CONSOLE_MUTE_H
+#endif // XPUPEAK_CONSOLE_MUTE_H

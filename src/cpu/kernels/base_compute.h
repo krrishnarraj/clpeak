@@ -1,11 +1,10 @@
-#ifndef CPU_KERN_BASE_COMPUTE_H
-#define CPU_KERN_BASE_COMPUTE_H
-
-#ifdef ENABLE_CPU
+#ifndef XPUPEAK_CPU_KERN_BASE_COMPUTE_H
+#define XPUPEAK_CPU_KERN_BASE_COMPUTE_H
 
 // ===========================================================================
-// Base compute chains present in EVERY TU: fp32 / fp64 / int32 FMA-chains and
-// the streaming XOR read used by the bandwidth path.  All of these go through
+// Base compute chains present in EVERY TU: fp32 / fp64 / int32 FMA-chains, the
+// int16 / int8 lane multiply-adds (x86 int16 and AArch64 only), and the
+// streaming XOR read used by the bandwidth path.  All of these go through
 // the cpu_simd.h vector abstraction (or its scalar fallback), so this header
 // compiles at any ISA level -- the SIMD width is chosen by the TU's build flags.
 // ===========================================================================
@@ -15,7 +14,7 @@
 
 #include <cstring>
 
-namespace clpeak_cpu {
+namespace xpupeak_cpu {
 namespace {
 
 using namespace cpu_simd;
@@ -24,21 +23,18 @@ using namespace cpu_simd;
 #if defined(__aarch64__) || defined(_M_ARM64)
 // NEON-specific chain shape.  AArch64 NEON has no FMAD-form instruction:
 // FMLA is destructive on the ADDEND (Vd = Vd + Vn*Vm), so the generic affine
-// chain acc = acc*b + c makes the compiler re-materialise the loop-invariant
-// addend c with one MOV per FMLA.  Apple cores hide that (zero-cycle move
-// elimination in rename) but Neoverse/Oryon don't: NEON fp32 measured ~2.4x
-// below the SVE rows on Neoverse N2 (mov + fmla = 2 vector slots per FMA).
+// chain acc = acc*b + c costs one MOV of the loop-invariant c per FMLA.  Apple
+// cores hide that (zero-cycle move elimination in rename); Neoverse/Oryon
+// don't, and a Neoverse N2 read ~2.4x below its SVE rows.
 //
-// Fix: a SELF-QUADRATIC recurrence, acc = acc + acc*acc, which maps to a
-// single `fmla v,v,v` -- the destructive operand IS the accumulator, so the
-// hot loop is pure back-to-back FMLA with no coefficient registers at all.
-// It is genuinely nonlinear, so neither -ffast-math factoring (x + x*C ->
-// x*(C+1)) nor scalar evolution has a closed form to collapse it with (the
-// same argument as the FMLAL `mp` chain fix).  Dynamics: from acc0 in (-1,0)
-// it decays HARMONICALLY (acc_n ~ -1/n) toward 0 and freezes once acc^2 drops
-// below half an ulp of acc (~-1e-10 for fp32) -- values stay normal for the
-// whole run: no denormal, inf, or NaN phase.  The volatile seed keeps the
-// start value opaque so the recurrence can't be constant-evaluated.
+// So the recurrence is SELF-QUADRATIC, acc = acc + acc*acc: a single
+// `fmla v,v,v`, whose destructive operand IS the accumulator, with no
+// coefficient registers at all.  It is genuinely nonlinear, so neither
+// -ffast-math factoring (x + x*C -> x*(C+1)) nor scalar evolution has a closed
+// form to collapse it with.  From acc0 in (-1,0) it decays harmonically
+// (acc_n ~ -1/n) toward 0 and freezes once acc^2 drops below half an ulp of acc
+// (~-1e-10 for fp32): no denormal, inf, or NaN phase.  The volatile seed keeps
+// the recurrence from being constant-evaluated.
 static double runFp32Chain(uint64_t outer)
 {
   float32x4_t acc[F32_NACC];
@@ -55,20 +51,6 @@ static double runFp32Chain(uint64_t outer)
   float32x4_t s = acc[0];
   for (int j = 1; j < F32_NACC; j++) s = vaddq_f32(s, acc[j]);
   return (double)vaddvq_f32(s);
-}
-
-// runFp32Chain with ONE accumulator: every FMLA waits on the one before it, so
-// a lone thread leaves the FMA pipes idle for all but one slot per latency.
-// Only the SMT scaling test runs it -- the gap a second hardware thread fills.
-static double runFp32LatChain(uint64_t outer)
-{
-  volatile float vseed = -0.5f;
-  float32x4_t acc = vdupq_n_f32(vseed);
-  for (uint64_t o = 0; o < outer; o++)
-    CPU_UNROLL_K
-    for (int k = 0; k < INNER; k++)
-      acc = vfmaq_f32(acc, acc, acc);
-  return (double)vaddvq_f32(acc);
 }
 
 static double runFp64Chain(uint64_t outer)
@@ -115,23 +97,6 @@ static double runFp32Chain(uint64_t outer)
   return (double)f32_hsum(s);
 }
 
-// runFp32Chain with ONE accumulator: every FMA waits on the one before it, so
-// a lone thread leaves the FMA pipes idle for all but one slot per latency.
-// Only the SMT scaling test runs it -- the gap a second hardware thread fills.
-// Volatile-seeded coefficients for the same reason as above.
-static double runFp32LatChain(uint64_t outer)
-{
-  volatile float vb = 0.999999f, vc = 0.000001f;
-  const f32v b = f32_set(vb);
-  const f32v c = f32_set(vc);
-  f32v acc = f32_set(0.1f);
-  for (uint64_t o = 0; o < outer; o++)
-    CPU_UNROLL_K
-    for (int k = 0; k < INNER; k++)
-      acc = f32_fma(acc, b, c);
-  return (double)f32_hsum(acc);
-}
-
 static double runFp64Chain(uint64_t outer)
 {
   f64v acc[F64_NACC];
@@ -155,6 +120,34 @@ static double runFp64Chain(uint64_t outer)
 #endif // aarch64 NEON vs generic
 
 // ---- INT32 multiply-accumulate chain --------------------------------------
+#if defined(__aarch64__) || defined(_M_ARM64)
+// NEON MLA accumulates into its first operand, so the affine acc*b + c below
+// costs a MOV of c per MLA: 55% of MLA's rate on an M1 Pro.  This takes the
+// int16 / int8 lane chains' shape instead, whose comment is below: each chain
+// adds its neighbour's square, read before the neighbour's own update.  The
+// seed is volatile, so the compiler cannot evaluate it.
+static constexpr int I32_CHAINS = 24;
+static double runInt32Chain(uint64_t outer)
+{
+  constexpr int NACC = I32_CHAINS;
+  int32x4_t acc[NACC];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  for (int j = 0; j < NACC; j++) acc[j] = vdupq_n_s32(seed + j);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < NACC; j++)
+        acc[j] = vmlaq_s32(acc[j], acc[(j + 1) % NACC], acc[(j + 1) % NACC]);
+    }
+  int32x4_t s = acc[0];
+  for (int j = 1; j < NACC; j++) s = vaddq_s32(s, acc[j]);
+  return (double)vaddvq_s32(s);
+}
+#else
+static constexpr int I32_CHAINS = I32_NACC;
 static double runInt32Chain(uint64_t outer)
 {
   i32v acc[I32_NACC];
@@ -177,34 +170,115 @@ static double runInt32Chain(uint64_t outer)
   for (int j = 1; j < I32_NACC; j++) s = i32_add(s, acc[j]);
   return (double)i32_hsum(s);
 }
+#endif
+
+// ---- INT16 / INT8 lane multiply-add chains ---------------------------------
+// The non-widening multiply-add on 16- and 8-bit lanes (the low half of each
+// product, wrapping), 2 ops per lane -- what integer-compute-short / -char
+// count on the GPUs.  x86 has a 16-bit multiply (PMULLW) but no 8-bit one, so
+// the int8 chain is AArch64's alone; the scalar floor has neither.
+#if defined(__aarch64__) || defined(_M_ARM64)
+// NEON MLA accumulates into its first operand, so the affine acc*b + c would
+// need a MOV of c per MLA, as in the fp32 chain above.  Nor can a chain square
+// itself: clang rewrites acc + acc*acc as acc*(acc+1), an ADD and a MUL, half
+// MLA's rate on an M1 Pro.  So each chain adds the square of its neighbour,
+// acc[j] += acc[j+1]^2, which nothing factors: one MLA whose accumulator dies
+// in it, the neighbour read before its own update (the last chain reads chain
+// 0's new value, a dependency that stays off the critical path).  The seed is
+// volatile, so the compiler cannot evaluate it.  24 chains: MLA is 3-4 cycles
+// at up to six per clock on current cores.
+#define CPU_HAS_INT16_LANE_KERNEL 1
+#define CPU_HAS_INT8_LANE_KERNEL 1
+static constexpr int I16L_LANES = 8, I8L_LANES = 16, IL_NACC = 24;
+static double runInt16Chain(uint64_t outer)
+{
+  int16x8_t acc[IL_NACC];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  for (int j = 0; j < IL_NACC; j++) acc[j] = vdupq_n_s16((int16_t)(seed + j));
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < IL_NACC; j++)
+        acc[j] = vmlaq_s16(acc[j], acc[(j + 1) % IL_NACC], acc[(j + 1) % IL_NACC]);
+    }
+  int16x8_t s = acc[0];
+  for (int j = 1; j < IL_NACC; j++) s = vaddq_s16(s, acc[j]);
+  return (double)vaddlvq_s16(s);
+}
+
+static double runInt8Chain(uint64_t outer)
+{
+  int8x16_t acc[IL_NACC];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  for (int j = 0; j < IL_NACC; j++) acc[j] = vdupq_n_s8((int8_t)(seed + j));
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < IL_NACC; j++)
+        acc[j] = vmlaq_s8(acc[j], acc[(j + 1) % IL_NACC], acc[(j + 1) % IL_NACC]);
+    }
+  int8x16_t s = acc[0];
+  for (int j = 1; j < IL_NACC; j++) s = vaddq_s8(s, acc[j]);
+  return (double)vaddlvq_s8(s);
+}
+#elif defined(CPU_HAS_I16V)
+// PMULLW + PADDW in the int32 chain's affine form: the two-operand SSE2
+// encoding is destructive on the product, which dies in the add, so no copy is
+// needed.  The multiplier is read through volatile for the int32 chain's
+// reason: a known constant lets the compiler strength-reduce the multiply.
+#define CPU_HAS_INT16_LANE_KERNEL 1
+static double runInt16Chain(uint64_t outer)
+{
+  i16v acc[I16L_NACC];
+  volatile int vmul = 25173, vadd = 13849;   // the classic 16-bit LCG pair
+  const i16v b = i16_set(vmul);
+  const i16v c = i16_set(vadd);
+  for (int j = 0; j < I16L_NACC; j++) acc[j] = i16_set(j + 1);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < I16L_NACC; j++) acc[j] = i16_madd(acc[j], b, c);
+    }
+  i16v s = acc[0];
+  for (int j = 1; j < I16L_NACC; j++) s = i16_add(s, acc[j]);
+  int16_t lanes[sizeof(i16v) / sizeof(int16_t)];
+  std::memcpy(lanes, &s, sizeof(lanes));
+  int sum = 0;
+  for (int16_t v : lanes) sum += v;
+  return (double)sum;
+}
+#endif
 
 // ---- FP divide / sqrt throughput -------------------------------------------
-// The divider/sqrt unit is where CPUs differ 5-10x, and none of the FMA chains
-// touch it.  Two traps make these chains different from the FMA ones:
+// The divider/sqrt unit, which none of the FMA chains touch.  Two traps make
+// these chains different from the FMA ones:
 //   1. -ffast-math rewrites `x / c` (loop-invariant divisor) into `x * (1/c)`
-//      computed once (-freciprocal-math) -- so the DIVISOR must be loop-carried.
-//      The Moebius iteration acc = (acc+c1)/(acc+c2) keeps both operands
-//      dependent on the accumulator; it converges to the positive fixed point
-//      of x^2+(c2-1)x-c1 = 0 (~1.5 for c1=1.5,c2=0.5) and stays normal.
-//   2. Reciprocal-estimate substitution: x86 clang under -ffast-math ("afn")
-//      rewrites the fp32 vector divide/sqrt intrinsics into rcpps/rsqrtps +
-//      a Newton step (OBSERVED -- fp64 survives only because x86 has no fp64
-//      estimate instruction; AArch64 clang keeps fdiv/fsqrt).  These kernels
-//      exist to measure the real divider, so they are compiled with precise
-//      FP via the float_control pragma / GCC optimize attribute below.
-//      Still objdump-verify divps/sqrtps (no rcpps/rsqrtps) on new compilers.
+//      computed once, so the DIVISOR must be loop-carried.  The Moebius
+//      iteration acc = (acc+c1)/(acc+c2) keeps both operands dependent on the
+//      accumulator; it converges to the positive fixed point of
+//      x^2+(c2-1)x-c1 = 0 (~1.5 for c1=1.5,c2=0.5) and stays normal.
+//   2. x86 clang under -ffast-math rewrites the fp32 vector divide/sqrt
+//      intrinsics into rcpps/rsqrtps + a Newton step.  So these kernels are
+//      compiled with precise FP, via the float_control pragma / GCC optimize
+//      attribute below (cpu_simd.h has the details).  objdump-verify
+//      divps/sqrtps (no rcpps/rsqrtps) on new compilers.
 // The sqrt chain acc = sqrt(acc + c) converges to the fixed point x^2 = x+c
 // (x=1.5 for c=0.75): nonlinear, no closed form, values stay normal.
 // opsPerIter counts one divide (or sqrt) per lane per step -- the adds are
 // pipeline filler on other ports and are not counted.
 // DIV_NACC must cover the chain latency (fadd + fdiv), not just the divider's
 // issue interval.  AArch64 cores issue a pipelined 128-bit fdiv every cycle, so
-// 8 chains stall behind an ~11-cycle add+divide: M1 Pro and Snapdragon X both
-// read exactly 0.72 fdiv/cycle at 8, and x64 AVX2 translated onto the same
-// Oryon core read 1.4x "above native" only because each 256-bit guest divide
-// put 2 host fdivs in flight.  16 reaches 1 fdiv/cycle on M1 Pro (fp32 ST 9.2
-// -> 12.6 GFLOPS, fp64 3.9 -> 6.3); 24 adds nothing.  x86 keeps 8: its
-// dividers issue every 3-5 cycles, and 16 YMM registers leave no room for 16.
+// 8 chains stall behind an ~11-cycle add+divide: an M1 Pro reads 0.72
+// fdiv/cycle at 8, 1 at 16, and no more at 24.  x86 keeps 8: its dividers issue
+// every 3-5 cycles, and 16 YMM registers leave no room for 16.
 #if defined(__aarch64__) || defined(_M_ARM64)
 static constexpr int DIV_NACC = 16;
 #else
@@ -212,27 +286,23 @@ static constexpr int DIV_NACC = 8;
 #endif
 // Precise FP for the divide/sqrt kernels only: clang via a float_control
 // push/pop region (ends after runFp64SqrtChain), GCC via a per-function
-// attribute.  cl.exe takes neither path but doesn't substitute intrinsics.
-// CLPEAK_HAS_FLOAT_CONTROL (from cpu_simd.h, included above) is unset on
-// targets -- 32-bit ARM (armv7) -- where clang doesn't implement the pragma;
-// there f32_div/f32_sqrt already fall back to plain scalar ops with no known
-// substitution risk (see cpu_simd.h), so skipping the pragma is a documented
-// no-op, not an unguarded gap.  The clang branch must be checked BEFORE
-// __GNUC__: clang defines __GNUC__ too (compat macro), and its "optimize"
-// attribute below is GCC-only -- clang just ignores it with a warning, so a
-// bare `#elif defined(__GNUC__)` would silently misfire on clang-without-
-// float_control instead of falling through to the no-op case.
-#if defined(__clang__) && defined(CLPEAK_HAS_FLOAT_CONTROL)
+// attribute.  cl.exe takes neither path but doesn't substitute intrinsics, and
+// 32-bit ARM, where XPUPEAK_HAS_FLOAT_CONTROL is unset, needs neither
+// (cpu_simd.h).  The clang branch must be checked BEFORE __GNUC__: clang
+// defines that too, and ignores GCC's "optimize" attribute with a warning, so
+// a bare `#elif defined(__GNUC__)` would misfire on clang without
+// float_control.
+#if defined(__clang__) && defined(XPUPEAK_HAS_FLOAT_CONTROL)
 #pragma float_control(precise, on, push)
-#define CLPEAK_PRECISE_FP
+#define XPUPEAK_PRECISE_FP
 #elif defined(__clang__)
-#define CLPEAK_PRECISE_FP
+#define XPUPEAK_PRECISE_FP
 #elif defined(__GNUC__)
-#define CLPEAK_PRECISE_FP __attribute__((optimize("no-fast-math")))
+#define XPUPEAK_PRECISE_FP __attribute__((optimize("no-fast-math")))
 #else
-#define CLPEAK_PRECISE_FP
+#define XPUPEAK_PRECISE_FP
 #endif
-static CLPEAK_PRECISE_FP double runFp32DivChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runFp32DivChain(uint64_t outer)
 {
   f32v acc[DIV_NACC];
   volatile float vc1 = 1.5f, vc2 = 0.5f;
@@ -251,7 +321,7 @@ static CLPEAK_PRECISE_FP double runFp32DivChain(uint64_t outer)
   return (double)f32_hsum(s);
 }
 
-static CLPEAK_PRECISE_FP double runFp64DivChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runFp64DivChain(uint64_t outer)
 {
   f64v acc[DIV_NACC];
   volatile double vc1 = 1.5, vc2 = 0.5;
@@ -270,7 +340,7 @@ static CLPEAK_PRECISE_FP double runFp64DivChain(uint64_t outer)
   return (double)f64_hsum(s);
 }
 
-static CLPEAK_PRECISE_FP double runFp32SqrtChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runFp32SqrtChain(uint64_t outer)
 {
   f32v acc[DIV_NACC];
   volatile float vc = 0.75f;
@@ -289,7 +359,7 @@ static CLPEAK_PRECISE_FP double runFp32SqrtChain(uint64_t outer)
   return (double)f32_hsum(s);
 }
 
-static CLPEAK_PRECISE_FP double runFp64SqrtChain(uint64_t outer)
+static XPUPEAK_PRECISE_FP double runFp64SqrtChain(uint64_t outer)
 {
   f64v acc[DIV_NACC];
   volatile double vc = 0.75;
@@ -307,7 +377,7 @@ static CLPEAK_PRECISE_FP double runFp64SqrtChain(uint64_t outer)
   for (int j = 1; j < DIV_NACC; j++) s = f64_add(s, acc[j]);
   return (double)f64_hsum(s);
 }
-#if defined(__clang__) && defined(CLPEAK_HAS_FLOAT_CONTROL)
+#if defined(__clang__) && defined(XPUPEAK_HAS_FLOAT_CONTROL)
 #pragma float_control(pop)
 #endif
 
@@ -349,14 +419,13 @@ static uint64_t readBufferChecksum(const float *p, size_t M, uint64_t iters)
   __m512i x4 = x0, x5 = x0, x6 = x0, x7 = x0;
   uint64_t tail = 0;
   // Block count and remainder are computed ONCE, and the hot loop walks a
-  // single pointer `q`.  Writing it as `for (; i + step <= M; i += step)` with
-  // the tail sharing `i` makes clang emit several induction variables plus a
-  // multi-versioned tail check per pass, and that loop shape alone cost 112 vs
-  // 154 GB/s on M1 Pro (34.7 vs 47.6 B/cycle, i.e. 99% of the 3x16B load-port
-  // ceiling).  The instruction mix is not the issue: the fast kernel still
-  // emits `ldp q`.  Keep this form in every bandwidth kernel reached through a
-  // function pointer -- with a *runtime* size the compiler cannot drop the
-  // tail, which is why a fixed-size microbenchmark never reproduces it.
+  // single pointer `q`.  Written as `for (; i + step <= M; i += step)` with the
+  // tail sharing `i`, clang emits several induction variables plus a
+  // multi-versioned tail check per pass, and that alone reads 112 GB/s on an
+  // M1 Pro where this form reads 154, 99% of its load ports.  Keep this form
+  // in every bandwidth kernel reached through a function pointer: with a
+  // *runtime* size the compiler cannot drop the tail, which is why a fixed-size
+  // microbenchmark never reproduces it.
   const size_t nblk = M / step, rem = M - nblk * step;
   for (uint64_t it = 0; it < iters; it++)
   {
@@ -613,7 +682,6 @@ static void copyBufferVec(float *dst, const float *src, size_t M, uint64_t iters
 }
 
 } // anonymous namespace
-} // namespace clpeak_cpu
+} // namespace xpupeak_cpu
 
-#endif // ENABLE_CPU
-#endif // CPU_KERN_BASE_COMPUTE_H
+#endif // XPUPEAK_CPU_KERN_BASE_COMPUTE_H

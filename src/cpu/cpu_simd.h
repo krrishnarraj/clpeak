@@ -1,8 +1,8 @@
-#ifndef CPU_SIMD_H
-#define CPU_SIMD_H
+#ifndef XPUPEAK_CPU_SIMD_H
+#define XPUPEAK_CPU_SIMD_H
 
 // Backend-internal SIMD abstraction for the CPU compute kernels.  Each feature
-// TU is compiled with its own -m/-arch flags (see src/cpu/CMakeLists.txt), so
+// TU is compiled with its own -m/-arch flags (see cmake/isa_tus.cmake), so
 // the widest vector ISA those flags enable is selected here at compile time,
 // with a scalar fallback that always works.  Each "Vec" exposes set1 / fma /
 // hsum and
@@ -252,7 +252,9 @@ CPU_SIMD_ALWAYS_INLINE int   i32_hsum(i32v a)
 // through to the NEON branch below.  And exclude clang-cl (!__clang__): clang
 // enforces target features (always_inline error for _mm_mullo_epi32 in an
 // SSE2-baseline TU), so like GNU clang it must come in via __SSE4_1__ — its
-// generic TU takes the scalar fallback, same as the Linux generic TU.
+// generic TU takes the scalar fallback, same as the Linux generic TU.  No x86
+// generic TU's int32 is ever run: kernelMenu() takes x86's int32 rows from
+// the sse42 TU up.
 using i32v = __m128i;
 constexpr int I32_LANES = 4;
 constexpr int I32_NACC  = 12;
@@ -286,33 +288,65 @@ CPU_SIMD_ALWAYS_INLINE int   i32_hsum(i32v a)           { return a; }
 #endif
 
 // ===========================================================================
+// int16 lanes on x86 (PMULLW + PADDW: the low 16 bits of each product, wrapping;
+// mul + add = 2 ops).  x86 has no 8-bit multiply, so there is no i8 wrapper;
+// AArch64's int16/int8 lane chains are NEON MLA, written in base_compute.h.
+// Accumulator counts as for int32: PMULLW's latency is 3-5 cycles at one or
+// two per clock, plus the PADDW, and AVX2/SSE2 keep b and c in registers too.
+// ===========================================================================
+#if defined(__AVX512BW__)
+#define CPU_HAS_I16V 1
+using i16v = __m512i;
+constexpr int I16L_LANES = 32;
+constexpr int I16L_NACC  = 24;
+CPU_SIMD_ALWAYS_INLINE i16v i16_set(int a) { return _mm512_set1_epi16((short)a); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_madd(i16v a, i16v b, i16v c) { return _mm512_add_epi16(_mm512_mullo_epi16(a, b), c); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm512_add_epi16(a, b); }
+#elif defined(__AVX2__)
+#define CPU_HAS_I16V 1
+using i16v = __m256i;
+constexpr int I16L_LANES = 16;
+constexpr int I16L_NACC  = 12;
+CPU_SIMD_ALWAYS_INLINE i16v i16_set(int a) { return _mm256_set1_epi16((short)a); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_madd(i16v a, i16v b, i16v c) { return _mm256_add_epi16(_mm256_mullo_epi16(a, b), c); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm256_add_epi16(a, b); }
+#elif defined(__SSE2__) || \
+    (defined(_MSC_VER) && !defined(__clang__) && \
+     (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
+// cl.exe defines no __SSE2__; SSE2 is its x64 baseline.  clang-cl defines it.
+#define CPU_HAS_I16V 1
+using i16v = __m128i;
+constexpr int I16L_LANES = 8;
+constexpr int I16L_NACC  = 12;
+CPU_SIMD_ALWAYS_INLINE i16v i16_set(int a) { return _mm_set1_epi16((short)a); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_madd(i16v a, i16v b, i16v c) { return _mm_add_epi16(_mm_mullo_epi16(a, b), c); }
+CPU_SIMD_ALWAYS_INLINE i16v i16_add(i16v a, i16v b) { return _mm_add_epi16(a, b); }
+#endif
+
+// ===========================================================================
 // divide / sqrt (for the divider-throughput chains in base_compute.h)
 //
 // These must NOT inherit fast-math: x86 clang under -ffast-math rewrites the
 // fp32 _mm*_div_ps / _mm*_sqrt_ps HEADER inlines into rcpps/rsqrtps + a
-// Newton step (verified -- the fast flags attach where the operation is
-// LEXICALLY written, i.e. inside immintrin.h, so a pragma around the caller
-// alone does not help).  Fix: write the operations here, inside a
-// float_control(precise) region -- plain vector-extension `a / b` and
-// __builtin_elementwise_sqrt lower to real divps/sqrtps for every f32v/f64v
-// (x86 vectors, NEON vectors, scalars).  GCC and MSVC keep the intrinsics:
-// GCC only substitutes estimates under -mrecip (never passed) and MSVC
-// lowers intrinsics literally.  objdump-verify on new compiler majors.
+// Newton step.  The fast flags attach where the operation is LEXICALLY
+// written, i.e. inside immintrin.h, so a pragma around the caller alone does
+// not help.  So the operations are written here, inside a
+// float_control(precise) region: plain vector-extension `a / b` and
+// __builtin_elementwise_sqrt lower to real divps/sqrtps for every f32v/f64v.
+// GCC and MSVC keep the intrinsics: GCC only substitutes estimates under
+// -mrecip (never passed) and MSVC lowers intrinsics literally.
+// objdump-verify on new compiler majors.
 //
-// `#pragma float_control` is only implemented by clang for X86 and AArch64
-// targets; on 32-bit ARM (armeabi-v7a, the scalar-fallback `else` branch
-// below) it is silently ignored with a `-Wignored-pragmas` warning.  The
-// scalar `a / b` / sqrtf() this file falls back to on armv7 has no known
-// fast-math substitution risk (no rcpps/frecpe-class estimate instruction
-// exists for plain VFP scalar ops, unlike x86 SSE/AVX or AArch64 NEON), so
-// this is a documented gap, not an unguarded bug -- CLPEAK_HAS_FLOAT_CONTROL
-// gates the pragma to the targets where it both applies and is needed.
+// clang implements `#pragma float_control` for X86 and AArch64 only, and
+// ignores it elsewhere with a `-Wignored-pragmas` warning, so
+// XPUPEAK_HAS_FLOAT_CONTROL gates it.  32-bit ARM's scalar `a / b` / sqrtf()
+// needs none: plain VFP has no estimate instruction to substitute.
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || \
     defined(__aarch64__) || defined(_M_ARM64)
-#define CLPEAK_HAS_FLOAT_CONTROL 1
+#define XPUPEAK_HAS_FLOAT_CONTROL 1
 #endif
 // ===========================================================================
-#if defined(__clang__) && defined(CLPEAK_HAS_FLOAT_CONTROL)
+#if defined(__clang__) && defined(XPUPEAK_HAS_FLOAT_CONTROL)
 #pragma float_control(precise, on, push)
 CPU_SIMD_ALWAYS_INLINE f32v f32_div(f32v a, f32v b)     { return a / b; }
 CPU_SIMD_ALWAYS_INLINE f64v f64_div(f64v a, f64v b)     { return a / b; }
@@ -360,4 +394,4 @@ CPU_SIMD_ALWAYS_INLINE f64v f64_sqrt(f64v a)            { return sqrt(a); }
 
 } // namespace cpu_simd
 
-#endif // CPU_SIMD_H
+#endif // XPUPEAK_CPU_SIMD_H

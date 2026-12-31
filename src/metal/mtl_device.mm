@@ -1,8 +1,6 @@
-#ifdef ENABLE_METAL
-
 #include "mtl_internal.h"
 
-NSArray<id<MTLDevice>> *copyClpeakMetalDevices()
+NSArray<id<MTLDevice>> *copyXpuPeakMetalDevices()
 {
 #if TARGET_OS_IPHONE
     id<MTLDevice> def = MTLCreateSystemDefaultDevice();
@@ -29,7 +27,7 @@ MetalDevice::~MetalDevice() { cleanup(); }
 
 bool MetalDevice::init(int devIndex)
 {
-    NSArray<id<MTLDevice>> *devs = copyClpeakMetalDevices();
+    NSArray<id<MTLDevice>> *devs = copyXpuPeakMetalDevices();
     if ((NSUInteger)devIndex >= devs.count) return false;
 
     impl = new MetalDeviceImpl();
@@ -43,22 +41,15 @@ bool MetalDevice::init(int devIndex)
     info.maxBufferLength              = (uint64_t)impl->device.maxBufferLength;
     info.maxThreadsPerThreadgroup     = (uint32_t)impl->device.maxThreadsPerThreadgroup.width;
 
-    NSOperatingSystemVersion v = [[NSProcessInfo processInfo] operatingSystemVersion];
-    {
-        std::stringstream ss;
-#if TARGET_OS_IPHONE
-        ss << "iOS " << v.majorVersion << "." << v.minorVersion << "." << v.patchVersion;
-#else
-        ss << "macOS " << v.majorVersion << "." << v.minorVersion << "." << v.patchVersion;
-#endif
-        info.osVersion = ss.str();
-    }
-
     // Probe Apple GPU family.  Apple7 = M1/A15 baseline for simdgroup_matrix;
-    // Apple9 = M3/A17 generation where the bf16 path lights up.
+    // Apple9 = M3/A17 generation where the bf16 path lights up.  The probe
+    // runs well past the newest family any SDK names (Apple10 = 1010) so a
+    // future GPU reports its own family: supportsFamily: answers NO for a
+    // value the OS doesn't know, and the Apple families stay below the Mac
+    // ones at 2001.
     info.appleFamily = 0;
     info.isAppleSilicon = false;
-    for (int f = 1; f <= 10; f++)
+    for (int f = 1; f <= 99; f++)
     {
         if ([impl->device supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + f - 1)])
         {
@@ -152,5 +143,3 @@ void MetalDevice::cleanup()
         impl = nullptr;
     }
 }
-
-#endif // ENABLE_METAL

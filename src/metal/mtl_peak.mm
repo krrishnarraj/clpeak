@@ -1,6 +1,65 @@
-#ifdef ENABLE_METAL
-
 #include "mtl_internal.h"
+
+#include <common/device_text.h>
+#include <common/hardware_link.h>
+
+// The newest Metal the device supports, by its MTLGPUFamilyMetal<N> family:
+// "4", "3", or "" on an OS that knows neither.  The families go by their
+// raw values (MTLGPUFamilyMetal3 = 5001, MTLGPUFamilyMetal4 = 5002) rather
+// than their names, so the build needs no SDK that declares them: no SDK
+// version macro says it does (iOS 26.x SDKs define __IPHONE_26_0 yet leave
+// MTLGPUFamilyMetal4 out), and the @available check is what keeps an older OS
+// from being asked.
+static std::string metalApiVersion(id<MTLDevice> device)
+{
+    if (@available(macOS 26.0, iOS 26.0, *))
+        if ([device supportsFamily:(MTLGPUFamily)5002])
+            return "4";
+    if (@available(macOS 13.0, iOS 16.0, *))
+        if ([device supportsFamily:(MTLGPUFamily)5001])
+            return "3";
+    return "";
+}
+
+// The device, described once for the listing and the run
+// (include/common/AGENTS.md, What a backend describes at beginDevice()), from
+// what its init read (`info`).
+static DeviceDescription metalDescribe(int index, id<MTLDevice> device,
+                                       const mtl_device_info_t &info)
+{
+    DeviceDescription desc;
+    desc.name  = info.deviceName;
+    desc.index = index;
+    desc.type  = info.deviceType;
+
+    // Who it is -- its registry ID, which Core ML's GPU device and Apple's
+    // OpenCL report for the same GPU -- and what Metal says of it
+    // (include/common/hardware_link.h).
+    desc.identity.registryId = xpupeak::registryText(device.registryID);
+    if (info.appleFamily > 0)
+    {
+        // Apple's own GPU, under Apple's PCI vendor id: MoltenVK reports the
+        // same GPU with it.
+        desc.facts.vendorId = xpupeak::pciIdText(0x106b);
+        desc.facts.arch     = "Apple" + std::to_string(info.appleFamily);
+    }
+    if (info.gpuCoreCount > 0)
+    {
+        desc.facts.computeUnits = info.gpuCoreCount;
+        desc.facts.computeUnit  = "core";
+    }
+    desc.facts.integrated = device.hasUnifiedMemory ? 1 : 0;
+    if (device.hasUnifiedMemory) desc.facts.memoryKind = "shared";
+
+    // The Metal it is reached at.  No driver: the OS is Metal's, and
+    // `system.os` holds its release.
+    desc.software.apiVersion = metalApiVersion(device);
+
+    // What only Metal has, and what caps the GEMM sizes (mtl_blas.mm).
+    if (info.recommendedMaxWorkingSetSize)
+        desc.properties.push_back({"Working set", xpupeak::memoryText(info.recommendedMaxWorkingSetSize)});
+    return desc;
+}
 
 // ---------------------------------------------------------------------------
 // MetalPeak
@@ -13,29 +72,18 @@ MetalPeak::MetalPeak()
 
 MetalPeak::~MetalPeak() { delete impl; impl = nullptr; }
 
-// ---------------------------------------------------------------------------
-// Benchmark methods live in separate files:
-//   mtl_device.mm          compute_kernel.mm     mtl_utils.mm
-//   compute_float.mm       compute_int.mm        simdgroup.mm
-//   mtl_blas.mm            global_bandwidth.mm   local_bandwidth.mm
-//   image_bandwidth.mm     kernel_latency.mm
-// ---------------------------------------------------------------------------
-
 int MetalPeak::runAll()
 {
     impl = new MetalPeakImpl();
-    impl->allDevices = copyClpeakMetalDevices();
+    impl->allDevices = copyXpuPeakMetalDevices();
     if (impl->allDevices.count == 0)
-    {
-        log->note("Metal: no devices found\n");
-        return 0;
-    }
+        return unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
 
     auto backendScope = log->beginBackend("Metal");
 
     for (NSUInteger d = 0; d < impl->allDevices.count; d++)
     {
-        if (clpeak::cancelRequested())
+        if (xpupeak::cancelRequested())
             break;
         if (!isDeviceSelected(static_cast<int>(d)))
             continue;
@@ -49,8 +97,9 @@ int MetalPeak::runAll()
 #if !TARGET_OS_IPHONE
         if (!dev.info.isAppleSilicon)
         {
-            log->note("Metal: skipping " + dev.info.deviceName +
-                      " -- requires Apple silicon (M1 or newer)\n");
+            unavailable(xpupeak::BackendStatus::NoDevice,
+                        "skipping " + dev.info.deviceName +
+                            " -- requires Apple silicon (M1 or newer)");
             continue;
         }
 #endif
@@ -60,24 +109,9 @@ int MetalPeak::runAll()
         if (forceIters)
             cfg.kernelLatencyIters = specifiedIters;
 
-        std::stringstream familySS;
-        familySS << "Apple" << dev.info.appleFamily;
-
-        auto deviceScope = backendScope.beginDevice({
-            dev.info.deviceName,
-            "",
-            dev.info.osVersion,
-            {
-#if !TARGET_OS_IPHONE
-                {"Apple family", familySS.str()},
-                {"Working set", std::to_string(dev.info.recommendedMaxWorkingSetSize / (1024*1024)) + " MB"},
-                {"GPU cores", std::to_string(dev.info.gpuCoreCount)}
-#endif
-             },
-            -1,
-            static_cast<int>(d),
-            dev.info.deviceType
-        });
+        const DeviceDescription desc =
+            metalDescribe(static_cast<int>(d), impl->allDevices[d], dev.info);
+        auto deviceScope = backendScope.beginDevice(desc);
         currentDeviceScope = &deviceScope;
 
         // ---- Compute (GFLOPS/TFLOPS + GOPS/TOPS) ---------------------------
@@ -88,13 +122,13 @@ int MetalPeak::runAll()
         if (auto run = admit(Benchmark::Gemm))              runMpsGemm(dev, cfg);
         if (auto run = admit(Benchmark::Attention))         runMpsAttention(dev, cfg);
 
-        // ---- Phase 2: bandwidth (GBPS) -----------------------------------
+        // ---- Bandwidth (GBPS) ----------------------------------------------
         if (auto run = admit(Benchmark::GlobalBW))          runGlobalBandwidth(dev, cfg);
         if (auto run = admit(Benchmark::LocalBW))           runLocalBandwidth(dev, cfg);
         if (auto run = admit(Benchmark::ImageBW))           runImageBandwidth(dev, cfg);
         if (auto run = admit(Benchmark::TextureSample))     runTextureSampleRate(dev, cfg);
 
-        // ---- Phase 4: latency (us) ---------------------------------------
+        // ---- Latency (us) --------------------------------------------------
         if (auto run = admit(Benchmark::KernelLatency))     runKernelLatency(dev, cfg);
 
         currentDeviceScope = nullptr;
@@ -103,37 +137,44 @@ int MetalPeak::runAll()
     return 0;
 }
 
-// Free-function enumeration used by --list-devices and the Android JNI surface.
-// Mirrors the device-discovery logic at the top of MetalPeak::runAll() but
-// stops at name extraction.
+// The listing: --list-devices and the app's catalog.  Finds the devices as
+// runAll() does and describes each as its run would.
 BackendInventory MetalPeak::enumerate()
 {
     BackendInventory inv;
     inv.id = kBackend;
 
-    NSArray<id<MTLDevice>> *devs = copyClpeakMetalDevices();
+    NSArray<id<MTLDevice>> *devs = copyXpuPeakMetalDevices();
     if (devs.count == 0)
     {
-        inv.unavailableReason = "no devices found";
+        inv.unavailable(xpupeak::BackendStatus::NoDevice, "no devices found");
         return inv;
     }
 
     inv.available = true;
-    InventoryPlatform plat;
-    plat.index = 0;
-    plat.name  = "Metal";
-
     for (NSUInteger i = 0; i < devs.count; i++)
     {
+        // The device as a run's beginDevice() describes it (metalDescribe),
+        // from the same init, so a listing reads and links like a run.
         InventoryDevice dev;
-        dev.index   = static_cast<int>(i);
-        dev.name    = [devs[i].name UTF8String];
-        dev.typeStr = "GPU";
-        plat.devices.push_back(std::move(dev));
+        MetalDevice probe;
+        if (probe.init(static_cast<int>(i)))
+        {
+            static_cast<DeviceDescription &>(dev) =
+                metalDescribe(static_cast<int>(i), devs[i], probe.info);
+        }
+        else
+        {
+            dev.index = static_cast<int>(i);
+            dev.name  = [devs[i].name UTF8String];
+        }
+        inv.devices.push_back(std::move(dev));
     }
 
-    inv.platforms.push_back(std::move(plat));
     return inv;
 }
 
-#endif // ENABLE_METAL
+BackendEntry metalBackend()
+{
+    return backendEntry<MetalPeak>();
+}

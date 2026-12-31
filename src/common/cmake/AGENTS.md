@@ -1,36 +1,34 @@
-# src/common/cmake — Version Handling
+# src/common/cmake — Version, backends, warnings, catalog
 
-Git-describe version derivation and the generated `version.h.in` template.
-
-## Quick Lookups
-
-- Looking for version derivation? → `version.cmake`, configure time **only**
-- Looking for the version header template? → `version.h.in`
-- Looking for how backends are enabled/disabled? → root `CMakeLists.txt` (`CLPEAK_ENABLE_*` options)
+The CMake modules every build of the project shares.  Each one's own comments
+have the detail.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `version.cmake` | git-describe → `CLPEAK_VERSION_STR` (`"unknown"` when git-describe cannot run) → `generated/version.h`; `clpeak_setup_version(<target>)` puts that header on the target's include path |
-| `version.h.in` | Template for `generated/version.h` |
+| `version.cmake`, `version.h.in` | The version from git-describe, as `XPUPEAK_VERSION_STR` and a generated header.  `xpupeak_setup_version(<target>)` gives a target that header.  Included once by each top-level project: the root and the two mobile ones |
+| `backends.cmake` | `XPUPEAK_BACKENDS`, every backend by its directory, in build order.  `xpupeak_link_backends(<target>)` puts the registry and every built backend into `xpupeak` and `xpupeak_ffi` |
+| `warnings.cmake` | `xpupeak_enable_warnings(<target>)`, the one warning set, without `-Werror` |
+| `embed_catalog.cmake` | `app/assets/measures.json` as bytes, in a build step that follows the file |
+
+How a backend is enabled, and where its SDK is found, is its own
+`src/<backend>/cmake/configure.cmake`, which the root includes.
 
 ## Rules
 
-- **Derive the version once, at configure time — never during the build.** The
-  GUI build rewrites tracked files (the Flutter SDK owns `pubspec.lock`,
-  `analysis_options.yaml`, the generated plugin registrants), so anything
-  re-deriving mid-build stamps release binaries `-dirty` from a clean checkout.
-  Excluding those files is not a fix — the SDK decides that set, not us.
-- The trade-off is that the string is fixed until the next configure: after
-  committing, re-run `cmake -B build` to refresh it. The configure summary
-  prints the version so it is visible.
-- **Never hardcode a version number as the fallback.** A build with no git
-  metadata (source tarball, no git binary) reports `"unknown"`, which shows up
-  in `--version`, the JSON/XML result headers and the CPack archive name. A
-  stale hardcoded number there would be indistinguishable from a real release.
-
-## When You Change This Directory
-
-- If you change the version scheme → update `version.cmake` and `version.h.in`.
-- If you add a new cmake module → update this file's Key Files table.
+- **The version is derived once, at configure time.**  The app's build rewrites
+  tracked files, so a version read during the build would say `-dirty` of a
+  clean checkout.  After a commit, run `cmake -B build` again to refresh it.
+- **The fallback is `unknown`, never a number**, which would look like a real
+  release.
+- **A backend's SDK search runs in the root's scope**, in its
+  `configure.cmake`.  What `find_package` makes in a subdirectory is invisible
+  to `src/cli` and `src/ffi`, which link the libraries that use it.  A search
+  that only the backend's own directory reads may stay there.
+- **The CPU backend's module is included first**, for the reason in it.
+- **The mobile projects include no `configure.cmake`**
+  (`src/ffi/android/`, `src/ffi/ios/`).  They set what a search would find and
+  add the backend directories themselves.
+- **A backend keeps its SDK's usage requirements `PRIVATE`**, since the registry
+  is built with none of them.

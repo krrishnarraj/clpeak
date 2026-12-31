@@ -1,10 +1,11 @@
-#ifdef ENABLE_WEBGPU
-
 #include "webgpu_runtime.h"
 #include "wgsl_shaders.h"
-#include <webgpu/webgpu_peak.h>
+#include "webgpu_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <chrono>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // ---------------------------------------------------------------------------
 // Kernel launch latency (WebGPU)
@@ -21,8 +22,6 @@ int WebgpuPeak::runKernelLatency(WebgpuDevice &dev, benchmark_config_t &cfg)
                                   : (cfg.kernelLatencyIters ? cfg.kernelLatencyIters : 1000);
 
   logger::TestSpec testSpec;
-  testSpec.tag = "kernel_launch_latency";
-  testSpec.display = "Kernel launch latency";
   testSpec.unit = "s";
   testSpec.description =
       "Time to launch an empty kernel, the fixed cost every dispatch pays.";
@@ -31,6 +30,10 @@ int WebgpuPeak::runKernelLatency(WebgpuDevice &dev, benchmark_config_t &cfg)
 
   const char *dispatchNote = "Host submit to kernel start, one way.";
   const char *roundtripNote = "Host submit to completion seen by the host.";
+  const Dims dispatchDims  = {{Dim::Op, dim::Op::Dispatch}};
+  const Dims roundtripDims = {{Dim::Op, dim::Op::Roundtrip}};
+  const std::string dispatchId  = xpupeak::readingId(dispatchDims, {Dim::Op});
+  const std::string roundtripId = xpupeak::readingId(roundtripDims, {Dim::Op});
 
   WGPUPipelineLayoutDescriptor plDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   plDesc.bindGroupLayoutCount = 0;
@@ -42,9 +45,9 @@ int WebgpuPeak::runKernelLatency(WebgpuDevice &dev, benchmark_config_t &cfg)
   if (!pipeline)
   {
     rt.api.wgpuPipelineLayoutRelease(pipeLayout);
-    test.skip("dispatch", ResultStatus::Unsupported,
-              "WebGPU does not expose calibrated host/device timestamps", dispatchNote);
-    test.skip("roundtrip", ResultStatus::Error, "Pipeline creation failed", roundtripNote);
+    test.skip(dispatchId, ResultStatus::Unsupported,
+              "WebGPU does not expose calibrated host/device timestamps", dispatchNote, dispatchDims);
+    test.skip(roundtripId, ResultStatus::Error, "Pipeline creation failed", roundtripNote, roundtripDims);
     return -1;
   }
 
@@ -98,21 +101,19 @@ int WebgpuPeak::runKernelLatency(WebgpuDevice &dev, benchmark_config_t &cfg)
     }
   }
 
-  test.skip("dispatch", ResultStatus::Unsupported,
-            "WebGPU does not expose calibrated host/device timestamps", dispatchNote);
+  test.skip(dispatchId, ResultStatus::Unsupported,
+            "WebGPU does not expose calibrated host/device timestamps", dispatchNote, dispatchDims);
   if (submitFailed)
   {
-    test.skip("roundtrip", ResultStatus::Error, "WebGPU submit failed", roundtripNote);
+    test.skip(roundtripId, ResultStatus::Error, "WebGPU submit failed", roundtripNote, roundtripDims);
   }
   else
   {
     double avgRoundtripUs = totalRoundtripUs / static_cast<double>(iters);
-    test.emit("roundtrip", static_cast<float>(avgRoundtripUs * 1e-6), roundtripNote);
+    test.emit(roundtripId, static_cast<float>(avgRoundtripUs * 1e-6), roundtripNote, roundtripDims);
   }
 
   rt.api.wgpuComputePipelineRelease(pipeline);
   rt.api.wgpuPipelineLayoutRelease(pipeLayout);
   return 0;
 }
-
-#endif // ENABLE_WEBGPU

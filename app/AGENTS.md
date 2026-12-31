@@ -5,291 +5,200 @@ the `src/ffi` C ABI (Dart FFI — no JNI, no platform channels for the bridge).
 
 ## Building / running
 
-- Desktop (canonical): `cmake -B build && cmake --build build --target clpeak-gui`
-  → complete bundle at `build/clpeak-gui/` (macOS: `clpeak-gui.app` with
-  `clpeak_ffi.framework` embedded + re-signed; Linux: bundle with
-  `lib/libclpeak_ffi.so`; Windows: flat dir with `clpeak_ffi.dll`).
-  GUI is skipped when the Flutter SDK isn't detectable or `-DCLPEAK_ENABLE_GUI=OFF`.
-- The runner executable/bundle is named **clpeak-gui**, never `clpeak` — the
-  release zip puts it next to the CLI binary of that name. macOS keeps the
-  user-visible name "clpeak" via `CFBundleName`/`CFBundleDisplayName`.
-- macOS disk image: `cmake --build build --target clpeak-gui-dmg`
+- Desktop (canonical): `cmake -B build && cmake --build build --target xpupeak-gui`
+  → complete bundle at `build/xpupeak-gui/` (macOS: `XpuPeak.app` with
+  `xpupeak_ffi.framework` embedded + re-signed; Linux: bundle with
+  `lib/libxpupeak_ffi.so`; Windows: flat dir with `xpupeak_ffi.dll`).
+  GUI is skipped when the Flutter SDK isn't detectable or `-DXPUPEAK_ENABLE_GUI=OFF`.
+- The Windows and Linux runner executables are named **xpupeak-gui**, never
+  `xpupeak` or `XpuPeak` — the release zip puts them beside the CLI binary,
+  and a case-insensitive file system can't tell those apart. The macOS app is
+  `XpuPeak.app` at the zip root. What the user sees is "XpuPeak" on every
+  platform: the Android label, iOS `CFBundleName`/`CFBundleDisplayName`, the
+  macOS bundle, the Linux and Windows window titles, `Runner.rc`, and the
+  app's own text. Lowercase `xpupeak` is for commands, files and URLs; the
+  reverse-DNS IDs and method channels end in `XpuPeak` (`kr.XpuPeak`), except
+  Android's published `kr.clpeak`.
+- macOS disk image: `cmake --build build --target xpupeak-gui-dmg`
   (`tools/make_dmg.sh`; ad-hoc signed, so a downloaded copy is quarantined).
-- Desktop dev loop: build `clpeak_ffi` and `clpeak-engine` once, then
-  `CLPEAK_FFI_PATH=<build>/clpeak_ffi.framework/clpeak_ffi flutter run -d macos`
+- Desktop dev loop: build `xpupeak_ffi` and `xpupeak-engine` once, then
+  `XPUPEAK_FFI_PATH=<build>/xpupeak_ffi.framework/xpupeak_ffi flutter run -d macos`
   (a plain `flutter build macos` does NOT embed the framework — the
-  clpeak-gui target owns final assembly).  The engine host is found beside
-  that library at the build root; `CLPEAK_ENGINE_PATH` names one outright.
+  xpupeak-gui target owns final assembly).  The library finds its worker
+  host beside itself at the build root (`src/ffi/engine.cpp`); without it,
+  every backend runs in the app's process, as on a phone.
 - Android: `flutter build apk --release` / `flutter build appbundle --release`
-  (Gradle drives `src/ffi/android/CMakeLists.txt`; needs
-  `git submodule update --init`). The bundle includes ONNX Runtime and
-  LiteRT (`libLiteRt.so` + its OpenCL GPU accelerator, 8.6 MB) for
-  **arm64-v8a** (devices) and **x86_64** (emulator / Chromebooks) —
-  `armeabi-v7a`/`x86` are excluded as legacy 32-bit ABIs; see the packaging
-  block in `android/app/build.gradle.kts`. With AAB Play serves a split APK
-  per ABI, so per-device size stays bounded (fat APK would be 86 MB vs
-  107 MB for every slice).  The NPU libraries are not part of that:
-  `tools/fetch_android_npu.sh` stages every vendor's into the NPU modules
-  under `android/npu/` (git-ignored `jniLibs/`) before a build that should
-  reach an NPU, and the build packages each module staged -- LiteRT's vendor shims (with several vendors present the app
-  picks the SoC's at launch) and, for Qualcomm, the QNN runtime both
-  backends load and ONNX Runtime's QNN plugin.  Staging any switches the
-  build to extracting native libraries at install (LiteRT finds the shim
-  by listing a directory, which an APK's internal `lib/` is not), and
-  Gradle refuses an incomplete Qualcomm set or libraries an older script
-  left in the base.  MediaTek's and Google Tensor's runtimes are system
-  libraries on the device; Samsung's shims are published nowhere.  See NPU
-  delivery below and `src/litert/AGENTS.md`, Packaging.
-- NPU delivery (Android, Play): each NPU module is a dynamic feature
-  module -- `android/npu/<module>/AndroidManifest.xml` names its device
-  groups, `android/npu/module.gradle.kts` builds them all, and
-  `settings.gradle.kts` includes those staged -- that Play installs with
-  the app only on the chipsets of its groups: `qualcomm_runtime` (the QNN
-  runtime and both stacks' Qualcomm libraries) on every whitelisted
-  Snapdragon, `qualcomm_runtime_vNN` (one Hexagon generation's Skel/Stub) on
-  that generation's, `google_tensor_runtime` on Tensor G3–G6 and
-  `mediatek_runtime` on the Dimensity chipsets LiteRT's MediaTek plugin
-  names; any other phone downloads none.  The whitelist is
-  `android/app/device_targeting_configuration.xml`.
-  Play matches the exact pair the phone reports (`ro.soc.manufacturer`,
-  `ro.soc.model`) and has no vendor-wide selector, so a chipset missing
-  there gets no NPU libraries and lists no NPU, silently.  **Keep the
-  whitelist current, from time to time as new chipsets reach phones and at
-  every LiteRT bump**: diff it against LiteRT's
-  `litert/vendors/qualcomm/supported_soc.csv` (chipset → Hexagon
-  generation), the Tensor models in
-  `litert/python/aot/vendors/google_tensor/target.py` and the MediaTek
-  models in `kPluginSocModels` (`litert/vendors/mediatek/compiler/
-  compiler_plugin.cc`) and `litert/vendors/mediatek/supported_soc.csv`,
-  at the tag `third_party/litert/README.md` pins, and add each new
-  Snapdragon to its generation's group under both "QTI" and "Qualcomm"
-  (Play cannot tell them apart), each MediaTek under "Mediatek".  A
-  chipset with no published generation stays out until one is published
-  (SM8735, SM7750 and SM7635 at LiteRT 2.3.0) -- the wrong Skel loads
-  nothing.  A new generation needs a module directory and
-  a group of its own; `fetch_android_npu.sh` stops on a Skel with no
-  module.  bundletool refuses a bundle whose modules carry native
-  libraries for different ABI sets, so each module also builds an empty
-  library for every ABI of the base (`android/npu/stub/`), keeping the
-  32-bit and x86_64 splits; and it decides extraction per module, so
-  `module.gradle.kts` copies the base's `useLegacyPackaging`.  Device
-  targeting is an experimental AGP API
-  (`android.experimental.enableDeviceTargetingConfigApi`).  A universal APK
-  built from the bundle (bundletool `--mode=universal`) fuses every module;
-  `flutter build apk` carries none.
-- iOS: `tools/build_ios_native.sh` first (stages
-  `ios/clpeak_native/clpeak_ffi.xcframework` + optional Vulkan pieces), then
-  `flutter build ios` / `flutter run`.  That script also fetches ONNX
-  Runtime (Microsoft's NuGet package, ~157 MB, its iOS xcframework cached
-  under `build-ios/`) and links it in;
-  `--no-onnx` skips it, `CLPEAK_IOS_ONNXRUNTIME_XCFRAMEWORK` points at your
-  own build.  It fetches LiteRT too -- Google's iOS dylibs of the runtime
-  and its Metal accelerator, device and simulator slices, ~42 MB, from its
-  litert bucket -- and stages them under `ios/clpeak_native/embed-{device,
-  simulator}/`, from where the Runner's embed phase copies and signs them
-  into `Frameworks/` to be dlopen'd; `--no-litert` leaves the backend out,
-  `CLPEAK_IOS_LITERT_DIR` points at your own slices.  See
-  `src/litert/AGENTS.md`, Packaging.
+  (needs `git submodule update --init`).  A build that should have WebGPU or
+  an NPU runs `tools/fetch_android_libs.sh` first; what the app packages and
+  NPU delivery on Play: `android/AGENTS.md`.
+- iOS: `tools/build_ios_native.sh` first, then `flutter build ios` /
+  `flutter run`.  The script stages the engine and the runtimes under
+  `ios/xpupeak_native/`, which the Runner's embed phase copies and signs;
+  its header says what it fetches, and the `--no-*` flags that leave a
+  backend out.
 - Tests: `flutter test` (pure Dart) or
-  `CLPEAK_FFI_PATH=… flutter test` to include the native-bridge tests.
+  `XPUPEAK_FFI_PATH=… flutter test` to include the native-bridge tests.
 - Screenshots: `integration_test/screenshots_test.dart` is not a test but the
   renderer behind `tools/screenshots.sh` -- the real shell over stub bindings,
   fed `results/` runs.  It runs on the desktop engine because flutter_tester's
-  font manager answers every family with its test font, which defeats
-  `CP.monoStack` on any span that sets no family of its own.
+  font manager answers every family with its test font -- the bundled Sora
+  included -- so a shot taken there would show none of the app's type.
 
 ## Quick Lookups
 
-- Native bindings / event decoding? → `lib/src/ffi/` (`clpeak_bindings.dart`,
-  `clpeak_events.dart`; threading contract in `clpeak_runner.dart` —
-  `NativeCallable.listener` + `Isolate.run`, `done` event = drain barrier)
-- Where do the catalog and runs execute? → `ClpeakEngine`
-  (`lib/src/ffi/clpeak_engine.dart`).  Desktop: a `clpeak-engine` process
-  per catalog and per run (`ChildProcessEngine` / `ChildRun`; one JSON event
-  per stdout line, a "cancel" line on stdin, the runtime setup passed as the
-  host's `--set-*` options).  The app's own process holds the GUI toolkit and
-  a GL driver, and a vendor runtime beside them can break on what they load
-  (`src/ffi/engine.cpp` has the case).  Android and iOS, and a desktop build
-  without the host: in-process (`InProcessEngine`).  `BenchmarkService`
-  takes one; tests pass none and get the in-process engine over their stub
-  bindings
-- Argv construction (device/category/time flags)? → `lib/src/model/run_config.dart`
-  (never emits per-test flags — the UI is data-driven so test churn in the
-  core needs no app changes). `--verbose` is not run configuration: it is the
-  app setting `SettingsService.verbose`, read at the moment of launch and
-  passed as `BenchmarkService.start(verbose:)` by every launch site
-- Diagnostics? → the document's `log` (`LogEntry` in
-  `lib/src/model/run_document.dart`, one stream for the whole run, built from
-  `log` events live and read straight off the file in history).
-  `_DiagnosticsSection` at the foot of `results_body.dart` is counts-only
-  (total lines + a pointer at the exported file): rendering per-line rows
-  made the GUI sluggish on phones during heavy runs, so the file a user
-  exports is where the contents are read.  The live run (and its
-  just-finished results) hides the section unless that run was started
-  verbose (`BenchmarkService.runVerbose` → `ResultsBody.showDiagnostics`);
-  saved runs always show it when the file holds a log.  Settings → "Verbose diagnostics"
-  (`settings_screen.dart`) turns debug-level recording on for every run and
-  links to the issue tracker, which is how a problem on a phone reaches a
-  maintainer
-- A run the app died in? → `RunHistoryStore.listCrashLogs()`: the native side
-  streams `<id>.clpeak.log` while a run is in flight and removes it once the
-  document is written, so one left behind is a crashed run's only record.
-  History lists it, marked "did not finish" (`_CrashLogTile`), among the
-  saved runs in one list by start time, with export and delete; the
-  in-flight run's own sidecar is excluded by
-  `BenchmarkService.inFlightRunId`.  On Android the run's id is stamped on
-  the process while it is in flight, and the listing first appends
-  Android's record of that process's death -- reason, memory, the native
-  tombstone -- to the run's sidecar (`lib/src/services/process_exit.dart`,
-  with its platform half in `MainActivity.kt`).  On desktop the engine process dies
-  instead of the app: `ChildRun` ends the run with a synthesized `done`,
-  `BenchmarkService.runFailure` says how, the results screen shows it over
-  the readings that arrived, and nothing is indexed -- there is no document
-- Continuing a run that stopped part-way? → beside its sidecar the native
-  side keeps `<id>.clpeak.partial.json`, what it finished
-  (`include/common/run_checkpoint.h`), and the app `<id>.clpeak.resume.json`,
-  the device catalog and OS release it started on (`RunResumeState`).  A
-  cancelled run keeps both beside the result it saved, and a cancelled run
-  continued that died in turn is listed as one that did not finish
-  (`RunHistoryStore.listCrashLogs`).  `ResumeOffer`
-  (`lib/src/services/resume_offer.dart`) says whether a run can be
-  continued -- same clpeak, OS release, devices and runtimes -- and how to
-  word what happened; a run that died on screen, unless the user ended it,
-  is continued with `--skip-crashed`.  History offers Continue on every run
-  that can be, the dead ones' tiles with "View what's saved"
-  (`openCheckpoint` in `results_screen.dart`);
-  `BenchmarkService.refreshResumeOffer` puts only the newest the app died in
-  on the dashboard (`_ResumePanel`, dismissible), within a day and while no
-  newer run has started.  `BenchmarkService.resume` shows the checkpoint at
-  once and launches `--resume`, which saves every part as one document under
-  the same id
-- Pausing a run? → Pause in the live view (`BenchmarkService.setPaused` →
-  `EngineRun.setPaused`: `clpeak_set_paused` in process, a "pause" line to
-  the engine process on desktop).  The run finishes the reading in flight
-  and holds at its next boundary between readings
-  (`include/common/screen_hold.h`), whose `held until the run is resumed`
-  line is what turns "Pausing" into "Paused"; it stays paused, wherever the
-  app goes, until Resume
-- The "Run paused" notification? → `lib/src/services/run_notice.dart`, with
-  its platform halves in `MainActivity.kt` (channel `kr.clpeak/notify`, the
-  POST_NOTIFICATIONS request) and `ios/Runner/AppDelegate.swift`.  The
-  permission is asked once, at the first run; `BenchmarkService` posts on
-  `hidden` while a run is in flight, clears it on `resumed`, at the run's
-  end and on cancel -- or swaps it for "Run finished" when the run ends off
-  screen -- and `main()` clears a stale one at launch.  Its status-bar icon
-  is generated with the rest (`tools/icons/generate_icons.py`)
-- Run grouping / formatting? → `lib/src/model/run_document.dart`
-- "What does this test measure?" → an info glyph beside the name, at both
-  levels (test title and each reading's label in the expanded breakdown), one
-  explanation per dialog: `_InfoGlyph` → `_showInfoDialog()` in
-  `lib/src/ui/results/results_body.dart`.  Names wrap rather than ellipsize
-  (a device or test name is identity — its tail is what distinguishes two of
-  them), so every name goes through `_NameWithInfo`, which rides the glyph in
-  the text as a `WidgetSpan` after the last word — a reserved column at the
-  name's edge was tried and dropped, since on a wide desktop window it left a
-  visible gap between a short name and its glyph.  In tests that makes a
-  documented name's plain text `name + U+FFFC`: match it with
-  `find.textContaining`, not `find.text`.  A test's own text arrives on
-  `test_begin`, inside the `TestHeader` a `TestResult` is built from; each
-  reading's rides the reading.
-- Collapsed number, or a table of readings? → `TestResult.shape` /
-  `.collapsible` (`lib/src/model/run_document.dart`).  A **homogeneous** test
-  collapses to its best reading — its readings are variants of one measurement,
-  so one number is the answer.  A **heterogeneous** one starts expanded — its
-  readings measure different things, and the largest is not the test's result
-  but merely its largest number, so it renders as a mini-table headed by its
-  `axis` ("DATA TYPE"), expanded by default but collapsible to that header.
-  A single-reading test collapses whatever its shape, since a one-row table
-  says nothing the row does not.  `shape` is authored natively and cannot be
-  inferred — see `docs/format-v3.md`.
-- What do the meters mean? → `TestResult.barFraction`: a reading's size against
-  the largest reading in its test, in every test, whichever direction is
-  better.  The meter is a picture of the number printed beside it and nothing
-  more.  Scaling it by which reading is *best* was tried and reverted — on a
-  latency test it drew the shortest time as the longest bar, and a bar next to
-  a number is read as that number's size, so it looked wrong however it was
-  captioned.  `direction` still decides what it should: which reading a
-  homogeneous test collapses to, and whether a `--compare` delta reads better
-  or worse.
-- Readings that could not be taken? → `DeviceRun.unavailable`, rendered by
-  `_UnavailableSection` at the foot of the page.  It collects whole
-  unsupported tests **and** the individual readings missing from tests that
-  otherwise ran, so the tables above hold nothing but measurements.
-- History persistence? → `lib/src/services/run_history_store.dart`
-  (`<base>/runs/<id>.clpeak.json` written natively via `-o`, `index.json`
-  sidecar).  Viewing is a plain `jsonDecode` — the saved document is already
-  the shape the UI renders, so there is no native loader in the path and
-  history stays readable when the native library cannot be loaded at all.
-  `<base>` is `$HOME/.clpeak` on desktop — never `~/Documents`, which costs a
-  macOS TCC consent prompt — and `<app documents>/clpeak` on Android/iOS,
-  where that directory is inside the sandbox and is what the Files app shows.
-  Files from an older `format_version` are skipped, not half-parsed.
-- Run lifecycle state? → `lib/src/services/benchmark_service.dart`
-- Which ONNX Runtime is loaded, and how a user changes it? →
-  `lib/src/ui/settings/settings_screen.dart` + `SettingsService.onnxLibraryPath`.
-  The path is applied in `main()` **before** `BenchmarkService` is built,
-  because that constructor enumerates and enumeration is what loads the
-  runtime — applied any later it would be a launch too late, which is why
-  `main()` is async and `SettingsService.load()` reads prefs up front.
-  The runtime setup -- library, Windows ML switch and folder -- is set
-  once per process: the first runtime that loads fixes it
-  (`src/onnx/AGENTS.md`, "One runtime setup per process").  On desktop
-  every catalog and run is a new engine process, so a change applies to the
-  next one (`BenchmarkService.runtimeFixedOnceLoaded` is false, and the
-  settings hints say so).  In-process (mobile), since the saved one loads at
-  startup, a change is normally saved for the next launch.  It always
-  reaches `clpeak_set_onnx_library()` /
-  `clpeak_set_onnx_winml()`: while no runtime has loaded it takes effect and
-  `BenchmarkService` re-enumerates; otherwise the native side keeps it and
-  reports it as `OnnxStatus.pendingRuntime`, and the panel shows the active
-  setup and, dimmed beneath it, the inactive "Next launch" one with the
-  note that it takes effect then.
-  There is no in-app relaunch: the old process's exit, with everything the
-  backends had loaded, was slow and visible.  LiteRT's library works the
-  same way (`LitertStatus.pendingPath`).  On iOS the picker is
-  replaced by "Built into the app": ONNX Runtime is statically linked there
-  (Apple's pod is a static framework and iOS will not dlopen another), which
-  `OnnxStatus.linkedIn` reports.
-- Plugin execution providers and Windows ML? → the same screen, desktop
-  only: `SettingsService.onnxEpLibraries` (name + path per library, the
-  registration name guessed from the file name and confirmed in a dialog)
-  and `onnxWinml` / `onnxWinmlPath` (Windows, in its own panel directly
-  under the runtime it belongs with), applied in `main()` beside the
-  library path.  The plugin list stays live -- a change goes through
-  `BenchmarkService.setOnnxEpLibraries` and a re-enumeration -- while
-  Windows ML is part of the runtime setup above.  `OnnxStatus.epLibraries`
-  says how each registered on the last enumeration (empty = pending), and
-  the panel shows it per row.  Enabling Windows ML makes the first
-  enumeration of the launch install the Store providers, so it can take
-  minutes the first time.
-- Phone screen sleeping mid-run? → `lib/src/services/screen_wake.dart`
-  (`wakelock_plus`, held from `BenchmarkService.start()` to `_finalize()`;
-  Android/iOS only — a sleeping display stops the frames the run was budgeted
-  for, which moves the scores of everything measured after it).  A desktop
-  machine sleeping mid-run is the native launch's to prevent, as in the CLI:
-  `include/common/keep_awake.h`
-- Run sitting on "Paused — the device is hot"? → the native side waits for a
-  hot phone to cool (`include/common/thermal.h`); `BenchmarkService.coolingDown`
-  follows its `thermal status` log lines
-- Screens? → `lib/src/ui/` (dashboard, run_config, live_run, results,
-  history, about; adaptive shell in `app.dart`)
-- Colours / type / geometry? → `lib/src/theme/clpeak_theme.dart` (`CP.of(context)`
-  tokens + category tints; the `ThemeData` there is glue only)
-- Buttons, panels, chips, switches, table rows? → `lib/src/ui/common/kit.dart`
+- Native bindings, event decoding, the run's threading? → `lib/src/ffi/`:
+  `xpupeak_bindings.dart`, `xpupeak_events.dart`, `XpuPeakRun` (`xpupeak_runner.dart`)
+- Where the catalog and runs execute? → through the C ABI in the app's
+  process, the catalog and each run on a worker isolate; on desktop the
+  native side runs each backend in a worker process of its own
+  (`XpuPeakBindings.runsInWorkers`, `src/ffi/AGENTS.md`), so whether a
+  runtime choice waits for the next launch is
+  `BenchmarkService.runtimeFixedOnceLoaded`
+- Backends that reach no device, and why? → the dashboard's Not available
+  list (`_Unavailable`, `ui/dashboard/dashboard_screen.dart`), from
+  `CatalogBackend.reason`
+- A run's lifecycle: launch, pause, cooling down, saving? → `BenchmarkService`
+  (`lib/src/services/benchmark_service.dart`)
+- A phone run's power state in `conditions`? → `HostFacts` (`lib/src/services/host_facts.dart`)
+- The device catalog and its processors? → `BackendCatalog` (`lib/src/model/catalog.dart`)
+- A device scan that hung or was slow? → its log in `~/.xpupeak/scans/`, one per scan
+  (`RunHistoryStore.scanLogPath`), written by `xpupeak_set_scan_log()`: the last backend
+  "started" with no "ended" is the one
+- Showing a processor or a device? → `processorLabel`, `processorLine`, `deviceLines`, `deviceTitles`, `deviceRows`
+  (`lib/src/model/device_text.dart`); cards: `groupDevices` (`ui/dashboard/processor_groups.dart`)
+- A backend's or a headline's name on screen? → `backendTitle` (`device_text.dart`),
+  `headlineLabel` (`lib/src/ui/common/format.dart`); what a device was reached through,
+  beside its name → `throughText` (there too)
+- The dashboard's launcher, and the custom run? → `lib/src/ui/dashboard/`,
+  `RunConfigScreen` (`lib/src/ui/run_config/run_config_screen.dart`)
+- Argv? → `RunConfig.toArgs` (`lib/src/model/run_config.dart`); `--verbose` is
+  `SettingsService.verbose`, passed to `BenchmarkService.start`
+- The run document? → `RunDocument` (`lib/src/model/run_document.dart`), with
+  `hardware.dart`, `result_model.dart`, `device_info.dart`; its words: `vocabulary.dart`
+- One number or a table of readings? → `TestShape` (`result_model.dart`),
+  `TestResult.collapsible` (`run_document.dart`)
+- Peaks and measure keys? → `RunMeasures.of` (`lib/src/model/measures.dart`); the
+  headline catalog: `HeadlineCatalog` (`headlines.dart`) over `assets/measures.json`
+- System, package and processor keys? → `systemModelKey`, `packageModelKey`, `modelKey` (`model_key.dart`)
+- Comparing runs? → two: `RunCompare.of` (`lib/src/model/compare.dart`); two to
+  `maxCompareRuns` (4), A the base: `ManyCompare.of` and `Standing`
+  (`lib/src/model/compare_many.dart`), read from History by `compareRuns`
+  (`lib/src/services/compare_loading.dart`)
+- One run's backends against each other, a device at a time? → `BackendCompare`
+  (`compare_many.dart`) over a `BackendView` per device of the processor;
+  `BackendCompareScreen` and the results header's `CompareBackendsButton`
+  (`lib/src/ui/compare/compare_backends.dart`), History's row menu
+  (`compareBackendsOf`); what tells two views of one backend apart:
+  `backendNames` (`lib/src/ui/common/format.dart`)
+- The compare screen? → `CompareScreen`, one library in `lib/src/ui/compare/`:
+  - `compare_screen.dart`: the page, its header and which compare it is
+  - `compare_same.dart`: one machine several times, reading by reading
+  - `compare_cross.dart`: different machines, by processor or by backend
+  - `compare_backends.dart`: one run's backends
+  - `compare_runs.dart`: the run cards, the swap button, the banner
+  - `compare_rows.dart`: what both compares share: the page and its table of
+    measures (`_ComparePage`, over a `CompareTable`), and their pieces
+  - `compare_values.dart`: a value's cell and tile, the mark on the best, and
+    the star on a headline's
+  - `compare_pairing.dart`: the dialog that pairs a processor by hand
+  - `compare_words.dart` (a library of its own): run names, captions;
+    `allSameHardware`, `sideLabels`
+- Picking a compare's runs? → History's `_PickBar` (`history_bars.dart`)
+- History's list? → `lib/src/ui/history/`: `history_screen.dart` (the state:
+  pick, select, import), `history_rows.dart` (a run's row, a dead run's, their
+  menus), `history_bars.dart` (search, filters, the floating bars)
+- The results screen? → `LiveResultsScreen` / `SavedResultsScreen`
+  (`lib/src/ui/results/results_screen.dart`) over `ResultsBody` (`results_body.dart`:
+  the tabs and what each lists); Summary: `summary_view.dart`
+- A device's card, a test's row, its explanation? → `_DeviceCard`
+  (`results_device.dart`), `_TestLine`, `_InfoGlyph` (`results_rows.dart`)
+- Readings not taken, diagnostics? → `_UnavailableSection`, `_DiagnosticsSection`
+  (`results_foot.dart`)
+- Pieces only the results use (fact grid, quiet pill, group heading)? → `results_kit.dart`
+- Saved runs, the index, where each came from? → `RunHistoryStore`
+  (`lib/src/services/run_history_store.dart`); index rows: `RunSummary` (`run_summary.dart`)
+- A run the app died in? → `RunHistoryStore.listCrashLogs` / `CrashLog`; Android's
+  record of the death: `ProcessExit` (`lib/src/services/process_exit.dart`)
+- Continuing a run that stopped part-way? → `ResumeOffer`
+  (`lib/src/services/resume_offer.dart`), `RunResumeState`, `BenchmarkService.resume`
+- The "Run paused" notification? → `RunNotice` (`lib/src/services/run_notice.dart`)
+- A phone's screen sleeping mid-run? → `ScreenWake` (`lib/src/services/screen_wake.dart`)
+- A run's annotations (History's Details)? → `lib/src/ui/history/details_editor.dart`,
+  written by `withAnnotations` (`lib/src/model/document_edit.dart`)
+- What is kept between launches? → `SettingsService` (`lib/src/services/settings_service.dart`):
+  the theme, the runtimes' libraries, verbose, the runs opened last
+- Sharing or saving a run's file? → `ExportService` (`lib/src/services/export_service.dart`)
+- Which ONNX Runtime, LiteRT and WebGPU libraries load; plugin EPs; Windows ML? →
+  `SettingsScreen` (`lib/src/ui/settings/settings_screen.dart`; its cards:
+  `settings_runtimes.dart`, `settings_cards.dart`), `SettingsService`, `main()`
+- The version, the source, the licences? → `AboutScreen`, `LicensesScreen` (`lib/src/ui/about/`)
+- Screens, the shell, where a screen opens? → `lib/src/ui/`; `XpuPeakShell`
+  (`ui/app.dart`), `savedRunRoute` (`ui/common/run_route.dart`)
+- Colours, type, geometry? → `CP.of(context)` (`lib/src/theme/xpupeak_theme.dart`)
+- Buttons, cards, tabs, chips, switches, rows? → `lib/src/ui/common/kit.dart`
+  (Design language, below)
+- Which test covers what? → Tests, below
+
+## Rules that span files
+
+- The app names no test: screens show what the catalog, the events and the
+  document carry, and argv holds only device, category and time flags, so a
+  test added natively needs no app change.
+- The model keeps every word as the file spells it, so a newer build's words
+  show as written.  Only the presenters (`device_text.dart`, `format.dart`)
+  change what people read; keys, routes and `--devices` tokens keep the
+  file's word.
+- Every screen shows a processor or a device through `device_text.dart`
+  alone: no capability chips, no hardware on a device row, a device's name in
+  a list only on the card of devices nothing linked, the driver only on the
+  device card.
+- A compare's pairing, ratios, verdicts and revision rule are
+  `compare.dart`'s; a screen lays them out and adds only its own words
+  (`compare_words.dart`).  Several runs reach a compare only through
+  History; one run's backends compare from its results or its row there, and
+  never across two devices.
+- A compare hides no value: what one column alone has is a row among the
+  rest, since a headline can be one.  Each headline has one star, on its best
+  value.
 
 ## Design language
 
-The GUI is an *instrument console*, not a stock Material app: monochrome
-chrome with the category tints as the only colour, monospace for anything
-technical, hairline tables instead of cards, square-ish corners, zero
-elevation, and inverted (solid block) primary actions.  `ColorScheme.fromSeed`
-is deliberately not used — both palettes are fixed in `CP`.
+"Soft tint": a white ground (near-black in dark mode) with neutral UI, and a
+pale tinted card per processor kind with dark text on it -- CPU blue, GPU
+green, NPU violet; deep tints with light text in dark mode; any other kind
+neutral.  A compare's runs -- or, within one run, its backends -- are A
+blue, B orange, C teal and D purple, and there colour is only ever a fill --
+the letter badges, the run cards, a soft tint behind the best value, which is
+also bold, and the pill for the lead or joint best. With three or four
+columns, gaps from the best use neutral pills --
+so numbers stay ink.  One typeface, Sora (bundled in `assets/fonts/sora/`, SIL OFL, listed with the licences),
+numbers in tabular figures, big bold headings.  Rounded geometry (cards
+24–26 px, rows and inner panels 16–22, pills), 1 px hairlines, and no
+elevation but the floating pick bar's shadow, the selected segment's, a
+switch knob's edge and History's row menu.
+Primary actions are ink-filled pills, secondary ones 1.5 px ink-outlined
+pills, quiet ones underlined text; every target is at least 44 px.  No
+decorative icons inside cards.  Both palettes are fixed in `CP` --
+`ColorScheme.fromSeed` is deliberately not used -- and the appearance is
+Settings' (System, Light or Dark; System by default).
 
-Build screens from `ui/common/kit.dart` (`CPanel`, `CSection`, `CRow`,
-`CButton`, `CChip`, `CSwitch`, `CCheckbox`, `CTag`, `CValue`, `CMeter`,
-`CHeader`, `CDialog`, …), not from `Card` / `Chip` / `Switch` / `AppBar` /
-`NavigationRail` / `ListTile`.  The kit is built on raw `GestureDetector` +
-`MouseRegion`, so nothing splashes — which is also why the theme sets
+Build screens from the kit, not from `Card` / `Chip` / `Switch` / `AppBar` /
+`NavigationRail` / `ListTile`.  Import `ui/common/kit.dart`; the pieces are in
+`ui/common/kit/`:
+
+- `tap.dart`: `CTap`, `cWash`, `cIsWide`
+- `glyphs.dart`: `CGlyph`, `CGlyphs`
+- `surfaces.dart`: `CPanel`, `CKindCard`, `CSection`, `CSectionHeader`, `CFloatingBar`
+- `values.dart`: `CValue`, `CTag`, `CKindLabel`, `CCount`, `CLetterBadge`
+- `buttons.dart`: `CButton`, `CIconButton`, `CBackButton`
+- `controls.dart`: `CSwitch`, `CChip`, `CDeviceChip`, `CSearchField`
+- `tabs.dart`: `CTabStrip`, `CSegmented`
+- `rows.dart`: `CRow`, `CExpander`
+- `page.dart`: `CHeader`, `CFormPage`, `CFormSection`, `CEmpty`, `CEmptyBox`, `CDialog`
+
+The kit is built on raw `GestureDetector` +
+`MouseRegion` under `CTap`, which adds keyboard focus and the control's
+semantics, so nothing splashes -- which is also why the theme sets
 `NoSplash.splashFactory` (see the animation trap below).
 
 ## Traps
@@ -305,38 +214,80 @@ Build screens from `ui/common/kit.dart` (`CPanel`, `CSection`, `CRow`,
   score. Rationale is at each site (`live_run_screen.dart`,
   `benchmark_service.dart`).
 
+## Tests
+
+`test/harness.dart` holds what the widget tests stand on: the native library's
+stub, a window of a size, a folder of runs, and History over it.
+`test/fixtures/` holds two hand-written format 4 runs, an SoC laptop and a
+desktop with a discrete card.
+
+- `golden_test.dart` reads the shared format fixtures in `../tests/golden/`.
+- `models_test.dart`: argv, event and document decoding, the index's rows, how
+  a value is written
+- `measures_test.dart`, `compare_test.dart`: the measure engine and the compare,
+  against answers worked out by hand
+- `document_edit_test.dart`: an annotation's write keeps the file's other bytes
+- `diagnostics_test.dart`: `log` events, run-log sidecars, the verbose setting
+- `resume_offer_test.dart`: whether a stopped run is offered to be continued
+- `history_location_test.dart`, `history_v4_filter_test.dart`: where the runs
+  are kept, and which files are listed
+- `history_pick_test.dart`, `history_select_test.dart`: picking runs to
+  compare, selecting runs to delete
+- `history_resumed_test.dart`, `history_overflow_test.dart`: the Resumed tag; a
+  dead run's row on a phone
+- `run_screens_test.dart`: the dashboard, the custom run, Settings and About in
+  both sizes and themes; the live run, which never animates
+- `results_summary_test.dart`, `results_info_test.dart`,
+  `results_overflow_test.dart`: the Summary and header; explanations and the
+  best mark; long names
+- `compare_screen_test.dart`, `compare_backends_test.dart`: the two compare
+  screens
+- `onnx_pending_runtime_test.dart`: Settings' setup for the next launch
+- `ffi_integration_test.dart`, `app_smoke_test.dart`: the native bridge and the
+  app over it; skipped without `XPUPEAK_FFI_PATH`
+
+A test finds a tooltip or the back button through `test/finders.dart`, never
+`find.byTooltip` or `tester.pageBack()`: those know only
+`package:flutter/material.dart`'s `Tooltip`, not `material_ui`'s, and find
+nothing in this app.  A name with an info glyph ends in U+FFFC, the glyph's
+`WidgetSpan` (`_NameWithInfo`): match it with `find.textContaining`.
+
 ## Hand-edited generated files
 
 `flutter create` regeneration can clobber these — re-apply if you recreate
 the platform dirs:
 
-- `linux/CMakeLists.txt`, `windows/CMakeLists.txt` — `BINARY_NAME clpeak-gui`
-  (+ `windows/runner/Runner.rc` InternalName/OriginalFilename);
-  `macos/Runner/Configs/AppInfo.xcconfig` — `PRODUCT_NAME = clpeak-gui`;
-  `macos/Runner/Info.plist` — `CFBundleName`/`CFBundleDisplayName` pinned to the
-  literal "clpeak" (not `$(PRODUCT_NAME)`), so the app is `clpeak-gui.app` on
-  disk but still reads "clpeak" in the menu bar and Dock
+- `linux/CMakeLists.txt`, `windows/CMakeLists.txt` — `BINARY_NAME xpupeak-gui`
+  (+ Linux `APPLICATION_ID kr.XpuPeak`; `windows/runner/Runner.rc`
+  InternalName/OriginalFilename);
+  `macos/Runner/Configs/AppInfo.xcconfig` — `PRODUCT_NAME = XpuPeak` (the
+  bundle, its executable, and the name in the menu bar and Dock),
+  `PRODUCT_BUNDLE_IDENTIFIER = kr.XpuPeak`; the RunnerTests `TEST_HOST` in
+  `macos/Runner.xcodeproj/project.pbxproj` follows `PRODUCT_NAME`
 - `macos/Runner/{DebugProfile,Release}.entitlements` — App Sandbox disabled
-  (device probing, dlopen, real ~/.clpeak)
+  (device probing, dlopen, real ~/.xpupeak)
 - `macos/Runner/MainFlutterWindow.swift`, `linux/runner/my_application.cc`,
   `windows/runner/main.cpp` — 1280x860 default window size (macOS also sets a
   900x640 content minimum and centers)
 - `linux/runner/my_application.cc` + `linux/CMakeLists.txt` — window icon:
   GTK has no `.rc`-style resource embedding, so the runner loads
-  `data/clpeak_icon.png` from the (relocatable) bundle at startup and the
+  `data/xpupeak_icon.png` from the (relocatable) bundle at startup and the
   runner CMake installs it there. X11 only — Wayland ignores window icons and
   matches an installed `.desktop` file by application ID instead.
-- `ios/Runner.xcodeproj/project.pbxproj` — bundle id `kr.clpeak.ios` +
-  "Embed clpeak native frameworks" script phase (consumes
-  `ios/clpeak_native/`, staged by `tools/build_ios_native.sh`)
+- `ios/Runner.xcodeproj/project.pbxproj` — bundle id `kr.XpuPeak.ios` +
+  "Embed XpuPeak native frameworks" script phase (consumes
+  `ios/xpupeak_native/`, staged by `tools/build_ios_native.sh`)
 - `android/app/build.gradle.kts` — `kr.clpeak`, minSdk 33, abiFilters, the
-  NDK pin (`ndkVersion`), `externalNativeBuild` → `src/ffi/android/CMakeLists.txt`
+  NDK pin (`ndkVersion`), `externalNativeBuild` → `src/ffi/android/CMakeLists.txt`.
+  `kr.clpeak` is the published Play identity, so it stays, along with the
+  `namespace`, the NPU modules' namespaces and `MainActivity` in
+  `kotlin/kr/clpeak/`; only what the user sees says XpuPeak
 - `android/app/src/main/AndroidManifest.xml` — `uses-native-library
   libOpenCL.so`, POST_NOTIFICATIONS
-- `ios/Runner/AppDelegate.swift` — the `RunNotice` channel
+- `ios/Runner/AppDelegate.swift` — the `RunNotice` and `HostFacts` channels
 - every platform's app icon — all generated by
-  `tools/icons/generate_icons.py` (needs Pillow) from the original clpeak
-  wordmark in `tools/icons/clpeak_master_1024.png` (both repo-root `tools/`,
+  `tools/icons/generate_icons.py` (needs Pillow) from the XpuPeak
+  mark in `tools/icons/xpupeak_master_1024.png` (transparent, no tile) (both repo-root `tools/`,
   alongside `build_ios_native.sh`). Never hand-edit an icon
   PNG; change the script and re-run it. It also writes the iOS
   `AppIcon.appiconset/Contents.json` (single 1024 universal + dark/tinted)
@@ -350,9 +301,14 @@ the platform dirs:
 - If `LogEntry` or the sidecar header changes natively → mirror it in
   `lib/src/model/run_document.dart` and `CrashLog.read()` in
   `lib/src/services/run_history_store.dart`.
+- If you reword a native log line the app matches by its text → change
+  `benchmark_service.dart` / `run_history_store.dart` with it: `thermal status `
+  (`src/common/thermal.cpp`); `held until the run is resumed`, `the app left
+  the screen`, `the app is back on screen` (`src/common/screen_hold.cpp`);
+  `resumed the run` (`src/common/run_resume.cpp`).
 - If you add a CLI-flag mapping → keep `run_config.dart` in sync with
   `src/common/options.cpp`.
 - versionCode continues the retired native app's sequence (pubspec
   `version: x.y.z+N`).
-- New Snapdragon or Tensor chipsets in phones, or a LiteRT bump → update
-  the NPU whitelist (NPU delivery, above) before the next Play release.
+- New Snapdragon, Tensor or Dimensity chipsets in phones, or a LiteRT bump →
+  update the NPU whitelist (`android/AGENTS.md`, NPU delivery).

@@ -1,5 +1,8 @@
-#include <opencl/cl_peak.h>
+#include "cl_peak.h"
+#include <common/reading_id.h>
 #include <algorithm>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, device_info_t &devInfo, benchmark_config_t &cfg)
 {
@@ -10,20 +13,21 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
   if (!run)
     return 0;
 
-  auto test = currentDeviceScope->beginTest(
-    {"image_memory_bandwidth", "Image memory bandwidth", "bps",
-     Category::Unknown,
-     "Image read bandwidth, reading each pixel once.",
-     TestShape::Homogeneous});
+  logger::TestSpec spec = {"bps",
+                           "Image read bandwidth, reading each pixel once.",
+                           TestShape::Homogeneous};
+  auto test = currentDeviceScope->beginTest(spec);
 
   // The image is RGBA float, so one fetch returns a whole pixel: four 32-bit
-  // values, hence the metric name.
+  // values, hence the reading's id -- a pixel format, not a vector width.
   const char *fetchNote = "One RGBA fp32 pixel (16 bytes) per fetch.";
+  const Dims fetchDims = {{Dim::PixelFormat, dim::PixelFormat::Rgba32f}};
+  const std::string fetchId = xpupeak::readingId(fetchDims, {Dim::PixelFormat});
 
   if (!devInfo.imageSupported)
   {
-    test.skip("float4", ResultStatus::Unsupported,
-               "Device has no image support", fetchNote);
+    test.skip(fetchId, ResultStatus::Unsupported,
+               "Device has no image support", fetchNote, fetchDims);
     return 0;
   }
 
@@ -92,8 +96,9 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
       kernel_v1.setArg(1, outputBuf);
 
       // The Vulkan backend's walk shapes, raced and the fastest reported --
-      // why, and why none can flatter the result: the image-bandwidth block
-      // in include/common/common.h.  A block larger than the image is skipped.
+      // why, and why none can flatter the result: *Image walks* in
+      // include/common/kernel-rules.md.  A block larger than the image is
+      // skipped.
       struct Shape { const char *label; cl_int walk; uint64_t tileW, tileH; };
       const Shape shapes[] = {
         { "row",       0, imgW, 1 },
@@ -118,18 +123,18 @@ int clPeak::runImageBandwidthTest(cl::CommandQueue &queue, cl::Program &prog, de
         timed = run_kernel(queue, kernel_v1, globalSize, localSize,
                            cfg.targetTimeUs, forced);
         float shapeBps = timed > 0.0f ? (float)bytesPerCall / timed * 1e6f : 0.0f;
-        CLPEAK_VLOG("image_memory_bandwidth: %-16s %.1f B/s\n", s.label, shapeBps);
+        XPUPEAK_VLOG("image-memory-bandwidth: %-16s %.1f B/s\n", s.label, shapeBps);
         bps = std::max(bps, shapeBps);
       }
 
-      test.emit("float4", bps, fetchNote);
+      test.emit(fetchId, bps, fetchNote, fetchDims);
     }
     ///////////////////////////////////////////////////////////////////////////
   }
   catch (cl::Error &error)
   {
     std::string reason = std::string(error.what()) + " (" + std::to_string(error.err()) + ")";
-    test.skip("float4", ResultStatus::Error, reason, fetchNote);
+    test.skip(fetchId, ResultStatus::Error, reason, fetchNote, fetchDims);
     return -1;
   }
 

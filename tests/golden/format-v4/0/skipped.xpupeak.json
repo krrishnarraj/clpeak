@@ -1,0 +1,69 @@
+{
+  "schema": "xpupeak/run",
+  "format_version": 4,
+  "run_id": "00000000-0000-4000-8000-000000000027",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "generator": {
+    "name": "XpuPeak",
+    "version": "fixture"
+  },
+  "devices": [
+    {
+      "backend": "CPU",
+      "type": "cpu",
+      "device_index": 0,
+      "name": "Example CPU",
+      "processor": "cpu0",
+      "tests": [
+        {
+          "id": "fp",
+          "benchmark": "single-precision-compute",
+          "quantity": "flops",
+          "unit": "FLOPS",
+          "direction": "higher_is_better",
+          "metrics": [
+            {
+              "id": "ST",
+              "status": "skipped"
+            }
+          ],
+          "dims": {
+            "scope": "core"
+          }
+        }
+      ]
+    }
+  ],
+  "system": {
+    "arch": "x86_64",
+    "soc": "Example CPU",
+    "soc_from": "cpu_brand",
+    "form_factor": "server"
+  },
+  "packages": [
+    {
+      "id": "pkg0",
+      "kind": "cpu",
+      "vendor": "intel"
+    }
+  ],
+  "processors": [
+    {
+      "id": "cpu0",
+      "kind": "cpu",
+      "package": "pkg0",
+      "name": "Example CPU",
+      "vendor": "intel",
+      "cores": 16,
+      "threads_available": 6,
+      "clusters": [
+        {
+          "cores": 12
+        },
+        {
+          "cores": 4
+        }
+      ]
+    }
+  ]
+}

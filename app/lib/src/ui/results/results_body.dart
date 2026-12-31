@@ -1,192 +1,446 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
 
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+
+import '../../model/catalog.dart';
+import '../../model/device_info.dart';
+import '../../model/device_text.dart';
+import '../../model/headlines.dart';
+import '../../model/measures.dart';
 import '../../model/result_model.dart';
 import '../../model/run_document.dart';
-import '../../theme/clpeak_theme.dart';
+import '../../theme/xpupeak_theme.dart';
 import '../common/format.dart';
 import '../common/kit.dart';
+import 'results_kit.dart';
+import 'summary_view.dart';
 
-/// Renders one RunDocument: run-selector chips (when a session covered
-/// multiple backends/devices), a device header, then each category as a
-/// hairline table of tests with expandable metric detail, and a de-emphasized
-/// unsupported section.  Used by the live run view, the just-finished view,
-/// and the history viewer.
+part 'results_device.dart';
+part 'results_foot.dart';
+part 'results_rows.dart';
+
+/// Renders one RunDocument as tabs: for a finished run a Summary first --
+/// a kind card of flagship numbers per processor, a way into every backend,
+/// and the system -- then a tab per backend: its devices (chips where it
+/// reached several), the device's card, each category's tests as a table of
+/// rows that open onto their readings, and what could not be measured.
+/// Used by the live run view, the just-finished view, and the history
+/// viewer.
 class ResultsBody extends StatefulWidget {
   const ResultsBody({
     super.key,
     required this.document,
     this.header,
-    this.showDiagnostics = true,
+    this.showDiagnostics = false,
+    this.ended = false,
+    this.catalog,
+    this.deviceCatalog,
   });
 
   final RunDocument document;
 
-  /// Optional slivers-above widget (e.g. the live-run banner).
+  /// Optional first row above the results (e.g. the live-run status).
   final Widget? header;
 
-  /// Whether to show the DIAGNOSTICS panel when the log is non-empty.
-  /// The live run passes false unless the run was started with verbose
-  /// diagnostics enabled; saved runs leave the default true.
+  /// Whether to show the diagnostics section when the log is non-empty:
+  /// Settings' Verbose diagnostics, which every screen passes.
   final bool showDiagnostics;
+
+  /// Whether the run is over (a finished or saved run, not a live one).  A
+  /// run that ended without a single device has nothing more coming, so it
+  /// says so instead of waiting.
+  final bool ended;
+
+  /// The headlines the Summary shows; the app's bundled catalog
+  /// ([HeadlineCatalog.bundled]) when null.
+  final HeadlineCatalog? catalog;
+
+  /// The device catalog a live run was launched on: where its devices'
+  /// processors come from until the run is linked and saved, so the live
+  /// device card is the saved one.  Null for a document read from a file.
+  final BackendCatalog? deviceCatalog;
 
   @override
   State<ResultsBody> createState() => _ResultsBodyState();
 }
 
 class _ResultsBodyState extends State<ResultsBody> {
-  String? _selectedRunKey;
+  /// The tab on show: [_summary] or a backend's name; null until the user
+  /// picks one, which shows the default.
+  String? _tab;
 
-  // Global expand/collapse generation.  Null means follow each test's default
-  // (heterogeneous expanded, homogeneous collapsed); true/false forces all
-  // tests to that state until the next global toggle.  Per-row local taps
-  // override the forced value until the next global action bumps the generation.
+  /// Per backend, the device on show ([DeviceRun.key]).
+  final Map<String, String> _deviceOf = {};
+
+  /// No backend is named this.
+  static const _summary = '\u0000summary';
+
+  HeadlineCatalog? _bundled;
+  bool _loadingCatalog = false;
+
+  HeadlineCatalog? get _catalog => widget.catalog ?? _bundled;
+
+  void _loadCatalog() {
+    if (_catalog != null || _loadingCatalog) return;
+    _loadingCatalog = true;
+    HeadlineCatalog.bundled().then((c) {
+      if (mounted) setState(() => _bundled = c);
+    });
+  }
+
+  /// A run whose document came from a file -- saved, from history, or what a
+  /// run that stopped saved.  A live run's has no meta until it is over,
+  /// and nothing to summarise until it is linked and saved: its tabs are
+  /// its backends, following the device in flight.
+  bool get _finished => widget.document.meta != null;
+
+  void _openBackend(String backend) => setState(() => _tab = backend);
+
+  void _openDevice(DeviceRun run) => setState(() {
+        _tab = run.backend;
+        _deviceOf[run.backend] = run.key;
+      });
+
+  // Expand all / Collapse all.  Null follows each test's default
+  // (heterogeneous open, everything else closed); true or false holds every
+  // test that way until the next one.  A tap on one test overrides it for
+  // that test until the next Expand all or Collapse all, which bumps the
+  // generation.
   bool? _forcedExpanded;
   int _forcedGen = 0;
-  int _nextGen = 0;
 
-  // Per-category bulk controls — small "[+]" / "[-]" after the "X TESTS"
-  // label in each category header.  Each category has its own forced state
-  // and generation so a category action only touches its own tests, but the
-  // generation shares the global counter so the most-recent action (global
-  // vs category) wins and a per-test tap still overrides until the next
-  // forced bump.
-  final Map<BenchCategory, bool> _catForced = {};
-  final Map<BenchCategory, int> _catGen = {};
+  void _expandAll() => setState(() {
+        _forcedGen++;
+        _forcedExpanded = true;
+      });
 
-  void _expandAll() {
-    setState(() {
-      _nextGen++;
-      _forcedExpanded = true;
-      _forcedGen = _nextGen;
+  void _collapseAll() => setState(() {
+        _forcedGen++;
+        _forcedExpanded = false;
+      });
+
+  // The devices ([DeviceRun.key]) whose "Not available" list is open: closed
+  // until the user opens it, and kept here rather than in the row, which
+  // the lazy list drops once it scrolls away.
+  final Set<String> _unavailableOpen = {};
+
+  // The phone's tab strip scrolls sideways, so the tab on show -- opened by
+  // a "via" link or a tile, or the backend a live run moved on to -- can sit
+  // past its edge.  Brought into view once per change, by a jump: nothing
+  // here animates (app/AGENTS.md, the live-run trap).
+  final _strip = GlobalKey();
+  String? _revealed;
+
+  void _reveal(String tab) {
+    if (tab == _revealed) return;
+    _revealed = tab;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final root = _strip.currentContext;
+      if (root == null) return;
+      final key = ValueKey('results-tab:${tab == _summary ? 'Summary' : tab}');
+      Element? found;
+      void visit(Element e) {
+        if (found != null) return;
+        if (e.widget.key == key) {
+          found = e;
+        } else {
+          e.visitChildren(visit);
+        }
+      }
+
+      (root as Element).visitChildren(visit);
+      final e = found;
+      final box = e?.renderObject;
+      final scrollable = e == null ? null : Scrollable.maybeOf(e);
+      if (box == null || scrollable == null) return;
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null) return;
+      final p = scrollable.position;
+      // Whole already: leave the strip where the user put it.
+      if (p.pixels >= viewport.getOffsetToReveal(box, 1).offset &&
+          p.pixels <= viewport.getOffsetToReveal(box, 0).offset) {
+        return;
+      }
+      p.jumpTo(viewport
+          .getOffsetToReveal(box, 0.5)
+          .offset
+          .clamp(p.minScrollExtent, p.maxScrollExtent));
     });
-  }
-
-  void _collapseAll() {
-    setState(() {
-      _nextGen++;
-      _forcedExpanded = false;
-      _forcedGen = _nextGen;
-    });
-  }
-
-  void _expandCategory(BenchCategory c) {
-    setState(() {
-      _nextGen++;
-      _catForced[c] = true;
-      _catGen[c] = _nextGen;
-    });
-  }
-
-  void _collapseCategory(BenchCategory c) {
-    setState(() {
-      _nextGen++;
-      _catForced[c] = false;
-      _catGen[c] = _nextGen;
-    });
-  }
-
-  void _toggleCategory(CategoryGroup group) {
-    final eff = _effectiveFor(group);
-    if (eff.$1 == true) {
-      _collapseCategory(group.category);
-    } else {
-      _expandCategory(group.category);
-    }
-  }
-
-  (bool? forced, int gen) _effectiveFor(CategoryGroup group) {
-    final catG = _catGen[group.category] ?? 0;
-    if (_catForced.containsKey(group.category) && catG > _forcedGen) {
-      return (_catForced[group.category], catG);
-    }
-    return (_forcedExpanded, _forcedGen);
   }
 
   @override
   Widget build(BuildContext context) {
+    final wide = cIsWide(context);
+    final padding = wide
+        ? const EdgeInsets.fromLTRB(34, 22, 34, 44)
+        : const EdgeInsets.fromLTRB(16, 16, 16, 28);
     final runs = widget.document.runs;
     if (runs.isEmpty) {
       return ListView(
-        padding: const EdgeInsets.all(20),
+        padding: padding,
         children: [
           if (widget.header != null) widget.header!,
           const SizedBox(height: 40),
-          const CEmpty(title: 'Waiting for results…'),
+          if (widget.ended)
+            CEmpty(
+              title: 'No tests ran',
+              detail: _whyNothingRan(widget.document),
+            )
+          else
+            const CEmpty(title: 'Waiting for results…'),
+          if (widget.showDiagnostics && widget.document.log.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            _DiagnosticsSection(log: widget.document.log),
+          ],
         ],
       );
     }
 
-    final selected = runs.firstWhere((r) => r.key == _selectedRunKey,
-        orElse: () => runs.last);
-    final brightness = Theme.of(context).brightness;
-    final hasTests =
-        selected.categories.any((g) => g.supported.isNotEmpty);
-    final meta = widget.document.meta;
+    final backends = <String>[];
+    final testCount = <String, int>{};
+    for (final r in runs) {
+      if (!backends.contains(r.backend)) backends.add(r.backend);
+      testCount[r.backend] = (testCount[r.backend] ?? 0) + r.tests.length;
+    }
+    final tabs = [if (_finished) _summary, ...backends];
+    final tab = tabs.contains(_tab)
+        ? _tab!
+        : (_finished ? _summary : runs.last.backend);
 
-    // Flattened one level: category sections used to be non-lazy Columns
-    // holding every test card, so all of them were built, laid out and
-    // painted on each frame even when off-screen.  As sibling rows of the
-    // sliver list only the visible ones cost anything — which matters during
-    // a live run, where each frame is GPU work competing with the benchmark.
-    //
-    // The table look is drawn per row (each carries its own rules) rather than
-    // by wrapping a category in one container, which would undo the laziness.
-    final rows = <_Row>[
-      if (widget.header != null) _WidgetRow(widget.header!, padBottom: 16),
-      if (meta != null &&
-          (meta.clpeakVersion.isNotEmpty ||
-              meta.generatedAt.isNotEmpty ||
-              meta.host.isNotEmpty))
-        _WidgetRow(_RunMetaPanel(meta: meta), padBottom: 16),
-      if (runs.length > 1)
-        _WidgetRow(
-          _RunSelector(
-            runs: runs,
-            selectedKey: selected.key,
-            onSelected: (key) => setState(() => _selectedRunKey = key),
-          ),
-          padBottom: 16,
-        ),
-      _WidgetRow(_DeviceHeader(run: selected)),
-      if (hasTests)
-        _WidgetRow(
-          _ExpandControls(
-            onExpandAll: _expandAll,
-            onCollapseAll: _collapseAll,
-          ),
-          padTop: 10,
-          padBottom: 2,
-        ),
-      for (final group in selected.categories)
-        if (group.supported.isNotEmpty) ...[
-          _SectionRow(
-            group,
-            brightness,
-            expanded: _effectiveFor(group).$1 == true,
-            onToggle: () => _toggleCategory(group),
-          ),
-          for (var i = 0; i < group.supported.length; i++)
-            _TestRow(
-              group,
-              group.supported[i],
-              brightness,
-              last: i == group.supported.length - 1,
-              forcedExpanded: _effectiveFor(group).$1,
-              forcedGen: _effectiveFor(group).$2,
-            ),
-        ],
-      if (selected.unavailable.isNotEmpty)
-        _WidgetRow(_UnavailableSection(run: selected), padTop: 22),
-      if (widget.showDiagnostics && widget.document.log.isNotEmpty)
-        _WidgetRow(_DiagnosticsSection(log: widget.document.log), padTop: 22),
-    ];
-
-    return ListView.builder(
-      // Bottom pad carries the old trailing SizedBox(32).
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 52),
+    final rows = tab == _summary ? _summaryRows(wide) : _backendRows(tab, wide);
+    // Under a pinned strip the list starts a gap below it, so a row scrolled
+    // up is cut off clear of the strip rather than at its edge; the list's
+    // own top padding gives up as much, leaving the first row where it was.
+    final stripGap = wide ? 10.0 : 8.0;
+    final pinned = tabs.length >= 2;
+    final list = ListView.builder(
+      // A list per tab, each keeping its own place: a backend opened from
+      // the Summary's foot starts at its top, not at the Summary's offset.
+      key: PageStorageKey<String>('results:$tab'),
+      padding:
+          pinned ? padding.copyWith(top: padding.top - stripGap) : padding,
       itemCount: rows.length,
       itemBuilder: (context, i) => RepaintBoundary(child: rows[i].build()),
     );
+    if (!pinned) return list;
+    if (!wide) _reveal(tab);
+    // Pinned over the list, so another backend is a tap away however far
+    // down this one has been read.  Framed and wrapping on a wide window;
+    // a scrolling row of pills on a phone, where a swipe reaches the rest.
+    return Column(
+      children: [
+        Padding(
+          key: _strip,
+          padding: wide
+              ? EdgeInsets.fromLTRB(34, 10, 34, stripGap)
+              : EdgeInsets.only(top: 8, bottom: stripGap),
+          child: CTabStrip(
+            tabs: [
+              for (final name in tabs)
+                name == _summary
+                    ? const CTab('Summary',
+                        key: ValueKey('results-tab:Summary'))
+                    : CTab(backendTitle(name),
+                        count: '${testCount[name]}',
+                        key: ValueKey('results-tab:$name')),
+            ],
+            selected: tabs.indexOf(tab),
+            onSelected: (i) => setState(() => _tab = tabs[i]),
+            scroll: !wide,
+          ),
+        ),
+        Expanded(child: list),
+      ],
+    );
+  }
+
+  /// The Summary: each processor's flagship numbers, the way into every
+  /// backend, then the system.
+  List<_Row> _summaryRows(bool wide) {
+    final doc = widget.document;
+    final catalog = _catalog;
+    if (catalog == null) _loadCatalog();
+    final measures = RunMeasures.of(doc);
+    // Only the processors something ran on: the file lists every
+    // processor of the machine, run or not.
+    final ran = [
+      for (final g in measures.groups)
+        if (g.devices.isNotEmpty) g,
+    ];
+    final unlinked = doc.processors.isEmpty;
+    final gap = wide ? 30.0 : 26.0;
+    return [
+      if (widget.header != null) _WidgetRow(widget.header!, padBottom: 16),
+      if (unlinked)
+        const _WidgetRow(
+          _Note('This file does not link its devices to processors, so each '
+              "backend's view of one is listed on its own."),
+          padBottom: 14,
+        ),
+      if (catalog != null && ran.isNotEmpty)
+        _WidgetRow(FlagshipGrid(
+          cards: [
+            for (final group in ran)
+              (
+                group: group,
+                facts: flagshipFacts(doc, group),
+                values: [
+                  for (final h in catalog.headlines)
+                    if (h.appliesTo(group.kind)) (h, group.headline(h)),
+                ],
+              ),
+          ],
+          onDevice: _openDevice,
+        )),
+      _WidgetRow(
+        const CSectionHeader(
+          title: 'Explore each backend',
+          note: 'Every test, on every device, as each backend measured it',
+        ),
+        padTop: gap,
+        padBottom: wide ? 14 : 12,
+      ),
+      _WidgetRow(BackendTiles(document: doc, onOpen: _openBackend)),
+      if (doc.meta != null)
+        _WidgetRow(SystemPanel(meta: doc.meta!), padTop: gap),
+      if (widget.showDiagnostics && doc.log.isNotEmpty)
+        _WidgetRow(_DiagnosticsSection(log: doc.log), padTop: gap),
+    ];
+  }
+
+  /// A device as its card shows it: with the processor it is a view of --
+  /// the document's, or for a live run, whose devices are linked only
+  /// before the save, the one the catalog it was launched on lists it on.
+  _DeviceView _viewOf(DeviceRun run) {
+    final doc = widget.document;
+    final processor = doc.processorById(run.processor);
+    if (processor != null) {
+      return _DeviceView(
+        device: run.description,
+        processor: processor,
+        package: doc.packageById(processor.package),
+        systemMemoryBytes: doc.meta?.systemInfo.memoryBytes ?? 0,
+      );
+    }
+    final catalog = widget.deviceCatalog;
+    final listed = catalog == null || run.processor.isNotEmpty
+        ? null
+        : catalog.deviceFor(run.backend, index: run.index, name: run.device);
+    final listedOn =
+        listed == null ? null : catalog!.processorById(listed.processor);
+    if (listed == null || listedOn == null) {
+      return _DeviceView(device: run.description);
+    }
+    final d = run.description;
+    return _DeviceView(
+      device: DeviceDescription(
+        backend: d.backend,
+        platform: d.platform,
+        platformIndex: d.platformIndex,
+        index: d.index,
+        name: d.name,
+        type: d.type,
+        processor: listed.processor,
+        link: listed.link,
+        facts: d.facts,
+        software: d.software,
+        properties: d.properties,
+      ),
+      processor: listedOn,
+      package: catalog!.packageById(listedOn.package),
+      systemMemoryBytes: catalog.system.memoryBytes,
+    );
+  }
+
+  /// One backend's tab, for the device picked among those it reached.
+  List<_Row> _backendRows(String backend, bool wide) {
+    final doc = widget.document;
+    final mine = [for (final r in doc.runs) if (r.backend == backend) r];
+    final selected = mine.firstWhere((r) => r.key == _deviceOf[backend],
+        // A live run follows the device in flight; a finished one opens on
+        // the backend's first.
+        orElse: () => _finished ? mine.first : mine.last);
+    final view = _viewOf(selected);
+    final kind = view.kind;
+    final groups = [
+      for (final g in selected.categories)
+        if (g.supported case final tests when tests.isNotEmpty) (g, tests),
+    ];
+    final unavailable = selected.unavailable;
+    final gap = wide ? 20.0 : 14.0;
+
+    // Flat: every test is a row of the lazily built list, so only the ones
+    // on screen are built, laid out and painted -- which matters during a
+    // live run, where each frame is GPU work competing with the benchmark.
+    // A category's table is drawn by its rows, each with its own edges,
+    // since wrapping the category in one card would undo that.
+    return <_Row>[
+      if (widget.header != null) _WidgetRow(widget.header!, padBottom: 16),
+      _WidgetRow(
+        _BackendHeading(
+          backend: backend,
+          wide: wide,
+          onExpandAll: groups.isEmpty ? null : _expandAll,
+          onCollapseAll: groups.isEmpty ? null : _collapseAll,
+        ),
+        padBottom: gap,
+      ),
+      if (mine.length > 1)
+        _WidgetRow(
+          _DeviceChips(
+            runs: mine,
+            kinds: [for (final r in mine) _viewOf(r).kind],
+            selectedKey: selected.key,
+            onSelected: (key) => setState(() => _deviceOf[backend] = key),
+          ),
+          padBottom: gap,
+        ),
+      _WidgetRow(_DeviceCard(
+        key: ValueKey('device-card:${selected.key}'),
+        view: view,
+        duration: _finished ? formatSeconds(selected.durationSeconds) : '',
+        wide: wide,
+      )),
+      for (final (group, tests) in groups) ...[
+        _WidgetRow(
+          GroupHeading(
+            label: group.category.label,
+            count: countOf(tests.length, 'test'),
+            wide: wide,
+          ),
+          padTop: gap,
+          padBottom: wide ? 10 : 8,
+        ),
+        for (var i = 0; i < tests.length; i++)
+          _TestRow(
+            selected,
+            tests[i],
+            kind: kind,
+            wide: wide,
+            first: i == 0,
+            last: i == tests.length - 1,
+            forcedExpanded: _forcedExpanded,
+            forcedGen: _forcedGen,
+          ),
+      ],
+      if (unavailable.isNotEmpty)
+        _WidgetRow(
+            _UnavailableSection(
+              items: unavailable,
+              wide: wide,
+              open: _unavailableOpen.contains(selected.key),
+              onToggle: () => setState(() {
+                if (!_unavailableOpen.remove(selected.key)) {
+                  _unavailableOpen.add(selected.key);
+                }
+              }),
+            ),
+            padTop: gap + 6),
+      if (widget.showDiagnostics && doc.log.isNotEmpty)
+        _WidgetRow(_DiagnosticsSection(log: doc.log), padTop: gap + 6),
+    ];
   }
 }
 
@@ -212,865 +466,65 @@ class _WidgetRow extends _Row {
       );
 }
 
-class _SectionRow extends _Row {
-  const _SectionRow(this.group, this.brightness,
-      {required this.expanded, required this.onToggle});
-
-  final CategoryGroup group;
-  final Brightness brightness;
-  final bool expanded;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build() => Padding(
-        padding: const EdgeInsets.only(top: 22, bottom: 9),
-        child: _CategoryCSection(
-          label: group.category.label,
-          color: ClpeakTheme.categoryColor(group.category,
-              brightness: brightness),
-          count: group.supported.length,
-          expanded: expanded,
-          onToggle: onToggle,
-        ),
-      );
-}
-
-/// Category header that mirrors [CSection] but carries a small "[+]" / "[-]"
-/// bulk toggle after the trailing "X TESTS" count. Shows "[-]" when the
-/// category is currently forced expanded, "[+]" otherwise.
-class _CategoryCSection extends StatelessWidget {
-  const _CategoryCSection({
-    required this.label,
-    required this.color,
-    required this.count,
-    required this.expanded,
-    required this.onToggle,
-  });
-
-  final String label;
-  final Color? color;
-  final int count;
-  final bool expanded;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Row(
-      children: [
-        Container(width: 3, height: 12, color: color ?? t.text),
-        const SizedBox(width: 9),
-        Text(label.toUpperCase(),
-            style: t.micro.copyWith(color: color ?? t.text)),
-        const SizedBox(width: 12),
-        Expanded(child: Container(height: 1, color: t.line)),
-        const SizedBox(width: 12),
-        Text('$count TESTS', style: t.micro),
-        const SizedBox(width: 8),
-        _BracketButton(
-          label: expanded ? '[-]' : '[+]',
-          tooltip: expanded ? 'Collapse all $label' : 'Expand all $label',
-          onTap: onToggle,
-        ),
-      ],
-    );
-  }
-}
-
-class _BracketButton extends StatelessWidget {
-  const _BracketButton({
-    required this.label,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final String label;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: CTap(
-        onTap: onTap,
-        builder: (context, hovered, pressed) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-          color: hovered || pressed ? t.hover : Colors.transparent,
-          child: Text(
-            label,
-            style: t.micro.copyWith(
-              color: hovered || pressed ? t.text : t.faint,
-              fontSize: 10,
-              letterSpacing: 0.6,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _TestRow extends _Row {
-  const _TestRow(this.group, this.test, this.brightness,
-      {required this.last, this.forcedExpanded, this.forcedGen = 0});
-
-  final CategoryGroup group;
-  final TestResult test;
-  final Brightness brightness;
-  final bool last;
-  final bool? forcedExpanded;
-  final int forcedGen;
-
-  @override
-  Widget build() => _TestLine(
-        // Keyed by test tag: rows are inserted as results stream in during a
-        // live run, and without a key a row's expansion state would follow
-        // the index and land on the wrong test.
-        key: ValueKey(test.key),
-        test: test,
-        color: ClpeakTheme.categoryColor(group.category,
-            brightness: brightness),
-        first: identical(test, group.supported.first),
-        last: last,
-        forcedExpanded: forcedExpanded,
-        forcedGen: forcedGen,
-      );
-}
-
-/// Which backend/device the readings below belong to.
-class _RunSelector extends StatelessWidget {
-  const _RunSelector({
-    required this.runs,
-    required this.selectedKey,
-    required this.onSelected,
-  });
-
-  final List<DeviceRun> runs;
-  final String selectedKey;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('DEVICE', style: t.micro),
-        const SizedBox(height: 8),
-        // Wrap, not a horizontal scroller: with many devices the trailing
-        // chips used to sit off-screen with no way (mouse wheel included) to
-        // reach them.
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final run in runs)
-              CChip(
-                label: '${run.backend} · ${run.device}',
-                selected: run.key == selectedKey,
-                onTap: () => onSelected(run.key),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// Device identity and its properties.  Props are shown from the moment the
-/// device opens — they arrive with the very first event of a device's run, so
-/// there is nothing to wait for — and are static thereafter.
-class _DeviceHeader extends StatelessWidget {
-  const _DeviceHeader({required this.run});
-
-  final DeviceRun run;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final showPlatform =
-        run.platform.isNotEmpty && run.platform != run.backend;
-    final trail = [
-      if (showPlatform) run.platform,
-      if (run.driver.isNotEmpty) run.driver,
-    ];
-
-    return CPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // The platform/driver line is sized off the panel, not off a fixed
-          // column: a 260px column ellipsized a driver version away even on a
-          // wide desktop window, where the panel had hundreds of pixels to
-          // spare.  It wraps rather than ellipsizes for the same reason names
-          // do — the version tail is what tells two installs of the same
-          // driver apart — so `ellipsis` here only ever bites a single token
-          // too long to break.
-          LayoutBuilder(
-            builder: (context, c) {
-              // Head padding (12 + 12) off the panel, then half of what is
-              // left, so the device name keeps a column of its own.  A loose
-              // constraint: a shorter line still shrink-wraps, so the cap only
-              // decides where a very long one wraps.
-              final trailMax = ((c.maxWidth - 24) / 2).clamp(0.0, 640.0);
-              return CPanelHead(
-                title: run.device,
-                tag: run.backend,
-                trailing: trail.isEmpty
-                    ? null
-                    : ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: trailMax),
-                        child: Text(trail.join('  ·  '),
-                            style: t.monoSmallDim,
-                            textAlign: TextAlign.right,
-                            overflow: TextOverflow.ellipsis),
-                      ),
-              );
-            },
-          ),
-          if (run.props.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-              child: Wrap(
-                spacing: 22,
-                runSpacing: 7,
-                children: [
-                  for (final prop in run.props)
-                    Text.rich(TextSpan(children: [
-                      TextSpan(
-                          text: '${prop.key.toUpperCase()}  ', style: t.micro),
-                      TextSpan(text: prop.value, style: t.monoSmall),
-                    ])),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RunMetaPanel extends StatelessWidget {
-  const _RunMetaPanel({required this.meta});
-
-  final RunMeta meta;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final entries = <({String key, String value})>[];
-
-    if (meta.clpeakVersion.isNotEmpty) {
-      entries.add((key: 'CLPEAK VERSION', value: meta.clpeakVersion));
-    }
-    if (meta.durationSeconds > 0) {
-      entries.add((
-        key: 'DURATION',
-        value: formatDuration(
-            Duration(milliseconds: (meta.durationSeconds * 1000).round()))
-      ));
-    }
-    const skipHostKeys = {'cpu', 'logical_cores', 'memory_bytes'};
-    for (final e in meta.host.entries) {
-      final k = e.key.toString().trim();
-      if (skipHostKeys.contains(k)) continue;
-      final v = e.value?.toString().trim() ?? '';
-      if (k.isEmpty || v.isEmpty) continue;
-      entries.add((key: k.toUpperCase(), value: v));
-    }
-
-    if (entries.isEmpty) return const SizedBox.shrink();
-
-    return CPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-            decoration: BoxDecoration(
-              color: t.isDark ? t.hover : t.hover.withValues(alpha: 0.7),
-              border: Border(bottom: BorderSide(color: t.line)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, size: 13, color: t.faint),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text('RUN INFO', style: t.micro),
-                ),
-                if (meta.cancelled)
-                  CTag(text: 'cancelled', color: t.danger),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-            child: Wrap(
-              spacing: 22,
-              runSpacing: 7,
-              children: [
-                for (final e in entries)
-                  Text.rich(
-                    TextSpan(children: [
-                      TextSpan(text: '${e.key}  ', style: t.micro),
-                      TextSpan(text: e.value, style: t.monoSmall),
-                    ]),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Expand/collapse all tests on the page.  Mirrors the per-row +/- but
-/// acts on every row at once.
-class _ExpandControls extends StatelessWidget {
-  const _ExpandControls({
-    required this.onExpandAll,
-    required this.onCollapseAll,
-  });
-
-  final VoidCallback onExpandAll;
-  final VoidCallback onCollapseAll;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    Widget link(String label, IconData icon, VoidCallback onTap) => CTap(
-          onTap: onTap,
-          builder: (context, hovered, pressed) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            color: hovered || pressed ? t.hover : Colors.transparent,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 12, color: t.faint),
-                const SizedBox(width: 5),
-                Text(label, style: t.micro),
-              ],
-            ),
-          ),
-        );
-
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          link('EXPAND ALL', Icons.unfold_more, onExpandAll),
-          const SizedBox(width: 2),
-          link('COLLAPSE ALL', Icons.unfold_less, onCollapseAll),
-        ],
-      ),
-    );
-  }
-}
-
-/// One test.
-///
-/// A homogeneous test collapses to its best reading, with the breakdown a tap
-/// away: its readings are interchangeable variants of one measurement, so one
-/// number really is the answer.
-///
-/// A heterogeneous test starts expanded — its readings measure different
-/// things, and the largest of them is not the test's result but merely its
-/// largest number.  It renders as a small table headed by what varies across
-/// the readings ("DATA TYPE", "CACHE LEVEL"), expanded by default but
-/// collapsible to its header.
-///
-/// Draws its own top/bottom rules and side borders so a run of these reads as
-/// a single bordered table even though each is an independent list row.
-class _TestLine extends StatefulWidget {
-  const _TestLine({
-    super.key,
-    required this.test,
-    required this.color,
+  const _TestRow(
+    this.run,
+    this.test, {
+    required this.kind,
+    required this.wide,
     required this.first,
     required this.last,
     this.forcedExpanded,
     this.forcedGen = 0,
   });
 
+  final DeviceRun run;
   final TestResult test;
-  final Color color;
+  final String kind;
+  final bool wide;
   final bool first;
   final bool last;
   final bool? forcedExpanded;
   final int forcedGen;
 
   @override
-  State<_TestLine> createState() => _TestLineState();
+  Widget build() => _TestLine(
+        // Keyed by device and test tag: rows are inserted as results stream
+        // in during a live run, and without a key a row's expansion state
+        // would follow the index and land on the wrong test -- or, with the
+        // tag alone, on the same test of the next device shown.
+        key: ValueKey('${run.key}/${test.key}'),
+        test: test,
+        kind: kind,
+        wide: wide,
+        first: first,
+        last: last,
+        forcedExpanded: forcedExpanded,
+        forcedGen: forcedGen,
+      );
 }
 
-class _TestLineState extends State<_TestLine> {
-  // Null means follow the default: heterogeneous multi expanded, everything
-  // else collapsed.  Once the user taps, their choice sticks even as metrics
-  // stream in during a live run.  A global expand/collapse all bumps
-  // [widget.forcedGen] and overrides this until the next local tap.
-  bool? _userExpanded;
+/// A muted line of explanation.
+class _Note extends StatelessWidget {
+  const _Note(this.text);
+
+  final String text;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.forcedExpanded != null) {
-      _userExpanded = widget.forcedExpanded;
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _TestLine oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.forcedGen != oldWidget.forcedGen &&
-        widget.forcedExpanded != null) {
-      _userExpanded = widget.forcedExpanded;
-    } else if (widget.forcedExpanded != oldWidget.forcedExpanded &&
-        widget.forcedExpanded != null &&
-        oldWidget.forcedExpanded == null) {
-      // First global action after mount (gen still 0) — handle without gen bump.
-      _userExpanded = widget.forcedExpanded;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final test = widget.test;
-    final collapsible = test.collapsible;
-    // Heterogeneous with multiple readings is its readings, so expanded by
-    // default; homogeneous (and any single-reading test) collapses to its
-    // best reading and opens on demand.
-    final defaultExpanded = !collapsible;
-    final effectiveExpanded = _userExpanded ?? defaultExpanded;
-    final showBreakdown = effectiveExpanded;
-
-    final header = Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-      child: Row(
-        children: [
-          Container(width: 3, height: 15, color: widget.color),
-          const SizedBox(width: 10),
-          // The title wraps rather than ellipsizing: the row is as tall as
-          // its name needs, which on a phone is the difference between
-          // "Half-precision compute fp1…" and knowing which
-          // half-precision test this is.
-          Expanded(
-            child: _NameWithInfo(
-              name: test.displayTitle,
-              description: test.description,
-              style: t.mono,
-            ),
-          ),
-          const SizedBox(width: 12),
-          if (collapsible) ...[
-            Builder(builder: (context) {
-              final peak =
-                  formatValue(test.peakValue, test.unitsOf(test.peakMetric));
-              return CValue(
-                  value: peak.value, unit: peak.unit, color: widget.color);
-            }),
-            const SizedBox(width: 6),
-            Icon(effectiveExpanded ? Icons.remove : Icons.add,
-                size: 13, color: t.faint),
-          ] else ...[
-            // Axis labels like "DATA TYPE, PHASE AND CONTEXT LENGTH" are
-            // explanatory, not the answer — keep them smaller and capped so
-            // the test title keeps the width. The title wraps rather than
-            // ellipsizes because its tail distinguishes two tests; the axis
-            // can ellipsize after two lines.
-            if (test.axis.isNotEmpty)
-              Flexible(
-                flex: 0,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 132),
-                  child: Text(
-                    test.axis.toUpperCase(),
-                    style: t.micro.copyWith(
-                      fontSize: 9,
-                      letterSpacing: 0.7,
-                      height: 1.2,
-                    ),
-                    textAlign: TextAlign.right,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            if (test.axis.isNotEmpty) const SizedBox(width: 6),
-            Icon(effectiveExpanded ? Icons.remove : Icons.add,
-                size: 13, color: t.faint),
-          ],
-        ],
-      ),
-    );
-
-    return Container(
-      decoration: BoxDecoration(
-        color: t.panel,
-        border: Border(
-          top: BorderSide(color: t.line),
-          left: BorderSide(color: t.line),
-          right: BorderSide(color: t.line),
-          bottom: widget.last ? BorderSide(color: t.line) : BorderSide.none,
-        ),
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(widget.first ? CP.rPanel : 0),
-          bottom: Radius.circular(widget.last ? CP.rPanel : 0),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          CTap(
-            onTap: () => setState(
-                () => _userExpanded = !effectiveExpanded),
-            builder: (context, hovered, pressed) => Container(
-              color: hovered || pressed ? t.hover : Colors.transparent,
-              child: header,
-            ),
-          ),
-          // Instant, not a cross-fade: expansion happens mid-run, and an
-          // animated one would cost the benchmark a burst of frames.
-          if (showBreakdown)
-            Container(
-              decoration: BoxDecoration(
-                color: t.isDark
-                    ? t.bg.withValues(alpha: 0.45)
-                    : t.hover.withValues(alpha: 0.5),
-                border: Border(top: BorderSide(color: t.line)),
-              ),
-              padding: const EdgeInsets.fromLTRB(25, 9, 12, 10),
-              child: Column(
-                children: [
-                  // Only measurements: a reading that could not be taken is
-                  // listed once, at the bottom of the page, rather than
-                  // sitting in the middle of a table of numbers.
-                  for (final metric in test.okMetrics)
-                    _MetricLine(
-                      test: test,
-                      metric: metric,
-                      color: widget.color,
-                      glyphColumn: test.hasMetricNotes,
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Text(text, style: CP.of(context).caption),
+      );
 }
 
-/// A name, plus its info glyph when it has something to explain.
-///
-/// The glyph rides in the text flow, right after the last word, rather than
-/// in a slot reserved at the edge of the name's column: on a wide desktop
-/// window the name column can stretch far past a short name, and a glyph
-/// anchored to that far edge reads as unrelated to the name it explains. A
-/// column-aligned glyph is nice when it happens for free, but not at the
-/// cost of a visible gap on every short row — inline never has that gap.
-class _NameWithInfo extends StatelessWidget {
-  const _NameWithInfo({
-    required this.name,
-    required this.description,
-    required this.style,
-    this.small = false,
-  });
-
-  final String name;
-  final String description;
-  final TextStyle style;
-
-  /// Sized for the breakdown's smaller type.
-  final bool small;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text.rich(
-      TextSpan(children: [
-        TextSpan(text: name),
-        if (description.isNotEmpty)
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: _InfoGlyph(
-              title: name,
-              description: description,
-              small: small,
-            ),
-          ),
-      ]),
-      style: style,
-    );
+/// Why a run ended with nothing measured, as far as its log says: its last
+/// error, else its last warning -- the line a backend that gave up wrote.
+String _whyNothingRan(RunDocument doc) {
+  final problems = doc.problems;
+  if (problems.isEmpty) {
+    return 'The run ended before any device was measured.';
   }
-}
-
-/// The info affordance: a faint glyph beside a name, present only when that
-/// name has an explanation.  Its own tap target, so it opens the description
-/// instead of expanding the row it sits in.
-///
-/// Used at both levels — beside a test's title for what the test measures, and
-/// beside a reading's label for what that one reading means, each opening its
-/// own text.
-class _InfoGlyph extends StatelessWidget {
-  const _InfoGlyph({
-    required this.title,
-    required this.description,
-    this.small = false,
-  });
-
-  final String title;
-  final String description;
-
-  /// Sized for the breakdown's smaller type.
-  final bool small;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return CTap(
-      onTap: () => _showInfoDialog(context, title, description),
-      builder: (context, hovered, pressed) => Padding(
-        padding: EdgeInsets.only(left: small ? 5 : 7, right: 2),
-        child: Icon(
-          Icons.info_outline,
-          size: small ? 12 : 13,
-          color: hovered || pressed ? t.text : t.faint,
-        ),
-      ),
-    );
-  }
-}
-
-/// One explanation, in plain language.
-///
-/// Opened without a transition: a description can be asked for mid-run, and
-/// the GUI holds a graphics context on the device being benchmarked, so an
-/// animated route would cost the running kernel a burst of frames (see the
-/// live-run note in app/AGENTS.md).
-Future<void> _showInfoDialog(
-    BuildContext context, String title, String description) {
-  return showGeneralDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: 0.55),
-    transitionDuration: Duration.zero,
-    pageBuilder: (context, _, _) => _InfoDialog(
-      title: title,
-      description: description,
-    ),
-  );
-}
-
-class _InfoDialog extends StatelessWidget {
-  const _InfoDialog({required this.title, required this.description});
-
-  final String title;
-  final String description;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    return CDialog(
-      title: title,
-      actions: [
-        CButton(label: 'Close', onPressed: () => Navigator.pop(context)),
-      ],
-      // Long prose on a short phone screen.
-      child: ConstrainedBox(
-        constraints:
-            BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
-        child: SingleChildScrollView(
-          child: Text(description, style: t.body),
-        ),
-      ),
-    );
-  }
-}
-
-class _MetricLine extends StatelessWidget {
-  const _MetricLine({
-    required this.test,
-    required this.metric,
-    required this.color,
-    required this.glyphColumn,
-  });
-
-  final TestResult test;
-  final MetricResult metric;
-  final Color color;
-
-  /// Some reading of this test is documented, so every row of it leaves room
-  /// for the glyph and the meters stay in one column.
-  final bool glyphColumn;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final f = formatValue(metric.value, test.unitsOf(metric));
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3.5),
-      child: Row(
-        children: [
-          SizedBox(
-            // Fixed width, so the meters stay in one column; a label longer
-            // than it wraps inside that width rather than being cut.
-            width: glyphColumn ? 121 : 104,
-            child: _NameWithInfo(
-              name: metric.displayLabel,
-              description: metric.description,
-              style: t.monoSmallDim,
-              small: true,
-            ),
-          ),
-          const SizedBox(width: 10),
-          // Direction-aware: on a latency test the fastest reading draws the
-          // full bar, where a plain value/max filled the slowest one.
-          Expanded(
-            child: CMeter(fraction: test.barFraction(metric), color: color),
-          ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 94,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: CValue(value: f.value, unit: f.unit, small: true),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Everything the device could not measure, in one place at the foot of the
-/// page: whole tests it does not support, and the individual readings missing
-/// from tests that otherwise ran.  Both answer the same question, and keeping
-/// a dead row out of the table above is what lets that table be nothing but
-/// measurements.
-class _UnavailableSection extends StatelessWidget {
-  const _UnavailableSection({required this.run});
-
-  final DeviceRun run;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final items = run.unavailable;
-    if (items.isEmpty) return const SizedBox.shrink();
-
-    return CPanel(
-      child: CExpander(
-        header: (context, open) => Container(
-          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-          child: Row(
-            children: [
-              Icon(Icons.block, size: 13, color: t.faint),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  'NOT AVAILABLE ON THIS DEVICE (${items.length})',
-                  style: t.micro,
-                ),
-              ),
-              Icon(open ? Icons.remove : Icons.add, size: 13, color: t.faint),
-            ],
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(height: 1, color: t.line),
-            for (final item in items)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 4,
-                      child: _NameWithInfo(
-                        name: item.title,
-                        description: item.description,
-                        style: t.monoSmall.copyWith(color: t.dim),
-                        small: true,
-                      ),
-                    ),
-                    if (item.reason.isNotEmpty) ...[
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 5,
-                        child: Text(item.reason,
-                            style: t.monoSmall.copyWith(color: t.faint),
-                            textAlign: TextAlign.right),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            const SizedBox(height: 4),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The run's diagnostic stream, at the foot of the page.  Counts-only by
-/// design: rendering per-line log rows (up to hundreds of rich-text rows,
-/// rebuilt on every live tick) made the GUI sluggish on phones during heavy
-/// runs.  The full log — problems, debug lines, runtimes' own messages —
-/// stays in the document and in the exported file; the panel just says how
-/// much of it there is.
-///
-/// Run-level, not per device: the stream is one run's, in order, and a line
-/// between two devices belongs to neither.
-class _DiagnosticsSection extends StatelessWidget {
-  const _DiagnosticsSection({required this.log});
-
-  final List<LogEntry> log;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CP.of(context);
-    final summary =
-        '${log.length} ${log.length == 1 ? 'line' : 'lines'}';
-
-    return CPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: t.line)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.notes, size: 13, color: t.faint),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text('DIAGNOSTICS', style: t.micro),
-                ),
-                Text(summary, style: t.micro),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 7, 12, 9),
-            child: Text(
-              'The exported file holds the full log.',
-              style: t.monoSmall.copyWith(color: t.faint),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  final last = problems.lastWhere((e) => e.level == LogLevel.error,
+      orElse: () => problems.last);
+  return 'The run ended before any device was measured. ${last.message}';
 }

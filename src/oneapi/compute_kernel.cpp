@@ -1,13 +1,11 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 
 // Shared helpers for the compute_*.cpp drivers.  Unlike the ROCm backend's
 // runtime-source dispatch table, every compute benchmark in this backend is a
 // SYCL lambda living in its own TU, so this file only defines small
 // utilities reused across compute_float.cpp / compute_int.cpp.
 
-namespace clpeak_oneapi {
+namespace xpupeak_oneapi {
 
 uint32_t pickComputeBlocks(const oneapi_device_info_t &info,
                            uint32_t blockSize, uint32_t outElemsPerBlock,
@@ -31,6 +29,4 @@ float computeFlops(uint64_t totalThreads, uint32_t workPerWI, float meanUs)
                  (double)meanUs);
 }
 
-} // namespace clpeak_oneapi
-
-#endif // ENABLE_ONEAPI
+} // namespace xpupeak_oneapi

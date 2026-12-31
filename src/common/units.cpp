@@ -121,27 +121,12 @@ UnitInfo unitInfo(const std::string &token)
     return info;
 }
 
-Category categoryFromUnit(const std::string &unit)
-{
-    if (unit == "flops")
-        return Category::Compute;
-    if (unit == "ops")
-        return Category::Compute;
-    if (unit == "bps")
-        return Category::Bandwidth;
-    if (unit == "texels")
-        return Category::Bandwidth;
-    if (unit == "s")
-        return Category::Latency;
-    return Category::Unknown;
-}
-
 // ── Magnitude-scaled display ────────────────────────────────────────────────
 //
 // A unit symbol is <SI prefix><base>, so rescaling is a matter of swapping
 // the prefix — which works for FLOPS → GFLOPS → TFLOPS, B/s → GB/s → TB/s,
 // Texel/s → GTexel/s and s → ms/µs/ns alike, without a table of every unit
-// clpeak might one day report.  Byte-wise prefix matching: every prefix is
+// XpuPeak might one day report.  Byte-wise prefix matching: every prefix is
 // one logical character, "µ" included (two UTF-8 bytes).
 
 namespace

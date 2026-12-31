@@ -1,14 +1,12 @@
-#ifndef CPU_KERN_LOWP_COMPUTE_H
-#define CPU_KERN_LOWP_COMPUTE_H
-
-#ifdef ENABLE_CPU
+#ifndef XPUPEAK_CPU_KERN_LOWP_COMPUTE_H
+#define XPUPEAK_CPU_KERN_LOWP_COMPUTE_H
 
 // ===========================================================================
 // Low-/mixed-precision compute chains: fp16 FMA, bf16 dot, mixed-precision
 // (fp16xfp16+fp32 FMLAL), int8 dot product, and the AVX10.2 native bf16 vector
 // FMA.  Each kernel is #if-gated on a specific compile feature, so a dedicated
 // feature TU enables exactly one path per dtype.  Guarded as a whole by
-// CLPEAK_CORE_ONLY (passed to MSVC cl.exe TUs, whose coarse /arch:AVX512 can't
+// XPUPEAK_CORE_ONLY (passed to MSVC cl.exe TUs, whose coarse /arch:AVX512 can't
 // isolate sub-features) so a core-AVX-512 binary never emits VNNI/BF16/FP16 it
 // might lack at runtime.  To add a new low-precision dtype: add its #if block +
 // a CPU_HAS_<X>_KERNEL define here, then wire the slot in the table builder.
@@ -19,9 +17,9 @@
 
 #include <cstring>
 
-#ifndef CLPEAK_CORE_ONLY
+#ifndef XPUPEAK_CORE_ONLY
 
-namespace clpeak_cpu {
+namespace xpupeak_cpu {
 namespace {
 
 // ---- FP16 native FMA -------------------------------------------------------
@@ -136,35 +134,30 @@ static constexpr int MP_NACC = 24, MP_OPS_PER_STEP = 16;  // 2 FMLAL x 4 lanes x
 static double runMpChain(uint64_t outer)
 {
   float32x4_t acc[MP_NACC];
-  // FMLAL can only *add* to the fp32 accumulator (its operands are fp16), so a
-  // pure-FMLAL chain `acc += m*b` is a LINEAR function of the iteration count and
-  // -ffast-math closes it into `acc += N*m*b`, deleting every FMLAL -> a peak that
-  // beats the impossible fp16 ceiling (mp must be <= ~0.5x fp16, FMLAL doing half
-  // the flops/instr).  A live-operand recurrence, distinct per-chain coefficients,
-  // and even an asm("+w") barrier all FAILED on the aarch64 server clang -- the
-  // work stays *linear*, so it's always close-form-able.  The robust fix is the
-  // fp16 chain's trick: feed the accumulator back as a MULTIPLICAND so the
-  // recurrence is genuinely NONLINEAR (no closed form exists).
+  // The recurrence has to be NONLINEAR.  FMLAL can only *add* to the fp32
+  // accumulator (its operands are fp16), so `acc += m*b` is linear in the
+  // iteration count and -ffast-math closes it into `acc += N*m*b`, deleting
+  // every FMLAL: mp then reads above ~0.5x fp16, which it cannot reach, FMLAL
+  // doing half the flops/instr.  Distinct per-chain coefficients or an asm("+w")
+  // barrier do not stop it.  Feeding the accumulator back as a MULTIPLICAND
+  // does, since then no closed form exists.
   //
   // It feeds back with no conversion.  The high 16 bits of an fp32 are its
   // bfloat16, and read as an fp16 they are an ordinary number (2.0f's read 2.0,
   // 1e-3f's ~0.8; Inf or NaN only from 2^121 up), so each FMLAL multiplies by
   // element 1 or 3 of its own accumulator's register -- the high halves of fp32
   // lanes 0 and 1 -- and the loop is FMLALs and nothing else.  Narrowing instead
-  // (vcvt_f16_f32, which clang fills a vector with as FCVTN + FCVTN2) put two
-  // uncounted conversions in every step, and a Cortex-X4 issues FCVTN once a
-  // cycle on two of its four pipes: mp read 23 GFLOPS there against 101 fp32,
-  // where FMLAL runs at the fp32 rate.
+  // (vcvt_f16_f32) puts two uncounted conversions in every step: a Cortex-X4
+  // then reads 23 GFLOPS of mp against 101 of fp32.
   //
   // Each source lane pulls itself back toward zero (negative self coefficient,
   // small positive cross term), so the values settle into a small orbit around
   // zero: normal, finite, and never frozen.
   //
-  // 24 chains: an element operand gets no fast forwarding on the X4, and an fp32
-  // result read as fp16 is a precision change besides, so a self-fed step costs
-  // ~5 cycles and 16 chains would leave the four pipes a fifth idle.  The element
-  // register must be v0-v15, so chains 16-23 read the lanes of chains 0-7 rather
-  // than their own -- still values with no closed form.
+  // 24 chains: on the X4 a self-fed step costs ~5 cycles, and 16 chains would
+  // leave the four pipes a fifth idle.  The element register must be v0-v15, so
+  // chains 16-23 read the lanes of chains 0-7 rather than their own -- still
+  // values with no closed form.
   // Low half pairs with element 1 (lane 0's high bits), high half with element 3.
   static const float16_t kCoef[8] = {
       (float16_t)-0.0009765625f, (float16_t)0.0001220703125f, (float16_t)-0.00048828125f,
@@ -269,11 +262,9 @@ static double runInt8DpChain(uint64_t outer)
 #define CPU_HAS_INT8DP_FORMS 1
 static constexpr int I8_NACC = 16, I8_OPS_PER_INSTR = 32;
 // SDOT runs in four spellings, raced per reading (ChainVariant::alts).  A
-// Cortex-X4 read 200 GOPS one-thread with the first against 802 for SMMLA,
-// which does twice SDOT's work per instruction -- half the rate its
-// optimization guide gives (both four a cycle, accumulate latency one), from a
-// loop of nothing but SDOTs.  Nothing in the guide says which change of shape
-// recovers it, so each runs:
+// Cortex-X4 runs the first at half the rate its optimization guide gives (four
+// a cycle, accumulate latency one), and nothing in the guide says which change
+// of shape recovers it, so each runs:
 //   - 16 accumulators, every dot multiplying the same two registers;
 //   - 28 of them, should the latency be longer than listed;
 //   - four a x four b registers, so no two dots of a step share both operands
@@ -429,7 +420,7 @@ static double runInt16DpChain(uint64_t outer)
 // of the unrolled inner loop, then issues FP8_NACC x CPU_UNROLL_K back-to-back
 // fdot (verified; the msr is not hoisted out of the loop).  The clangs without
 // the ACLE macro below set it before every fdot, so the CMake probe demands the
-// macro (see src/cpu/CMakeLists.txt).  Inputs are the nonzero constant 0x38
+// macro (see cmake/isa_tus.cmake).  Inputs are the nonzero constant 0x38
 // (0.5 in e5m2, the format __arm_fpm_init() selects); throughput is
 // format-independent, and like the int8/bf16 dot chains the intrinsic is opaque
 // enough that the accumulate loop isn't scalar-evolved -- re-verify with
@@ -489,9 +480,188 @@ static double runBf16FmaChain(uint64_t outer)
 #endif
 
 } // anonymous namespace
-} // namespace clpeak_cpu
+} // namespace xpupeak_cpu
 
-#endif // CLPEAK_CORE_ONLY
+#endif // XPUPEAK_CORE_ONLY
 
-#endif // ENABLE_CPU
-#endif // CPU_KERN_LOWP_COMPUTE_H
+// ---- INT8 / INT16 dot product on x86 without VNNI ----------------------------
+// Before VNNI an x86 dot product is a sequence of core instructions, so this
+// block sits outside the XPUPEAK_CORE_ONLY guard (cl.exe's core-only TUs build
+// it too), and it fills a slot only where no dot instruction above already did.
+//
+//   int16: PMADDWD (two 16-bit products summed into each 32-bit lane) + PADDD
+//          into the accumulator -- the two instructions VPDPWSSD fuses.
+//   int8:  PMADDUBSW (unsigned x signed byte pairs summed into 16 bits, which
+//          SATURATE) + PMADDWD against ones (pairs of those into 32 bits) +
+//          PADDD -- three instructions for what VPDPBUSD does in one.
+//
+// Ops are counted as the VNNI kernels count them -- int16 2 MACs = 4 ops per
+// 32-bit lane, int8 4 MACs = 8 -- so the rows compare; PMADDWD's multiply by
+// one is not arithmetic the dot needs, and is not counted.
+//
+// Shape: P product registers, each fed back through its own multiplies
+// (p = PMADDWD(p, b); int8: p = PMADDWD(PMADDUBSW(p, b), ones)), summed into Q
+// shared accumulators (q += p).  Every instruction stays on a loop-carried path
+// with no closed form, or clang, which models both, would hoist them off
+// constant operands; b and the ones come from a volatile so no splat-constant
+// rewrite applies.  Each instruction overwrites the register the next one
+// reads, so the destructive two-operand SSE encodings need no register copies
+// (`acc += dot(acc, b)` would need a MOVDQA a step).  P covers the multiplies'
+// latency x throughput on the widest core (Intel: two a clock, 5 cycles each,
+// int8 chaining two), Q the PADDD chains, all within 16 registers (32 for
+// AVX-512).
+//
+// cl.exe defines __AVX2__ / __AVX512BW__ under /arch but no SSE macros: its
+// SSE2 is _M_X64 (or _M_IX86_FP >= 2), and SSSE3 is safe only in its core-only
+// tier TUs, which dispatch enters on SSE4.2 and up.  clang-cl defines the GNU
+// macros and enforces target features, so it must come in through those.
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CPU_IDOT_MSVC 1
+#endif
+#if defined(__AVX512BW__)
+#define CPU_IDOT_LANES 16
+#elif defined(__AVX2__)
+#define CPU_IDOT_LANES 8
+#elif defined(__SSE2__) || \
+    (defined(CPU_IDOT_MSVC) && (defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
+#define CPU_IDOT_LANES 4
+#if defined(__SSSE3__) || (defined(CPU_IDOT_MSVC) && defined(XPUPEAK_CORE_ONLY))
+#define CPU_IDOT_SSSE3 1
+#endif
+#endif
+#endif
+
+#if defined(CPU_IDOT_LANES) && \
+    (!defined(CPU_HAS_INT16DP_KERNEL) || !defined(CPU_HAS_INT8DP_KERNEL))
+
+namespace xpupeak_cpu {
+namespace {
+
+#if CPU_IDOT_LANES == 16
+using idotv = __m512i;
+CPU_SIMD_ALWAYS_INLINE idotv idot_set8(int x)  { return _mm512_set1_epi8((char)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set16(int x) { return _mm512_set1_epi16((short)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set32(int x) { return _mm512_set1_epi32(x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_madd(idotv a, idotv b)    { return _mm512_madd_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_maddubs(idotv a, idotv b) { return _mm512_maddubs_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_add(idotv a, idotv b)     { return _mm512_add_epi32(a, b); }
+CPU_SIMD_ALWAYS_INLINE void  idot_store(int32_t *p, idotv a) { _mm512_storeu_si512((void *)p, a); }
+#define CPU_IDOT_HAS_MADDUBS 1
+static constexpr int I16_P = 20, I16_Q = 4, I8_P = 20, I8_Q = 4;
+#elif CPU_IDOT_LANES == 8
+using idotv = __m256i;
+CPU_SIMD_ALWAYS_INLINE idotv idot_set8(int x)  { return _mm256_set1_epi8((char)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set16(int x) { return _mm256_set1_epi16((short)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set32(int x) { return _mm256_set1_epi32(x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_madd(idotv a, idotv b)    { return _mm256_madd_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_maddubs(idotv a, idotv b) { return _mm256_maddubs_epi16(a, b); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_add(idotv a, idotv b)     { return _mm256_add_epi32(a, b); }
+CPU_SIMD_ALWAYS_INLINE void  idot_store(int32_t *p, idotv a) { _mm256_storeu_si256((__m256i *)p, a); }
+#define CPU_IDOT_HAS_MADDUBS 1
+// 15 of the 16 registers: P + Q + b (+ the ones for int8).
+static constexpr int I16_P = 11, I16_Q = 3, I8_P = 11, I8_Q = 2;
+#else
+using idotv = __m128i;
+CPU_SIMD_ALWAYS_INLINE idotv idot_set8(int x)  { return _mm_set1_epi8((char)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set16(int x) { return _mm_set1_epi16((short)x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_set32(int x) { return _mm_set1_epi32(x); }
+CPU_SIMD_ALWAYS_INLINE idotv idot_madd(idotv a, idotv b)    { return _mm_madd_epi16(a, b); }
+#if defined(CPU_IDOT_SSSE3)
+CPU_SIMD_ALWAYS_INLINE idotv idot_maddubs(idotv a, idotv b) { return _mm_maddubs_epi16(a, b); }
+#define CPU_IDOT_HAS_MADDUBS 1
+#endif
+CPU_SIMD_ALWAYS_INLINE idotv idot_add(idotv a, idotv b)     { return _mm_add_epi32(a, b); }
+CPU_SIMD_ALWAYS_INLINE void  idot_store(int32_t *p, idotv a) { _mm_storeu_si128((__m128i *)p, a); }
+static constexpr int I16_P = 11, I16_Q = 3, I8_P = 11, I8_Q = 2;
+#if defined(__GNUC__) || defined(__clang__)
+// clang reassociates the PADDDs into a shared accumulator into a tree, which
+// the destructive two-operand encoding pays for with a MOVDQA per pair (21 in
+// the 44 int8 steps of one unrolled pass, observed).  An empty asm on the
+// accumulator after each add keeps the adds in order: each is PADDD q, p.
+// The VEX/EVEX forms have a third operand and need no pin.
+#define CPU_IDOT_PIN(v) __asm__("" : "+x"(v))
+#endif
+#endif
+#ifndef CPU_IDOT_PIN
+#define CPU_IDOT_PIN(v) ((void)0)
+#endif
+
+// Sums the Q accumulators and the P product registers into one int.
+template <int P, int Q>
+static double idotReduce(const idotv *p, const idotv *q)
+{
+  idotv s = q[0];
+  for (int k = 1; k < Q; k++) s = idot_add(s, q[k]);
+  for (int j = 0; j < P; j++) s = idot_add(s, p[j]);
+  int32_t t[CPU_IDOT_LANES];
+  idot_store(t, s);
+  uint32_t r = 0;
+  for (int i = 0; i < CPU_IDOT_LANES; i++) r += (uint32_t)t[i];
+  return (double)(int32_t)r;
+}
+
+#if !defined(CPU_HAS_INT16DP_KERNEL)
+#define CPU_HAS_INT16DP_KERNEL 1
+// I16_NACC x I16_OPS_PER_INSTR = one step's ops: P PMADDWD + PADDD pairs.
+static constexpr int I16_NACC = I16_P, I16_OPS_PER_INSTR = CPU_IDOT_LANES * 4;
+static double runInt16DpChain(uint64_t outer)
+{
+  idotv p[I16_P], q[I16_Q];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  const idotv b = idot_set16(seed + 2);
+  for (int j = 0; j < I16_P; j++) p[j] = idot_set32(seed + j);
+  for (int k = 0; k < I16_Q; k++) q[k] = idot_set32(0);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < I16_P; j++)
+      {
+        p[j] = idot_madd(p[j], b);
+        q[j % I16_Q] = idot_add(q[j % I16_Q], p[j]);
+        CPU_IDOT_PIN(q[j % I16_Q]);
+      }
+    }
+  return idotReduce<I16_P, I16_Q>(p, q);
+}
+#endif
+
+#if !defined(CPU_HAS_INT8DP_KERNEL) && defined(CPU_IDOT_HAS_MADDUBS)
+#define CPU_HAS_INT8DP_KERNEL 1
+// One step: P PMADDUBSW + PMADDWD + PADDD triples.  b is 3, so a byte pair sums
+// to at most 2 x 255 x 3: the run never saturates, though the instruction would.
+static constexpr int I8_NACC = I8_P, I8_OPS_PER_INSTR = CPU_IDOT_LANES * 8;
+static double runInt8DpChain(uint64_t outer)
+{
+  idotv p[I8_P], q[I8_Q];
+  volatile int vseed = 3;
+  const int seed = vseed;
+  const idotv b = idot_set8(seed);
+  const idotv ones = idot_set16(seed - 2);
+  for (int j = 0; j < I8_P; j++) p[j] = idot_set32(seed + j);
+  for (int k = 0; k < I8_Q; k++) q[k] = idot_set32(0);
+  for (uint64_t o = 0; o < outer; o++)
+    CPU_UNROLL_K
+    for (int k = 0; k < INNER; k++)
+    {
+      CPU_UNROLL_FULL
+      for (int j = 0; j < I8_P; j++)
+      {
+        p[j] = idot_madd(idot_maddubs(p[j], b), ones);
+        q[j % I8_Q] = idot_add(q[j % I8_Q], p[j]);
+        CPU_IDOT_PIN(q[j % I8_Q]);
+      }
+    }
+  return idotReduce<I8_P, I8_Q>(p, q);
+}
+#endif
+
+} // anonymous namespace
+} // namespace xpupeak_cpu
+
+#endif // CPU_IDOT_LANES
+
+#endif // XPUPEAK_CPU_KERN_LOWP_COMPUTE_H

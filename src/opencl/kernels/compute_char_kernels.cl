@@ -1,7 +1,7 @@
 MSTRINGIFY(
 
 // Avoiding auto-vectorize by using vector-width locked dependent code.
-// Chain shape and why: see the MAD chain block in include/common/common.h.
+// Chain shape and why: see *The MAD chain* in include/common/kernel-rules.md.
 
 \n#undef MAD_4
 \n#undef MAD_16
@@ -81,7 +81,7 @@ __kernel void compute_char_v16(__global char *ptr, char _A)
     ptr[get_global_id(0)] = t.S0 + t.S1;
 }
 
-// ---- affine-chain variants (generated; see mad_chain.cl) ----
+// ---- rotating-chain variants (see mad_chain.cl) ----
 
 __kernel void compute_char_alt_v1(__global char *ptr, char _A)
 {

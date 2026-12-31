@@ -16,12 +16,12 @@ if(NOT DEFINED CMAKE_CXX_COMPILER AND NOT DEFINED CMAKE_C_COMPILER
    AND NOT DEFINED ENV{CXX} AND NOT DEFINED ENV{CC}
    AND NOT CMAKE_TOOLCHAIN_FILE)
     if(CMAKE_HOST_UNIX AND NOT CMAKE_HOST_APPLE)
-        find_program(CLPEAK_CLANG_C   NAMES clang)
-        find_program(CLPEAK_CLANG_CXX NAMES clang++)
-        if(CLPEAK_CLANG_C AND CLPEAK_CLANG_CXX)
-            set(CMAKE_C_COMPILER   "${CLPEAK_CLANG_C}"   CACHE FILEPATH "C compiler")
-            set(CMAKE_CXX_COMPILER "${CLPEAK_CLANG_CXX}" CACHE FILEPATH "C++ compiler")
-            message(STATUS "clpeak: preferring clang (${CLPEAK_CLANG_CXX}) for CPU-backend codegen; pass -DCMAKE_CXX_COMPILER=g++ to override")
+        find_program(XPUPEAK_CLANG_C   NAMES clang)
+        find_program(XPUPEAK_CLANG_CXX NAMES clang++)
+        if(XPUPEAK_CLANG_C AND XPUPEAK_CLANG_CXX)
+            set(CMAKE_C_COMPILER   "${XPUPEAK_CLANG_C}"   CACHE FILEPATH "C compiler")
+            set(CMAKE_CXX_COMPILER "${XPUPEAK_CLANG_CXX}" CACHE FILEPATH "C++ compiler")
+            message(STATUS "xpupeak: preferring clang (${XPUPEAK_CLANG_CXX}) for CPU-backend codegen; pass -DCMAKE_CXX_COMPILER=g++ to override")
         endif()
     elseif(CMAKE_HOST_WIN32)
         if(CMAKE_GENERATOR MATCHES "Visual Studio")
@@ -32,38 +32,38 @@ if(NOT DEFINED CMAKE_CXX_COMPILER AND NOT DEFINED CMAKE_C_COMPILER
             # CMAKE_GENERATOR_TOOLSET is cached after the first configure, so
             # this runs once per build dir and stays consistent on reconfigure.
             if(NOT CMAKE_GENERATOR_TOOLSET)
-                set(_clpeak_pf86 "ProgramFiles(x86)")  # indirection: () in $ENV{} confuses the parser
-                set(_clpeak_vswhere "$ENV{${_clpeak_pf86}}/Microsoft Visual Studio/Installer/vswhere.exe")
-                if(NOT EXISTS "${_clpeak_vswhere}")
-                    set(_clpeak_vswhere "$ENV{ProgramFiles}/Microsoft Visual Studio/Installer/vswhere.exe")
+                set(_xpupeak_pf86 "ProgramFiles(x86)")  # indirection: () in $ENV{} confuses the parser
+                set(_xpupeak_vswhere "$ENV{${_xpupeak_pf86}}/Microsoft Visual Studio/Installer/vswhere.exe")
+                if(NOT EXISTS "${_xpupeak_vswhere}")
+                    set(_xpupeak_vswhere "$ENV{ProgramFiles}/Microsoft Visual Studio/Installer/vswhere.exe")
                 endif()
-                if(EXISTS "${_clpeak_vswhere}")
+                if(EXISTS "${_xpupeak_vswhere}")
                     execute_process(
-                        COMMAND "${_clpeak_vswhere}" -latest -products * -find "VC/Tools/Llvm/**/bin/clang-cl.exe"
-                        OUTPUT_VARIABLE _clpeak_vs_clang
+                        COMMAND "${_xpupeak_vswhere}" -latest -products * -find "VC/Tools/Llvm/**/bin/clang-cl.exe"
+                        OUTPUT_VARIABLE _xpupeak_vs_clang
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-                    if(_clpeak_vs_clang)
+                    if(_xpupeak_vs_clang)
                         set(CMAKE_GENERATOR_TOOLSET "ClangCL")
-                        message(STATUS "clpeak: preferring clang-cl (-T ClangCL) for CPU-backend dtype coverage; pass -T v143 to keep MSVC")
+                        message(STATUS "xpupeak: preferring clang-cl (-T ClangCL) for CPU-backend dtype coverage; pass -T v143 to keep MSVC")
                     endif()
                 endif()
             endif()
         else()
             # Ninja / Makefiles on Windows: pick clang-cl from PATH (LLVM install).
-            find_program(CLPEAK_CLANG_CL NAMES clang-cl)
-            if(CLPEAK_CLANG_CL)
-                set(CMAKE_C_COMPILER   "${CLPEAK_CLANG_CL}" CACHE FILEPATH "C compiler")
-                set(CMAKE_CXX_COMPILER "${CLPEAK_CLANG_CL}" CACHE FILEPATH "C++ compiler")
-                message(STATUS "clpeak: preferring clang-cl (${CLPEAK_CLANG_CL}) for CPU-backend dtype coverage; pass -DCMAKE_CXX_COMPILER=cl to override")
+            find_program(XPUPEAK_CLANG_CL NAMES clang-cl)
+            if(XPUPEAK_CLANG_CL)
+                set(CMAKE_C_COMPILER   "${XPUPEAK_CLANG_CL}" CACHE FILEPATH "C compiler")
+                set(CMAKE_CXX_COMPILER "${XPUPEAK_CLANG_CL}" CACHE FILEPATH "C++ compiler")
+                message(STATUS "xpupeak: preferring clang-cl (${XPUPEAK_CLANG_CL}) for CPU-backend dtype coverage; pass -DCMAKE_CXX_COMPILER=cl to override")
             endif()
         endif()
     endif()
 endif()
 
-project(clpeak)
+project(xpupeak)
 
-set(CLPEAK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
-include(${CLPEAK_ROOT}/src/common/cmake/version.cmake)
+set(XPUPEAK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+include(${XPUPEAK_ROOT}/src/common/cmake/version.cmake)
 include(GNUInstallDirs)
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -77,133 +77,35 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # MSVC's CRT marks POSIX names (fileno) and "insecure" C functions (fopen,
 # sscanf, getenv, ...) as deprecated. The code uses the portable names
 # intentionally (and maps the few truly non-portable ones like dup -> _dup via
-# CLPEAK_* macros in console_mute.cpp). Define the standard opt-outs so the
+# XPUPEAK_* macros in console_mute.cpp). Define the standard opt-outs so the
 # build stays warning-clean on both cl.exe and clang-cl without per-call
 # pragmas.
 if(MSVC)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
 endif()
 
-# Backend options
-option(CLPEAK_ENABLE_OPENCL "Build OpenCL backend" ON)
-option(CLPEAK_ENABLE_VULKAN "Build Vulkan backend" ON)
-option(CLPEAK_ENABLE_WEBGPU "Build WebGPU backend" ON)
-option(CLPEAK_ENABLE_CUDA   "Build CUDA backend"   ON)
-option(CLPEAK_ENABLE_ROCM   "Build ROCm/HIP backend" ON)
-option(CLPEAK_ENABLE_METAL  "Build Metal backend"  ON)
-option(CLPEAK_ENABLE_ONEAPI "Build oneAPI/SYCL backend (requires icpx/icx or clang++ -fsycl)" ON)
-option(CLPEAK_ENABLE_CPU    "Build native CPU backend (plain C++ / std::thread)" ON)
-option(CLPEAK_ENABLE_ONNX   "Build ONNX Runtime backend (NPU/ GPU / CPU via execution providers; library dlopen'd at run time)" ON)
-option(CLPEAK_ENABLE_COREML "Build Core ML backend (Apple Neural Engine / GPU / CPU through Core ML; Apple only)" ON)
-option(CLPEAK_ENABLE_LITERT "Build LiteRT backend (NPU / GPU / CPU accelerators; library dlopen'd at run time)" ON)
-option(CLPEAK_ENABLE_GUI    "Build the Flutter GUI app (clpeak-gui target) and its native bridge" ON)
+# ---- Backends --------------------------------------------------------------
+# Each backend's option, dependency search and configure-summary line live in
+# its src/<backend>/cmake/configure.cmake; backends.cmake lists the backends.
+# They are include()d, not run in the backend's own directory, so what a search
+# finds reaches every directory that needs it: find_package's variables would
+# not leave a subdirectory, and its imported targets (CUDA::cuda_driver,
+# hip::host, MKL::MKL_SYCL, Threads::Threads) would be invisible to src/cli and
+# src/ffi, which link the backend libraries that use them.  The CPU backend's
+# goes first, for its Threads search (see that file).
+include(${XPUPEAK_ROOT}/src/common/cmake/backends.cmake)
+set(_xpupeak_configure_order cpu ${XPUPEAK_BACKENDS})
+list(REMOVE_DUPLICATES _xpupeak_configure_order)
+foreach(_xpupeak_backend IN LISTS _xpupeak_configure_order)
+    include(${XPUPEAK_ROOT}/src/${_xpupeak_backend}/cmake/configure.cmake)
+endforeach()
 
-# The native CPU backend needs a threading library (always available).
-if(CLPEAK_ENABLE_CPU)
-    set(THREADS_PREFER_PTHREAD_FLAG ON)
-    find_package(Threads QUIET)
-endif()
+option(XPUPEAK_ENABLE_GUI "Build the Flutter GUI app (xpupeak-gui target) and its native bridge" ON)
 
-# Find Vulkan (needed by src/vulkan/CMakeLists.txt)
-if(CLPEAK_ENABLE_VULKAN)
-    find_package(Vulkan QUIET)
-endif()
-# Find CUDA (needed by src/cuda/CMakeLists.txt)
-if(CLPEAK_ENABLE_CUDA)
-    find_package(CUDAToolkit QUIET)
-endif()
-# Find ROCm/HIP (needed by src/rocm/CMakeLists.txt)
-if(CLPEAK_ENABLE_ROCM)
-    # Install roots to search.  Only Linux has a well-known default prefix; the
-    # Windows HIP SDK installs under Program Files and advertises itself via
-    # HIP_PATH, and a relocated Linux install sets ROCM_PATH -- so both env vars
-    # are honoured first.  The backslashes the Windows SDK uses are replaced by
-    # hand rather than with file(TO_CMAKE_PATH): that command splits its input on
-    # the *host's* path-list separator, which shreds "C:\..." into "C;/..." when
-    # the configure host is Unix.  The regex then drops the trailing separator
-    # the SDK appends, so "C:/.../6.2/" can't yield "C:/.../6.2//bin".
-    set(CLPEAK_ROCM_ROOTS "")
-    foreach(_clpeak_rocm_env HIP_PATH ROCM_PATH)
-        if(DEFINED ENV{${_clpeak_rocm_env}})
-            string(REPLACE "\\" "/" _clpeak_rocm_root "$ENV{${_clpeak_rocm_env}}")
-            string(REGEX REPLACE "/+$" "" _clpeak_rocm_root "${_clpeak_rocm_root}")
-            list(APPEND CLPEAK_ROCM_ROOTS "${_clpeak_rocm_root}")
-        endif()
-    endforeach()
-    list(APPEND CLPEAK_ROCM_ROOTS /opt/rocm)
-    list(REMOVE_DUPLICATES CLPEAK_ROCM_ROOTS)
-
-    # CLPEAK_ROCM_INCLUDE_HINTS is also read by src/rocm/CMakeLists.txt (child
-    # scopes inherit it) for the configure-time hipBLASLt header probe.
-    set(CLPEAK_ROCM_BIN_HINTS "")
-    set(CLPEAK_ROCM_INCLUDE_HINTS "")
-    foreach(_clpeak_rocm_root IN LISTS CLPEAK_ROCM_ROOTS)
-        list(APPEND CMAKE_PREFIX_PATH "${_clpeak_rocm_root}/hip" "${_clpeak_rocm_root}")
-        list(APPEND CLPEAK_ROCM_BIN_HINTS "${_clpeak_rocm_root}/bin")
-        list(APPEND CLPEAK_ROCM_INCLUDE_HINTS "${_clpeak_rocm_root}/include")
-    endforeach()
-
-    find_package(hip QUIET CONFIG)
-    find_package(rocblas QUIET CONFIG)
-    find_package(hipblaslt QUIET CONFIG)
-
-    # Kernels are compiled ahead-of-time with hipcc (--genco), so the shipped
-    # binary needs only the HIP runtime -- no HIPRTC, no ROCm headers.
-    # hipcc.bat is named explicitly because find_program only auto-appends the
-    # .exe/.com suffixes: the Windows HIP SDK has shipped hipcc as a batch
-    # wrapper in some releases and as a real executable in others.
-    find_program(CLPEAK_HIPCC NAMES hipcc hipcc.bat HINTS ${CLPEAK_ROCM_BIN_HINTS})
-    if(CLPEAK_HIPCC)
-        set(CLPEAK_HIPCC_FOUND TRUE)
-    else()
-        set(CLPEAK_HIPCC_FOUND FALSE)
-    endif()
-
-    find_path(CLPEAK_ROCWMMA_INCLUDE_DIR
-        NAMES rocwmma/rocwmma.hpp
-        HINTS ${CLPEAK_ROCM_INCLUDE_HINTS})
-    if(CLPEAK_ROCWMMA_INCLUDE_DIR)
-        set(CLPEAK_ROCWMMA_FOUND TRUE)
-    else()
-        set(CLPEAK_ROCWMMA_FOUND FALSE)
-    endif()
-endif()
-# Find Metal frameworks (needed by src/metal/CMakeLists.txt and summary)
-if(APPLE AND CLPEAK_ENABLE_METAL)
-    find_library(METAL_FRAMEWORK Metal)
-    find_library(FOUNDATION_FRAMEWORK Foundation)
-    find_library(IOKIT_FRAMEWORK IOKit)
-    find_library(MPS_FRAMEWORK MetalPerformanceShaders)
-    find_library(MPSGRAPH_FRAMEWORK MetalPerformanceShadersGraph)
-endif()
-# Find Intel oneAPI / SYCL (needed by src/oneapi/CMakeLists.txt)
-if(CLPEAK_ENABLE_ONEAPI)
-    # IntelSYCL ships with the Intel oneAPI Base Toolkit.  When compiling with
-    # icpx (or clang++ -fsycl), it exposes add_sycl_to_target() and the
-    # IntelSYCL::SYCL_CXX imported target.
-    find_package(IntelSYCL CONFIG QUIET)
-    # Optional vendor libraries.  MKL_SYCL is the SYCL-enabled BLAS subset of
-    # oneMKL; only present when the user installed the MKL component.
-    find_package(MKL CONFIG QUIET)
-
-    # SYCL device code must be compiled AND linked by a SYCL-aware compiler
-    # (CMAKE_CXX_COMPILER_ID == "IntelLLVM").  The kernels live in a static
-    # lib that is link-resolved into the clpeak executable, so the *whole*
-    # binary must be built with icpx/icx -- MSVC and GCC cannot embed device
-    # images.
-    #   Linux:   cmake -B build -DCMAKE_CXX_COMPILER=icpx -DCMAKE_C_COMPILER=icx
-    #   Windows: cmake -G Ninja -B build -DCMAKE_CXX_COMPILER=icx -DCMAKE_C_COMPILER=icx
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-        set(CLPEAK_ONEAPI_COMPILER_OK TRUE)
-    else()
-        set(CLPEAK_ONEAPI_COMPILER_OK FALSE)
-    endif()
-endif()
-
-# Find the Flutter SDK (needed by src/ffi/CMakeLists.txt for clpeak-gui).
-# Like the backend dependencies above: GUI is skipped (not an error) when the
-# SDK isn't detectable.
-if(CLPEAK_ENABLE_GUI)
+# Find the Flutter SDK (needed by src/ffi/CMakeLists.txt for xpupeak-gui).
+# Like the backend dependencies: GUI is skipped (not an error) when the SDK
+# isn't detectable.
+if(XPUPEAK_ENABLE_GUI)
     find_program(FLUTTER_EXECUTABLE flutter
         HINTS $ENV{FLUTTER_HOME}/bin $ENV{FLUTTER_ROOT}/bin $ENV{HOME}/flutter/bin)
 endif()
@@ -211,174 +113,72 @@ endif()
 # Always build common
 add_subdirectory(src/common)
 
-# Conditionally build backends
-add_subdirectory(src/opencl)
-add_subdirectory(src/vulkan)
-add_subdirectory(src/webgpu)
-add_subdirectory(src/cuda)
-add_subdirectory(src/rocm)
-add_subdirectory(src/metal)
-add_subdirectory(src/oneapi)
-add_subdirectory(src/cpu)
-add_subdirectory(src/onnx)
-add_subdirectory(src/coreml)
-add_subdirectory(src/litert)
+# Each backend's directory returns early when it is off or its SDK is missing.
+foreach(_xpupeak_backend IN LISTS XPUPEAK_BACKENDS)
+    add_subdirectory(src/${_xpupeak_backend})
+endforeach()
 
 # CLI executable
 add_subdirectory(src/cli)
 
-# GUI native bridge (clpeak_ffi) + clpeak-gui Flutter build target
+# GUI native bridge (xpupeak_ffi) + xpupeak-gui Flutter build target
 add_subdirectory(src/ffi)
 
-# ---- Backend status summary ------------------------------------------------
+# ---- Components summary ----------------------------------------------------
 # Print a single block at the end of configure so the user can see at a
-# glance which backends will be built into the resulting clpeak binary.
-set(_clpeak_summary "")
-if(CLPEAK_ENABLE_OPENCL)
-    string(APPEND _clpeak_summary "  OpenCL : ENABLED\n")
-else()
-    string(APPEND _clpeak_summary "  OpenCL : disabled (CLPEAK_ENABLE_OPENCL=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_VULKAN AND Vulkan_FOUND)
-    string(APPEND _clpeak_summary "  Vulkan : ENABLED  (${Vulkan_VERSION})\n")
-elseif(CLPEAK_ENABLE_VULKAN)
-    string(APPEND _clpeak_summary "  Vulkan : disabled (Vulkan SDK / loader not found)\n")
-else()
-    string(APPEND _clpeak_summary "  Vulkan : disabled (CLPEAK_ENABLE_VULKAN=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_WEBGPU)
-    string(APPEND _clpeak_summary "  WebGPU : ENABLED\n")
-else()
-    string(APPEND _clpeak_summary "  WebGPU : disabled (CLPEAK_ENABLE_WEBGPU=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_CUDA AND CUDAToolkit_FOUND)
-    string(APPEND _clpeak_summary "  CUDA   : ENABLED  (Toolkit ${CUDAToolkit_VERSION})\n")
-elseif(CLPEAK_ENABLE_CUDA)
-    string(APPEND _clpeak_summary "  CUDA   : disabled (CUDA Toolkit not found)\n")
-else()
-    string(APPEND _clpeak_summary "  CUDA   : disabled (CLPEAK_ENABLE_CUDA=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_ROCM AND hip_FOUND AND CLPEAK_HIPCC_FOUND)
-    set(_clpeak_rocm_features "HIP")
-    if(rocblas_FOUND AND TARGET roc::rocblas)
-        string(APPEND _clpeak_rocm_features ", rocBLAS")
-    endif()
-    if(hipblaslt_FOUND AND TARGET roc::hipblaslt)
-        string(APPEND _clpeak_rocm_features ", hipBLASLt")
-    endif()
-    if(CLPEAK_ROCWMMA_FOUND)
-        string(APPEND _clpeak_rocm_features ", rocWMMA")
-    endif()
-    string(APPEND _clpeak_summary "  ROCm   : ENABLED  (${_clpeak_rocm_features})\n")
-elseif(CLPEAK_ENABLE_ROCM AND NOT hip_FOUND)
-    string(APPEND _clpeak_summary "  ROCm   : disabled (ROCm/HIP package not found)\n")
-elseif(CLPEAK_ENABLE_ROCM)
-    string(APPEND _clpeak_summary "  ROCm   : disabled (hipcc not found)\n")
-else()
-    string(APPEND _clpeak_summary "  ROCm   : disabled (CLPEAK_ENABLE_ROCM=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_METAL AND APPLE AND METAL_FRAMEWORK AND FOUNDATION_FRAMEWORK AND MPS_FRAMEWORK AND MPSGRAPH_FRAMEWORK)
-    string(APPEND _clpeak_summary "  Metal  : ENABLED  (Apple silicon target, MPSGraph linked)\n")
-elseif(CLPEAK_ENABLE_METAL AND APPLE)
-    string(APPEND _clpeak_summary "  Metal  : disabled (Metal/Foundation/MPSGraph framework not found)\n")
-elseif(CLPEAK_ENABLE_METAL)
-    string(APPEND _clpeak_summary "  Metal  : disabled (non-Apple host)\n")
-else()
-    string(APPEND _clpeak_summary "  Metal  : disabled (CLPEAK_ENABLE_METAL=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_ONEAPI AND IntelSYCL_FOUND AND CLPEAK_ONEAPI_COMPILER_OK)
-    set(_clpeak_oneapi_features "SYCL")
-    if(MKL_FOUND)
-        string(APPEND _clpeak_oneapi_features ", oneMKL")
-    endif()
-    if(CLPEAK_ONEAPI_HAS_JOINT_MATRIX)
-        string(APPEND _clpeak_oneapi_features ", joint_matrix")
-    endif()
-    string(APPEND _clpeak_summary "  oneAPI : ENABLED  (${_clpeak_oneapi_features})\n")
-elseif(CLPEAK_ENABLE_ONEAPI AND IntelSYCL_FOUND AND NOT CLPEAK_ONEAPI_COMPILER_OK)
-    if(WIN32)
-        string(APPEND _clpeak_summary "  oneAPI : disabled (needs icx - reconfigure with -G Ninja -DCMAKE_CXX_COMPILER=icx, current is ${CMAKE_CXX_COMPILER_ID})\n")
-    else()
-        string(APPEND _clpeak_summary "  oneAPI : disabled (needs icpx - reconfigure with -DCMAKE_CXX_COMPILER=icpx, current is ${CMAKE_CXX_COMPILER_ID})\n")
-    endif()
-elseif(CLPEAK_ENABLE_ONEAPI)
-    if(WIN32)
-        string(APPEND _clpeak_summary "  oneAPI : disabled (IntelSYCL not found - run setvars.bat then reconfigure with -G Ninja -DCMAKE_CXX_COMPILER=icx)\n")
-    else()
-        string(APPEND _clpeak_summary "  oneAPI : disabled (IntelSYCL not found - source setvars.sh then reconfigure with -DCMAKE_CXX_COMPILER=icpx)\n")
-    endif()
-else()
-    string(APPEND _clpeak_summary "  oneAPI : disabled (CLPEAK_ENABLE_ONEAPI=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_CPU)
-    string(APPEND _clpeak_summary "  CPU    : ENABLED  (portable: baseline + runtime ISA dispatch)\n")
-else()
-    string(APPEND _clpeak_summary "  CPU    : disabled (CLPEAK_ENABLE_CPU=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_ONNX)
-    string(APPEND _clpeak_summary "  ONNX   : ENABLED  (onnxruntime dlopen'd at run time)\n")
-else()
-    string(APPEND _clpeak_summary "  ONNX   : disabled (CLPEAK_ENABLE_ONNX=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_LITERT)
-    string(APPEND _clpeak_summary "  LiteRT : ENABLED  (libLiteRt dlopen'd at run time)\n")
-else()
-    string(APPEND _clpeak_summary "  LiteRT : disabled (CLPEAK_ENABLE_LITERT=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_COREML AND TARGET peak_coreml)
-    string(APPEND _clpeak_summary "  CoreML : ENABLED  (Neural Engine / GPU / CPU compute devices)\n")
-elseif(CLPEAK_ENABLE_COREML AND APPLE)
-    string(APPEND _clpeak_summary "  CoreML : disabled (CoreML framework not found)\n")
-elseif(CLPEAK_ENABLE_COREML)
-    string(APPEND _clpeak_summary "  CoreML : disabled (non-Apple host)\n")
-else()
-    string(APPEND _clpeak_summary "  CoreML : disabled (CLPEAK_ENABLE_COREML=OFF)\n")
-endif()
-if(CLPEAK_ENABLE_GUI AND FLUTTER_EXECUTABLE)
-    string(APPEND _clpeak_summary "  GUI    : ENABLED  (${FLUTTER_EXECUTABLE})\n")
-elseif(CLPEAK_ENABLE_GUI)
-    string(APPEND _clpeak_summary "  GUI    : disabled (Flutter SDK not found - install flutter or set FLUTTER_HOME)\n")
-else()
-    string(APPEND _clpeak_summary "  GUI    : disabled (CLPEAK_ENABLE_GUI=OFF)\n")
-endif()
+# glance which backends will be built into the resulting `xpupeak` binary:
+# one line from each backend's xpupeak_<backend>_summary(), then the GUI's.
 message(STATUS "")
 message(STATUS "===============================================================")
-message(STATUS "clpeak components summary")
+message(STATUS "XpuPeak components summary")
 message(STATUS "")
 # Derived at configure time, so re-running cmake is what refreshes it.
-message(STATUS "  Version: ${CLPEAK_VERSION_STR}")
+message(STATUS "  Version: ${XPUPEAK_VERSION_STR}")
 message(STATUS "")
-# Print the multi-line block.  CMake `message(STATUS "...")` re-prefixes
-# every newline so we split manually.
-string(REPLACE "\n" ";" _summary_lines "${_clpeak_summary}")
-foreach(_line IN LISTS _summary_lines)
-    if(NOT "${_line}" STREQUAL "")
-        message(STATUS "${_line}")
-    endif()
+foreach(_xpupeak_backend IN LISTS XPUPEAK_BACKENDS)
+    cmake_language(CALL xpupeak_${_xpupeak_backend}_summary)
 endforeach()
+if(XPUPEAK_ENABLE_GUI AND FLUTTER_EXECUTABLE)
+    message(STATUS "  GUI    : ENABLED  (${FLUTTER_EXECUTABLE})")
+elseif(XPUPEAK_ENABLE_GUI)
+    message(STATUS "  GUI    : disabled (Flutter SDK not found - install flutter or set FLUTTER_HOME)")
+else()
+    message(STATUS "  GUI    : disabled (XPUPEAK_ENABLE_GUI=OFF)")
+endif()
 message(STATUS "===============================================================")
 message(STATUS "")
 
-install(TARGETS clpeak RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/clpeak")
-enable_testing()
-add_test(clpeak_test_run clpeak)
+install(TARGETS xpupeak RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# clpeak, the 3.x command, beside it (src/cli/CMakeLists.txt): a link on Unix,
+# which the CPack zip keeps as one, and a copy of the exe on Windows.
+if(WIN32)
+    install(PROGRAMS "$<TARGET_FILE_DIR:xpupeak>/clpeak.exe"
+            DESTINATION ${CMAKE_INSTALL_BINDIR})
+else()
+    install(CODE "
+        set(_link \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/clpeak\")
+        message(STATUS \"Installing: \${_link}\")
+        file(REMOVE \"\${_link}\")
+        file(CREATE_LINK xpupeak \"\${_link}\" SYMBOLIC)
+    ")
+endif()
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/xpupeak")
 
 # --- CPack: self-contained, clearly-named zip per build --------------------
-# Name: clpeak-<version>-<os>-<arch>[-<backend>], e.g.
-# clpeak-1.1.8-linux-x86_64-cuda.  Archive generators wrap the contents in a
+# Name: xpupeak-<version>-<os>-<arch>[-<backend>], e.g.
+# xpupeak-4.0.0-linux-x86_64-cuda.  Archive generators wrap the contents in a
 # top-level dir of the same name, so each zip extracts to one clean folder.
-string(TOLOWER "${CMAKE_SYSTEM_NAME}" _clpeak_os)
-if(_clpeak_os STREQUAL "darwin")
-  set(_clpeak_os "macos")
+string(TOLOWER "${CMAKE_SYSTEM_NAME}" _xpupeak_os)
+if(_xpupeak_os STREQUAL "darwin")
+  set(_xpupeak_os "macos")
 endif()
-set(CLPEAK_PACKAGE_SUFFIX "" CACHE STRING
+set(XPUPEAK_PACKAGE_SUFFIX "" CACHE STRING
     "Backend tag appended to the package name (e.g. cuda, rocm, oneapi)")
-set(_clpeak_pkg "clpeak-${CLPEAK_VERSION_STR}-${_clpeak_os}-${CMAKE_SYSTEM_PROCESSOR}")
-if(NOT CLPEAK_PACKAGE_SUFFIX STREQUAL "")
-  set(_clpeak_pkg "${_clpeak_pkg}-${CLPEAK_PACKAGE_SUFFIX}")
+set(_xpupeak_pkg "xpupeak-${XPUPEAK_VERSION_STR}-${_xpupeak_os}-${CMAKE_SYSTEM_PROCESSOR}")
+if(NOT XPUPEAK_PACKAGE_SUFFIX STREQUAL "")
+  set(_xpupeak_pkg "${_xpupeak_pkg}-${XPUPEAK_PACKAGE_SUFFIX}")
 endif()
-set(CPACK_PACKAGE_FILE_NAME "${_clpeak_pkg}")
+set(CPACK_PACKAGE_FILE_NAME "${_xpupeak_pkg}")
 set(CPACK_GENERATOR "ZIP")
 set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY 1)
 include(CPack)
@@ -386,14 +186,41 @@ include(CPack)
 # --- macOS: drag-to-Applications disk image for the GUI ---------------------
 # The zip is the developer artifact (CLI + .app); the .dmg is how a macOS user
 # actually installs the GUI.  Not part of ALL -- `cmake --build build --target
-# clpeak-gui-dmg` after the normal build, which CI does on tag builds.
-if(APPLE AND TARGET clpeak-gui)
-    add_custom_target(clpeak-gui-dmg
+# xpupeak-gui-dmg` after the normal build, which CI does on tag builds.
+if(APPLE AND TARGET xpupeak-gui)
+    add_custom_target(xpupeak-gui-dmg
         COMMAND "${CMAKE_CURRENT_LIST_DIR}/tools/make_dmg.sh"
-                "${CMAKE_BINARY_DIR}/clpeak-gui/clpeak-gui.app"
-                "${CMAKE_BINARY_DIR}/${_clpeak_pkg}.dmg"
-                "clpeak ${CLPEAK_VERSION_STR}"
-        COMMENT "clpeak-gui: packaging ${_clpeak_pkg}.dmg"
+                "${CMAKE_BINARY_DIR}/xpupeak-gui/XpuPeak.app"
+                "${CMAKE_BINARY_DIR}/${_xpupeak_pkg}.dmg"
+                "XpuPeak ${XPUPEAK_VERSION_STR}"
+        COMMENT "xpupeak-gui: packaging ${_xpupeak_pkg}.dmg"
         VERBATIM)
-    add_dependencies(clpeak-gui-dmg clpeak-gui)
+    add_dependencies(xpupeak-gui-dmg xpupeak-gui)
+endif()
+
+option(XPUPEAK_BUILD_TESTS "Build the native tests" OFF)
+if(XPUPEAK_BUILD_TESTS)
+    enable_testing()
+    add_executable(console_mute_check tests/console_mute_check.cpp)
+    target_link_libraries(console_mute_check PRIVATE peak_common)
+    add_test(NAME console_mute COMMAND console_mute_check)
+    set_tests_properties(console_mute PROPERTIES TIMEOUT 15)
+    if(WIN32)
+        add_executable(console_mute_gui_check WIN32 tests/console_mute_check.cpp)
+        target_compile_definitions(console_mute_gui_check PRIVATE XPUPEAK_TEST_GUI)
+        target_link_libraries(console_mute_gui_check PRIVATE peak_common)
+        add_test(NAME console_mute_gui COMMAND console_mute_gui_check)
+        set_tests_properties(console_mute_gui PROPERTIES TIMEOUT 15)
+    endif()
+    add_executable(hardware_check tests/golden/hardware_check.cpp)
+    target_link_libraries(hardware_check PRIVATE peak_common)
+    add_test(NAME hardware COMMAND hardware_check)
+    add_executable(golden_check tests/golden/golden_check.cpp)
+    target_link_libraries(golden_check PRIVATE peak_common)
+    file(GLOB_RECURSE golden_runs CONFIGURE_DEPENDS
+         "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/format-v4/*.xpupeak.json")
+    foreach(run IN LISTS golden_runs)
+        get_filename_component(name "${run}" NAME)
+        add_test(NAME "format.${name}" COMMAND golden_check "${run}")
+    endforeach()
 endif()

@@ -1,8 +1,9 @@
-#ifdef ENABLE_ONEAPI
-
-#include <oneapi/oneapi_peak.h>
+#include "oneapi_peak.h"
 #include <common/common.h>
+#include <common/reading_id.h>
 #include <sycl/sycl.hpp>
+
+using xpupeak::Dim; namespace dim = xpupeak::dim;
 
 // Read FETCH_PER_WI elements per work-item, strided by local-size so adjacent
 // lanes coalesce.  Matches global_bandwidth.hip / .cl byte-for-byte.
@@ -56,36 +57,30 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
   if (numItems > cfg.globalBWMaxSize / sizeof(float))
     numItems = (cfg.globalBWMaxSize / sizeof(float) / (blockSize * FETCH_PER_WI)) * (blockSize * FETCH_PER_WI);
 
-  uint32_t numBlocks = (uint32_t)(numItems / FETCH_PER_WI / blockSize);
-  if (numBlocks == 0)
-    numBlocks = 1;
-
   // Opened before the sizing diagnostic below, so that line lands under
   // this test's header rather than under the previous test's readings.
-  auto test = currentDeviceScope->beginTest(
-    {"global_memory_bandwidth", "Global memory bandwidth", "bps",
-     Category::Unknown,
-     "Read bandwidth from device memory, over a buffer too large to cache.",
-     TestShape::Homogeneous, "vector width"});
+  logger::TestSpec spec{"bps",
+                        "Read bandwidth from device memory, over a buffer too large to cache.",
+                        TestShape::Homogeneous, "vector width"};
+  // Only the bytes read are counted: the CPU backend's read row is the same
+  // measurement, which `op` is what tells apart from its copy and triad.
+  spec.dims = {{Dim::Op, dim::Op::Read}};
+  auto test = currentDeviceScope->beginTest(spec);
 
   // The one number that decides whether this test measured memory or cache:
   // the timed phase re-reads the same buffer, so a working set that fits behind
   // the last-level cache reports the cache.  benchmark_config_t::forDevice sizes
   // globalBWMaxSize to clear it; print both so an implausible reading can be
   // checked against them without a rebuild.
-  CLPEAK_VLOG("global_memory_bandwidth: working set %llu MB, device cache %llu MB\n",
-              (unsigned long long)(numItems * sizeof(float) >> 20),
-              (unsigned long long)(dev.info.globalMemCacheSize >> 20));
+  XPUPEAK_VLOG("global-memory-bandwidth: working set %llu MB, device cache %llu MB\n",
+               (unsigned long long)(numItems * sizeof(float) >> 20),
+               (unsigned long long)(dev.info.globalMemCacheSize >> 20));
 
   float *inBuf  = sycl::malloc_device<float>(numItems, dev.stream);
   float *outBuf = sycl::malloc_device<float>(numItems, dev.stream);
   if (!inBuf || !outBuf)
   {
-    const char *labels[] = {"float", "float2", "float4"};
-    const int widths[] = {1, 2, 4};
-    for (int i = 0; i < 3; i++)
-      test.skip(labels[i], ResultStatus::Error, "Failed to allocate buffers",
-                oneapiWidthNote(widths[i]));
+    oneapiSkipWidths(test, {1, 2, 4}, ResultStatus::Error, "Failed to allocate buffers");
     if (inBuf)  sycl::free(inBuf,  dev.stream);
     if (outBuf) sycl::free(outBuf, dev.stream);
     return -1;
@@ -99,10 +94,8 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     try { dev.stream.memcpy(inBuf, hInput, numItems * sizeof(float)).wait(); }
     catch (const sycl::exception &e)
     {
-      const char *labels[] = {"float", "float2", "float4"};
-      for (int i = 0; i < 3; i++)
-        test.skip(labels[i], ResultStatus::Error,
-                  std::string("Failed to upload input buffer: ") + e.what());
+      oneapiSkipWidths(test, {1, 2, 4}, ResultStatus::Error,
+                       std::string("Failed to upload input buffer: ") + e.what());
       delete[] hInput;
       sycl::free(inBuf,  dev.stream);
       sycl::free(outBuf, dev.stream);
@@ -111,11 +104,13 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
     delete[] hInput;
   }
 
-  struct V { const char *key; int W; };
-  const V vs[] = { {"float", 1}, {"float2", 2}, {"float4", 4} };
+  struct V { int W; };
+  const V vs[] = { {1}, {2}, {4} };
 
   for (const auto &v : vs)
   {
+    // Each width's id is its dims' words (`x4`).
+    const std::string key = xpupeak::readingId({{Dim::Width, v.W}}, {Dim::Width});
     uint64_t blocks = numItems / FETCH_PER_WI / v.W / blockSize;
     if (blocks == 0) blocks = 1;
     uint32_t blocksU = (uint32_t)blocks;
@@ -128,17 +123,15 @@ int OneapiPeak::runGlobalBandwidth(OneapiDevice &dev, benchmark_config_t &cfg)
 
     if (us <= 0.0f)
     {
-      test.skip(v.key, ResultStatus::Error, "kernel launch failed",
-                oneapiWidthNote(v.W));
+      test.skip(key, ResultStatus::Error, "kernel launch failed",
+                oneapiWidthNote(v.W), {{Dim::Width, v.W}});
       continue;
     }
     double bytes = (double)blocksU * blockSize * FETCH_PER_WI * v.W * sizeof(float);
-    test.emit(v.key, (float)(bytes / us * 1e6), oneapiWidthNote(v.W));
+    test.emit(key, (float)(bytes / us * 1e6), oneapiWidthNote(v.W), {{Dim::Width, v.W}});
   }
 
   sycl::free(inBuf,  dev.stream);
   sycl::free(outBuf, dev.stream);
   return 0;
 }
-
-#endif // ENABLE_ONEAPI

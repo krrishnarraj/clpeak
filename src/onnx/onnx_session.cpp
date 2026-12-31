@@ -1,17 +1,17 @@
-#ifdef ENABLE_ONNX
-
 #include "onnx_session.h"
 #include "onnx_coreml_plan.h"
 #include "onnx_model.h"
 #include "onnx_plugin.h"
 
+#include <common/ml/answer_check.h>
 #include <common/common.h>
 #include <common/console_mute.h>
 #include <common/dynlib.h>
+#include <common/ml/ml_build.h>
+#include <common/text.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -49,6 +49,24 @@ std::string onnxDtypeUnsupportedReason(const OrtRuntime &rt, int dtype)
   return std::string();
 }
 
+bool onnxProviderNeedsUnoptimizedGraph(const onnx_ep_info_t &ep)
+{
+  return ep.providerKey == "WinMLCGExecutionProvider";
+}
+
+bool onnxProviderNeedsModelFile(const onnx_ep_info_t &ep)
+{
+  return ep.providerKey == "WinMLCGExecutionProvider";
+}
+
+static std::atomic<int> g_placementLogDepth{0};
+
+void onnxLogPlacements(bool on)
+{
+  int d = g_placementLogDepth.load(std::memory_order_relaxed) + (on ? 1 : -1);
+  g_placementLogDepth.store(d < 0 ? 0 : d, std::memory_order_relaxed);
+}
+
 bool onnxProviderHasOwnMemory(const onnx_ep_info_t &ep)
 {
   return ep.providerKey == "TensorrtExecutionProvider" ||
@@ -63,19 +81,43 @@ uint64_t onnxHeldBytes(const onnx_ep_info_t &ep, uint64_t constants, uint64_t ac
   return 3 * constants + (onnxProviderHasOwnMemory(ep) ? 0 : activations);
 }
 
+std::string onnxDeviceMemoryShortfall(const onnx_ep_info_t &ep, uint64_t constants,
+                                      uint64_t activations)
+{
+  if (!ep.deviceMemoryBytes || !onnxProviderHasOwnMemory(ep))
+    return std::string();
+  const uint64_t resident = constants + activations;
+  const uint64_t bound = ep.deviceMemoryBytes / 2;
+  if (resident <= bound)
+    return std::string();
+  return "a session would hold " + std::to_string(resident >> 20) + " MB on a device of " +
+         std::to_string(ep.deviceMemoryBytes >> 20) + " MB, past the half of it a session may take";
+}
+
 std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
                                     bool qdq, int64_t blockSize)
 {
-  // TensorRT for RTX on a per-tensor float4 QDQ matmul: GetCapability takes
-  // the whole graph and the engine build that follows dies with an access
-  // violation (exit 0xC0000005 -- NvTensorRTRTX EP 0.3.0 from the Windows ML
-  // package 2.30.43, ONNX Runtime 1.27.1, RTX 5060), after the fp32, fp16,
-  // bf16 and fp8_e4m3 rows had built and run on the same provider.  It is
-  // the graph classic TensorRT *declines*, with "CHECK(output_quantize_axis_
-  // .has_value()) failed": a float4 path that wants a quantization axis,
-  // which only block scaling has.  The RTX library does not survive its own
-  // check.  The block-scaled float4 rows (nvfp4, fp4_weight) are a different
-  // graph -- the one that check asks for -- and are still put to it.
+  // The Windows ML Compute Graph provider on any float4 graph: it claims the
+  // whole graph, and its compile ends the process with nothing logged after the
+  // import began.  Its compiler has no float4 type at all, by the list of
+  // element types its ONNX import prints when it declines an fp8 graph, so
+  // nvfp4, whose weights are the same float4 initializers, is withheld with the
+  // per-tensor row.  WinMLCGEp 0.4.0 (CGC 0.8.0) from Windows ML 2.9.42, ONNX
+  // Runtime 1.30.1 (NOTES.md; issue 238).
+  if (ep.providerKey == "WinMLCGExecutionProvider" && dtype == ONNX_DT_FLOAT4E2M1)
+    return "not run: Windows ML's Compute Graph provider has no float4 type "
+           "(its compiler lists the types it takes, and float4 is not one), and "
+           "given a float4 graph it ends the process instead of declining, so "
+           "XpuPeak does not send it one";
+
+  // TensorRT for RTX on a per-tensor float4 QDQ matmul: GetCapability takes the
+  // whole graph and the engine build that follows dies with an access violation
+  // (exit 0xC0000005 -- NvTensorRTRTX EP 0.3.0 from the Windows ML package
+  // 2.30.43, ONNX Runtime 1.27.1, RTX 5060; NOTES.md).  It is the graph classic
+  // TensorRT *declines*, with "CHECK(output_quantize_axis_.has_value())
+  // failed": a float4 path that wants a quantization axis, which only block
+  // scaling has.  The block-scaled float4 row (nvfp4) is a different graph --
+  // the one that check asks for -- and is still put to it.
   if (ep.providerKey == "NvTensorRTRTXExecutionProvider" &&
       dtype == ONNX_DT_FLOAT4E2M1 && qdq)
     return "TensorRT for RTX takes the process down (an access violation in "
@@ -88,19 +130,13 @@ std::string onnxProviderFenceReason(const onnx_ep_info_t &ep, int dtype,
   // documents block dequantize for FP4, FP8 and INT4 inputs only, and given
   // INT8 it does not decline: the build folds the dequantize as a plain
   // broadcast multiply, reading the [K/32, N] scales as though they were the
-  // [K, N] weights, so 31 of every 32 scale reads land past the end of the
-  // buffer.  Whatever lies there becomes the weights: every width from 128
-  // comes back all NaN -- against the CPU provider, and through trtexec with
-  // no ONNX Runtime at all -- and 64 comes back NaN, Inf and garbage that
-  // changes from run to run, while 32, the probe's size, has a single scale
-  // row that broadcasts correctly by accident, so the probe passes.  When the
-  // memory past the buffer is unmapped, the fold segfaults inside the engine
-  // build: a Debug build died at the 8192-wide chain after 1024..4096 had
-  // timed NaN at 47-72 TFLOPS, and a Release build ran the same ladder to the
-  // end.  TensorRT 11.2.1, ONNX Runtime 1.30.0, RTX 5060.  The int4 block,
-  // which TensorRT does implement, comes back right (0.15% from the CPU
-  // provider at 1024); int8_qdq, one scale per tensor, is another graph and
-  // runs.
+  // [K, N] weights, past the end of the buffer.  Whatever lies there becomes
+  // the weights, so wider matmuls come back NaN, and where that memory is
+  // unmapped the fold segfaults inside the engine build.  At 32, the probe's
+  // size, a single scale row broadcasts correctly by accident, so the probe
+  // passes.  TensorRT 11.2.1, ONNX Runtime 1.30.0, RTX 5060 (NOTES.md).  The
+  // int4 block, which TensorRT does implement, comes back right; int8_qdq, one
+  // scale per tensor, is another graph and runs.
   if (ep.providerKey == "TensorrtExecutionProvider" &&
       dtype == ONNX_DT_INT8 && !qdq && blockSize > 0)
     return "TensorRT has no blocked int8 dequantize -- it documents block "
@@ -149,68 +185,84 @@ bool onnxReasonIsOutOfMemory(const std::string &reason)
       "not enough memory",   "insufficient memory",
       "cudaerrormemoryallocation",
   };
-  std::string lower(reason);
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) { return (char)std::tolower(c); });
+  const std::string lower = xpupeak::lower(reason);
   for (const char *m : kMarkers)
     if (lower.find(m) != std::string::npos)
       return true;
   return false;
 }
 
+// Has this provider built a session since the latch was last cleared?
+static std::atomic<bool> g_deviceOpened{false};
+
+// A device the provider opened before and can no longer open.  QNN's HTP, after
+// one graph failed to finalize with QNN_COMMON_ERROR_SYSTEM on a Snapdragon X,
+// answered every later session with "Failed to create device ...
+// QNN_DEVICE_ERROR_INVALID_CONFIG", each after 182 s.  Only after a session has
+// been built: a provider that never opens its device is declining the hardware,
+// which is an unsupported row, not a lost device.
+static bool reasonIsDeviceWedged(const std::string &reason)
+{
+  return g_deviceOpened.load(std::memory_order_relaxed) &&
+         reason.find("Failed to create device") != std::string::npos;
+}
+
+static bool reasonIsLoss(const std::string &reason)
+{
+  return onnxReasonIsDeviceLoss(reason) || reasonIsDeviceWedged(reason);
+}
+
 // Latch when `text` carries the loss; harmless for anything else.
 static void noteDeviceLost(const std::string &text)
 {
-  if (!g_deviceLost.load(std::memory_order_relaxed) && onnxReasonIsDeviceLoss(text))
+  if (!g_deviceLost.load(std::memory_order_relaxed) && reasonIsLoss(text))
     g_deviceLost.store(true, std::memory_order_relaxed);
 }
 
 bool onnxDeviceLost() { return g_deviceLost.load(std::memory_order_relaxed); }
-void onnxClearDeviceLost() { g_deviceLost.store(false, std::memory_order_relaxed); }
+void onnxClearDeviceLost()
+{
+  g_deviceLost.store(false, std::memory_order_relaxed);
+  g_deviceOpened.store(false, std::memory_order_relaxed);
+}
 
 ResultStatus onnxFailureStatus(const std::string &reason, ResultStatus current)
 {
   if (current == ResultStatus::Error)
     return current;
-  return onnxReasonIsDeviceLoss(reason) ? ResultStatus::Error : ResultStatus::Unsupported;
+  return reasonIsLoss(reason) ? ResultStatus::Error : ResultStatus::Unsupported;
 }
 
 std::string onnxNonFiniteReason(const void *data, int64_t count, int dtype,
                                 const std::string &where)
 {
-  // Every exponent bit set is an infinity or a NaN in all three widths.  Read
-  // as bits, so no floating-point mode can compile the test away.
-  const unsigned char *p = static_cast<const unsigned char *>(data);
-  int64_t bad = 0;
+  xpupeak::RowFormat f;
   if (dtype == ONNX_DT_FLOAT)
-  {
-    for (int64_t i = 0; i < count; i++)
-    {
-      uint32_t x;
-      std::memcpy(&x, p + 4 * i, 4);
-      bad += (x & 0x7f800000u) == 0x7f800000u;
-    }
-  }
-  else if (dtype == ONNX_DT_FLOAT16 || dtype == ONNX_DT_BFLOAT16)
-  {
-    const uint16_t exp = (dtype == ONNX_DT_FLOAT16) ? 0x7c00u : 0x7f80u;
-    for (int64_t i = 0; i < count; i++)
-    {
-      uint16_t h;
-      std::memcpy(&h, p + 2 * i, 2);
-      bad += (h & exp) == exp;
-    }
-  }
-  if (bad == 0)
+    f = xpupeak::RowFormat::Fp32;
+  else if (dtype == ONNX_DT_FLOAT16)
+    f = xpupeak::RowFormat::Fp16;
+  else if (dtype == ONNX_DT_BFLOAT16)
+    f = xpupeak::RowFormat::Bf16;
+  else
+    return std::string();   // a row of any other type is not read
+  if (count <= 0)
     return std::string();
+  return xpupeak::nonFiniteReason(data, (size_t)count, f, "this provider", "it",
+                                  where);
+}
 
-  const std::string n = std::to_string((long long)count);
-  return "this provider returned NaN or infinity " + where + " (" +
-         (bad == count ? "all " + n
-                       : std::to_string((long long)bad) + " of the " + n) +
-         " values of the row the graph reduces to), and every value in this "
-         "graph stays far inside its type's range: it computed something "
-         "other than this graph, so its timing is withheld";
+double onnxTimeRuns(const OrtRuntime &rt, OrtSession *session, const char *const *inNames,
+                    const OrtValue *const *ins, size_t nIns, const char *outName, OrtValue *out,
+                    unsigned int n, std::string &error)
+{
+  const auto t0 = std::chrono::steady_clock::now();
+  for (unsigned int i = 0; i < n; i++)
+    if (OrtStatus *st = rt.api->Run(session, nullptr, inNames, ins, nIns, &outName, 1, &out))
+    {
+      error = onnxStatusText(rt, st);
+      return -1.0;
+    }
+  return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / (double)n;
 }
 
 std::string onnxStatusText(const OrtRuntime &rt, OrtStatus *st)
@@ -242,7 +294,7 @@ namespace
 // debug: a target with no hardware behind it (OpenVINO NPU with no NPU)
 // reports the refusal at ERROR severity, and with no LogSink installed
 // (--list-devices, the GUI catalog) every Error reaches the terminal --
-// past ScopedConsoleMute, which deliberately lets clpeak's own diagnostics
+// past ScopedConsoleMute, which deliberately lets XpuPeak's own diagnostics
 // through.  The probe already keeps the refusal reason from the returned
 // status, so nothing is lost.  Nesting-safe; the latch in ortLogMessage
 // stays first so a loss announced mid-probe is still caught.
@@ -265,32 +317,28 @@ void ORT_API_CALL ortLogMessage(void *, OrtLoggingLevel severity,
   if (message)
     noteDeviceLost(message);
 
-  clpeak::LogLevel level;
+  xpupeak::LogLevel level;
   switch (severity)
   {
   case ORT_LOGGING_LEVEL_FATAL:
-  case ORT_LOGGING_LEVEL_ERROR:   level = clpeak::LogLevel::Error;   break;
-  case ORT_LOGGING_LEVEL_WARNING: level = clpeak::LogLevel::Warning; break;
-  default:                        level = clpeak::LogLevel::Debug;   break;
+  case ORT_LOGGING_LEVEL_ERROR:   level = xpupeak::LogLevel::Error;   break;
+  case ORT_LOGGING_LEVEL_WARNING: level = xpupeak::LogLevel::Warning; break;
+  default:                        level = xpupeak::LogLevel::Debug;   break;
   }
-  if (level != clpeak::LogLevel::Debug &&
+  if (level != xpupeak::LogLevel::Debug &&
       g_relaySuppressDepth.load(std::memory_order_relaxed) > 0)
-    level = clpeak::LogLevel::Debug;
-  if (level == clpeak::LogLevel::Debug && !clpeak::verboseEnabled())
+    level = xpupeak::LogLevel::Debug;
+  if (level == xpupeak::LogLevel::Debug && !xpupeak::verboseEnabled())
     return;
-  // The optimizer narrates every pass over every session -- forty
-  // "GraphTransformer X modified: 0" lines per session, none of them about
-  // the device -- and clpeak creates sessions by the hundred.  The TensorRT
-  // for RTX plugin's pool allocator does the same per *run*: a
-  // "CudaMempoolAllocator::DoAlloc" and a "::DoFree" at INFO for every
-  // Run(), which over a ladder is tens of thousands of lines saying the
-  // output buffer came and went.  The CPU provider's arena does it too: a
-  // "Reserving memory in BFCArena" per allocation per Run() was 44,373 of a
-  // Galaxy S24's verbose lines, 3.3 MB of the 4 MiB the log was capped at
-  // then, and pushed the run's last 8,452 entries out.  Everything else INFO says (provider
-  // registration, partitioning, the session options, the pool's creation
-  // and the arena's growth) is kept.
-  if (level == clpeak::LogLevel::Debug && message &&
+  // What the runtime says at INFO once per pass or per run, none of it about
+  // the device.  The optimizer narrates every pass over every session, and the
+  // TensorRT for RTX plugin's pool allocator logs a
+  // "CudaMempoolAllocator::DoAlloc" and a "::DoFree" for every Run().  The CPU
+  // provider's arena does it too: a "Reserving memory in BFCArena" per
+  // allocation per Run() was 3.3 MB of a Galaxy S24's verbose log.  Everything
+  // else INFO says (provider registration, partitioning, the session options,
+  // the pool's creation and the arena's growth) is kept.
+  if (level == xpupeak::LogLevel::Debug && message &&
       (std::strncmp(message, "GraphTransformer ", 17) == 0 ||
        std::strncmp(message, "Running graph optimizations", 27) == 0 ||
        std::strncmp(message, "CudaMempoolAllocator::DoAlloc", 29) == 0 ||
@@ -303,7 +351,7 @@ void ORT_API_CALL ortLogMessage(void *, OrtLoggingLevel severity,
   text += message ? message : "";
   if (codeLocation && *codeLocation)
     text += std::string(" (") + codeLocation + ")";
-  clpeak::logMessage(level, "onnxruntime", text);
+  xpupeak::logMessage(level, "onnxruntime", text);
 }
 
 } // namespace
@@ -324,17 +372,12 @@ static std::string g_envError;
 // The process's one OrtEnv, created on first use and never released.  One
 // runtime per process (onnx_runtime.h) means nothing ever needs a second
 // environment, and releasing one is where runtimes have crashed on their own
-// teardown: before 1.25 the WebGPU provider's device-lost callback logs
-// through the logger the environment has just destroyed (ReleaseEnv ->
-// WebGpuContextFactory::Cleanup -> the Dawn device's DeviceLostEvent ->
-// LOGS_DEFAULT, "Attempt to use DefaultLogger but none has been
-// registered", thrown out of a destructor, so std::terminate; ORT 1.24.4
-// for macOS, reproduced; microsoft/onnxruntime#27569), and before 1.29 a
-// plugin provider's allocators held references teardown could outlive (an
-// access violation AppVerifier caught; microsoft/onnxruntime#29770) -- the
-// likeliest reading of the GUI dying as it left DirectML's 1.24.4 with
-// Windows ML providers registered.  A change of plugin libraries is synced
-// onto the live environment instead (onnxSyncEpLibraries).
+// teardown.  Before 1.25 the WebGPU provider's device-lost callback logs
+// through the logger the environment has just destroyed, which throws out of a
+// destructor, so std::terminate (microsoft/onnxruntime#27569).  Before 1.29 a
+// plugin provider's allocators held references teardown could outlive, an
+// access violation (microsoft/onnxruntime#29770).  A change of plugin libraries
+// is synced onto the live environment instead (onnxSyncEpLibraries).
 static std::mutex g_envLock;
 static OrtEnv *g_env = nullptr;
 static const OrtApiBase *g_envBase = nullptr;   // the runtime it belongs to
@@ -371,7 +414,7 @@ OrtEnv *onnxEnv(const OrtRuntime &rt)
   // differ from run to run in the GUI, so it is opened at INFO and the
   // callback applies the current run's verbosity.
   OrtStatus *st = rt.api->CreateEnvWithCustomLogger(
-      ortLogMessage, nullptr, ORT_LOGGING_LEVEL_INFO, "clpeak", &g_env);
+      ortLogMessage, nullptr, ORT_LOGGING_LEVEL_INFO, "xpupeak", &g_env);
   if (st || !g_env)
   {
     // Two package-built runtimes (Debian's, Homebrew's) share one system
@@ -380,7 +423,7 @@ OrtEnv *onnxEnv(const OrtRuntime &rt)
     // The reason is the runtime's own words, kept for the skip rows.
     g_envError = st ? onnxStatusText(rt, st)
                     : "the runtime returned no environment and no error";
-    CLPEAK_VLOG("onnx: CreateEnv failed: %s\n", g_envError.c_str());
+    XPUPEAK_VLOG("onnx: CreateEnv failed: %s\n", g_envError.c_str());
     g_env = nullptr;
     g_failedBase = rt.base;
     return nullptr;
@@ -447,6 +490,23 @@ void qnnBackend(const onnx_ep_info_t &ep, const char *type, const char *file,
   }
   out.kv.emplace_back("backend_path", file);
 }
+
+#if defined(_WIN32) && defined(_M_X64)
+// The machine a DLL's file is built for (its PE header), 0 where it cannot
+// be read.
+unsigned dllMachine(const std::string &path)
+{
+  std::ifstream f(path, std::ios::binary);
+  unsigned char at[4] = {}, head[6] = {};
+  if (!f.seekg(0x3c) || !f.read(reinterpret_cast<char *>(at), sizeof(at)))
+    return 0;
+  const uint32_t pe = at[0] | at[1] << 8 | at[2] << 16 | (uint32_t)at[3] << 24;
+  if (!f.seekg(pe) || !f.read(reinterpret_cast<char *>(head), sizeof(head)) ||
+      std::memcmp(head, "PE\0\0", 4) != 0)
+    return 0;
+  return head[4] | head[5] << 8;
+}
+#endif
 
 // The compute units the CoreML provider is asked for.  CoreML has no
 // NPU-only mode; CPUAndNeuralEngine is the strictest available request,
@@ -551,7 +611,13 @@ bool genericEpOptions(const onnx_ep_info_t &ep, EpOptions &out, bool wantPlan)
   }
   if (providerKey == "DmlExecutionProvider")
   {
+    // One device per adapter where the environment names several
+    // (onnxSplitByAdapter): DXGI's adapter number, the one ONNX Runtime's
+    // own DirectML factory passes for that adapter's device.  Without it
+    // DirectML opens the first adapter of its own high-performance order.
     out = {"DML", {}};
+    if (ep.dxgiAdapter >= 0)
+      out.kv.emplace_back("device_id", std::to_string(ep.dxgiAdapter));
     return true;
   }
   if (providerKey == "WebGpuExecutionProvider")
@@ -575,7 +641,7 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
   // The string-keyed append below knows the built-in names only and
   // answers "not supported in this build" for a plugin, however it was
   // registered.  The options are the same table: a plugin QNN takes the
-  // HTP options a built-in one does.  A plugin clpeak has no wiring for
+  // HTP options a built-in one does.  A plugin XpuPeak has no wiring for
   // runs with the provider's own defaults -- the person naming the library
   // asked for exactly that, and the fallback guard still fails a session
   // the provider does not take whole.
@@ -613,7 +679,7 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
 
     using AppendNnapiFn = OrtStatus *(ORT_API_CALL *)(OrtSessionOptions *,
                                                       uint32_t);
-    auto append = reinterpret_cast<AppendNnapiFn>(clpeak::dynSym(
+    auto append = reinterpret_cast<AppendNnapiFn>(xpupeak::dynSym(
         rt.lib, "OrtSessionOptionsAppendExecutionProvider_Nnapi"));
     if (!append)
       return "this onnxruntime was built without the NNAPI provider";
@@ -647,25 +713,19 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
     if (OrtStatus *st = api->CreateTensorRTProviderOptions(&trt))
       return onnxStatusText(rt, st);
 
-    // Stop the partitioner bisecting a graph it cannot take.
-    //
-    // When TensorRT fails to parse a graph it does not give up: it splits it
-    // and retries, up to trt_max_partition_iterations (1000 by default),
-    // hunting for the largest subgraph it can claim.  Every attempt logs the
-    // same import failure, which is where the flood of "cannot be imported
-    // into TensorRT" lines comes from -- four seconds and dozens of identical
-    // errors for one float8 E5M2 graph it was never going to accept.
-    //
-    // None of that search can help here.  Every session in this backend runs
-    // with CPU fallback disabled, so a partition TensorRT only partly claims
-    // fails the session exactly as a rejected one does.  One attempt answers
-    // the only question clpeak asks: all of it, or none.
+    // Stop the partitioner bisecting a graph it cannot take.  When TensorRT
+    // fails to parse a graph it splits it and retries, up to
+    // trt_max_partition_iterations (1000 by default), hunting for the largest
+    // subgraph it can claim, and logs the same import failure each time.  None
+    // of that search can help here: every session in this backend runs with CPU
+    // fallback disabled, so a partition TensorRT only partly claims fails the
+    // session exactly as a rejected one does.
     {
       const char *keys[] = {"trt_max_partition_iterations"};
       const char *vals[] = {"1"};
       if (OrtStatus *st = api->UpdateTensorRTProviderOptions(trt, keys, vals, 1))
-        CLPEAK_VLOG("onnx: trt_max_partition_iterations rejected: %s\n",
-                    onnxStatusText(rt, st).c_str());
+        XPUPEAK_VLOG("onnx: trt_max_partition_iterations rejected: %s\n",
+                     onnxStatusText(rt, st).c_str());
     }
 
     std::string err = onnxStatusText(
@@ -698,7 +758,7 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
         rt, api->SessionOptionsAppendExecutionProvider_MIGraphX(so, &mgx));
   }
 
-  return "clpeak has no session wiring for " + providerKey + " yet";
+  return "XpuPeak has no session wiring for " + providerKey + " yet";
 }
 
 } // namespace
@@ -707,6 +767,34 @@ std::string appendProvider(const OrtRuntime &rt, OrtSessionOptions *so,
 // model behind it.  A target the provider cannot serve (OpenVINO NPU with
 // no NPU, a QNN backend_path pointing at a missing library) fails here,
 // before any graph is built or compiled.
+std::string onnxEmulatedNpuReason(const OrtRuntime &rt, const onnx_ep_info_t &ep)
+{
+  if (ep.providerKey != "QNNExecutionProvider" || ep.deviceType != DeviceType::Npu)
+    return std::string();
+#if defined(_WIN32) && defined(_M_X64)
+  // An ARM64X library serves an x64 process on Windows on Arm with ARM code,
+  // which does drive the NPU, and its file says ARM64.
+  const std::string from = ep.epDevicePtr ? onnxEpLibraryPath(ep.library) : rt.path;
+  const size_t slash = from.find_last_of("/\\");
+  const unsigned machine =
+      slash == std::string::npos ? 0 : dllMachine(from.substr(0, slash + 1) + "QnnHtp.dll");
+  if (machine == 0xaa64)   // IMAGE_FILE_MACHINE_ARM64
+    return std::string();
+  if (!machine)
+    return "there is no QnnHtp.dll beside the provider to tell whether it drives the NPU: the x64 "
+           "one computes on the CPU instead";
+  return "Qualcomm's x64 QNN library computes the NPU's work on the CPU, so its rates are not the "
+         "NPU's; the ARM64 build of XpuPeak, with the ARM64 QNN library, reaches the NPU";
+#elif defined(__x86_64__)
+  (void)rt;
+  return "Qualcomm's x86 QNN library computes the NPU's work on the CPU, so its rates are not the "
+         "NPU's";
+#else
+  (void)rt;
+  return std::string();
+#endif
+}
+
 std::string onnxProviderAttach(const OrtRuntime &rt, const onnx_ep_info_t &ep)
 {
   // The CPU EP is implicit and needs no registration; it always attaches.
@@ -730,7 +818,7 @@ std::string onnxProviderAttach(const OrtRuntime &rt, const onnx_ep_info_t &ep)
   // Mute the append; the returned status still carries the reason.
   std::string err;
   {
-    clpeak::ScopedConsoleMute mute;
+    xpupeak::ScopedConsoleMute mute;
     err = appendProvider(rt, so, ep, /*wantPlan=*/false);
   }
   rt.api->ReleaseSessionOptions(so);
@@ -746,12 +834,12 @@ static std::string profilePrefixPath()
   char *tmpBuf = nullptr;
   size_t tmpLen = 0;
   if (_dupenv_s(&tmpBuf, &tmpLen, "TEMP") != 0) tmpBuf = nullptr;
-  std::string out = std::string(tmpBuf ? tmpBuf : ".") + "\\clpeak_onnx_prof";
+  std::string out = std::string(tmpBuf ? tmpBuf : ".") + "\\xpupeak_onnx_prof";
   free(tmpBuf);
   return out;
 #else
   const char *tmp = std::getenv("TEMP");
-  return std::string(tmp ? tmp : ".") + "\\clpeak_onnx_prof";
+  return std::string(tmp ? tmp : ".") + "\\xpupeak_onnx_prof";
 #endif
 #else
 #ifdef _MSC_VER
@@ -766,7 +854,7 @@ static std::string profilePrefixPath()
 #endif
   if (!dir.empty() && dir.back() == '/')
     dir.pop_back();
-  return dir + "/clpeak_onnx_prof";
+  return dir + "/xpupeak_onnx_prof";
 #endif
 }
 
@@ -788,16 +876,15 @@ static std::string uniqueProfilePrefixPath()
          std::to_string(serial.fetch_add(1, std::memory_order_relaxed));
 }
 
-// SessionEndProfiling gives us the exact path on success. A provider can
-// reject the model while creating the session, though, after ORT has already
-// opened a profile file and before there is a session to end. The unique
-// prefix above gives that failure path a safe cleanup target.
+// SessionEndProfiling gives us the exact path on success. A provider can reject
+// the model while creating the session, though, after ORT has already opened a
+// profile file and before there is a session to end. The unique prefix above
+// gives that failure path a safe cleanup target.
 //
 // Names are compared in the platform's own encoding.  The walk crosses every
-// file in the temp directory, and on Windows path::string() converts to the
-// ANSI code page and *throws* on a name that has no spelling there -- one
-// such file in %TEMP% then killed the run at the first refused session,
-// whatever the runtime or provider.
+// file in the temp directory, and on Windows path::string() *throws* on a name
+// the ANSI code page cannot spell: one such file in %TEMP% would end the run at
+// the first refused session, whatever the runtime or provider.
 static void removeProfileArtifacts(const std::string &prefix)
 {
   if (prefix.empty())
@@ -821,10 +908,66 @@ static void removeProfileArtifacts(const std::string &prefix)
     std::error_code removeEc;
     std::filesystem::remove(it->path(), removeEc);
     if (removeEc)
-      CLPEAK_VLOG("onnx: could not remove profile %s: %s\n",
-                  it->path().string().c_str(), removeEc.message().c_str());
+      XPUPEAK_VLOG("onnx: could not remove profile %s: %s\n",
+                   it->path().string().c_str(), removeEc.message().c_str());
   }
 }
+
+// A model's bytes in a file of their own, for a provider that compiles only
+// a model on disk, removed when this goes out of scope -- once the session is
+// built, which is when the provider compiles it.  The path is built and
+// handed to the runtime in the platform's own encoding (wide on Windows,
+// which is what ORTCHAR_T is there), never through the ANSI code page: a
+// %TEMP% under a user name with no spelling there must not fail the build.
+struct ModelFile
+{
+  std::filesystem::path path;
+
+  std::string write(const std::string &bytes)
+  {
+    static std::atomic<uint64_t> serial{0};
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
+    if (ec)
+      return "no temporary directory to write the model to: " + ec.message();
+#ifdef _WIN32
+    const uint64_t pid = static_cast<uint64_t>(_getpid());
+#else
+    const uint64_t pid = static_cast<uint64_t>(getpid());
+#endif
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    const std::string name = "xpupeak_onnx_model_" + std::to_string(pid) + "_" +
+                             std::to_string(now) + "_" +
+                             std::to_string(serial.fetch_add(1, std::memory_order_relaxed)) +
+                             ".onnx";
+    const std::filesystem::path file = dir / name;
+    {
+      std::ofstream out(file, std::ios::binary | std::ios::trunc);
+      out.write(bytes.data(), (std::streamsize)bytes.size());
+      out.close();
+      if (!out)
+      {
+        std::filesystem::remove(file, ec);
+        return "could not write the model to the temporary directory";
+      }
+    }
+    path = file;
+    return std::string();
+  }
+
+  ~ModelFile()
+  {
+    if (path.empty())
+      return;
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    if (ec)
+      XPUPEAK_VLOG("onnx: could not remove the model file %s: %s\n",
+                   path.u8string().c_str(), ec.message().c_str());
+  }
+};
 
 const char *onnxProfileTypeName(int dtype)
 {
@@ -841,15 +984,12 @@ const char *onnxProfileTypeName(int dtype)
 //
 //   {"cat" : "Node", ..., "name" :"n0_kernel_time","args" : {...}},
 //
-// and a kernel's event carries its op_name and input_type_shape together in
-// its args -- in no fixed order, which differs from one event to the next, so
-// either can come first.  A search that strays past the event's own braces
-// reads a neighbour's field instead, and which neighbour depends on how long
-// the lines in between happened to be: the fp16 probe's MatMul read as
-// float16 on one run and float on the next, the float16 being the input of
-// the Cast that runs before it.  So the events are delimited first, by
-// matching braces outside strings, and every field is read from inside the
-// one it belongs to.  That is all the structure needed; no JSON library.
+// and a kernel's event carries its op_name and input_type_shape together in its
+// args, in no fixed order.  A search that strays past the event's own braces
+// reads a neighbour's field instead: the fp16 probe's MatMul reads as the type
+// of the Cast that runs before it.  So the events are delimited first, by
+// matching braces outside strings, and every field is read from inside the one
+// it belongs to.  That is all the structure needed; no JSON library.
 
 static size_t profileSkipSpace(const std::string &s, size_t i)
 {
@@ -963,8 +1103,8 @@ std::vector<std::string> onnxCollectExecutedOps(const OrtRuntime &rt,
   char *path = nullptr;
   if (OrtStatus *st = rt.api->SessionEndProfiling(session, alloc, &path))
   {
-    CLPEAK_VLOG("onnx: SessionEndProfiling failed: %s\n",
-                onnxStatusText(rt, st).c_str());
+    XPUPEAK_VLOG("onnx: SessionEndProfiling failed: %s\n",
+                 onnxStatusText(rt, st).c_str());
     return ops;
   }
   if (!path)
@@ -978,7 +1118,7 @@ std::vector<std::string> onnxCollectExecutedOps(const OrtRuntime &rt,
   std::string json((std::istreambuf_iterator<char>(in)),
                    std::istreambuf_iterator<char>());
   in.close();
-  CLPEAK_VLOG("onnx: profile %s (%zu bytes)\n", file.c_str(), json.size());
+  XPUPEAK_VLOG("onnx: profile %s (%zu bytes)\n", file.c_str(), json.size());
   std::remove(file.c_str());
 
   // Every executed kernel's event carries an op_name; the session's own
@@ -1015,16 +1155,11 @@ size_t onnxCountOp(const std::vector<std::string> &ops, const char *name)
 
 std::string onnxJoinOps(const std::vector<std::string> &ops)
 {
-  std::string out;
   std::vector<std::string> seen;
   for (const auto &op : ops)
-  {
-    if (std::find(seen.begin(), seen.end(), op) != seen.end())
-      continue;
-    seen.push_back(op);
-    out += (out.empty() ? "" : ", ") + op;
-  }
-  return out;
+    if (std::find(seen.begin(), seen.end(), op) == seen.end())
+      seen.push_back(op);
+  return xpupeak::joined(seen);
 }
 
 // The kernels that do the multiply in integer arithmetic, across providers.
@@ -1082,6 +1217,156 @@ bool onnxOpsRanQuantizedMatMul(const std::vector<std::string> &ops)
   return !(sawPlainMatMul && sawQuantizeNode);
 }
 
+// Turns on the profile, whose files all start with the prefix this returns.
+static std::string enableProfiling(const OrtRuntime &rt, OrtSessionOptions *so)
+{
+  const std::string prefix = uniqueProfilePrefixPath();
+#ifdef _WIN32
+  std::wstring wide(prefix.begin(), prefix.end());
+  OrtStatus *st = rt.api->EnableProfiling(so, wide.c_str());
+#else
+  OrtStatus *st = rt.api->EnableProfiling(so, prefix.c_str());
+#endif
+  if (st)
+    XPUPEAK_VLOG("onnx: EnableProfiling rejected: %s\n",
+                 onnxStatusText(rt, st).c_str());
+  return prefix;
+}
+
+// Which optimizers a session runs, and what its log says.  The flags are
+// onnxCreateSession()'s.
+static void setOptimizers(const OrtRuntime &rt, OrtSessionOptions *so, const onnx_ep_info_t &ep,
+                          bool keepConstantsUnfolded, bool keepQdqUnfused, bool keepQdqInPlace)
+{
+  const OrtApi *api = rt.api;
+  // Optimizers this backend turns off, set once: ORT keeps one value per config
+  // key, so a second AddSessionConfigEntry for the same key replaces the first.
+  //
+  // MatMulAddFusion rewrites `MatMul` + `Add` into a single `Gemm`, and several
+  // NPU providers implement MatMul but not Gemm: the CoreML EP refuses the
+  // transformer block's two fused nodes, failing the whole session under the
+  // fallback guard (addProvider).  It is disabled for every provider, the CPU
+  // one included, so that each runs the graph as authored.
+  //
+  // ConstantFolding is disabled only for the throughput models, whose two
+  // operands are both constants and would otherwise be multiplied once at load
+  // time.
+  std::string disabled = "MatMulAddFusion";
+  if (keepConstantsUnfolded)
+    disabled += ";ConstantFolding";
+  // See the header: QLinearMatMul cannot carry float8, so letting the QDQ
+  // selector fire on a float8 graph turns a valid model into an invalid one.
+  if (keepQdqUnfused)
+    disabled += ";QDQSelectorActionTransformer";
+  if (keepQdqInPlace)
+    disabled += ";QDQPropagationTransformer";
+  OrtStatus *st = api->AddSessionConfigEntry(
+      so, "optimization.disable_specified_optimizers", disabled.c_str());
+  if (st)
+    XPUPEAK_VLOG("onnx: disable_specified_optimizers rejected: %s\n",
+                 onnxStatusText(rt, st).c_str());
+
+  // A provider that takes only the graph as authored (see the header).
+  if (onnxProviderNeedsUnoptimizedGraph(ep))
+  {
+    st = api->SetSessionGraphOptimizationLevel(so, ORT_DISABLE_ALL);
+    if (st)
+      XPUPEAK_VLOG("onnx: graph optimization level rejected: %s\n",
+                   onnxStatusText(rt, st).c_str());
+    // Strict: a D3D12 Agility runtime other than the one the provider was
+    // built against fails the session, instead of running it on whatever
+    // D3D12 the OS has -- which Microsoft does not support for this provider,
+    // and whose number would be reported under its name.
+    st = api->AddSessionConfigEntry(so, "ep.winmlcgexecutionprovider.agility_sdk_strict", "1");
+    if (st)
+      XPUPEAK_VLOG("onnx: agility_sdk_strict rejected: %s\n", onnxStatusText(rt, st).c_str());
+  }
+
+  // Which provider took each node, for a probe under --verbose: ORT lists
+  // the placements only when the session's logger is at VERBOSE, and does
+  // it before the fallback guard refuses the session -- so the list
+  // names the very nodes behind "assigned to the default CPU EP".
+  if (g_placementLogDepth.load(std::memory_order_relaxed) > 0 && xpupeak::verboseEnabled() &&
+      ep.providerKey != "CPUExecutionProvider")
+  {
+    st = api->SetSessionLogSeverityLevel(so, ORT_LOGGING_LEVEL_VERBOSE);
+    if (st)
+      XPUPEAK_VLOG("onnx: session log severity rejected: %s\n", onnxStatusText(rt, st).c_str());
+  }
+}
+
+// Registers the provider, alone.  Returns why it could not be, or empty.
+static std::string addProvider(const OrtRuntime &rt, OrtSessionOptions *so, const onnx_ep_info_t &ep, bool wantPlan)
+{
+  // The CPU EP is implicit -- every session already has it -- so it is the
+  // one provider that needs no registration and keeps its fallback.
+  if (ep.providerKey == "CPUExecutionProvider")
+    return std::string();
+  const std::string error = appendProvider(rt, so, ep, wantPlan);
+  if (!error.empty())
+    return error;
+
+  // The honesty guard: a graph this EP cannot take entirely must fail
+  // loudly, not fall back to the bundled CPU EP and report a CPU number
+  // under an NPU heading.
+  if (OrtStatus *st = rt.api->AddSessionConfigEntry(so, "session.disable_cpu_ep_fallback", "1"))
+    XPUPEAK_VLOG("onnx: disable_cpu_ep_fallback rejected: %s\n",
+                 onnxStatusText(rt, st).c_str());
+  return std::string();
+}
+
+// The build itself, from the bytes or from `modelFile` where that was written.
+// `console` receives what the build printed where the plan was asked for.
+static OrtStatus *buildSession(const OrtRuntime &rt, OrtEnv *env, OrtSessionOptions *so,
+                               const std::string &modelBytes, const ModelFile &modelFile, bool wantPlan,
+                               OrtSession *&session, std::string &console)
+{
+  // Registering a provider can drag in a second copy of the ONNX schema
+  // registry -- the XNNPACK EP emits hundreds of "Schema error: ... already
+  // registered" lines from the bundled ONNX library, straight to the console
+  // and below any ORT log level.  Mute the build; --verbose keeps it visible.
+  // When the CoreML provider was asked for its compute plan, the console is
+  // where it arrives (NSLog, one line per operation, before the session is
+  // initialised), so that build is captured rather than discarded.
+  xpupeak::ScopedConsoleMute mute(wantPlan ? xpupeak::ScopedConsoleMute::Capture::Always
+                                           : xpupeak::ScopedConsoleMute::Capture::Verbose);
+  OrtStatus *st = modelFile.path.empty()
+                      ? rt.api->CreateSessionFromArray(env, modelBytes.data(), modelBytes.size(), so, &session)
+                      : rt.api->CreateSession(env, modelFile.path.native().c_str(), so, &session);
+  if (wantPlan)
+  {
+    mute.finish();
+    console = mute.text();
+  }
+  return st;
+}
+
+// The placement guard: why a session's plan, in what its build printed, puts
+// it on another unit than `unit`, or empty.  ORT's fallback guard proved the
+// provider took every node; this proves its runtime ran them on the unit the
+// row is named for, by the same 5%-of-cost rule the native Core ML backend
+// applies to its own plans.  A plan that never arrived -- an OS before
+// macOS 14.4 / iOS 17.4, where MLComputePlan does not exist and the
+// provider says so through its logger -- leaves the session unverified
+// rather than refused: it is what every other provider gets, and the
+// verbose log says which it was.
+static std::string placedElsewhere(const std::string &console, const OnnxCoremlUnit &unit)
+{
+  const OnnxCoremlPlan plan = onnxParseCoremlPlan(console);
+  if (!plan.known)
+  {
+    XPUPEAK_VLOG("onnx: no compute plan from the CoreML provider (%s); placement unverified\n",
+                 plan.failure.empty() ? "no placement lines on the console" : plan.failure.c_str());
+    return std::string();
+  }
+  size_t onUnit = 0;
+  for (const auto &op : plan.ops)
+    onUnit += (op.device == unit.cls) ? 1 : 0;
+  XPUPEAK_VLOG("onnx: compute plan: %zu of %zu operations on %s\n", onUnit, plan.ops.size(),
+               unit.name.c_str());
+  return onnxCoremlPlanOffDeviceReason(plan, unit.cls, unit.name);
+}
+
 OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
                                     const onnx_ep_info_t &ep,
                                     const std::string &modelBytes,
@@ -1093,6 +1378,20 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
 {
   OnnxSessionResult res;
   const OrtApi *api = rt.api;
+
+  // Every build states its plan first (include/common/ml/ml_build.h).
+  res.error = xpupeak::mlBuildUnguarded();
+  if (!res.error.empty())
+    return res;
+
+  // A lost device is not asked again: the runtime takes as long to say so as
+  // it did the first time (182 s a session on a wedged HTP), and a test's
+  // ladder or its next form would otherwise keep asking until the test ends.
+  if (ep.deviceType != DeviceType::Cpu && onnxDeviceLost())
+  {
+    res.error = "device lost earlier in this run; no further sessions are built on it";
+    return res;
+  }
 
   // The one provider whose runtime can be asked where the work went.  The
   // unit is the one its MLComputeUnits request names; a request no single
@@ -1111,152 +1410,59 @@ OnnxSessionResult onnxCreateSession(const OrtRuntime &rt,
   }
 
   OrtSessionOptions *so = nullptr;
-  OrtStatus *st = api->CreateSessionOptions(&so);
-  if (st)
+  if (OrtStatus *st = api->CreateSessionOptions(&so))
   {
     res.error = onnxStatusText(rt, st);
     return res;
   }
-
   std::string profilePrefix;
-  if (profile)
-  {
-    profilePrefix = uniqueProfilePrefixPath();
-#ifdef _WIN32
-    std::wstring wide(profilePrefix.begin(), profilePrefix.end());
-    st = api->EnableProfiling(so, wide.c_str());
-#else
-    st = api->EnableProfiling(so, profilePrefix.c_str());
-#endif
-    if (st)
-      CLPEAK_VLOG("onnx: EnableProfiling rejected: %s\n",
-                  onnxStatusText(rt, st).c_str());
-  }
-
-  // Optimizers this backend turns off, set once: ORT keeps one value per
-  // config key, so a second AddSessionConfigEntry for the same key silently
-  // replaces the first and warns about it.
-  //
-  // MatMulAddFusion rewrites `MatMul` + `Add` into a single `Gemm`, and
-  // several NPU providers implement MatMul but not Gemm -- the CoreML EP
-  // accepts 20 of the transformer block's 22 nodes and refuses exactly the
-  // two fused ones, failing the whole session under the fallback guard
-  // below.  It is disabled for every provider, the CPU one included: the
-  // point is that each runs the graph as authored, and a provider running a
-  // differently-optimised graph is not being compared with the others.
-  //
-  // ConstantFolding is disabled only for the throughput models, whose two
-  // operands are both constants and would otherwise be multiplied once at
-  // load time.
-  {
-    std::string disabled = "MatMulAddFusion";
-    if (keepConstantsUnfolded)
-      disabled += ";ConstantFolding";
-    // See the header: QLinearMatMul cannot carry float8, so letting the QDQ
-    // selector fire on a float8 graph turns a valid model into an invalid one.
-    if (keepQdqUnfused)
-      disabled += ";QDQSelectorActionTransformer";
-    if (keepQdqInPlace)
-      disabled += ";QDQPropagationTransformer";
-    st = api->AddSessionConfigEntry(
-        so, "optimization.disable_specified_optimizers", disabled.c_str());
-    if (st)
-      CLPEAK_VLOG("onnx: disable_specified_optimizers rejected: %s\n",
-                  onnxStatusText(rt, st).c_str());
-  }
-
-  // The CPU EP is implicit -- every session already has it -- so it is the
-  // one provider that needs no registration and keeps its fallback.
-  if (ep.providerKey != "CPUExecutionProvider")
-  {
-    res.error = appendProvider(rt, so, ep, wantPlan);
-    if (!res.error.empty())
-    {
+  auto refuse = [&](const std::string &why) {
+    if (so)
       api->ReleaseSessionOptions(so);
-      removeProfileArtifacts(profilePrefix);
-      return res;
-    }
+    removeProfileArtifacts(profilePrefix);
+    res.error = why;
+    return res;
+  };
 
-    // The honesty guard: a graph this EP cannot take entirely must fail
-    // loudly, not fall back to the bundled CPU EP and report a CPU number
-    // under an NPU heading.
-    st = api->AddSessionConfigEntry(so, "session.disable_cpu_ep_fallback", "1");
-    if (st)
-      CLPEAK_VLOG("onnx: disable_cpu_ep_fallback rejected: %s\n",
-                  onnxStatusText(rt, st).c_str());
+  if (profile)
+    profilePrefix = enableProfiling(rt, so);
+  setOptimizers(rt, so, ep, keepConstantsUnfolded, keepQdqUnfused, keepQdqInPlace);
+  if (const std::string why = addProvider(rt, so, ep, wantPlan); !why.empty())
+    return refuse(why);
+
+  // A provider that compiles only a model on disk gets one: the bytes in a
+  // file of their own, removed as soon as the session is built (see the
+  // header).
+  ModelFile modelFile;
+  if (onnxProviderNeedsModelFile(ep))
+  {
+    if (const std::string why = modelFile.write(modelBytes); !why.empty())
+      return refuse(why);
+    XPUPEAK_VLOG("onnx: %s builds from a model file, %s (%zu bytes)\n", ep.providerKey.c_str(),
+                 modelFile.path.u8string().c_str(), modelBytes.size());
   }
 
-  // Registering a provider can drag in a second copy of the ONNX schema
-  // registry -- the XNNPACK EP emits hundreds of "Schema error: ... already
-  // registered" lines from the bundled ONNX library, straight to the console
-  // and below any ORT log level.  Mute the build; --verbose keeps it visible.
-  // When the CoreML provider was asked for its compute plan, the console is
-  // where it arrives (NSLog, one line per operation, before the session is
-  // initialised), so that build is captured rather than discarded.
   OrtSession *session = nullptr;
   std::string console;
-  {
-    clpeak::ScopedConsoleMute mute(wantPlan ? clpeak::ScopedConsoleMute::Capture::Always
-                                            : clpeak::ScopedConsoleMute::Capture::Verbose);
-    st = api->CreateSessionFromArray(env, modelBytes.data(), modelBytes.size(),
-                                     so, &session);
-    if (wantPlan)
-    {
-      mute.finish();
-      console = mute.text();
-    }
-  }
+  OrtStatus *st = buildSession(rt, env, so, modelBytes, modelFile, wantPlan, session, console);
   api->ReleaseSessionOptions(so);
+  so = nullptr;
   if (st)
-  {
-    res.error = onnxStatusText(rt, st);
-    removeProfileArtifacts(profilePrefix);
-    return res;
-  }
+    return refuse(onnxStatusText(rt, st));
   // Success and no session is a combination the API does not promise but has
   // been seen: the caller then reports a failure with an empty reason.
   if (!session)
-  {
-    res.error = "the runtime returned no session and no error";
-    removeProfileArtifacts(profilePrefix);
-    return res;
-  }
+    return refuse("the runtime returned no session and no error");
 
-  // The placement guard.  ORT's fallback guard above proved the provider
-  // took every node; this proves its runtime ran them on the unit the row is
-  // named for, by the same 5%-of-cost rule the native Core ML backend
-  // applies to its own plans.  A plan that never arrived -- an OS before
-  // macOS 14.4 / iOS 17.4, where MLComputePlan does not exist and the
-  // provider says so through its logger -- leaves the session unverified
-  // rather than refused: it is what every other provider gets, and the
-  // verbose log says which it was.
   if (wantPlan)
-  {
-    const OnnxCoremlPlan plan = onnxParseCoremlPlan(console);
-    if (!plan.known)
-      CLPEAK_VLOG("onnx: no compute plan from the CoreML provider (%s); placement unverified\n",
-                  plan.failure.empty() ? "no placement lines on the console" : plan.failure.c_str());
-    else
+    if (const std::string why = placedElsewhere(console, unit); !why.empty())
     {
-      size_t onUnit = 0;
-      for (const auto &op : plan.ops)
-        onUnit += (op.device == unit.cls) ? 1 : 0;
-      CLPEAK_VLOG("onnx: compute plan: %zu of %zu operations on %s\n", onUnit, plan.ops.size(),
-                  unit.name.c_str());
-      const std::string why = onnxCoremlPlanOffDeviceReason(plan, unit.cls, unit.name);
-      if (!why.empty())
-      {
-        api->ReleaseSession(session);
-        removeProfileArtifacts(profilePrefix);
-        res.error = why;
-        res.offDevice = true;
-        return res;
-      }
+      api->ReleaseSession(session);
+      res.offDevice = true;
+      return refuse(why);
     }
-  }
 
+  g_deviceOpened.store(true, std::memory_order_relaxed);
   res.session = session;
   return res;
 }
-
-#endif // ENABLE_ONNX

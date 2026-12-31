@@ -9,7 +9,7 @@
 // same and the two rates are directly comparable.  The host races them and
 // reports the faster -- see image_bandwidth.mm for why neither alone is
 // enough.  Spelled as separate loops rather than a select on the coordinate,
-// so the row-major path keeps exactly the shape it had before the race.
+// so the row-major path pays nothing for the other.
 
 #include <metal_stdlib>
 using namespace metal;

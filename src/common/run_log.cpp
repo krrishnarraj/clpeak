@@ -1,5 +1,8 @@
 #include <common/run_log.h>
+#include <common/hardware_link.h>   // scrubIdentifiers
 #include <common/logger.h>
+#include <common/path_scrub.h>
+#include <common/text.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -24,7 +27,7 @@ LogEntry capNotice(const LogEntry &dropped, std::size_t cap, const char *where)
 {
     LogEntry e;
     e.elapsedS    = dropped.elapsedS;
-    e.level       = clpeak::LogLevel::Warning;
+    e.level       = xpupeak::LogLevel::Warning;
     e.backend     = dropped.backend;
     e.device      = dropped.device;
     e.deviceIndex = dropped.deviceIndex;
@@ -42,12 +45,12 @@ RunLog::RunLog(RunDocument &doc)
         std::lock_guard<std::mutex> lock(g_currentMutex);
         g_current = this;
     }
-    clpeak::setLogSink(this);
+    xpupeak::setLogSink(this);
 }
 
 RunLog::~RunLog()
 {
-    if (clpeak::logSink() == this) clpeak::setLogSink(nullptr);
+    if (xpupeak::logSink() == this) xpupeak::setLogSink(nullptr);
     {
         std::lock_guard<std::mutex> lock(g_currentMutex);
         if (g_current == this) g_current = nullptr;
@@ -77,11 +80,7 @@ double RunLog::partElapsedS() const
 
 std::string RunLog::sidecarPathFor(const std::string &outputFile)
 {
-    const std::string ext = ".json";
-    if (outputFile.size() > ext.size() &&
-        outputFile.compare(outputFile.size() - ext.size(), ext.size(), ext) == 0)
-        return outputFile.substr(0, outputFile.size() - ext.size()) + ".log";
-    return outputFile + ".log";
+    return xpupeak::withoutEnd(outputFile, ".json") + ".log";
 }
 
 void RunLog::openSidecar(const std::string &outputFile, bool append)
@@ -130,15 +129,15 @@ void RunLog::openSidecar(const std::string &outputFile, bool append)
             for (std::size_t i = from; i < doc.log.size(); i++)
             {
                 const LogEntry &e = doc.log[i];
-                if (e.level == clpeak::LogLevel::Debug)
+                if (e.level == xpupeak::LogLevel::Debug)
                     sidecarDebugBytes += e.message.size();
                 sidecarWriteLocked(logEntryToJson(e));
             }
         }
     }
     if (!failed.empty())
-        clpeak::logMessage(clpeak::LogLevel::Warning, "",
-                           "cannot open the run log sidecar " + failed +
+        xpupeak::logMessage(xpupeak::LogLevel::Warning, "",
+                            "cannot open the run log sidecar " + failed +
                                "; diagnostics will only reach the document");
 }
 
@@ -172,12 +171,12 @@ void RunLog::record(LogEntry &entry)
     appendLocked(entry, /*toDocument=*/true);
 }
 
-void RunLog::hostNote(clpeak::LogLevel level, const std::string &source,
+void RunLog::hostNote(xpupeak::LogLevel level, const std::string &source,
                       const std::string &message)
 {
     std::lock_guard<std::mutex> current(g_currentMutex);
     RunLog *log = g_current;
-    if (!log || message.empty()) return;
+    if (!log || log->relay || message.empty()) return;
     LogEntry e;
     e.level    = level;
     e.source   = source;
@@ -185,6 +184,19 @@ void RunLog::hostNote(clpeak::LogLevel level, const std::string &source,
     e.elapsedS = log->elapsedS();
     std::lock_guard<std::mutex> lock(log->mutex);
     log->appendLocked(e, /*toDocument=*/!log->finished);
+}
+
+void RunLog::relayed(LogEntry &entry, bool toDocument)
+{
+    entry.elapsedS = elapsedS();
+    std::lock_guard<std::mutex> lock(mutex);
+    appendLocked(entry, toDocument);
+}
+
+void RunLog::relayTo(std::function<void(const LogEntry &)> r)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    relay = std::move(r);
 }
 
 void RunLog::recordToSidecar(LogEntry &entry)
@@ -196,8 +208,19 @@ void RunLog::recordToSidecar(LogEntry &entry)
 
 void RunLog::appendLocked(LogEntry &entry, bool toDocument)
 {
+    // Every entry, the document's and the sidecar's, our own lines and a
+    // library's alike, without the parts of a path that name the user or the
+    // install (include/common/path_scrub.h).  It is the entry the logger then
+    // renders, so the console shows what the file holds.
+    entry.message = xpupeak::scrubPaths(entry.message);
+    // In order, under this lock: the supervisor records them as they come.
+    if (relay)
+    {
+        relay(entry);
+        return;
+    }
     bool toSidecar = sidecar != nullptr;
-    if (entry.level == clpeak::LogLevel::Debug)
+    if (entry.level == xpupeak::LogLevel::Debug)
     {
         // Each side drops on its own cap, from the first entry that does not
         // fit on -- a later, shorter one would make a liar of the notice --
@@ -228,7 +251,7 @@ void RunLog::appendLocked(LogEntry &entry, bool toDocument)
     if (toSidecar) sidecarWriteLocked(logEntryToJson(entry));
 }
 
-void RunLog::onLog(clpeak::LogLevel level, const std::string &source,
+void RunLog::onLog(xpupeak::LogLevel level, const std::string &source,
                    const std::string &message)
 {
     // The attached logger records the entry with its scope and renders it on
@@ -242,15 +265,17 @@ void RunLog::onLog(clpeak::LogLevel level, const std::string &source,
     LogEntry e;
     e.level   = level;
     e.source  = source;
-    e.message = message;
+    // A library's own words, without the identifiers they may hold
+    // (include/common/hardware_link.h).
+    e.message = source.empty() ? message : xpupeak::scrubIdentifiers(message);
     record(e);
     if (fallback)
     {
         fallback(e);
         return;
     }
-    if (level == clpeak::LogLevel::Debug && !clpeak::verboseEnabled()) return;
-    clpeak::stderrWrite(message + "\n");
+    if (level == xpupeak::LogLevel::Debug && !xpupeak::verboseEnabled()) return;
+    xpupeak::stderrWrite(message + "\n");
 }
 
 void RunLog::attach(logger *l)
@@ -277,7 +302,7 @@ void RunLog::seedPrior(std::vector<LogEntry> prior, double clockOffsetS)
     // The part before's Debug counts against both caps: the document keeps
     // it, and the sidecar holds it already.
     for (const LogEntry &e : prior)
-        if (e.level == clpeak::LogLevel::Debug)
+        if (e.level == xpupeak::LogLevel::Debug)
         {
             documentDebugBytes += e.message.size();
             sidecarDebugBytes  += e.message.size();
@@ -295,8 +320,8 @@ void RunLog::finish()
         n = documentDropped;
     }
     if (n > 0)
-        clpeak::logMessage(clpeak::LogLevel::Warning, "",
-                           "log truncated: " + std::to_string(n) +
+        xpupeak::logMessage(xpupeak::LogLevel::Warning, "",
+                            "log truncated: " + std::to_string(n) +
                                " debug entries left out after " +
                                std::to_string(kMaxDocumentDebugBytes >> 20) +
                                " MiB of debug messages");

@@ -1,55 +1,113 @@
-#ifndef CPU_COMPUTE_COMMON_H
-#define CPU_COMPUTE_COMMON_H
+#ifndef XPUPEAK_CPU_COMPUTE_COMMON_H
+#define XPUPEAK_CPU_COMPUTE_COMMON_H
 
-#ifdef ENABLE_CPU
-
-#include <cpu/cpu_peak.h>
+#include "cpu_peak.h"
 #include <common/form_race.h>
+#include <common/reading_id.h>
 #include <common/run_document.h>
 #include "cpu_kernels.h"
 
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
+
+// Every file that drives these runners authors dims (include/common/AGENTS.md).
+using xpupeak::Dim;
+using xpupeak::DType;
+namespace dim = xpupeak::dim;
+
+// A test's spec with the dims every one of its readings shares: a vector
+// test's data type, a family's operation.  The runners below add the ISA
+// (emitVariants, emitFamily) and the thread scope (emitCompute) themselves.
+[[maybe_unused]] static logger::TestSpec withDims(logger::TestSpec spec, Dims dims)
+{
+  spec.dims = std::move(dims);
+  return spec;
+}
+
+// The id of a reading of `peak`'s open test whose dims are `d`: readingId()
+// over the keys `named`, the ones its call site says tell its readings apart
+// (include/common/reading_id.h).
+//
+// A test whose kernel this host lacks holds one skip in place of its ST and
+// MT readings, which nothing tells apart: it takes its format's word (`bf16`,
+// `int8`) or, with none, its family's (`int-divide`), since an id is never empty.
+[[maybe_unused]] static std::string cpuReadingId(const CpuPeak &peak, const Dims &d,
+                                                 const std::vector<Dim> &named)
+{
+  std::string id = xpupeak::readingId(d, named, peak.openFamily());
+  if (id.empty()) id = xpupeak::formatWord(d);
+  if (id.empty()) id = peak.openFamily();
+  return id;
+}
+
+// The same at a thread `scope`, which is named at both of its values: `ST` on
+// one core, and `MT` across the device, where the dims leave it at its
+// default.
+[[maybe_unused]] static std::string cpuReadingId(const CpuPeak &peak, Dims d,
+                                                 std::vector<Dim> named, dim::Scope scope)
+{
+  d.set({Dim::Scope, scope});
+  named.push_back(Dim::Scope);
+  return cpuReadingId(peak, d, named);
+}
+
+// The ISA dims of a test that runs `iv`: the instruction set its kernel is
+// written in and the register width it runs at, as kernelMenu() authored
+// them beside the label that becomes the test's variant.
+[[maybe_unused]] static void setIsaDims(Dims &dims, const xpupeak_cpu::IsaVariant &iv)
+{
+  dims.set({Dim::Isa, iv.isaDim});
+  dims.set({Dim::SimdBits, iv.simdBits});
+}
 
 // Run one compute variant single-threaded (1T, on the fastest core) and across
 // all logical cores (NT), emitting both metrics.  `v.fn(iters)` performs
-// `iters` outer iterations of the kernel and returns a sink value (kept live so
-// the compiler can't elide the work); `v.opsPerIter` is the op count one
-// thread performs in one outer iteration (flops for FP, ops for INT).  `unit`,
-// when non-empty, overrides the test's for these two readings -- what lets an
-// int8 row live inside an otherwise floating-point test.
+// `iters` outer iterations of the kernel and returns a sink value, kept live so
+// the compiler can't elide the work; `v.opsPerIter` is the op count one thread
+// performs in one of them (flops for FP, ops for INT).
+//
+// `unit`, when non-empty, overrides the test's for these two readings.
+// `dims` are the two readings' own; the ST reading adds what onOneCore() says,
+// and MT keeps the default, the whole processor.  `named` are the keys of `dims` that
+// tell this pair apart from the test's other readings: each reading's id is
+// them and its scope (`fp32 fdiv ST`, or `ST` alone).
 //
 // A variant with other spellings (ChainVariant::alts) races them in each
-// reading: every form runs for a quarter of the budget, and the fastest -- the
-// earlier on a tie (kFormRaceTie) -- is timed again over the whole of it, so
-// the reading is one measurement rather than the best of several noisy ones.
-// Its note names the form; --verbose logs every form's rate.
+// reading: every form runs for a quarter of the budget, and the fastest, the
+// earlier on a tie (kFormRaceTie), is timed again over the whole of it, so the
+// reading is one measurement rather than the best of several noisy ones.  Its
+// note and its `form` dim name the form; --verbose logs every form's rate.
 [[maybe_unused]] static void emitCompute(CpuPeak &peak, logger::TestScope &test,
-                                         const std::string &label,
-                                         const clpeak_cpu::ChainVariant &v,
+                                         const std::vector<Dim> &named,
+                                         const xpupeak_cpu::ChainVariant &v,
                                          benchmark_config_t &cfg,
                                          const char *description = nullptr,
-                                         const char *unit = nullptr)
+                                         const char *unit = nullptr,
+                                         const Dims &dims = {})
 {
   const int maxT = peak.pool->maxThreads();
   std::vector<double> sink((size_t)maxT, 0.0);
   unsigned int forced = peak.forceIters ? peak.specifiedIters : 0;
 
   // Ops per second of one form on `nThreads`, timed over `budgetUs`; <= 0 on failure.
-  auto rate = [&](const clpeak_cpu::ChainVariant &f, int nThreads, unsigned int budgetUs) {
+  auto rate = [&](const xpupeak_cpu::ChainVariant &f, int nThreads, unsigned int budgetUs) {
     CpuPeak::Workload body = [&](int tid, uint64_t iters) {
       sink[(size_t)tid] += f.fn(iters);
     };
     return f.opsPerIter * peak.runWorkload(nThreads, body, budgetUs, forced);
   };
 
-  std::vector<const clpeak_cpu::ChainVariant *> forms{&v};
+  std::vector<const xpupeak_cpu::ChainVariant *> forms{&v};
   for (int i = 0; i < v.nAlts; i++)
     forms.push_back(&v.alts[i]);
 
-  struct Reading { double rate; const clpeak_cpu::ChainVariant *form; };
-  auto measure = [&](int nThreads, const char *threads) -> Reading {
+  const std::string stId = cpuReadingId(peak, dims, named, dim::Scope::Core);
+  const std::string mtId = cpuReadingId(peak, dims, named, dim::Scope::Device);
+
+  struct Reading { double rate; const xpupeak_cpu::ChainVariant *form; };
+  auto measure = [&](int nThreads, const std::string &id) -> Reading {
     if (forms.size() == 1)
       return {rate(v, nThreads, cfg.targetTimeUs), &v};
     // A discarded warm-up first: the first probe otherwise runs on a core
@@ -61,10 +119,10 @@
     for (size_t i = 0; i < forms.size(); i++)
     {
       probe[i] = rate(*forms[i], nThreads, cfg.targetTimeUs / 4);
-      if (probe[i] > probe[best] * clpeak::kFormRaceTie)
+      if (probe[i] > probe[best] * xpupeak::kFormRaceTie)
         best = i;
     }
-    if (clpeak::verboseEnabled())
+    if (xpupeak::verboseEnabled())
     {
       std::string line;
       for (size_t i = 0; i < forms.size(); i++)
@@ -73,14 +131,14 @@
         snprintf(r, sizeof(r), " %.4g G/s", probe[i] * 1e-9);
         line += (i ? "; " : "") + std::string(forms[i]->form) + r;
       }
-      CLPEAK_VLOG("[cpu] %s %s race: %s -- timing %s\n", label.c_str(), threads,
-                  line.c_str(), forms[best]->form);
+      XPUPEAK_VLOG("[cpu] %s %s race: %s -- timing %s\n", peak.openFamily(), id.c_str(),
+                   line.c_str(), forms[best]->form);
     }
     return {rate(*forms[best], nThreads, cfg.targetTimeUs), forms[best]};
   };
 
-  const Reading st = measure(1, "ST");
-  const Reading mt = measure(maxT, "MT");
+  const Reading st = measure(1, stId);
+  const Reading mt = measure(maxT, mtId);
 
   // Keep the accumulated work observable so -O3 can't delete the kernels.
   volatile double keep = 0.0;
@@ -89,55 +147,51 @@
 
   // ST/MT mean the same thing in every test routed through this runner, so the
   // notes live here rather than at each call site.  A reading that names a
-  // data type as well ("bf16 ST") keeps that in its label; the note only has
-  // to explain the thread count.
+  // data type as well ("bf16 ST") has it in its id; the note only has to
+  // explain the thread count.
   static const char *stNote = "One thread, on the fastest core.";
   static const char *mtNote = "Every hardware thread at once -- the whole chip, each core "
                               "doing as much as it can.";
 
   // A race names its winner inside the thread note, so the reading keeps to
   // two sentences.
-  auto opts = [&](const char *threadNote, const Reading &r) {
+  auto opts = [&](const char *threadNote, const Reading &r, bool singleThread) {
     logger::EmitOptions o;
     std::string note = threadNote;
+    o.dims = singleThread ? peak.onOneCore(dims) : dims;
     if (forms.size() > 1)
     {
       note.pop_back();   // the full stop
       note += " (fastest of " + std::to_string(forms.size()) + " spellings: " +
               r.form->form + ").";
+      o.dims.set({Dim::Form, r.form->form});
     }
     o.description = description ? std::string(description) + "  " + note : note;
     if (unit) o.unit = unit;
     return o;
   };
 
-  if (st.rate > 0.0) test.emit(label + " ST", (float)st.rate, opts(stNote, st));
-  else               test.skip(label + " ST", ResultStatus::Error, "workload failed",
-                               opts(stNote, st));
+  if (st.rate > 0.0) test.emit(stId, (float)st.rate, opts(stNote, st, true));
+  else               test.skip(stId, ResultStatus::Error, "workload failed",
+                               opts(stNote, st, true));
 
-  if (mt.rate > 0.0) test.emit(label + " MT", (float)mt.rate, opts(mtNote, mt));
-  else               test.skip(label + " MT", ResultStatus::Error, "workload failed",
-                               opts(mtNote, mt));
+  if (mt.rate > 0.0) test.emit(mtId, (float)mt.rate, opts(mtNote, mt, false));
+  else               test.skip(mtId, ResultStatus::Error, "workload failed",
+                               opts(mtNote, mt, false));
 }
 
 // Why `slot` has no variant on this host.  `cpuLacks` is the call site's
 // reason, right when the CPU lacks every feature that would give one; when the
-// CPU has one but this binary cannot run it (clpeak_cpu::MissingKernel), the
+// CPU has one but this binary cannot run it (xpupeak_cpu::MissingKernel), the
 // skip names whose gap it is instead -- one clause per cause:
 //   "this CPU has FEAT_SME, but this build has no kernel for it (its compiler
 //    could not build one)"
-[[maybe_unused]] static std::string unsupportedReason(const clpeak_cpu::MenuSlot &slot,
+[[maybe_unused]] static std::string unsupportedReason(const xpupeak_cpu::MenuSlot &slot,
                                                       const char *cpuLacks)
 {
-  using clpeak_cpu::MissingKernel;
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-  const char *arch = "x86";
-#else
-  const char *arch = "Arm";
-#endif
+  using xpupeak_cpu::MissingKernel;
   std::string out;
-  for (MissingKernel::Why why : {MissingKernel::NotBuilt, MissingKernel::TileStateRefused,
-                                 MissingKernel::NotWritten})
+  for (MissingKernel::Why why : {MissingKernel::NotBuilt, MissingKernel::TileStateRefused})
   {
     std::vector<const char *> feats;
     for (const MissingKernel &k : slot.missing)
@@ -161,9 +215,6 @@
     case MissingKernel::TileStateRefused:
       out += std::string("the OS refused ") + (one ? "its" : "their") + " tile state";
       break;
-    case MissingKernel::NotWritten:
-      out += std::string("clpeak has no ") + arch + " kernel for " + it + " yet";
-      break;
     }
   }
   return out.empty() ? std::string(cpuLacks) : out;
@@ -174,70 +225,83 @@
 // they share one tag and are told apart by `variant`, so the ISA never gets
 // slugged into the tag.  That keeps the tag identical across machines, which
 // is what makes `--compare` work between them.  `unsupReason` is the skip when
-// the CPU lacks the kernel's feature (see unsupportedReason()).
+// the CPU lacks the kernel's feature (see unsupportedReason()).  Each ISA's
+// test holds one kernel at two thread counts, so its readings are `ST` and
+// `MT`.
 [[maybe_unused]] static void emitVariants(CpuPeak &peak, const logger::TestSpec &base,
-                         const std::string &metric,
-                         const clpeak_cpu::MenuSlot &slot,
+                         const xpupeak_cpu::MenuSlot &slot,
                          const char *unsupReason, benchmark_config_t &cfg)
 {
   logger::TestSpec spec = base;
-  // Every test routed through emitCompute reports the same kernel at one thread
-  // and at all of them.  That is homogeneous: the larger reading is the chip's
-  // real peak for this kernel, not a number invented by picking the biggest of
-  // several unrelated ones, which is the case the distinction exists to catch.
-  // The per-core figure is one tap away, exactly as float2 is under float4.
-  //
-  // smt_scaling is the deliberate exception, and opens its own scope: there the
-  // comparison between the two thread counts IS the result, so collapsing to
-  // the larger would delete the finding.
-  //
-  // Set here rather than at thirty call sites because it is a property of this
-  // runner -- every test it drives has exactly this pair of readings.
+  // One kernel at one thread and at all of them, a property of this runner.
+  // That is homogeneous: the larger reading is the chip's real peak for this
+  // kernel.
   spec.shape = TestShape::Homogeneous;
   if (spec.axis.empty()) spec.axis = "threads";
 
   if (slot.vars.empty())
   {
+    // No ISA ran, so the test carries only the spec's dims (the data type
+    // the missing reading would have had).
     auto test = peak.currentDeviceScope->beginTest(spec);
-    // No thread-count suffix: there is no ST/MT pair to distinguish when the
-    // kernel does not exist on this host at all.
-    test.skip(metric, ResultStatus::Unsupported, unsupportedReason(slot, unsupReason));
+    // One skip, named by the format (or the family, cpuReadingId): there is
+    // no ST/MT pair to distinguish when the kernel does not exist on this
+    // host at all.
+    test.skip(cpuReadingId(peak, base.dims, {}), ResultStatus::Unsupported,
+              unsupportedReason(slot, unsupReason));
     return;
   }
   for (const auto &iv : slot.vars)
   {
     spec.variant = iv.isa;
+    spec.dims = base.dims;
+    setIsaDims(spec.dims, iv);
     auto test = peak.currentDeviceScope->beginTest(spec);
-    emitCompute(peak, test, metric, iv.v, cfg);
+    emitCompute(peak, test, {}, iv.v, cfg);
   }
 }
 
 // One row of a family that shares a test: a data type, or an operation.
 struct FamilyRow {
-  const char *metric;        // "bf16", "fdiv fp32"
   const char *description;   // what this row measures, beyond the family
   const char *unsupReason;   // shown when the CPU lacks every variant of it
-  const clpeak_cpu::MenuSlot *slot;
+  const xpupeak_cpu::MenuSlot *slot;
   const char *unit = nullptr;  // nullptr = the test's unit
+  // What the row measures, in dims: every family that shares a test holds
+  // several data types or operations, so each row names its own -- on its
+  // skips too, which say which measurement is missing.  Its readings' ids
+  // are spelled from them (emitFamily's `named`).
+  Dims dims{};
 };
 
-// Run a family of related kernels as ONE test per ISA, instead of one test per
-// row.  The CPU matrix engine is six data types on one unit and the divide /
-// sqrt rows are four operations on one unit; as separate tests they were six
-// and four near-identical lines whose names carried the only difference.
+// Run a family of related kernels as ONE test per ISA: the CPU matrix engine is
+// six data types on one unit, the divide / sqrt rows four operations.
 //
-// Rows are grouped by ISA rather than the other way round because the ISA is
-// what makes two readings incomparable: bf16 on AMX and bf16 on SME are
-// different hardware, while bf16 and fp16 on the same AMX are the same unit
-// asked for a different format.  A row the host cannot run at all still
-// appears, as a skip, so the reader sees which formats the engine lacks; a
-// row another ISA runs skips in this ISA's test naming that ISA instead.
+// Rows are grouped by ISA because that is what makes two readings
+// incomparable: bf16 on AMX and bf16 on SME are different hardware, while bf16
+// and fp16 on the same AMX are one unit asked for another format.  A row the
+// host cannot run at all still appears, as a skip; one another ISA runs skips
+// in this ISA's test naming that ISA.
+//
+// `named` are the keys of the rows' dims that tell them apart -- the same on
+// every machine, so a row's id does not change with which rows a build has:
+// `{Dtype, Op}` spells `fp32 fdiv ST`, `{Dtype}` `bf16 MT`, and none `ST`.
 [[maybe_unused]] static void emitFamily(CpuPeak &peak, const logger::TestSpec &base,
                        const std::vector<FamilyRow> &rows,
+                       const std::vector<Dim> &named,
                        benchmark_config_t &cfg)
 {
   logger::TestSpec spec = base;
-  spec.shape = TestShape::Heterogeneous;
+  // Several rows make a test of different measurements; one row is one
+  // kernel's ST/MT pair, the shape emitVariants gives a test (and the app
+  // collapses), whatever the family spec says.
+  if (rows.size() > 1)
+    spec.shape = TestShape::Heterogeneous;
+  else
+  {
+    spec.shape = TestShape::Homogeneous;
+    spec.axis = "threads";
+  }
 
   // When every row of THIS call shares one unit override, it is the unit of
   // the readings this opening produces, so it heads them.  A mixed-unit call
@@ -257,31 +321,37 @@ struct FamilyRow {
     logger::EmitOptions o;
     if (r.description) o.description = r.description;
     if (r.unit) o.unit = r.unit;
+    o.dims = r.dims;
     return o;
   };
+
+  // A row's one skip, where nothing ran it, takes the row's words alone.
+  auto rowId = [&](const FamilyRow &r) { return cpuReadingId(peak, r.dims, named); };
 
   // Why row `r` has no reading in the `isa` test.  One that runs under another
   // ISA is missing here because this ISA has no form of it, not because the
   // CPU lacks it, which is all the row's own reason can say.
-  auto rowReason = [](const FamilyRow &r, const char *isa) {
+  auto rowReason = [&](const FamilyRow &r, const char *isa) {
     if (r.slot->vars.empty())
       return unsupportedReason(*r.slot, r.unsupReason);
     std::string runs;
     for (const auto &iv : r.slot->vars)
       runs += (runs.empty() ? "" : ", ") + std::string(iv.isa);
-    return std::string(isa) + " has no " + r.metric + " form; this CPU runs it as " + runs;
+    return std::string(isa) + " has no " + rowId(r) + " form; this CPU runs it as " + runs;
   };
 
   // Ordered union of the ISAs any row supports, first-seen order (the menus
-  // are built baseline-first, so this stays low-ISA to high-ISA).
-  std::vector<const char *> isas;
+  // are built baseline-first, so this stays low-ISA to high-ISA).  Each is
+  // kept as the first variant seen under its label, which carries the
+  // label's dims.
+  std::vector<const xpupeak_cpu::IsaVariant *> isas;
   for (const FamilyRow &r : rows)
     for (const auto &iv : r.slot->vars)
     {
       bool known = false;
-      for (const char *seen : isas)
-        if (std::string(seen) == iv.isa) { known = true; break; }
-      if (!known) isas.push_back(iv.isa);
+      for (const xpupeak_cpu::IsaVariant *seen : isas)
+        if (std::string(seen->isa) == iv.isa) { known = true; break; }
+      if (!known) isas.push_back(&iv);
     }
 
   // Nothing on this host runs any of it: one test, one skip per row, each
@@ -290,31 +360,33 @@ struct FamilyRow {
   {
     auto test = peak.currentDeviceScope->beginTest(spec);
     for (const FamilyRow &r : rows)
-      test.skip(r.metric, ResultStatus::Unsupported,
+      test.skip(rowId(r), ResultStatus::Unsupported,
                 unsupportedReason(*r.slot, r.unsupReason), rowOpts(r));
     return;
   }
 
-  for (const char *isa : isas)
+  for (const xpupeak_cpu::IsaVariant *first : isas)
   {
+    const char *isa = first->isa;
     spec.variant = isa;
+    spec.dims = base.dims;
+    setIsaDims(spec.dims, *first);
     auto test = peak.currentDeviceScope->beginTest(spec);
     for (const FamilyRow &r : rows)
     {
-      const clpeak_cpu::IsaVariant *match = nullptr;
+      const xpupeak_cpu::IsaVariant *match = nullptr;
       for (const auto &iv : r.slot->vars)
         if (std::string(iv.isa) == isa) { match = &iv; break; }
 
       if (!match)
       {
-        test.skip(r.metric, ResultStatus::Unsupported, rowReason(r, isa), rowOpts(r));
+        test.skip(rowId(r), ResultStatus::Unsupported, rowReason(r, isa), rowOpts(r));
         continue;
       }
-      emitCompute(peak, test, r.metric, match->v, cfg,
-                  r.description, r.unit);
+      emitCompute(peak, test, named, match->v, cfg,
+                  r.description, r.unit, r.dims);
     }
   }
 }
 
-#endif // ENABLE_CPU
-#endif // CPU_COMPUTE_COMMON_H
+#endif // XPUPEAK_CPU_COMPUTE_COMMON_H
