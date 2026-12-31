@@ -2,13 +2,13 @@
   "schema": "xpupeak/run",
   "format_version": 4,
   "format_minor": 0,
-  "run_id": "ea8d864f-b059-400d-bc6c-e14fc30eb186",
+  "run_id": "2aa2a4bd-e0e6-4549-98b2-2c4644bb058a",
   "generator": {
     "name": "XpuPeak",
-    "version": "3.1.1-261-g5dc0948a"
+    "version": "3.1.1-494-g166d743e"
   },
-  "generated_at": "2026-12-16T11:30:33Z",
-  "duration_s": 645.3598,
+  "generated_at": "2026-12-31T10:40:44Z",
+  "duration_s": 497.9034,
   "build": {
     "backends": [
       {"name": "CUDA", "kind": "gpu", "sdk": "CUDA 13.4"},
@@ -44,7 +44,6 @@
     "warmup": 2,
     "categories": [
       "compute",
-      "crypto",
       "bandwidth",
       "latency",
       "ai"
@@ -54,17 +53,21 @@
   "system": {
     "form_factor": "desktop",
     "form_factor_from": "chassis",
+    "chassis_type": 3,
     "manufacturer": "ASUS",
     "board": "Pro WS WRX80E-SAGE SE WIFI",
     "soc": "AMD Ryzen Threadripper PRO 3955WX 16-Cores",
+    "soc_from": "cpu_brand",
     "os": {
       "name": "Linux",
       "version": "26.04",
       "kernel": "7.0.0-48-generic",
-      "distribution": "Ubuntu 26.04.1 LTS"
+      "distribution": "Ubuntu 26.04.1 LTS",
+      "distribution_id": "ubuntu"
     },
     "arch": "x86_64",
-    "memory_bytes": 197875175424
+    "memory_bytes": 197875159040,
+    "memory": {"type": "ddr4", "installed_bytes": 206158430208, "installed_from": "udev", "speed_mts": 3200, "channels": 4, "modules": 4, "width_bits": 64}
   },
   "conditions": {
     "power_source": "ac",
@@ -75,12 +78,16 @@
       "id": "pkg0",
       "kind": "cpu",
       "vendor": "amd",
+      "kind_from": "host_cpu",
+      "name_from": "system_soc",
       "name": "AMD Ryzen Threadripper PRO 3955WX 16-Cores"
     },
     {
       "id": "pkg1",
       "kind": "discrete",
       "vendor": "nvidia",
+      "kind_from": "discrete",
+      "name_from": "processor",
       "name": "NVIDIA GeForce RTX 5060"
     }
   ],
@@ -90,11 +97,14 @@
       "kind": "cpu",
       "package": "pkg0",
       "vendor": "amd",
+      "name_from": "host_cpu",
       "vendor_name": "AuthenticAMD",
       "name": "AMD Ryzen Threadripper PRO 3955WX 16-Cores",
       "isa": "x86_64",
       "cores": 16,
       "threads": 32,
+      "cores_per_socket": 16,
+      "threads_available": 32,
       "sockets": 1,
       "cpuid": {"vendor": "AuthenticAMD", "family": 23, "model": 49, "stepping": 0},
       "clusters": [
@@ -117,10 +127,7 @@
         "sse4_2",
         "avx",
         "avx2",
-        "fma",
-        "aes",
-        "sha256",
-        "crc32"
+        "fma"
       ]
     },
     {
@@ -128,29 +135,38 @@
       "kind": "gpu",
       "package": "pkg1",
       "vendor": "nvidia",
+      "name_from": "backend",
+      "name_backend": "CUDA",
       "vendor_name": "NVIDIA Corporation",
       "name": "NVIDIA GeForce RTX 5060",
       "vendor_id": "10de",
       "device_id": "2d05",
+      "id_scheme": "pci",
+      "subsystem_vendor_id": "1458",
+      "subsystem_device_id": "41c1",
+      "revision_id": "a1",
       "arch": "sm_120",
       "integrated": false,
       "compute_units": 30,
       "compute_unit": "SM",
       "clock_mhz": 2512,
       "memory_bytes": 8141996032,
-      "evidence": {"pci_bus": "cf678df8de72b523"}
+      "memory_bytes_from": "api_global",
+      "memory_bus_width_bits": 128,
+      "power_limit_w": 145,
+      "evidence": {"pci_bus": "ca5d8bd6e100bd7a"}
     }
   ],
-  "dim_keys": {"acc": "identity", "chains": "variant", "context": "identity", "direction": "identity", "dtype": "identity", "form": "variant", "impl": "variant", "memory": "identity", "op": "identity", "phase": "identity", "pixel_format": "identity", "problem_size": "variant", "quant": "variant", "sparsity": "identity", "tile": "variant", "weights": "identity", "width": "variant"},
+  "dim_keys": {"acc": "identity", "chains": "variant", "context": "identity", "direction": "identity", "dtype": "identity", "form": "variant", "impl": "variant", "memory": "identity", "op": "identity", "phase": "identity", "pixel_format": "identity", "precision": "identity", "problem_size": "variant", "quant": "variant", "sparsity": "identity", "tile": "variant", "weights": "identity", "width": "variant"},
   "backends": [
-    {"name": "CUDA", "status": "ran", "duration_s": 120.0964},
+    {"name": "CUDA", "status": "ran", "duration_s": 123.7044},
     {"name": "ROCm", "status": "not_selected"},
-    {"name": "Vulkan", "status": "ran", "duration_s": 39.07968},
-    {"name": "OpenCL", "status": "ran", "duration_s": 44.07986},
-    {"name": "WebGPU", "status": "ran", "duration_s": 27.40681},
+    {"name": "Vulkan", "status": "ran", "duration_s": 39.66485},
+    {"name": "OpenCL", "status": "ran", "duration_s": 44.24789},
+    {"name": "WebGPU", "status": "ran", "duration_s": 27.42166},
     {"name": "CPU", "status": "not_selected"},
-    {"name": "LiteRT", "status": "ran", "duration_s": 310.334},
-    {"name": "ONNX", "status": "ran", "duration_s": 104.3392}
+    {"name": "LiteRT", "status": "ran", "duration_s": 183.1044},
+    {"name": "ONNX", "status": "ran", "duration_s": 79.73583}
   ],
   "devices": [
     {
@@ -164,20 +180,24 @@
       "facts": {
         "vendor_id": "10de",
         "device_id": "2d05",
+        "id_scheme": "pci",
         "arch": "sm_120",
         "integrated": false,
         "compute_units": 30,
         "compute_unit": "SM",
         "clock_mhz": 2512,
-        "memory_bytes": 8141996032
+        "memory_bytes": 8141996032,
+        "memory_bytes_from": "api_global",
+        "memory_bus_width_bits": 128,
+        "power_limit_w": 145
       },
-      "evidence": {"pci_bus": "cf678df8de72b523", "uuid": "001ce25701c68c98"},
+      "evidence": {"pci_bus": "ca5d8bd6e100bd7a", "uuid": "125ed7bd9c222ddc"},
+      "duration_s": 123.354,
       "tests": [
         {
           "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
-          "revision": 2,
           "dims": {"width": 1},
           "category": "compute",
           "shape": "homogeneous",
@@ -186,11 +206,11 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp32 arithmetic rate of the GPU's ALUs, with no memory traffic.",
-          "duration_s": 0.5207032,
+          "duration_s": 0.5262591,
           "metrics": [
             {
               "id": "x1",
-              "value": 2.11386e+13
+              "value": 2.112633e+13
             }
           ]
         },
@@ -198,7 +218,6 @@
           "id": "half-precision-compute",
           "title": "Half-precision compute",
           "benchmark": "half-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -206,18 +225,18 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
-          "duration_s": 1.032374,
+          "duration_s": 1.032941,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.117031e+13,
+              "value": 2.115991e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.119886e+13,
+              "value": 2.118698e+13,
               "description": "Two fp16 values packed in one instruction."
             }
           ]
@@ -226,7 +245,6 @@
           "id": "double-precision-compute",
           "title": "Double-precision compute",
           "benchmark": "double-precision-compute",
-          "revision": 2,
           "dims": {"width": 1},
           "category": "compute",
           "shape": "homogeneous",
@@ -235,11 +253,11 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp64 arithmetic rate. Consumer GPUs run it at a small fraction of their fp32 rate.",
-          "duration_s": 1.66571,
+          "duration_s": 1.646032,
           "metrics": [
             {
               "id": "x1",
-              "value": 3.320477e+11
+              "value": 3.341756e+11
             }
           ]
         },
@@ -247,7 +265,6 @@
           "id": "mixed-precision-compute",
           "title": "Mixed-precision compute",
           "benchmark": "mixed-precision-compute",
-          "revision": 2,
           "dims": {"width": 1},
           "category": "compute",
           "shape": "homogeneous",
@@ -256,11 +273,11 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.",
-          "duration_s": 0.5101546,
+          "duration_s": 0.5186074,
           "metrics": [
             {
               "id": "x1",
-              "value": 2.052616e+13
+              "value": 2.071638e+13
             }
           ]
         },
@@ -268,7 +285,6 @@
           "id": "bfloat16-compute",
           "title": "BF16 compute",
           "benchmark": "bfloat16-compute",
-          "revision": 2,
           "dims": {"acc": "fp32", "width": 1},
           "category": "compute",
           "shape": "homogeneous",
@@ -277,11 +293,11 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak rate of bf16 multiplies accumulated in fp32, without the matrix engine.",
-          "duration_s": 0.5243602,
+          "duration_s": 0.5215212,
           "metrics": [
             {
               "id": "x1",
-              "value": 2.021166e+13
+              "value": 2.031782e+13
             }
           ]
         },
@@ -289,7 +305,6 @@
           "id": "integer-compute",
           "title": "Integer compute",
           "benchmark": "integer-compute",
-          "revision": 2,
           "dims": {"width": 1},
           "category": "compute",
           "shape": "homogeneous",
@@ -298,11 +313,11 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak 32-bit integer arithmetic rate.",
-          "duration_s": 0.5348224,
+          "duration_s": 0.5322735,
           "metrics": [
             {
               "id": "x1",
-              "value": 1.054838e+13
+              "value": 1.06012e+13
             }
           ]
         },
@@ -310,7 +325,6 @@
           "id": "int8-dot-product-compute",
           "title": "INT8 dot-product compute",
           "benchmark": "int8-dot-product-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "chains in flight",
@@ -318,40 +332,39 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak rate of the 4-way int8 dot-product instruction, without the matrix engine.",
-          "duration_s": 2.065129,
+          "duration_s": 2.066802,
           "metrics": [
             {
               "id": "x1",
               "dims": {"chains": 1},
-              "value": 4.199633e+13,
+              "value": 4.216012e+13,
               "description": "One dependent chain of dot products."
             },
             {
               "id": "x2",
               "dims": {"chains": 2},
-              "value": 4.18606e+13,
+              "value": 4.209191e+13,
               "description": "2 independent chains."
             },
             {
               "id": "x4",
               "dims": {"chains": 4},
-              "value": 4.17244e+13,
+              "value": 4.198753e+13,
               "description": "4 independent chains."
             },
             {
               "id": "x8",
               "dims": {"chains": 8},
-              "value": 4.169427e+13,
+              "value": 4.196696e+13,
               "description": "8 independent chains."
             }
           ]
         },
         {
           "id": "matrix-compute",
-          "title": "Matrix compute",
+          "title": "Matrix engine",
           "variant": "WMMA / mma.sync",
           "benchmark": "matrix-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
@@ -359,102 +372,102 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak matrix-multiply rate of the tensor cores.",
-          "duration_s": 44.60421,
+          "duration_s": 44.67758,
           "metrics": [
             {
               "id": "fp16",
               "dims": {"dtype": "fp16", "tile": "16x16x16"},
-              "value": 4.239861e+13,
-              "description": "fp16 inputs, fp32 accumulator (WMMA 16x16x16). GeForce runs it at half rate; see f16acc."
+              "value": 4.25881e+13,
+              "description": "fp16 inputs, fp32 accumulator (WMMA 16x16x16). GeForce runs it at half rate; see fp16 acc_fp16."
             },
             {
               "id": "fp16 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp16", "tile": "16x8x16"},
-              "value": 8.318961e+13,
+              "value": 8.349888e+13,
               "description": "fp16 inputs and accumulator (mma.sync m16n8k16)."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16", "tile": "16x16x16"},
-              "value": 4.250013e+13,
+              "value": 4.259304e+13,
               "description": "bf16 inputs, fp32 accumulator (WMMA 16x16x16)."
             },
             {
               "id": "tf32",
               "dims": {"dtype": "tf32", "tile": "16x8x8"},
-              "value": 2.128047e+13,
+              "value": 2.131829e+13,
               "description": "fp32 inputs rounded to tf32, fp32 accumulator (mma.sync m16n8k8)."
             },
             {
               "id": "fp64",
               "dims": {"dtype": "fp64", "tile": "8x8x4"},
-              "value": 2.935407e+11,
+              "value": 2.932009e+11,
               "description": "fp64 inputs and accumulator (WMMA 8x8x4). Full rate on datacenter parts only."
             },
             {
               "id": "fp8_e4m3",
               "dims": {"dtype": "fp8_e4m3", "tile": "16x8x32"},
-              "value": 8.520002e+13,
-              "description": "fp8 E4M3 inputs, fp32 accumulator (mma.sync m16n8k32). GeForce runs it at half rate; see f16acc."
+              "value": 8.516581e+13,
+              "description": "fp8 E4M3 inputs, fp32 accumulator (mma.sync m16n8k32). GeForce runs it at half rate; see fp8_e4m3 acc_fp16."
             },
             {
               "id": "fp8_e5m2",
               "dims": {"dtype": "fp8_e5m2", "tile": "16x8x32"},
-              "value": 8.519108e+13,
+              "value": 8.517212e+13,
               "description": "fp8 E5M2 inputs (more range, less precision), fp32 accumulator (mma.sync m16n8k32)."
             },
             {
               "id": "fp8_e4m3 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp8_e4m3", "tile": "16x8x32"},
-              "value": 1.669851e+14,
+              "value": 1.669414e+14,
               "description": "fp8 E4M3 inputs, fp16 accumulator (mma.sync m16n8k32)."
             },
             {
               "id": "fp8_e4m3 2:4",
               "dims": {"dtype": "fp8_e4m3", "sparsity": "2:4", "tile": "16x8x64"},
-              "value": 1.69886e+14,
+              "value": 1.698604e+14,
               "description": "fp8 E4M3 inputs, fp32 accumulator, 2:4 structured sparsity (mma.sp m16n8k64)."
             },
             {
               "id": "fp8_e4m3 acc_fp16 2:4",
               "dims": {"acc": "fp16", "dtype": "fp8_e4m3", "sparsity": "2:4", "tile": "16x8x64"},
-              "value": 3.264213e+14,
+              "value": 3.264225e+14,
               "description": "fp8 E4M3 inputs, fp16 accumulator, 2:4 structured sparsity (mma.sp m16n8k64)."
             },
             {
               "id": "fp4_e2m1",
               "dims": {"dtype": "fp4_e2m1", "tile": "16x8x32"},
-              "value": 8.51873e+13,
+              "value": 8.518876e+13,
               "description": "fp4 E2M1 inputs with no block scale (mma.sync m16n8k32). sm_120+ only, not datacenter Blackwell."
             },
             {
               "id": "mxfp4",
               "dims": {"dtype": "mxfp4", "tile": "16x8x64"},
-              "value": 3.261083e+14,
+              "value": 3.260617e+14,
               "description": "fp4 E2M1 inputs, one shared scale per 32 values (OCP MX, mma.sync m16n8k64)."
             },
             {
               "id": "nvfp4",
               "dims": {"dtype": "nvfp4", "tile": "16x8x64"},
-              "value": 3.286115e+14,
+              "value": 3.285222e+14,
               "description": "fp4 E2M1 inputs, one shared scale per 16 values (NVFP4, mma.sync m16n8k64)."
             },
             {
               "id": "mxfp4 2:4",
               "dims": {"dtype": "mxfp4", "sparsity": "2:4", "tile": "16x8x128"},
-              "value": 6.333406e+14,
+              "value": 6.308906e+14,
               "description": "fp4 E2M1 inputs, one scale per 32 values, 2:4 structured sparsity (OCP MX, mma.sp m16n8k128)."
             },
             {
               "id": "nvfp4 2:4",
               "dims": {"dtype": "nvfp4", "sparsity": "2:4", "tile": "16x8x128"},
-              "value": 6.334373e+14,
+              "value": 6.309598e+14,
               "description": "fp4 E2M1 inputs, one scale per 16 values, 2:4 structured sparsity (NVFP4, mma.sp m16n8k128)."
             },
             {
               "id": "int8",
               "dims": {"dtype": "int8", "tile": "16x16x16"},
-              "value": 8.4751e+13,
+              "value": 8.475793e+13,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
@@ -463,7 +476,7 @@
             {
               "id": "int8 16x8x32",
               "dims": {"dtype": "int8", "tile": "16x8x32"},
-              "value": 1.655038e+14,
+              "value": 1.654904e+14,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
@@ -472,7 +485,7 @@
             {
               "id": "int8 2:4",
               "dims": {"dtype": "int8", "sparsity": "2:4", "tile": "16x8x64"},
-              "value": 3.287641e+14,
+              "value": 3.287277e+14,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
@@ -492,7 +505,7 @@
         },
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "variant": "cuBLASLt",
           "benchmark": "gemm",
           "dims": {"impl": "cublaslt"},
@@ -503,71 +516,71 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak GEMM rate through NVIDIA's cuBLASLt library, on a large square problem.",
-          "duration_s": 61.41479,
+          "duration_s": 64.92034,
           "metrics": [
             {
               "id": "fp32",
               "dims": {"dtype": "fp32"},
-              "value": 1.536608e+13,
-              "description": "fp32 inputs and accumulator, without the tensor cores."
+              "value": 1.534487e+13,
+              "description": "fp32 operands and accumulator. The tensor cores take fp32 only as tf32, which is the tf32 row."
             },
             {
               "id": "fp64",
               "dims": {"dtype": "fp64"},
-              "value": 2.921122e+11,
-              "description": "fp64 inputs and accumulator. Consumer GPUs run it at a small fraction of their fp32 rate."
+              "value": 2.921155e+11,
+              "description": "fp64 operands and accumulator. Consumer GPUs run it at a small fraction of their fp32 rate."
             },
             {
               "id": "tf32",
               "dims": {"dtype": "tf32"},
-              "value": 2.069553e+13,
-              "description": "fp32 inputs rounded to tf32, fp32 accumulator."
+              "value": 2.069977e+13,
+              "description": "tf32 operands. They come in as fp32, for cuBLASLt to round."
             },
             {
               "id": "fp16 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp16"},
-              "value": 7.886598e+13,
-              "description": "fp16 inputs and accumulator."
+              "value": 7.956851e+13,
+              "description": "fp16 operands, their products added up in 16 bits."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
-              "value": 4.18352e+13,
-              "description": "bf16 inputs, fp32 accumulator."
+              "value": 4.183796e+13,
+              "description": "bf16 operands, their products added up in more than 16 bits."
             },
             {
               "id": "fp8_e4m3",
               "dims": {"dtype": "fp8_e4m3"},
-              "value": 1.531545e+14,
-              "description": "fp8 E4M3 inputs (more precision, less range), fp32 accumulator."
+              "value": 1.583931e+14,
+              "description": "fp8 E4M3 operands, their products added up in more than 16 bits. E4M3 has more precision than E5M2, and less range."
             },
             {
               "id": "fp8_e5m2",
               "dims": {"dtype": "fp8_e5m2", "weights": "fp8_e4m3"},
-              "value": 1.583278e+14,
-              "description": "fp8 E5M2 x E4M3 inputs, fp32 accumulator. cuBLASLt has no E5M2 x E5M2 GEMM."
+              "value": 1.583844e+14,
+              "description": "fp8 E5M2 x E4M3 operands, their products added up in more than 16 bits. cuBLASLt has no E5M2 x E5M2 GEMM."
             },
             {
               "id": "mxfp4",
               "dims": {"dtype": "mxfp4"},
               "status": "unsupported",
               "reason": "unsupported on sm_120",
-              "description": "fp4 E2M1 inputs, one shared scale per 32 values (OCP MX)."
+              "description": "block-scaled fp4 E2M1 operands. Every 32 values share one scale (OCP MX)."
             },
             {
               "id": "nvfp4",
               "dims": {"dtype": "nvfp4"},
-              "value": 3.004057e+14,
-              "description": "fp4 E2M1 inputs, one shared scale per 16 values (NVFP4)."
+              "value": 3.005094e+14,
+              "description": "block-scaled fp4 E2M1 operands, their products added up in more than 16 bits. Every 16 values share one scale (NVFP4)."
             },
             {
               "id": "int8",
               "dims": {"dtype": "int8"},
-              "value": 1.332752e+14,
+              "value": 1.527197e+14,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "int8 inputs, int32 accumulator."
+              "description": "int8 operands, int32 accumulator."
             },
             {
               "id": "int4",
@@ -577,7 +590,7 @@
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "int4 inputs, int32 accumulator. cuBLASLt may refuse it even where the hardware claims it."
+              "description": "int4 operands. cuBLASLt may refuse it even where the hardware claims it."
             }
           ]
         },
@@ -585,7 +598,6 @@
           "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
-          "revision": 2,
           "dims": {"op": "read"},
           "category": "bandwidth",
           "shape": "homogeneous",
@@ -594,24 +606,24 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Read bandwidth from GPU memory, over a buffer too large to cache.",
-          "duration_s": 2.031144,
+          "duration_s": 2.031501,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 3.941941e+11,
+              "value": 3.937473e+11,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 4.111305e+11,
+              "value": 4.113432e+11,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 4.195632e+11,
+              "value": 4.196535e+11,
               "description": "4-wide vector per thread."
             }
           ]
@@ -627,24 +639,24 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Bandwidth of shared memory, the on-chip scratchpad a block shares.",
-          "duration_s": 1.539483,
+          "duration_s": 1.53986,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 4.430332e+12,
+              "value": 4.429258e+12,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 8.132135e+12,
+              "value": 8.130189e+12,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 9.144481e+12,
+              "value": 9.142675e+12,
               "description": "4-wide vector per thread."
             }
           ]
@@ -653,7 +665,6 @@
           "id": "image-memory-bandwidth",
           "title": "Image memory bandwidth",
           "benchmark": "image-memory-bandwidth",
-          "revision": 2,
           "dims": {"pixel_format": "rgba32f"},
           "category": "bandwidth",
           "shape": "homogeneous",
@@ -661,11 +672,11 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Read bandwidth through the texture units, reading each pixel of an image once.",
-          "duration_s": 1.258417,
+          "duration_s": 1.260863,
           "metrics": [
             {
               "id": "rgba32f",
-              "value": 4.189061e+11,
+              "value": 4.190374e+11,
               "description": "One RGBA fp32 pixel (16 bytes) per fetch."
             }
           ]
@@ -682,18 +693,18 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Copy bandwidth between host and GPU memory, over PCIe on a discrete card. Both rows use pinned host memory.",
-          "duration_s": 1.984828,
+          "duration_s": 1.993779,
           "metrics": [
             {
               "id": "h2d",
               "dims": {"direction": "h2d"},
-              "value": 6.954658e+09,
+              "value": 6.954675e+09,
               "description": "Host to GPU."
             },
             {
               "id": "d2h",
               "dims": {"direction": "d2h"},
-              "value": 7.149571e+09,
+              "value": 7.149769e+09,
               "description": "GPU to host."
             }
           ]
@@ -708,7 +719,7 @@
           "quantity": "seconds",
           "unit": "s",
           "description": "Time to launch an empty kernel, the fixed cost every dispatch pays.",
-          "duration_s": 0.01285376,
+          "duration_s": 0.01306634,
           "metrics": [
             {
               "id": "dispatch",
@@ -720,7 +731,7 @@
             {
               "id": "roundtrip",
               "dims": {"op": "roundtrip"},
-              "value": 6.290338e-06,
+              "value": 6.383909e-06,
               "description": "Host submit to completion seen by the host."
             }
           ]
@@ -738,18 +749,20 @@
       "facts": {
         "vendor_id": "10de",
         "device_id": "2d05",
+        "id_scheme": "pci",
         "integrated": false,
         "compute_units": 30,
         "compute_unit": "SM",
-        "memory_bytes": 8546942976
+        "memory_bytes": 8546942976,
+        "memory_bytes_from": "local_heap"
       },
-      "evidence": {"pci_bus": "cf678df8de72b523", "uuid": "001ce25701c68c98"},
+      "evidence": {"pci_bus": "ca5d8bd6e100bd7a", "uuid": "125ed7bd9c222ddc"},
+      "duration_s": 39.43855,
       "tests": [
         {
           "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -757,24 +770,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.",
-          "duration_s": 2.880428,
+          "duration_s": 2.91926,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.08304e+13,
+              "value": 2.082556e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.089354e+13,
+              "value": 2.078552e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.101415e+13,
+              "value": 2.092198e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -783,7 +796,6 @@
           "id": "half-precision-compute",
           "title": "Half-precision compute",
           "benchmark": "half-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -791,24 +803,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
-          "duration_s": 2.901656,
+          "duration_s": 2.880875,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.092409e+13,
+              "value": 2.085752e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.110116e+13,
+              "value": 2.103317e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.103535e+13,
+              "value": 2.10245e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -817,7 +829,6 @@
           "id": "double-precision-compute",
           "title": "Double-precision compute",
           "benchmark": "double-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -825,24 +836,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp64 arithmetic rate.",
-          "duration_s": 3.841835,
+          "duration_s": 3.842358,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 3.306378e+11,
+              "value": 3.308919e+11,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 3.274144e+11,
+              "value": 3.274941e+11,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 3.214208e+11,
+              "value": 3.21352e+11,
               "description": "4-wide vector per thread."
             }
           ]
@@ -851,7 +862,6 @@
           "id": "mixed-precision-compute",
           "title": "Mixed-precision compute",
           "benchmark": "mixed-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -859,24 +869,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.",
-          "duration_s": 3.083872,
+          "duration_s": 3.07455,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.053393e+13,
+              "value": 2.050368e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.001295e+13,
+              "value": 1.991357e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.049538e+13,
+              "value": 2.039547e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -885,7 +895,6 @@
           "id": "bfloat16-compute",
           "title": "BF16 compute",
           "benchmark": "bfloat16-compute",
-          "revision": 2,
           "dims": {"acc": "fp32"},
           "category": "compute",
           "shape": "homogeneous",
@@ -894,24 +903,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak rate of bf16 multiplies accumulated in fp32, without the matrix engine.",
-          "duration_s": 3.079608,
+          "duration_s": 3.086507,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.049676e+13,
+              "value": 2.040153e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 1.900061e+13,
+              "value": 1.891099e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.023273e+13,
+              "value": 2.013667e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -920,7 +929,6 @@
           "id": "integer-compute",
           "title": "Integer compute",
           "benchmark": "integer-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -928,24 +936,24 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak 32-bit integer arithmetic rate.",
-          "duration_s": 3.073925,
+          "duration_s": 3.071252,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 1.056983e+13,
+              "value": 1.051874e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 1.05346e+13,
+              "value": 1.052873e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 1.037883e+13,
+              "value": 1.037866e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -954,7 +962,6 @@
           "id": "int8-dot-product-compute",
           "title": "INT8 dot-product compute",
           "benchmark": "int8-dot-product-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "chains in flight",
@@ -962,34 +969,33 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak rate of the 4-way int8 dot-product instruction, without the matrix engine.",
-          "duration_s": 3.112998,
+          "duration_s": 3.640611,
           "metrics": [
             {
               "id": "x1",
               "dims": {"chains": 1},
-              "value": 3.340897e+13,
+              "value": 3.335735e+13,
               "description": "One dependent chain of dot products."
             },
             {
               "id": "x2",
               "dims": {"chains": 2},
-              "value": 3.078234e+13,
+              "value": 3.060586e+13,
               "description": "2 independent chains."
             },
             {
               "id": "x4",
               "dims": {"chains": 4},
-              "value": 3.440441e+13,
+              "value": 3.436284e+13,
               "description": "4 independent chains."
             }
           ]
         },
         {
           "id": "matrix-compute",
-          "title": "Matrix compute",
+          "title": "Matrix engine",
           "variant": "cooperative matrix",
           "benchmark": "matrix-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
@@ -997,7 +1003,7 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak cooperative-matrix multiply-add rate, on the device's matrix engine where it has one.",
-          "duration_s": 9.327205,
+          "duration_s": 9.331912,
           "metrics": [
             {
               "id": "fp32",
@@ -1009,19 +1015,19 @@
             {
               "id": "fp16",
               "dims": {"dtype": "fp16", "tile": "16x16x16"},
-              "value": 4.256927e+13,
+              "value": 4.256167e+13,
               "description": "fp16 inputs, fp32 accumulator (16x16x16 tile)."
             },
             {
               "id": "fp16 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp16", "tile": "16x16x16"},
-              "value": 8.505598e+13,
+              "value": 8.504039e+13,
               "description": "fp16 inputs and accumulator (16x16x16 tile)."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16", "tile": "16x16x16"},
-              "value": 4.256771e+13,
+              "value": 4.256121e+13,
               "description": "bf16 inputs, fp32 accumulator (16x16x16 tile)."
             },
             {
@@ -1034,31 +1040,31 @@
             {
               "id": "fp8_e4m3",
               "dims": {"dtype": "fp8_e4m3", "tile": "16x16x32"},
-              "value": 8.499178e+13,
+              "value": 8.49923e+13,
               "description": "fp8 E4M3 inputs (more precision, less range), fp32 accumulator (16x16x32 tile)."
             },
             {
               "id": "fp8_e4m3 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp8_e4m3", "tile": "16x16x32"},
-              "value": 1.696688e+14,
+              "value": 1.696278e+14,
               "description": "fp8 E4M3 inputs (more precision, less range), fp16 accumulator (16x16x32 tile)."
             },
             {
               "id": "fp8_e5m2",
               "dims": {"dtype": "fp8_e5m2", "tile": "16x16x32"},
-              "value": 8.50096e+13,
+              "value": 8.498764e+13,
               "description": "fp8 E5M2 inputs (more range, less precision), fp32 accumulator (16x16x32 tile)."
             },
             {
               "id": "fp8_e5m2 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp8_e5m2", "tile": "16x16x32"},
-              "value": 1.696657e+14,
+              "value": 1.696671e+14,
               "description": "fp8 E5M2 inputs (more range, less precision), fp16 accumulator (16x16x32 tile)."
             },
             {
               "id": "int8",
               "dims": {"dtype": "int8", "tile": "16x16x32"},
-              "value": 1.691711e+14,
+              "value": 1.691416e+14,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
@@ -1070,7 +1076,6 @@
           "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
-          "revision": 2,
           "dims": {"op": "read"},
           "category": "bandwidth",
           "shape": "homogeneous",
@@ -1079,24 +1084,24 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Read bandwidth from device memory, over a buffer too large to cache.",
-          "duration_s": 1.983166,
+          "duration_s": 1.997402,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 3.959388e+11,
+              "value": 3.972631e+11,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 4.159784e+11,
+              "value": 4.16956e+11,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 4.257546e+11,
+              "value": 4.257638e+11,
               "description": "4-wide vector per thread."
             }
           ]
@@ -1105,7 +1110,6 @@
           "id": "local-memory-bandwidth",
           "title": "Local memory bandwidth",
           "benchmark": "local-memory-bandwidth",
-          "revision": 2,
           "category": "bandwidth",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1113,24 +1117,24 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Bandwidth of shared memory, the scratchpad a workgroup shares.",
-          "duration_s": 1.522028,
+          "duration_s": 1.532755,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 4.410111e+12,
+              "value": 4.394703e+12,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 8.051434e+12,
+              "value": 8.008192e+12,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 9.135331e+12,
+              "value": 9.091099e+12,
               "description": "4-wide vector per thread."
             }
           ]
@@ -1139,7 +1143,6 @@
           "id": "image-memory-bandwidth",
           "title": "Image memory bandwidth",
           "benchmark": "image-memory-bandwidth",
-          "revision": 2,
           "dims": {"pixel_format": "rgba32f"},
           "category": "bandwidth",
           "shape": "homogeneous",
@@ -1147,11 +1150,11 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Image read bandwidth, reading each pixel once.",
-          "duration_s": 2.087142,
+          "duration_s": 2.119014,
           "metrics": [
             {
               "id": "rgba32f",
-              "value": 4.255773e+11,
+              "value": 4.256673e+11,
               "description": "One RGBA fp32 pixel (16 bytes) per fetch."
             }
           ]
@@ -1168,18 +1171,18 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Copy bandwidth between host and device memory.",
-          "duration_s": 1.884658,
+          "duration_s": 1.865155,
           "metrics": [
             {
               "id": "h2d",
               "dims": {"direction": "h2d"},
-              "value": 6.273168e+09,
+              "value": 6.272113e+09,
               "description": "Host to device."
             },
             {
               "id": "d2h",
               "dims": {"direction": "d2h"},
-              "value": 6.591275e+09,
+              "value": 6.591343e+09,
               "description": "Device to host."
             }
           ]
@@ -1194,18 +1197,18 @@
           "quantity": "seconds",
           "unit": "s",
           "description": "Time to launch an empty kernel, the fixed cost every dispatch pays.",
-          "duration_s": 0.07900953,
+          "duration_s": 0.07549322,
           "metrics": [
             {
               "id": "dispatch",
               "dims": {"op": "dispatch"},
-              "value": 6.003394e-06,
+              "value": 6.77243e-06,
               "description": "Host submit to kernel start, one way."
             },
             {
               "id": "roundtrip",
               "dims": {"op": "roundtrip"},
-              "value": 3.895885e-05,
+              "value": 3.713496e-05,
               "description": "Host submit to completion seen by the host."
             }
           ]
@@ -1230,21 +1233,22 @@
         "compute_units": 30,
         "compute_unit": "SM",
         "clock_mhz": 2512,
-        "memory_bytes": 8141996032
+        "memory_bytes": 8141996032,
+        "memory_bytes_from": "api_global"
       },
-      "evidence": {"pci_bus": "cf678df8de72b523", "uuid": "001ce25701c68c98"},
+      "evidence": {"pci_bus": "ca5d8bd6e100bd7a", "uuid": "125ed7bd9c222ddc"},
       "properties": [
         {
           "key": "Largest allocation",
           "value": "1941 MB"
         }
       ],
+      "duration_s": 43.90861,
       "tests": [
         {
           "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1252,36 +1256,36 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.",
-          "duration_s": 5.072468,
+          "duration_s": 5.076382,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.049142e+13,
+              "value": 2.048437e+13,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.071211e+13,
+              "value": 2.070521e+13,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.074997e+13,
+              "value": 2.074325e+13,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 2.085133e+13,
+              "value": 2.084336e+13,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 2.069693e+13,
+              "value": 2.063208e+13,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1290,7 +1294,6 @@
           "id": "half-precision-compute",
           "title": "Half-precision compute",
           "benchmark": "half-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1298,7 +1301,7 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
-          "duration_s": 1.1832e-05,
+          "duration_s": 1.1752e-05,
           "metrics": [
             {
               "id": "x1",
@@ -1331,7 +1334,6 @@
           "id": "double-precision-compute",
           "title": "Double-precision compute",
           "benchmark": "double-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1339,36 +1341,36 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp64 arithmetic rate.",
-          "duration_s": 6.313548,
+          "duration_s": 6.342386,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 3.334995e+11,
+              "value": 3.326021e+11,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 3.3385e+11,
+              "value": 3.322043e+11,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 3.329997e+11,
+              "value": 3.313684e+11,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 3.314652e+11,
+              "value": 3.298591e+11,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 3.281721e+11,
+              "value": 3.265758e+11,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1377,7 +1379,6 @@
           "id": "mixed-precision-compute",
           "title": "Mixed-precision compute",
           "benchmark": "mixed-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1385,7 +1386,7 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.",
-          "duration_s": 1.1131e-05,
+          "duration_s": 1.3696e-05,
           "metrics": [
             {
               "id": "x1",
@@ -1418,7 +1419,6 @@
           "id": "integer-compute",
           "title": "Integer compute",
           "benchmark": "integer-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1426,36 +1426,36 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak 32-bit integer arithmetic rate.",
-          "duration_s": 5.073708,
+          "duration_s": 5.07681,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 1.052834e+13,
+              "value": 1.05242e+13,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 1.052642e+13,
+              "value": 1.04695e+13,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 1.03673e+13,
+              "value": 1.035944e+13,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 1.04107e+13,
+              "value": 1.038437e+13,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 1.042593e+13,
+              "value": 1.042139e+13,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1464,7 +1464,6 @@
           "id": "integer-compute-fast",
           "title": "24-bit integer compute",
           "benchmark": "integer-compute-fast",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1472,36 +1471,36 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak rate of mad24, the integer multiply-add on 24-bit operands.",
-          "duration_s": 5.081985,
+          "duration_s": 5.078377,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 1.047953e+13,
+              "value": 1.047154e+13,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 1.048045e+13,
+              "value": 1.047147e+13,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 1.034161e+13,
+              "value": 1.033314e+13,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 1.027428e+13,
+              "value": 1.026839e+13,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 1.019073e+13,
+              "value": 1.018967e+13,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1510,7 +1509,6 @@
           "id": "integer-compute-short",
           "title": "16-bit integer compute",
           "benchmark": "integer-compute-short",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1518,36 +1516,36 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak 16-bit integer arithmetic rate.",
-          "duration_s": 5.09778,
+          "duration_s": 5.102154,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 1.007836e+13,
+              "value": 1.004512e+13,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 9.967704e+12,
+              "value": 9.915069e+12,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 9.917289e+12,
+              "value": 9.893099e+12,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 8.953053e+12,
+              "value": 8.934832e+12,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 9.520794e+12,
+              "value": 9.513365e+12,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1556,7 +1554,6 @@
           "id": "integer-compute-char",
           "title": "8-bit integer compute",
           "benchmark": "integer-compute-char",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1564,36 +1561,36 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak 8-bit integer arithmetic rate.",
-          "duration_s": 5.084308,
+          "duration_s": 5.089637,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 1.00285e+13,
+              "value": 1.000822e+13,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 1.012729e+13,
+              "value": 1.012183e+13,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 9.975301e+12,
+              "value": 9.902244e+12,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 9.043632e+12,
+              "value": 9.024666e+12,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 1.006667e+13,
+              "value": 1.006448e+13,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1602,7 +1599,6 @@
           "id": "int8-dot-product-compute",
           "title": "INT8 dot-product compute",
           "benchmark": "int8-dot-product-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "chains in flight",
@@ -1610,7 +1606,7 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak rate of the 4-way int8 dot-product instruction, without the matrix engine.",
-          "duration_s": 1.1662e-05,
+          "duration_s": 1.9788e-05,
           "metrics": [
             {
               "id": "x1",
@@ -1643,7 +1639,6 @@
           "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
-          "revision": 2,
           "dims": {"op": "read"},
           "category": "bandwidth",
           "shape": "homogeneous",
@@ -1652,36 +1647,36 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Read bandwidth from device memory, over a buffer too large to cache.",
-          "duration_s": 5.538153,
+          "duration_s": 5.531977,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 3.936208e+11,
+              "value": 3.93714e+11,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 4.10455e+11,
+              "value": 4.10635e+11,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 4.196087e+11,
+              "value": 4.196116e+11,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 4.227628e+11,
+              "value": 4.227951e+11,
               "description": "8-wide vector per work-item."
             },
             {
               "id": "x16",
               "dims": {"width": 16},
-              "value": 4.24444e+11,
+              "value": 4.24357e+11,
               "description": "16-wide vector per work-item."
             }
           ]
@@ -1690,7 +1685,6 @@
           "id": "local-memory-bandwidth",
           "title": "Local memory bandwidth",
           "benchmark": "local-memory-bandwidth",
-          "revision": 2,
           "category": "bandwidth",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1698,30 +1692,30 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Bandwidth of local memory, the scratchpad a work-group shares.",
-          "duration_s": 2.030524,
+          "duration_s": 2.034445,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 4.38479e+12,
+              "value": 4.38368e+12,
               "description": "Scalar, one value per work-item."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 7.953675e+12,
+              "value": 7.95192e+12,
               "description": "2-wide vector per work-item."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 9.132381e+12,
+              "value": 9.131302e+12,
               "description": "4-wide vector per work-item."
             },
             {
               "id": "x8",
               "dims": {"width": 8},
-              "value": 9.717609e+12,
+              "value": 9.715811e+12,
               "description": "8-wide vector per work-item."
             }
           ]
@@ -1730,7 +1724,6 @@
           "id": "image-memory-bandwidth",
           "title": "Image memory bandwidth",
           "benchmark": "image-memory-bandwidth",
-          "revision": 2,
           "dims": {"pixel_format": "rgba32f"},
           "category": "bandwidth",
           "shape": "homogeneous",
@@ -1738,11 +1731,11 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Image read bandwidth, reading each pixel once.",
-          "duration_s": 2.252331,
+          "duration_s": 2.249264,
           "metrics": [
             {
               "id": "rgba32f",
-              "value": 4.192836e+11,
+              "value": 4.192352e+11,
               "description": "One RGBA fp32 pixel (16 bytes) per fetch."
             }
           ]
@@ -1759,18 +1752,18 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Copy bandwidth between host and device memory.",
-          "duration_s": 2.136991,
+          "duration_s": 2.145692,
           "metrics": [
             {
               "id": "h2d",
               "dims": {"direction": "h2d"},
-              "value": 6.954377e+09,
+              "value": 6.954346e+09,
               "description": "Host to device."
             },
             {
               "id": "d2h",
               "dims": {"direction": "d2h"},
-              "value": 7.149065e+09,
+              "value": 7.149366e+09,
               "description": "Device to host."
             }
           ]
@@ -1779,25 +1772,24 @@
           "id": "kernel-launch-latency",
           "title": "Kernel launch latency",
           "benchmark": "kernel-launch-latency",
-          "revision": 2,
           "category": "latency",
           "shape": "heterogeneous",
           "direction": "lower_is_better",
           "quantity": "seconds",
           "unit": "s",
           "description": "Time to launch an empty kernel, the fixed cost every dispatch pays.",
-          "duration_s": 0.03166744,
+          "duration_s": 0.02999689,
           "metrics": [
             {
               "id": "dispatch",
               "dims": {"op": "dispatch"},
-              "value": 6.501472e-06,
+              "value": 6.432144e-06,
               "description": "Host submit to kernel start, one way."
             },
             {
               "id": "roundtrip",
               "dims": {"op": "roundtrip"},
-              "value": 1.535272e-05,
+              "value": 1.443757e-05,
               "description": "Host submit to completion seen by the host."
             }
           ]
@@ -1824,12 +1816,12 @@
           "value": "2047 MB"
         }
       ],
+      "duration_s": 27.1661,
       "tests": [
         {
           "id": "single-precision-compute",
           "title": "Single-precision compute",
           "benchmark": "single-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1837,24 +1829,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp32 arithmetic rate of the device's ALUs, with no memory traffic.",
-          "duration_s": 4.055949,
+          "duration_s": 4.067948,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.04381e+13,
+              "value": 2.041443e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.074399e+13,
+              "value": 2.064024e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.085469e+13,
+              "value": 2.075156e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -1863,7 +1855,6 @@
           "id": "half-precision-compute",
           "title": "Half-precision compute",
           "benchmark": "half-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1871,24 +1862,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak fp16 arithmetic rate, with fp16 inputs and accumulator.",
-          "duration_s": 5.078334,
+          "duration_s": 5.075713,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 1.597299e+13,
+              "value": 1.59327e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.110581e+13,
+              "value": 2.106716e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.105658e+13,
+              "value": 2.104567e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -1897,7 +1888,6 @@
           "id": "mixed-precision-compute",
           "title": "Mixed-precision compute",
           "benchmark": "mixed-precision-compute",
-          "revision": 2,
           "category": "compute",
           "shape": "homogeneous",
           "axis": "vector width",
@@ -1905,24 +1895,24 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "Peak rate of fp16 multiplies accumulated in fp32, without the matrix engine.",
-          "duration_s": 4.038012,
+          "duration_s": 4.040458,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 2.01376e+13,
+              "value": 2.003522e+13,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 2.049798e+13,
+              "value": 2.039674e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 2.057788e+13,
+              "value": 2.047807e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -1938,24 +1928,24 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak 32-bit integer arithmetic rate.",
-          "duration_s": 3.033501,
+          "duration_s": 3.031095,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 9.973868e+12,
+              "value": 9.961719e+12,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 1.041159e+13,
+              "value": 1.040598e+13,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 1.036849e+13,
+              "value": 1.036624e+13,
               "description": "4-wide vector per thread."
             }
           ]
@@ -1971,24 +1961,24 @@
           "quantity": "ops",
           "unit": "OPS",
           "description": "Peak rate of the 4-way int8 dot-product instruction, without the matrix engine.",
-          "duration_s": 3.058408,
+          "duration_s": 3.057489,
           "metrics": [
             {
               "id": "x1",
               "dims": {"chains": 1},
-              "value": 3.009776e+13,
+              "value": 3.003063e+13,
               "description": "One dependent chain of dot products."
             },
             {
               "id": "x2",
               "dims": {"chains": 2},
-              "value": 2.854999e+13,
+              "value": 2.855021e+13,
               "description": "2 independent chains."
             },
             {
               "id": "x4",
               "dims": {"chains": 4},
-              "value": 2.819424e+13,
+              "value": 2.819429e+13,
               "description": "4 independent chains."
             }
           ]
@@ -2005,24 +1995,24 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Read bandwidth from device memory, over a buffer too large to cache.",
-          "duration_s": 2.05437,
+          "duration_s": 2.050409,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 3.85476e+11,
+              "value": 3.82319e+11,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 4.167157e+11,
+              "value": 4.170261e+11,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 4.237244e+11,
+              "value": 4.236888e+11,
               "description": "4-wide vector per thread."
             }
           ]
@@ -2038,24 +2028,24 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Bandwidth of shared memory, the scratchpad a workgroup shares.",
-          "duration_s": 1.506548,
+          "duration_s": 1.509293,
           "metrics": [
             {
               "id": "x1",
               "dims": {"width": 1},
-              "value": 4.328905e+12,
+              "value": 4.325547e+12,
               "description": "Scalar, one value per thread."
             },
             {
               "id": "x2",
               "dims": {"width": 2},
-              "value": 7.661366e+12,
+              "value": 7.636004e+12,
               "description": "2-wide vector per thread."
             },
             {
               "id": "x4",
               "dims": {"width": 4},
-              "value": 8.904577e+12,
+              "value": 8.86421e+12,
               "description": "4-wide vector per thread."
             }
           ]
@@ -2071,11 +2061,11 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Image read bandwidth, reading each pixel once.",
-          "duration_s": 2.200713,
+          "duration_s": 2.209439,
           "metrics": [
             {
               "id": "rgba32f",
-              "value": 4.197345e+11,
+              "value": 4.197557e+11,
               "description": "One RGBA fp32 pixel (16 bytes) per fetch."
             }
           ]
@@ -2092,18 +2082,18 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Copy bandwidth between host and device memory.",
-          "duration_s": 2.013228,
+          "duration_s": 2.012861,
           "metrics": [
             {
               "id": "h2d",
               "dims": {"direction": "h2d"},
-              "value": 6.271945e+09,
+              "value": 6.270875e+09,
               "description": "Host to device."
             },
             {
               "id": "d2h",
               "dims": {"direction": "d2h"},
-              "value": 6.58957e+09,
+              "value": 6.589516e+09,
               "description": "Device to host."
             }
           ]
@@ -2118,7 +2108,7 @@
           "quantity": "seconds",
           "unit": "s",
           "description": "Time to launch an empty kernel, the fixed cost every dispatch pays.",
-          "duration_s": 0.1097347,
+          "duration_s": 0.1102118,
           "metrics": [
             {
               "id": "dispatch",
@@ -2130,7 +2120,7 @@
             {
               "id": "roundtrip",
               "dims": {"op": "roundtrip"},
-              "value": 4.468243e-05,
+              "value": 4.482028e-05,
               "description": "Host submit to completion seen by the host."
             }
           ]
@@ -2156,55 +2146,55 @@
           "value": "1.7.0"
         }
       ],
+      "duration_s": 182.8487,
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
-          "revision": 2,
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
-          "description": "Matrix-multiply rate on this accelerator, one data type per row: sixteen chained square matmuls in one dispatch, swept over layer width and reported at its best. Each row names the kernel that ran, and a format LiteRT hands back to the CPU reports unsupported.",
-          "duration_s": 178.7605,
-          "sessions": {"build_s": 105.9979, "built": 80, "failed": 8},
+          "description": "Matrix-multiply rate on this accelerator, one data type per row: sixteen chained square matmuls in one dispatch, swept over layer width and reported at its best. Each row names the kernel that ran, and a format LiteRT hands back to the CPU, or whose answer is not the arithmetic it is named for, reports unsupported.",
+          "duration_s": 80.90285,
+          "sessions": {"build_s": 33.49712, "built": 73, "failed": 8},
           "metrics": [
             {
               "id": "fp32",
               "dims": {"dtype": "fp32", "problem_size": 2048},
-              "value": 9.216912e+12,
+              "value": 9.146485e+12,
               "description": "Full 32-bit precision, unless the numeric-error row says otherwise. Fastest at 2048-wide layers through the GraphFloat32 pipeline, run as `convolution1x1(conv_generic) [litert]`."
             },
             {
               "id": "fp16 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp16", "problem_size": 2048},
-              "value": 3.585509e+13,
-              "description": "16-bit weights and arithmetic. Fastest at 2048-wide layers through the GraphFloat32 pipeline, run as `convolution1x1(conv_wave_matrix) [litert]`."
+              "value": 3.560748e+13,
+              "description": "fp16 operands, their products added up in 16 bits. Fastest at 2048-wide layers through the GraphFloat32 pipeline, run as `convolution1x1(conv_wave_matrix) [litert]`."
             },
             {
               "id": "fp16",
               "dims": {"dtype": "fp16", "problem_size": 2048},
-              "value": 1.022324e+13,
-              "description": "The GPU's fp16 policy with fp32 accumulation. Fastest at 2048-wide layers through the GraphFloat32 pipeline, run as `convolution1x1(conv_generic) [litert]`."
+              "value": 1.016965e+13,
+              "description": "The GPU's fp16 policy with fp32 accumulation: fp16 operands, their products added up in more than 16 bits. Fastest at 2048-wide layers through the GraphFloat32 pipeline, run as `convolution1x1(conv_generic) [litert]`."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
               "status": "unsupported",
               "reason": "LiteRT could not compile the model for the GPU: LiteRT status 3 (input->type != kTfLiteFloat32 (BFLOAT16 != FLOAT32); Node number 1 (FULLY_CONNECTED) failed to prepare.)",
-              "description": "bfloat16 weights and arithmetic."
+              "description": "bf16 operands."
             },
             {
               "id": "int8_qdq",
               "dims": {"dtype": "int8", "form": "matmul", "problem_size": 4096, "quant": "qdq"},
-              "value": 5.940113e+13,
+              "value": 5.939142e+13,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "Full-integer int8: 8-bit activations and weights. Fastest at 4096-wide layers as FULLY_CONNECTED with the GPU's 8-bit kernels through the IrModel pipeline, run as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 -> add -> quantize_and_dequantize [litert]`, with float inputs and outputs."
+              "description": "int8 activations and weights; the answer is exact int8 arithmetic. Fastest at 4096-wide layers as FULLY_CONNECTED with the GPU's 8-bit kernels through the IrModel pipeline, run as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 -> add -> quantize_and_dequantize [litert]`, with float inputs and outputs."
             },
             {
               "id": "int16x8",
@@ -2214,7 +2204,7 @@
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "Full-integer int16x8: 16-bit activations over 8-bit weights."
+              "description": "int16 activations over int8 weights."
             }
           ]
         },
@@ -2222,38 +2212,36 @@
           "id": "convolution",
           "title": "Convolution",
           "benchmark": "convolution",
-          "revision": 2,
-          "dims": {"form": "conv3x3s2"},
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "format",
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
-          "description": "2-D convolution rate on this accelerator at 256 channels: a stride-2 3x3 raced against a 1x1 over feature-map size, the faster reported at its best. Set against the matmul rows, it shows how well this accelerator handles convolution.",
-          "duration_s": 72.05962,
-          "sessions": {"build_s": 27.66966, "built": 100},
+          "description": "2-D convolution rate on this accelerator at 256 channels: a stride-2 3x3 raced against a 1x1 over feature-map size, the faster reported at its best. Set against the matmul rows, it shows how well this accelerator handles convolution. A format whose answer is not the arithmetic it is named for reports unsupported.",
+          "duration_s": 44.70887,
+          "sessions": {"build_s": 16.84912, "built": 62},
           "metrics": [
             {
               "id": "fp32",
-              "dims": {"dtype": "fp32"},
-              "value": 6.698028e+12,
+              "dims": {"dtype": "fp32", "form": "conv3x3s2"},
+              "value": 6.649031e+12,
               "description": "Full 32-bit precision. Fastest as the stride-2 3x3, at a 256x256 feature map through the GraphFloat32 pipeline, as `convolution3x3(conv_generic) [litert]`."
             },
             {
               "id": "fp16 acc_fp16",
-              "dims": {"acc": "fp16", "dtype": "fp16"},
-              "value": 2.510558e+13,
-              "description": "16-bit weights and arithmetic. Fastest as the stride-2 3x3, at a 512x512 feature map through the GraphFloat32 pipeline, as `convolution3x3(conv_wave_matrix) [litert]`."
+              "dims": {"acc": "fp16", "dtype": "fp16", "form": "conv3x3s2"},
+              "value": 2.54497e+13,
+              "description": "fp16 operands, their products added up in 16 bits. Fastest as the stride-2 3x3, at a 1024x1024 feature map through the GraphFloat32 pipeline, as `convolution3x3(conv_wave_matrix) [litert]`."
             },
             {
               "id": "int8_qdq",
-              "dims": {"dtype": "int8", "quant": "qdq"},
-              "value": 2.54325e+13,
+              "dims": {"dtype": "int8", "form": "conv1x1", "quant": "qdq"},
+              "value": 1.191386e+13,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "Full-integer int8 with per-channel weights. Fastest as the stride-2 3x3, at a 1024x1024 feature map without the GPU's 8-bit kernels through the IrModel pipeline, as `convolution3x3(conv_wave_matrix) -> quantize_and_dequantize [litert]`, a float kernel, with float inputs and outputs."
+              "description": "int8 activations and per-channel int8 weights; the answer is exact int8 arithmetic. Fastest as the 1x1, at a 1024x1024 feature map with the GPU's 8-bit kernels through the GraphFloat32 pipeline, as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 -> add -> quantize_and_dequantize [litert]`."
             }
           ]
         },
@@ -2261,7 +2249,6 @@
           "id": "numeric-error",
           "title": "Numeric error",
           "benchmark": "numeric-error",
-          "revision": 2,
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "model format",
@@ -2269,8 +2256,8 @@
           "quantity": "ratio",
           "unit": "ppm",
           "description": "How far each format's answer on a 1024-cubed matmul drifts from a double-precision reference, in parts per million. The reference multiplies the exact values this accelerator was given, so only the arithmetic and the width the answer was kept in remain.",
-          "duration_s": 0.4002971,
-          "sessions": {"build_s": 0.09171401, "built": 5},
+          "duration_s": 1.852386,
+          "sessions": {"build_s": 0.4564623, "built": 15},
           "metrics": [
             {
               "id": "fp32",
@@ -2282,45 +2269,45 @@
               "id": "fp16 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp16"},
               "value": 1181.413,
-              "description": "16-bit weights and arithmetic: about 200 ppm is fp32 accumulation, ten times that is fp16 accumulation. Other forms gave 1181 ppm through the IrModel pipeline."
+              "description": "fp16 operands, their products added up in 16 bits. Other forms gave 1181 ppm through the IrModel pipeline."
             },
             {
               "id": "fp16",
               "dims": {"dtype": "fp16"},
               "value": 387.7245,
-              "description": "The GPU's fp16 policy with fp32 accumulation. Other forms gave 388 ppm through the IrModel pipeline."
+              "description": "The GPU's fp16 policy with fp32 accumulation: fp16 operands, their products added up in more than 16 bits. Other forms gave 388 ppm through the IrModel pipeline."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
               "status": "unsupported",
               "reason": "LiteRT could not compile the model for the GPU: LiteRT status 3 (input->type != kTfLiteFloat32 (BFLOAT16 != FLOAT32); Node number 0 (FULLY_CONNECTED) failed to prepare.)",
-              "description": "bfloat16 weights and arithmetic."
+              "description": "bf16 operands."
             },
             {
               "id": "int8_qdq",
               "dims": {"dtype": "int8", "form": "matmul", "quant": "qdq"},
               "value": 10113.16,
-              "description": "Full-integer int8 with the answer kept in 8 bits: about 9000 ppm on this data. With 8-bit kernels through the IrModel pipeline, the form gemm ran fastest; float inputs and outputs, as int8 ones gave a wrong answer; other forms gave 9394 ppm without 8-bit kernels through the GraphFloat32 pipeline, 9394 ppm as a 1x1 convolution without 8-bit kernels through the GraphFloat32 pipeline, 10113 ppm through the GraphFloat32 pipeline, 10113 ppm as a 1x1 convolution through the GraphFloat32 pipeline and 9407 ppm without 8-bit kernels."
+              "description": "int8 activations and weights; keeping the answer in int8 costs about 9000 ppm. With 8-bit kernels through the IrModel pipeline, the form gemm ran fastest; float inputs and outputs, as int8 ones gave a wrong answer; other forms gave 9394 ppm without 8-bit kernels through the GraphFloat32 pipeline, 9394 ppm as a 1x1 convolution without 8-bit kernels through the GraphFloat32 pipeline, 10113 ppm through the GraphFloat32 pipeline, 10113 ppm as a 1x1 convolution through the GraphFloat32 pipeline and 9407 ppm without 8-bit kernels."
             },
             {
               "id": "int16x8",
               "dims": {"dtype": "int16", "quant": "qdq", "weights": "int8"},
               "status": "unsupported",
               "reason": "the GPU accelerator aborts the process on int16 tensors rather than declining them (LiteRT 2.2.0 to 2.4.1), so this format is not sent to it",
-              "description": "Full-integer int16x8: 16-bit activations over 8-bit weights, the answer kept in 16 bits."
+              "description": "int16 activations over int8 weights, the answer kept in int16."
             },
             {
-              "id": "int8_weight",
-              "dims": {"dtype": "fp32", "quant": "channel", "weights": "int8"},
+              "id": "int8_weight acc_fp16",
+              "dims": {"acc": "fp16", "dtype": "fp16", "quant": "channel", "weights": "int8"},
               "value": 1212.082,
-              "description": "8-bit weights, one scale per output column, against float activations, counting the activations' rounding where the kernel quantizes them. Other forms gave 3926 ppm with 8-bit kernels and 1212 ppm through the IrModel pipeline."
+              "description": "8-bit weights, one scale per output column, against 16-bit activations. The kernel multiplies in floating point, its products added up in 16 bits: in a check product 99.9% of outputs differ from integer arithmetic's. Other forms gave 3926 ppm with 8-bit kernels and 1212 ppm through the IrModel pipeline."
             },
             {
-              "id": "int4_weight",
-              "dims": {"dtype": "fp32", "quant": "block", "weights": "int4"},
+              "id": "int4_weight acc_fp16",
+              "dims": {"acc": "fp16", "dtype": "fp16", "quant": "block", "weights": "int4"},
               "value": 1241.299,
-              "description": "4-bit weights in blocks of 32 against float activations, counting the activations' rounding where the kernel quantizes them. Other forms gave 1241 ppm through the IrModel pipeline."
+              "description": "4-bit weights in blocks of 32 against 16-bit activations. The kernel multiplies in floating point, its products added up in 16 bits: in a check product 99.8% of outputs differ from integer arithmetic's. Other forms gave 1241 ppm through the IrModel pipeline."
             }
           ]
         },
@@ -2328,7 +2315,6 @@
           "id": "transformer-block.prefill",
           "title": "Transformer block, prefill",
           "benchmark": "transformer-block",
-          "revision": 2,
           "dims": {"context": 512, "form": "explicit", "phase": "prefill"},
           "category": "ai",
           "shape": "heterogeneous",
@@ -2336,35 +2322,35 @@
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
-          "description": "Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU feed-forward, 50.6M parameters) at each precision a model ships in -- what sets time to the first token. One pass over a 512-token prompt is 54.0 billion operations, every matmul's multiplies and adds. LiteRT confirms every operation ran on this accelerator.",
-          "duration_s": 38.39599,
-          "sessions": {"build_s": 16.95305, "built": 22, "failed": 2},
+          "description": "Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU feed-forward, 50.6M parameters) at each precision a model ships in -- what sets time to the first token. One pass over a 512-token prompt is 54.0 billion operations, every matmul's multiplies and adds; a row in OPS counts the 51.8 billion of its integer projections, as attention stays in floating point. LiteRT confirms every operation ran on this accelerator.",
+          "duration_s": 34.91342,
+          "sessions": {"build_s": 14.98543, "built": 24, "failed": 2},
           "metrics": [
             {
               "id": "fp16 acc_fp16",
               "dims": {"acc": "fp16", "dtype": "fp16"},
-              "value": 2.66766e+13,
-              "description": "16-bit weights and arithmetic, the reference row. A 512-token prompt, through the GraphFloat32 pipeline; the composite form was not sent, as the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 to 2.4.1)."
+              "value": 2.67831e+13,
+              "description": "16-bit weights and activations, the reference row. A 512-token prompt, through the GraphFloat32 pipeline; the composite form was not sent, as the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 to 2.4.1). The projections' kernel takes fp16 operands, their products added up in 16 bits."
             },
             {
-              "id": "int4_weight",
-              "dims": {"dtype": "fp32", "quant": "block", "weights": "int4"},
-              "value": 2.427736e+13,
-              "description": "4-bit weights in blocks of 32 against float activations. A 512-token prompt, through the GraphFloat32 pipeline, its projections as `convolution(conv_wave_matrix) [litert]`."
+              "id": "int4_weight acc_fp16",
+              "dims": {"acc": "fp16", "dtype": "fp16", "quant": "block", "weights": "int4"},
+              "value": 2.440723e+13,
+              "description": "4-bit weights in blocks of 32 against 16-bit activations. A 512-token prompt, through the GraphFloat32 pipeline, its projections as `convolution(conv_wave_matrix) [litert]`. The projections' kernel multiplies in floating point, its products added up in 16 bits: in a check product 99.8% of outputs differ from integer arithmetic's."
             },
             {
               "id": "int8_weight",
-              "dims": {"dtype": "fp32", "quant": "channel", "weights": "int8"},
-              "value": 3.780744e+13,
+              "dims": {"dtype": "fp16", "quant": "channel", "weights": "int8"},
+              "value": 3.69755e+13,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "8-bit weights, one scale per output column, against float activations. A 512-token prompt, with the GPU's 8-bit kernels through the GraphFloat32 pipeline, its projections as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 [litert]`, which multiplies in int8."
+              "description": "8-bit weights, one scale per output column, against 16-bit activations. A 512-token prompt, with the GPU's 8-bit kernels through the GraphFloat32 pipeline, its projections as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 [litert]`. The projections' kernel multiplies integers: a check product came back exactly as integer arithmetic gives it."
             },
             {
               "id": "fp32",
               "dims": {"dtype": "fp32"},
-              "value": 8.439529e+12,
+              "value": 8.429337e+12,
               "description": "Full 32-bit precision. A 512-token prompt, through the GraphFloat32 pipeline."
             },
             {
@@ -2372,16 +2358,16 @@
               "dims": {"dtype": "bf16"},
               "status": "unsupported",
               "reason": "LiteRT could not compile the model for the GPU: LiteRT status 3 (input->type != kTfLiteFloat32 (BFLOAT16 != FLOAT32); Node number 1 (FULLY_CONNECTED) failed to prepare.)",
-              "description": "bfloat16 weights and arithmetic throughout. A 512-token prompt."
+              "description": "bfloat16 weights and activations. A 512-token prompt."
             },
             {
               "id": "int8_qdq",
               "dims": {"dtype": "int8", "quant": "qdq"},
-              "value": 3.759863e+13,
+              "value": 3.569373e+13,
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "Full-integer int8 projections; attention and softmax stay in float. A 512-token prompt, with the GPU's 8-bit kernels through the GraphFloat32 pipeline, its projections as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 -> add -> quantize_and_dequantize -> quantize_and_dequantize [litert]`."
+              "description": "8-bit activations and weights in the projections; attention stays in floating point. A 512-token prompt, with the GPU's 8-bit kernels through the GraphFloat32 pipeline, its projections as `convolution_int8(conv_wave_matrix) -> dequantize_to_float16 -> add -> quantize_and_dequantize -> quantize_and_dequantize [litert]`; 2 of 4 forms were not proven int8 and left out. The projections' kernel multiplies int8: a check product came back exactly as int8 arithmetic gives it."
             }
           ]
         },
@@ -2389,7 +2375,6 @@
           "id": "transformer-block.decode",
           "title": "Transformer block, decode",
           "benchmark": "transformer-block",
-          "revision": 2,
           "dims": {"context": 2048, "form": "explicit", "phase": "decode"},
           "category": "ai",
           "shape": "heterogeneous",
@@ -2397,46 +2382,46 @@
           "direction": "higher_is_better",
           "quantity": "bytes_per_second",
           "unit": "B/s",
-          "description": "Weight-streaming rate of the same block generating one token at 2048 context, counting the bytes each format actually moves. A narrow-weight row far below fp16 means this accelerator unpacks the weights to full width first.",
-          "duration_s": 7.698757,
-          "sessions": {"build_s": 4.210902, "built": 14},
+          "description": "Weight-streaming rate of the same block generating one token at 2048 context, counting the bytes each format's weights are stored in and the cache is held in. A row is named for that storage and says nothing of what multiplied it. A narrow-weight row far below fp16 means this accelerator unpacks the weights to full width first.",
+          "duration_s": 7.99584,
+          "sessions": {"build_s": 4.185708, "built": 14},
           "metrics": [
             {
-              "id": "fp16 acc_fp16",
-              "dims": {"acc": "fp16", "dtype": "fp16"},
-              "value": 2.992238e+11,
-              "description": "16-bit weights and arithmetic, the reference row. One token at 2048 context: 96 MB of weights, 16 MB of cache, through the GraphFloat32 pipeline; the composite form was not sent, as the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 to 2.4.1)."
+              "id": "fp16",
+              "dims": {"dtype": "fp16"},
+              "value": 2.992271e+11,
+              "description": "16-bit weights and cache, the reference row. One token at 2048 context: 96 MB of weights, 16 MB of cache, through the GraphFloat32 pipeline; the composite form was not sent, as the WebGPU accelerator crashes the process compiling a composite (LiteRT 2.2.0 to 2.4.1)."
             },
             {
               "id": "int4_weight",
-              "dims": {"dtype": "fp32", "quant": "block", "weights": "int4"},
-              "value": 2.35827e+11,
-              "description": "4-bit weights in blocks of 32 against float activations. One token at 2048 context: 27 MB of weights, 32 MB of cache, through the GraphFloat32 pipeline."
+              "dims": {"dtype": "fp16", "quant": "block", "weights": "int4"},
+              "value": 1.716067e+11,
+              "description": "4-bit weights in blocks of 32. One token at 2048 context: 27 MB of weights, 16 MB of cache, through the GraphFloat32 pipeline."
             },
             {
               "id": "int8_weight",
-              "dims": {"dtype": "fp32", "quant": "channel", "weights": "int8"},
-              "value": 2.83802e+11,
-              "description": "8-bit weights, one scale per output column, against float activations. One token at 2048 context: 48 MB of weights, 32 MB of cache, without the GPU's 8-bit kernels through the GraphFloat32 pipeline."
+              "dims": {"dtype": "fp16", "quant": "channel", "weights": "int8"},
+              "value": 2.305573e+11,
+              "description": "8-bit weights, one scale per output column. One token at 2048 context: 48 MB of weights, 16 MB of cache, without the GPU's 8-bit kernels through the GraphFloat32 pipeline."
             },
             {
               "id": "int8_qdq",
               "dims": {"dtype": "int8", "quant": "qdq"},
-              "value": 2.862572e+11,
-              "description": "Full-integer int8 projections; attention and softmax stay in float. One token at 2048 context: 48 MB of weights, 32 MB of cache, without the GPU's 8-bit kernels through the GraphFloat32 pipeline."
+              "value": 2.316315e+11,
+              "description": "8-bit weights, in a graph that quantizes the projections' activations too. One token at 2048 context: 48 MB of weights, 16 MB of cache, without the GPU's 8-bit kernels through the GraphFloat32 pipeline."
             },
             {
               "id": "fp32",
               "dims": {"dtype": "fp32"},
-              "value": 3.700652e+11,
-              "description": "Full 32-bit precision. One token at 2048 context: 193 MB of weights, 32 MB of cache, through the GraphFloat32 pipeline."
+              "value": 3.737815e+11,
+              "description": "32-bit weights and cache. One token at 2048 context: 193 MB of weights, 32 MB of cache, through the GraphFloat32 pipeline."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
               "status": "unsupported",
               "reason": "LiteRT could not compile the model for the GPU: LiteRT status 3 (input->type != kTfLiteFloat32 (BFLOAT16 != FLOAT32); Node number 1 (FULLY_CONNECTED) failed to prepare.)",
-              "description": "bfloat16 weights and arithmetic throughout. One token at 2048 context: 96 MB of weights, 16 MB of cache."
+              "description": "bfloat16 weights and cache. One token at 2048 context: 96 MB of weights, 16 MB of cache."
             }
           ]
         },
@@ -2444,7 +2429,6 @@
           "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
-          "revision": 2,
           "dims": {"form": "fp16 matmul", "op": "read"},
           "category": "bandwidth",
           "shape": "heterogeneous",
@@ -2453,13 +2437,13 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Main-memory read rate through LiteRT: a matrix-vector product against a resident fp16 weight, the shape of generating a token, timed as the weight doubles until time over bytes is a straight line.",
-          "duration_s": 9.044207,
-          "sessions": {"build_s": 6.273001, "built": 6},
+          "duration_s": 9.04978,
+          "sessions": {"build_s": 6.101492, "built": 6},
           "metrics": [
             {
               "id": "read",
-              "value": 3.157074e+11,
-              "description": "Main-memory read rate of a resident weight through a matrix-vector product: the slope of one run's time between 128 MB and 512 MB of weights, where two marginal rates (302 GB/s, 323 GB/s) agree, so a cost every run pays and any cache are left out."
+              "value": 3.151337e+11,
+              "description": "Main-memory read rate of a resident weight through a matrix-vector product: the slope of one run's time between 128 MB and 512 MB of weights, where two marginal rates (301 GB/s, 322 GB/s) agree, so a cost every run pays and any cache are left out."
             }
           ]
         },
@@ -2474,25 +2458,25 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "How fast a tensor reaches this accelerator and comes back, through LiteRT's tensor buffers. The trip in is read at the largest size, the round trip at the smallest, and the trip back is their difference.",
-          "duration_s": 2.552935,
-          "sessions": {"build_s": 0.05375812, "built": 4},
+          "duration_s": 2.370924,
+          "sessions": {"build_s": 0.01687761, "built": 4},
           "metrics": [
             {
               "id": "h2d",
               "dims": {"direction": "h2d"},
-              "value": 1.527847e+09,
+              "value": 1.662745e+09,
               "description": "Host to accelerator: a tensor handed to LiteRT and one element read back."
             },
             {
               "id": "roundtrip",
               "dims": {"direction": "roundtrip"},
-              "value": 1.700811e+09,
+              "value": 1.856856e+09,
               "description": "Round trip: the tensor in, squared, and the whole result back."
             },
             {
               "id": "d2h",
               "dims": {"direction": "d2h"},
-              "value": 2.289526e+09,
+              "value": 2.841352e+09,
               "description": "Accelerator to host: the round trip less the trip in at the same size."
             }
           ]
@@ -2509,13 +2493,13 @@
           "quantity": "seconds",
           "unit": "s",
           "description": "The fixed cost of handing this accelerator one piece of work whose arithmetic is negligible and waiting for its answer: the shorter of a one-operator graph and a small matmul. It is why a chip rated at tens of TOPS can still lose to the host on small work.",
-          "duration_s": 1.066472,
-          "sessions": {"build_s": 0.03055873, "built": 2},
+          "duration_s": 0.9707867,
+          "sessions": {"build_s": 0.006116135, "built": 2},
           "metrics": [
             {
               "id": "roundtrip",
-              "value": 0.0003601801,
-              "description": "One elementwise multiply over 64 values, the smallest graph there is: its whole time is per-inference overhead; a 256-cubed matmul with resident operands read 391 us."
+              "value": 0.0003568313,
+              "description": "One elementwise multiply over 64 values, the smallest graph there is: its whole time is per-inference overhead; a 256-cubed matmul with resident operands read 367 us."
             }
           ]
         }
@@ -2534,48 +2518,49 @@
         "device_id": "2d05",
         "arch": "sm_120",
         "integrated": false,
-        "memory_bytes": 8141996032
+        "memory_bytes": 8141996032,
+        "memory_bytes_from": "api_global"
       },
-      "evidence": {"pci_bus": "cf678df8de72b523"},
+      "evidence": {"pci_bus": "ca5d8bd6e100bd7a"},
       "properties": [
         {
           "key": "cuda_device_name",
           "value": "NVIDIA GeForce RTX 5060"
         }
       ],
+      "duration_s": 79.24238,
       "tests": [
         {
           "id": "gemm",
-          "title": "GEMM",
+          "title": "Matrix multiply",
           "benchmark": "gemm",
-          "revision": 2,
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
-          "description": "Matrix-multiply rate on this provider, one data type per row: sixteen chained matmuls in one dispatch, swept over layer width -- and, where wider square layers fell off, over taller activations against narrower layers -- and reported at its best. int8 runs a second time as 1x1 convolutions and reports the faster, and a model the provider cannot run entirely on its device reports unsupported.",
-          "duration_s": 25.91463,
-          "sessions": {"build_s": 10.41192, "built": 22},
+          "description": "Matrix-multiply rate on this provider, one data type per row: sixteen chained matmuls in one dispatch, swept over layer width -- and, where wider square layers fell off, over taller activations against narrower layers -- and reported at its best. int8 runs a second time as 1x1 convolutions and reports the faster. A model the provider cannot run entirely on its device, or does not run in the arithmetic its row is named for, reports unsupported.",
+          "duration_s": 26.10943,
+          "sessions": {"build_s": 10.57997, "built": 22},
           "metrics": [
             {
-              "id": "fp32",
-              "dims": {"dtype": "fp32", "problem_size": 4096},
-              "value": 1.936058e+13,
-              "description": "Full 32-bit precision, unless the numeric-error row says otherwise. Fastest at 4096-wide layers."
+              "id": "fp32 reduced",
+              "dims": {"dtype": "fp32", "precision": "reduced", "problem_size": 4096},
+              "value": 1.931261e+13,
+              "description": "fp32 operands multiplied in a narrower type: this provider's fp32 answer is 261 ppm off, where full 32-bit precision lands within 1. Fastest at 4096-wide layers."
             },
             {
               "id": "fp16",
               "dims": {"dtype": "fp16", "problem_size": 4096},
-              "value": 3.931282e+13,
-              "description": "16-bit weights and arithmetic. Fastest at 4096-wide layers."
+              "value": 3.931149e+13,
+              "description": "fp16 operands, their products added up in more than 16 bits. Fastest at 4096-wide layers."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16", "problem_size": 4096},
-              "value": 3.934622e+13,
-              "description": "bfloat16 weights and arithmetic. Fastest at 4096-wide layers, product cast to fp32 before the reduction."
+              "value": 3.934545e+13,
+              "description": "bf16 operands, their products added up in more than 16 bits. Fastest at 4096-wide layers, product cast to fp32 before the reduction."
             },
             {
               "id": "fp8_e4m3",
@@ -2613,7 +2598,7 @@
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "Full-integer int8: 8-bit activations and weights, the layers MatMuls."
+              "description": "int8 activations and weights, the layers MatMuls."
             }
           ]
         },
@@ -2621,7 +2606,6 @@
           "id": "convolution",
           "title": "Convolution",
           "benchmark": "convolution",
-          "revision": 2,
           "dims": {"form": "conv3x3s2"},
           "category": "compute",
           "shape": "heterogeneous",
@@ -2630,20 +2614,20 @@
           "quantity": "flops",
           "unit": "FLOPS",
           "description": "2-D convolution rate on this provider at 256 channels: a stride-2 3x3 raced against a 1x1 over feature-map size, the faster reported at its best. Set against the matmul rows, it shows how well this provider handles convolution.",
-          "duration_s": 22.69214,
-          "sessions": {"build_s": 9.150228, "built": 24},
+          "duration_s": 22.56186,
+          "sessions": {"build_s": 9.020775, "built": 24},
           "metrics": [
             {
-              "id": "fp32",
-              "dims": {"dtype": "fp32"},
-              "value": 9.594246e+12,
-              "description": "Full 32-bit precision. Fastest as the stride-2 3x3, at a 256x256 feature map."
+              "id": "fp32 reduced",
+              "dims": {"dtype": "fp32", "precision": "reduced"},
+              "value": 9.57507e+12,
+              "description": "fp32 operands multiplied in a narrower type: this provider's fp32 answer is 261 ppm off, where full 32-bit precision lands within 1. Fastest as the stride-2 3x3, at a 256x256 feature map."
             },
             {
               "id": "fp16",
               "dims": {"dtype": "fp16"},
-              "value": 1.682168e+13,
-              "description": "16-bit weights and arithmetic. Fastest as the stride-2 3x3, at a 256x256 feature map."
+              "value": 1.673175e+13,
+              "description": "fp16 operands, their products added up in more than 16 bits. Fastest as the stride-2 3x3, at a 256x256 feature map."
             }
           ]
         },
@@ -2651,7 +2635,6 @@
           "id": "numeric-error",
           "title": "Numeric error",
           "benchmark": "numeric-error",
-          "revision": 2,
           "category": "compute",
           "shape": "heterogeneous",
           "axis": "data type",
@@ -2659,26 +2642,26 @@
           "quantity": "ratio",
           "unit": "ppm",
           "description": "How far each data type's answer on a 1024-cubed matmul drifts from an fp32 reference, in parts per million. The reference multiplies the exact values this provider was given, so only the arithmetic and the width the answer was kept in remain.",
-          "duration_s": 0.1117717,
-          "sessions": {"build_s": 0.0313756, "built": 4},
+          "duration_s": 0.08509961,
+          "sessions": {"build_s": 0.02197678, "built": 4},
           "metrics": [
             {
-              "id": "fp32",
-              "dims": {"dtype": "fp32"},
+              "id": "fp32 reduced",
+              "dims": {"dtype": "fp32", "precision": "reduced"},
               "value": 260.7581,
-              "description": "fp32 against fp32, so near zero; well above single digits means the provider quietly computes it narrower."
+              "description": "fp32 operands multiplied in a narrower type: this provider's fp32 answer is 261 ppm off, where full 32-bit precision lands within 1."
             },
             {
               "id": "fp16",
               "dims": {"dtype": "fp16"},
               "value": 207.495,
-              "description": "fp16 operands and answer. A provider that also keeps the running total at 16 bits adds error of its own."
+              "description": "fp16 operands, their products added up in more than 16 bits."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
               "value": 1659.323,
-              "description": "bfloat16 operands and answer: three fewer mantissa bits than fp16, so a larger error on in-range values like these."
+              "description": "bf16 operands, their products added up in more than 16 bits. bf16 has three fewer mantissa bits than fp16, so a larger error on in-range values like these."
             },
             {
               "id": "fp8_e4m3",
@@ -2706,19 +2689,19 @@
               "dims": {"dtype": "int8", "form": "matmul", "quant": "qdq"},
               "status": "unsupported",
               "reason": "provider did not fuse a quantized matmul (ran: DequantizeLinear, Mul, QuantizeLinear, MatMul, ReduceMax)",
-              "description": "Full-integer int8: 8-bit activations and weights, the answer kept in 8 bits."
+              "description": "int8 activations and weights, the answer kept in 8 bits."
             },
             {
               "id": "int8_weight",
               "dims": {"dtype": "fp16", "quant": "block", "weights": "int8"},
               "value": 275.9906,
-              "description": "8-bit integer weights in blocks of 32 against 16-bit activations. Near the fp16 row means a 16-bit multiply; far above it, activations quantized to integers."
+              "description": "8-bit weights in blocks of 32 against 16-bit activations. The kernel multiplies in floating point, its products added up in more than 16 bits: its answer carries no int8 rounding of the activations (276 ppm against 207 ppm for fp16)."
             },
             {
               "id": "int4_weight",
               "dims": {"dtype": "fp16", "quant": "block", "weights": "int4"},
               "value": 272.2871,
-              "description": "4-bit integer weights in blocks of 32 against 16-bit activations. Near the fp16 row means a 16-bit multiply; far above it, activations quantized to integers."
+              "description": "4-bit weights in blocks of 32 against 16-bit activations. The kernel multiplies in floating point, its products added up in more than 16 bits: its answer carries no int8 rounding of the activations (272 ppm against 207 ppm for fp16)."
             }
           ]
         },
@@ -2726,7 +2709,6 @@
           "id": "transformer-block.prefill",
           "title": "Transformer block, prefill",
           "benchmark": "transformer-block",
-          "revision": 2,
           "dims": {"context": 512, "form": "explicit", "phase": "prefill"},
           "category": "ai",
           "shape": "heterogeneous",
@@ -2734,47 +2716,47 @@
           "direction": "higher_is_better",
           "quantity": "flops",
           "unit": "FLOPS",
-          "description": "Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU feed-forward, 50.6M parameters) at each precision a model ships in -- what sets time to the first token. One pass over a 512-token prompt is 54.0 billion operations, every matmul's multiplies and adds.",
-          "duration_s": 8.261294,
-          "sessions": {"build_s": 3.882805, "built": 7, "failed": 1},
+          "description": "Prompt processing through one 2048-wide, 16-head decoder block (SwiGLU feed-forward, 50.6M parameters) at each precision a model ships in -- what sets time to the first token. One pass over a 512-token prompt is 54.0 billion operations, every matmul's multiplies and adds; a row in OPS counts the 51.8 billion of its integer projections, as attention stays in floating point.",
+          "duration_s": 8.169577,
+          "sessions": {"build_s": 3.788441, "built": 7, "failed": 1},
           "metrics": [
             {
               "id": "fp16",
               "dims": {"dtype": "fp16"},
-              "value": 3.32368e+13,
-              "description": "16-bit weights and arithmetic, the reference row. A 512-token prompt."
+              "value": 3.324456e+13,
+              "description": "16-bit weights and activations, the reference row. A 512-token prompt. The projections' kernel takes fp16 operands, their products added up in more than 16 bits."
             },
             {
               "id": "int4_weight",
               "dims": {"dtype": "fp16", "quant": "block", "weights": "int4"},
-              "value": 2.93239e+13,
-              "description": "4-bit integer weights in blocks of 32 against 16-bit activations. A 512-token prompt, run as MatMulNBits."
+              "value": 2.924628e+13,
+              "description": "4-bit weights in blocks of 32 against 16-bit activations. A 512-token prompt, run as MatMulNBits. The projections' kernel multiplies in floating point, its products added up in more than 16 bits: its answer carries no int8 rounding of the activations (272 ppm against 207 ppm for fp16)."
             },
             {
               "id": "int8_weight",
               "dims": {"dtype": "fp16", "quant": "block", "weights": "int8"},
-              "value": 2.781725e+13,
-              "description": "8-bit integer weights in blocks of 32 against 16-bit activations. A 512-token prompt, run as MatMulNBits."
+              "value": 2.78439e+13,
+              "description": "8-bit weights in blocks of 32 against 16-bit activations. A 512-token prompt, run as MatMulNBits. The projections' kernel multiplies in floating point, its products added up in more than 16 bits: its answer carries no int8 rounding of the activations (276 ppm against 207 ppm for fp16)."
             },
             {
-              "id": "fp32",
-              "dims": {"dtype": "fp32"},
-              "value": 1.766676e+13,
-              "description": "Full 32-bit precision throughout the layer. A 512-token prompt."
+              "id": "fp32 reduced",
+              "dims": {"dtype": "fp32", "precision": "reduced"},
+              "value": 1.764517e+13,
+              "description": "fp32 operands multiplied in a narrower type: this provider's fp32 answer is 261 ppm off, where full 32-bit precision lands within 1. A 512-token prompt."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
               "status": "unsupported",
               "reason": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n26' is not set.",
-              "description": "bfloat16 weights and arithmetic throughout the layer. A 512-token prompt."
+              "description": "bfloat16 weights and activations. A 512-token prompt."
             },
             {
               "id": "fp8_e4m3",
               "dims": {"dtype": "fp8_e4m3", "quant": "qdq"},
               "status": "unsupported",
               "reason": "provider did not fuse a quantized matmul (ran: DequantizeLinear, MatMul, QuantizeLinear, ReduceMax, Mul)",
-              "description": "fp8 e4m3 projections, quantized in and out. A 512-token prompt."
+              "description": "fp8 e4m3 activations and weights in the projections; attention stays in floating point. A 512-token prompt."
             },
             {
               "id": "int8_qdq",
@@ -2784,7 +2766,7 @@
               "unit": "OPS",
               "quantity": "ops",
               "direction": "higher_is_better",
-              "description": "Full-integer int8 in the projections: 8-bit activations and weights. A 512-token prompt."
+              "description": "8-bit activations and weights in the projections; attention stays in floating point. A 512-token prompt."
             }
           ]
         },
@@ -2792,7 +2774,6 @@
           "id": "transformer-block.decode",
           "title": "Transformer block, decode",
           "benchmark": "transformer-block",
-          "revision": 2,
           "dims": {"context": 2048, "form": "explicit", "phase": "decode"},
           "category": "ai",
           "shape": "heterogeneous",
@@ -2800,54 +2781,54 @@
           "direction": "higher_is_better",
           "quantity": "bytes_per_second",
           "unit": "B/s",
-          "description": "Weight-streaming rate of the same block generating one token at 2048 context, counting the bytes each format actually moves. A narrow-weight row far below fp16 means this provider unpacks the weights to full width first.",
-          "duration_s": 3.623652,
-          "sessions": {"build_s": 2.678665, "built": 4, "failed": 1},
+          "description": "Weight-streaming rate of the same block generating one token at 2048 context, counting the bytes each format's weights and cache are stored in. A row is named for that storage and says nothing of what multiplied it. A narrow-weight row far below fp16 means this provider unpacks the weights to full width first.",
+          "duration_s": 3.594417,
+          "sessions": {"build_s": 2.65753, "built": 4, "failed": 1},
           "metrics": [
             {
               "id": "fp16",
               "dims": {"dtype": "fp16"},
-              "value": 2.760978e+11,
-              "description": "16-bit weights and arithmetic, the reference row. One token at 2048 context: 96 MB of weights, 16 MB of cache."
+              "value": 2.785527e+11,
+              "description": "16-bit weights and cache, the reference row. One token at 2048 context: 96 MB of weights, 16 MB of cache."
             },
             {
               "id": "int4_weight",
               "dims": {"dtype": "fp16", "quant": "block", "weights": "int4"},
-              "value": 2.27839e+11,
-              "description": "4-bit integer weights in blocks of 32 against 16-bit activations. One token at 2048 context: 27 MB of weights, 16 MB of cache, run as MatMulNBits."
+              "value": 2.282938e+11,
+              "description": "4-bit weights in blocks of 32. One token at 2048 context: 27 MB of weights, 16 MB of cache, run as MatMulNBits."
             },
             {
               "id": "int8_weight",
               "dims": {"dtype": "fp16", "quant": "block", "weights": "int8"},
-              "value": 2.708072e+11,
-              "description": "8-bit integer weights in blocks of 32 against 16-bit activations. One token at 2048 context: 51 MB of weights, 16 MB of cache, run as MatMulNBits."
+              "value": 2.725914e+11,
+              "description": "8-bit weights in blocks of 32. One token at 2048 context: 51 MB of weights, 16 MB of cache, run as MatMulNBits."
             },
             {
               "id": "int8_qdq",
               "dims": {"dtype": "int8", "quant": "qdq"},
               "status": "unsupported",
               "reason": "provider did not fuse a quantized matmul (ran: DequantizeLinear, Mul, QuantizeLinear, MatMul, ReduceMax)",
-              "description": "Full-integer int8 in the projections: 8-bit activations and weights. One token at 2048 context: 48 MB of weights, 16 MB of cache."
+              "description": "8-bit weights, in a graph that quantizes the projections' activations too. One token at 2048 context: 48 MB of weights, 16 MB of cache."
             },
             {
-              "id": "fp32",
-              "dims": {"dtype": "fp32"},
-              "value": 3.604006e+11,
-              "description": "Full 32-bit precision throughout the layer. One token at 2048 context: 193 MB of weights, 32 MB of cache."
+              "id": "fp32 reduced",
+              "dims": {"dtype": "fp32", "precision": "reduced"},
+              "value": 3.626513e+11,
+              "description": "32-bit weights and cache. One token at 2048 context: 193 MB of weights, 32 MB of cache. fp32 operands multiplied in a narrower type: this provider's fp32 answer is 261 ppm off, where full 32-bit precision lands within 1."
             },
             {
               "id": "bf16",
               "dims": {"dtype": "bf16"},
               "status": "unsupported",
               "reason": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n21' is not set.",
-              "description": "bfloat16 weights and arithmetic throughout the layer. One token at 2048 context: 96 MB of weights, 16 MB of cache."
+              "description": "bfloat16 weights and cache. One token at 2048 context: 96 MB of weights, 16 MB of cache."
             },
             {
               "id": "fp8_e4m3",
               "dims": {"dtype": "fp8_e4m3", "quant": "qdq"},
               "status": "unsupported",
               "reason": "provider did not fuse a quantized matmul (ran: DequantizeLinear, MatMul, QuantizeLinear, ReduceMax, Mul)",
-              "description": "fp8 e4m3 projections, quantized in and out. One token at 2048 context: 48 MB of weights, 16 MB of cache."
+              "description": "fp8 e4m3 weights, in a graph that quantizes the projections' activations too. One token at 2048 context: 48 MB of weights, 16 MB of cache."
             }
           ]
         },
@@ -2855,7 +2836,6 @@
           "id": "global-memory-bandwidth",
           "title": "Global memory bandwidth",
           "benchmark": "global-memory-bandwidth",
-          "revision": 2,
           "dims": {"form": "fp32 conv1x1", "op": "read"},
           "category": "bandwidth",
           "shape": "heterogeneous",
@@ -2864,13 +2844,13 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "Main-memory read rate through the provider: a matrix-vector product against a resident weight, the shape of generating a token, timed as the weight doubles until time over bytes is a straight line.",
-          "duration_s": 36.59715,
-          "sessions": {"build_s": 4.458993, "built": 14, "failed": 1},
+          "duration_s": 11.3923,
+          "sessions": {"build_s": 2.484431, "built": 12},
           "metrics": [
             {
               "id": "read",
-              "value": 4.35855e+11,
-              "description": "Main-memory read rate of a resident weight through a matrix-vector product: the slope of one run's time between 64 MB and 256 MB of weights, where two marginal rates (453 GB/s, 428 GB/s) agree, so a cost every run pays and any cache are left out."
+              "value": 4.359203e+11,
+              "description": "Main-memory read rate of a resident weight through a matrix-vector product: the slope of one run's time between 64 MB and 256 MB of weights, where two marginal rates (452 GB/s, 428 GB/s) agree, so a cost every run pays and any cache are left out."
             }
           ]
         },
@@ -2885,25 +2865,25 @@
           "quantity": "bytes_per_second",
           "unit": "B/s",
           "description": "How fast data reaches this provider and comes back -- the copy every other test avoids by keeping tensors resident. A device that shares memory with the host makes no real transfer and says so.",
-          "duration_s": 2.14665,
-          "sessions": {"build_s": 0.02669715, "built": 6},
+          "duration_s": 2.151081,
+          "sessions": {"build_s": 0.02497966, "built": 6},
           "metrics": [
             {
               "id": "h2d",
               "dims": {"direction": "h2d"},
-              "value": 6.882391e+09,
+              "value": 6.87673e+09,
               "description": "Host to device: a tensor in, one row of it back. Reported at the largest size (128 MB), since some providers pass small tensors by pointer."
             },
             {
               "id": "roundtrip",
               "dims": {"direction": "roundtrip"},
-              "value": 6.695589e+09,
+              "value": 6.719674e+09,
               "description": "The whole cost of offloading a trivial operation: a tensor out, one elementwise pass, the result back, at 16 MB."
             },
             {
               "id": "d2h",
               "dims": {"direction": "d2h"},
-              "value": 6.926122e+09,
+              "value": 6.950911e+09,
               "description": "Device to host: the round trip less the same graph keeping its result on the device, at 16 MB."
             }
           ]
@@ -2912,7 +2892,6 @@
           "id": "kernel-launch-latency",
           "title": "Kernel launch latency",
           "benchmark": "kernel-launch-latency",
-          "revision": 2,
           "dims": {"form": "trivial_op", "op": "roundtrip"},
           "category": "latency",
           "shape": "heterogeneous",
@@ -2921,13 +2900,13 @@
           "quantity": "seconds",
           "unit": "s",
           "description": "The fixed cost of handing this provider one piece of work whose arithmetic is negligible and waiting for its answer: the shorter of a one-node graph and a small matmul. It is why a chip rated at tens of TOPS can still lose to the host on small work.",
-          "duration_s": 0.9878967,
-          "sessions": {"build_s": 0.009137684, "built": 2},
+          "duration_s": 0.9141883,
+          "sessions": {"build_s": 0.008743468, "built": 2},
           "metrics": [
             {
               "id": "roundtrip",
-              "value": 2.08544e-05,
-              "description": "One multiply over 64 fp16 values, so nearly all of it is the cost of asking; a 256-cubed fp16 matmul read 75.1 us."
+              "value": 1.903121e-05,
+              "description": "One multiply over 64 fp16 values, so nearly all of it is the cost of asking; a 256-cubed fp16 matmul read 71.7 us."
             }
           ]
         }
@@ -2935,93 +2914,93 @@
     }
   ],
   "log": [
-    {"elapsed_s": 0.09419206, "level": "info", "backend": "CUDA", "message": "Backend: CUDA"},
-    {"elapsed_s": 0.2006443, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
-    {"elapsed_s": 0.2006867, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
-    {"elapsed_s": 0.7217541, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
-    {"elapsed_s": 1.754099, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "double-precision-compute", "message": "    Double-precision compute"},
-    {"elapsed_s": 3.419917, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
-    {"elapsed_s": 3.934033, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "bfloat16-compute", "message": "    BF16 compute"},
-    {"elapsed_s": 4.454494, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
-    {"elapsed_s": 4.989389, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
-    {"elapsed_s": 7.054685, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "matrix-compute@WMMA / mma.sync", "message": "    Matrix compute [WMMA / mma.sync]"},
-    {"elapsed_s": 51.71991, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "gemm@cuBLASLt", "message": "    GEMM [cuBLASLt]"},
-    {"elapsed_s": 113.1355, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
-    {"elapsed_s": 115.1667, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
-    {"elapsed_s": 116.7064, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
-    {"elapsed_s": 117.965, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
-    {"elapsed_s": 119.9501, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
-    {"elapsed_s": 120.1228, "level": "info", "backend": "Vulkan", "message": "Backend: Vulkan"},
-    {"elapsed_s": 120.2849, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
-    {"elapsed_s": 120.2849, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
-    {"elapsed_s": 123.1659, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
-    {"elapsed_s": 126.0676, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "double-precision-compute", "message": "    Double-precision compute"},
-    {"elapsed_s": 129.9095, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
-    {"elapsed_s": 132.9934, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "bfloat16-compute", "message": "    BF16 compute"},
-    {"elapsed_s": 136.0731, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
-    {"elapsed_s": 139.1472, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
-    {"elapsed_s": 142.2603, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "matrix-compute@cooperative matrix", "message": "    Matrix compute [cooperative matrix]"},
-    {"elapsed_s": 151.5878, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
-    {"elapsed_s": 153.5711, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
-    {"elapsed_s": 155.0932, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
-    {"elapsed_s": 157.1806, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
-    {"elapsed_s": 159.0655, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
-    {"elapsed_s": 159.2028, "level": "info", "backend": "OpenCL", "message": "Backend: OpenCL"},
-    {"elapsed_s": 159.4003, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Platform 0: NVIDIA CUDA"},
-    {"elapsed_s": 159.4003, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
-    {"elapsed_s": 159.4241, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
-    {"elapsed_s": 164.4973, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
-    {"elapsed_s": 164.5013, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "double-precision-compute", "message": "    Double-precision compute"},
-    {"elapsed_s": 170.8109, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
-    {"elapsed_s": 170.8151, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
-    {"elapsed_s": 175.8848, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute-fast", "message": "    24-bit integer compute"},
-    {"elapsed_s": 180.9706, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute-short", "message": "    16-bit integer compute"},
-    {"elapsed_s": 186.0685, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute-char", "message": "    8-bit integer compute"},
-    {"elapsed_s": 191.153, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
-    {"elapsed_s": 191.1537, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
-    {"elapsed_s": 196.6877, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
-    {"elapsed_s": 198.7184, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
-    {"elapsed_s": 200.971, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
-    {"elapsed_s": 203.1082, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
-    {"elapsed_s": 203.2014, "level": "warning", "backend": "OpenCL", "message": "  Platform \"AMD Accelerated Parallel Processing\": clCreateContextFromType (-1) — no devices, skipping"},
-    {"elapsed_s": 203.3935, "level": "info", "backend": "WebGPU", "message": "Backend: WebGPU"},
-    {"elapsed_s": 203.4625, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
-    {"elapsed_s": 203.4626, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
-    {"elapsed_s": 207.5237, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
-    {"elapsed_s": 212.6019, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
-    {"elapsed_s": 216.6361, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
-    {"elapsed_s": 219.6696, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
-    {"elapsed_s": 222.7281, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
-    {"elapsed_s": 224.7827, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
-    {"elapsed_s": 226.2893, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
-    {"elapsed_s": 228.4901, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
-    {"elapsed_s": 230.5037, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
-    {"elapsed_s": 230.8716, "level": "info", "backend": "LiteRT", "message": "Backend: LiteRT"},
-    {"elapsed_s": 230.8717, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
-    {"elapsed_s": 230.8718, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "gemm", "message": "    GEMM"},
-    {"elapsed_s": 409.6332, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "convolution", "message": "    Convolution"},
-    {"elapsed_s": 481.6931, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "numeric-error", "message": "    Numeric error"},
-    {"elapsed_s": 482.0933, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
-    {"elapsed_s": 510.9427, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
-    {"elapsed_s": 520.4885, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transformer-block.decode", "message": "    Transformer block, decode"},
-    {"elapsed_s": 528.1887, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
-    {"elapsed_s": 537.2329, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
-    {"elapsed_s": 539.786, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
-    {"elapsed_s": 541.3247, "level": "info", "backend": "ONNX", "message": "Backend: ONNX"},
-    {"elapsed_s": 541.3247, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "  Device 0: GPU"},
-    {"elapsed_s": 542.594, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n1' is not set.\n (inference_session.cc:3437 operator())"},
-    {"elapsed_s": 543.1965, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for DequantizeLinear node with name 'n0' is not set.\n (inference_session.cc:3437 operator())"},
-    {"elapsed_s": 543.1999, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for DequantizeLinear node with name 'n2' is not set.\n (inference_session.cc:3437 operator())"},
-    {"elapsed_s": 544.0142, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "gemm", "message": "    GEMM"},
-    {"elapsed_s": 569.93, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "convolution", "message": "    Convolution"},
-    {"elapsed_s": 592.6253, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "numeric-error", "message": "    Numeric error"},
-    {"elapsed_s": 593.5328, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
-    {"elapsed_s": 601.7735, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.prefill", "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n26' is not set.\n (inference_session.cc:3437 operator())"},
-    {"elapsed_s": 601.7941, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
-    {"elapsed_s": 601.7941, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.decode", "message": "    Transformer block, decode"},
-    {"elapsed_s": 605.398, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.decode", "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n21' is not set.\n (inference_session.cc:3437 operator())"},
-    {"elapsed_s": 605.4192, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
-    {"elapsed_s": 642.0167, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
-    {"elapsed_s": 644.1635, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"}
+    {"elapsed_s": 0.09215415, "level": "info", "backend": "CUDA", "message": "Backend: CUDA"},
+    {"elapsed_s": 0.2014686, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
+    {"elapsed_s": 0.2015033, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
+    {"elapsed_s": 0.7281285, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
+    {"elapsed_s": 1.761064, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "double-precision-compute", "message": "    Double-precision compute"},
+    {"elapsed_s": 3.407203, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
+    {"elapsed_s": 3.929675, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "bfloat16-compute", "message": "    BF16 compute"},
+    {"elapsed_s": 4.447377, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
+    {"elapsed_s": 4.97972, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
+    {"elapsed_s": 7.046711, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "matrix-compute@WMMA / mma.sync", "message": "    Matrix engine [WMMA / mma.sync]"},
+    {"elapsed_s": 51.79513, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "gemm@cuBLASLt", "message": "    Matrix multiply [cuBLASLt]"},
+    {"elapsed_s": 116.7162, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
+    {"elapsed_s": 118.7478, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
+    {"elapsed_s": 120.2879, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
+    {"elapsed_s": 121.5489, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
+    {"elapsed_s": 123.5431, "level": "info", "backend": "CUDA", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
+    {"elapsed_s": 123.7295, "level": "info", "backend": "Vulkan", "message": "Backend: Vulkan"},
+    {"elapsed_s": 123.8976, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
+    {"elapsed_s": 123.8976, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
+    {"elapsed_s": 126.8174, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
+    {"elapsed_s": 129.6984, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "double-precision-compute", "message": "    Double-precision compute"},
+    {"elapsed_s": 133.5408, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
+    {"elapsed_s": 136.6155, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "bfloat16-compute", "message": "    BF16 compute"},
+    {"elapsed_s": 139.705, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
+    {"elapsed_s": 142.7735, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
+    {"elapsed_s": 146.4142, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "matrix-compute@cooperative matrix", "message": "    Matrix engine [cooperative matrix]"},
+    {"elapsed_s": 155.7463, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
+    {"elapsed_s": 157.7439, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
+    {"elapsed_s": 159.2768, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
+    {"elapsed_s": 161.396, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
+    {"elapsed_s": 163.2615, "level": "info", "backend": "Vulkan", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
+    {"elapsed_s": 163.394, "level": "info", "backend": "OpenCL", "message": "Backend: OpenCL"},
+    {"elapsed_s": 163.5881, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Platform 0: NVIDIA CUDA"},
+    {"elapsed_s": 163.5882, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
+    {"elapsed_s": 163.7367, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
+    {"elapsed_s": 168.8138, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
+    {"elapsed_s": 168.8178, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "double-precision-compute", "message": "    Double-precision compute"},
+    {"elapsed_s": 175.1564, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
+    {"elapsed_s": 175.1605, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
+    {"elapsed_s": 180.2334, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute-fast", "message": "    24-bit integer compute"},
+    {"elapsed_s": 185.3119, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute-short", "message": "    16-bit integer compute"},
+    {"elapsed_s": 190.4142, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute-char", "message": "    8-bit integer compute"},
+    {"elapsed_s": 195.504, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
+    {"elapsed_s": 195.508, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
+    {"elapsed_s": 201.0394, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
+    {"elapsed_s": 203.0709, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
+    {"elapsed_s": 205.3203, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
+    {"elapsed_s": 207.4663, "level": "info", "backend": "OpenCL", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
+    {"elapsed_s": 207.5594, "level": "warning", "backend": "OpenCL", "message": "  Platform \"AMD Accelerated Parallel Processing\": clCreateContextFromType (-1) — no devices, skipping"},
+    {"elapsed_s": 207.7569, "level": "info", "backend": "WebGPU", "message": "Backend: WebGPU"},
+    {"elapsed_s": 207.8225, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
+    {"elapsed_s": 207.8226, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "single-precision-compute", "message": "    Single-precision compute"},
+    {"elapsed_s": 211.8954, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "half-precision-compute", "message": "    Half-precision compute"},
+    {"elapsed_s": 216.9716, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "mixed-precision-compute", "message": "    Mixed-precision compute"},
+    {"elapsed_s": 221.0079, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "integer-compute", "message": "    Integer compute"},
+    {"elapsed_s": 224.039, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "int8-dot-product-compute", "message": "    INT8 dot-product compute"},
+    {"elapsed_s": 227.0968, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
+    {"elapsed_s": 229.1472, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "local-memory-bandwidth", "message": "    Local memory bandwidth"},
+    {"elapsed_s": 230.6566, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "image-memory-bandwidth", "message": "    Image memory bandwidth"},
+    {"elapsed_s": 232.8662, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
+    {"elapsed_s": 234.8797, "level": "info", "backend": "WebGPU", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
+    {"elapsed_s": 235.2534, "level": "info", "backend": "LiteRT", "message": "Backend: LiteRT"},
+    {"elapsed_s": 235.2534, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "message": "  Device 0: NVIDIA GeForce RTX 5060"},
+    {"elapsed_s": 235.2535, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "gemm", "message": "    Matrix multiply"},
+    {"elapsed_s": 316.1574, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "convolution", "message": "    Convolution"},
+    {"elapsed_s": 360.8664, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "numeric-error", "message": "    Numeric error"},
+    {"elapsed_s": 362.7191, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
+    {"elapsed_s": 391.9647, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
+    {"elapsed_s": 397.6314, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transformer-block.decode", "message": "    Transformer block, decode"},
+    {"elapsed_s": 405.6285, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
+    {"elapsed_s": 414.6784, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
+    {"elapsed_s": 417.0495, "level": "info", "backend": "LiteRT", "device": "NVIDIA GeForce RTX 5060", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"},
+    {"elapsed_s": 418.4497, "level": "info", "backend": "ONNX", "message": "Backend: ONNX"},
+    {"elapsed_s": 418.4497, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "  Device 0: GPU"},
+    {"elapsed_s": 420.2903, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n1' is not set.\n (inference_session.cc:3437 operator())"},
+    {"elapsed_s": 420.9171, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for DequantizeLinear node with name 'n0' is not set.\n (inference_session.cc:3437 operator())"},
+    {"elapsed_s": 420.9206, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for DequantizeLinear node with name 'n2' is not set.\n (inference_session.cc:3437 operator())"},
+    {"elapsed_s": 421.9405, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "gemm", "message": "    Matrix multiply"},
+    {"elapsed_s": 448.0511, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "convolution", "message": "    Convolution"},
+    {"elapsed_s": 470.6131, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "numeric-error", "message": "    Numeric error"},
+    {"elapsed_s": 471.4698, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
+    {"elapsed_s": 479.62, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.prefill", "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n26' is not set.\n (inference_session.cc:3437 operator())"},
+    {"elapsed_s": 479.6394, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.prefill", "message": "    Transformer block, prefill"},
+    {"elapsed_s": 479.6394, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.decode", "message": "    Transformer block, decode"},
+    {"elapsed_s": 483.2151, "level": "error", "source": "onnxruntime", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transformer-block.decode", "message": "Exception during initialization: /onnxruntime_src/onnxruntime/core/optimizer/transformer_memcpy.cc:253 bool onnxruntime::TransformerMemcpyImpl::IsNodeCompatibleWithProvider(const onnxruntime::Node&) const !node_provider_type.empty() was false. Provider type for ReduceMax node with name 'n21' is not set.\n (inference_session.cc:3437 operator())"},
+    {"elapsed_s": 483.2352, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "global-memory-bandwidth", "message": "    Global memory bandwidth"},
+    {"elapsed_s": 494.6279, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "transfer-bandwidth", "message": "    Transfer bandwidth"},
+    {"elapsed_s": 496.7829, "level": "info", "backend": "ONNX", "device": "GPU", "device_index": 0, "test": "kernel-launch-latency", "message": "    Kernel launch latency"}
   ]
 }
