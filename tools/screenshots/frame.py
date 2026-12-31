@@ -125,11 +125,11 @@ def palettize(img: Image.Image):
 
 
 def social(framed: Image.Image, ground) -> Image.Image:
-    """The framed hero, top-anchored and cropped, on an opaque 1200x630."""
+    """Fit the complete summary on an opaque 1200x630 background."""
     W, H = 1200, 630
     out = Image.new("RGBA", (W, H), ground + (255,))
-    win = scaled(framed, W)
-    out.alpha_composite(win, (0, 24))
+    win = scaled(framed, min(W, H * framed.width // framed.height))
+    out.alpha_composite(win, ((W - win.width) // 2, (H - win.height) // 2))
     return out.convert("RGB").quantize(
         colors=WINDOW_COLORS, method=Image.Quantize.MEDIANCUT,
         dither=Image.Dither.NONE)

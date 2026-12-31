@@ -271,7 +271,7 @@ void main() {
           settings: settings,
           history: history,
           home: const RunConfigScreen(), arrange: (tester) async {
-        await _scrollTo(tester, 'TEST CATEGORIES', alignment: 0.45);
+        await _scrollTo(tester, 'TEST CATEGORIES', alignment: 0.26);
       });
 
       // A finished run's Summary, the tab it opens on: each processor's peaks.

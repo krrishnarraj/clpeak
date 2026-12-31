@@ -21,7 +21,7 @@ Windows, macOS, Linux and Android. You can also build it for iOS.
 <a href="https://krrishnarraj.github.io/xpupeak/">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/img/summary-dark.png">
-  <img alt="XpuPeak app showing the summary of a run on a MacBook Pro: the peak floating-point rate, integer rate and memory bandwidth of its CPU, GPU and Neural Engine, each with the backend that reached it." src="docs/assets/img/summary-light.png">
+  <img alt="XpuPeak Summary on a MacBook Pro with an M1 Pro. The CPU, GPU and Neural Engine cards show peak floating-point throughput, integer throughput and memory bandwidth with the backend for each result." src="docs/assets/img/summary-light.png">
 </picture>
 </a>
 

@@ -14,7 +14,7 @@ the same operation, you can compare them on the same processor.
     <source media="(prefers-color-scheme: dark)"
             srcset="{{ '/assets/img/summary-dark.png' | relative_url }}">
     <img src="{{ '/assets/img/summary-light.png' | relative_url }}"
-         alt="XpuPeak app showing the summary of a run on a MacBook Pro: the peak floating-point rate, integer rate and memory bandwidth of its CPU, GPU and Neural Engine, each with the backend that reached it.">
+         alt="XpuPeak Summary on a MacBook Pro with an M1 Pro. The CPU, GPU and Neural Engine cards show peak floating-point throughput, integer throughput and memory bandwidth with the backend for each result.">
   </picture>
   <figcaption>
     One run on an Apple M1 Pro: what its CPU, GPU and Neural Engine each reach
@@ -199,9 +199,9 @@ original output name or supply its `.partial.json` checkpoint. Add
     <source media="(prefers-color-scheme: dark)"
             srcset="{{ '/assets/img/compare-dark.png' | relative_url }}">
     <img src="{{ '/assets/img/compare-light.png' | relative_url }}"
-         alt="The Compare screen: a MacBook Pro against a desktop with an RTX 5060, their processors paired by kind, with each pair's peaks side by side.">
+         alt="The M1 Pro and RTX 5060 GPUs compared side by side. The desktop run has no CPU measurements or matching NPU.">
   </picture>
-  <figcaption>Two machines compared, processor by processor.</figcaption>
+  <figcaption>GPU peaks from a MacBook Pro and an RTX 5060 desktop.</figcaption>
 </figure>
 
 <figure>
@@ -229,9 +229,9 @@ original output name or supply its `.partial.json` checkpoint. Add
     <source media="(prefers-color-scheme: dark)"
             srcset="{{ '/assets/img/results-gpu-dark.png' | relative_url }}">
     <img src="{{ '/assets/img/results-gpu-light.png' | relative_url }}"
-         alt="CUDA results on an NVIDIA GeForce RTX 5060: tensor-core rates per data type, from fp64 up to 2:4-sparse fp4, followed by cuBLASLt GEMM rates.">
+         alt="CUDA matrix engine results on an RTX 5060, including FP16 with different accumulator types and dense and sparse FP8 operations.">
   </picture>
-  <figcaption>Tensor cores on an RTX 5060, one reading per data type.</figcaption>
+  <figcaption>RTX 5060 tensor core throughput by precision and sparsity.</figcaption>
 </figure>
 
 <figure>
