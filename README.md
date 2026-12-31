@@ -48,20 +48,23 @@ Backend: CUDA
     Driver         : 620.73.04
 
     Matrix engine [WMMA / mma.sync]
-      fp16     : 42.4 TFLOPS
-      fp8_e4m3 : 85.2 TFLOPS
-      nvfp4    : 329 TFLOPS
-      int8     : 84.8 TOPS
+      fp16     : 42.6 TFLOPS
+      fp16 acc_fp16 : 83.5 TFLOPS
+      fp8_e4m3      : 85.2 TFLOPS
+      nvfp4                 : 329 TFLOPS
+      nvfp4 2:4             : 631 TFLOPS
+      int8                  : 84.8 TOPS
+      int8 2:4              : 329 TOPS
 
     Matrix multiply [cuBLASLt]
-      fp16 acc_fp16 : 78.9 TFLOPS
-      nvfp4         : 300 TFLOPS
+      fp16 acc_fp16 : 79.6 TFLOPS
+      nvfp4         : 301 TFLOPS
 
     Global memory bandwidth
       x4       : 420 GB/s
 
     Kernel launch latency
-      roundtrip : 6.29 us
+      roundtrip : 6.38 us
 ```
 
 ```text
@@ -75,15 +78,19 @@ Backend: CoreML
       fp16     : 10.5 TFLOPS
       int8_qdq : 11.5 TOPS
 
+    Convolution
+      fp16     : 4.62 TFLOPS
+
     Transformer block, prefill
-      fp16     : 4.99 TFLOPS
-      int4_weight : 8.31 TFLOPS
+      fp16     : 5.00 TFLOPS
+      int4_weight : 8.24 TFLOPS
 
     Transformer block, decode
-      fp16     : 48.3 GB/s
+      fp16     : 48.5 GB/s
+      int4_weight : 28.5 GB/s
 
     Kernel launch latency
-      roundtrip : 639 us
+      roundtrip : 600 us
 ```
 
 More screenshots are on the [project page](https://krrishnarraj.github.io/xpupeak/).
